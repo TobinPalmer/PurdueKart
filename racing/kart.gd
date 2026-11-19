@@ -1,0 +1,819 @@
+extends Node3D
+
+const SkidEffects = preload("res://racing/skid_effects.gd")
+## Arcade kart. Distances are in meters along a closed route.
+
+const RACE_LAPS := 3
+const TOP_SPEED := 24.0
+const BOOST_SPEED := 32.0
+const PICKUP_FRACTIONS := [0.28, 0.65]
+const KART_RADIUS := 1.42
+const RAIL_MARKER_DEPTH := 0.11
+const MAX_SWEEP_STEP := 0.55
+const SLIPSTREAM_RANGE := 20.0
+const SLIPSTREAM_DURATION := 0.92
+const ITEM_SEQUENCE := ["Turbo", "Slipstream", "Grip"]
+
+static var _unit_sphere: SphereMesh
+
+var road_half_width := 4.75
+var speed := 0.0
+var lap := 1
+var progress := 0.0
+var finished := false
+var item_name := ""
+var boost_time := 0.0
+var lap_time := 0.0
+var best_lap := 0.0
+var last_lap := 0.0
+var total_time := 0.0
+var heading := 0.0
+var drifting := false
+var on_road := true
+var wall_impact := 0.0
+var slipstream_target := -1
+var slipstream_time := 0.0
+
+var _route: PackedVector3Array
+var _distances := PackedFloat32Array()
+var _length := 0.0
+var _bot := false
+var _grid := 0
+var _drift_charge := 0.0
+var _drift_sign := 0.0
+var _travel_heading := 0.0
+var _grip_time := 0.0
+var _draft_drag_time := 0.0
+var _slipstream_requested := false
+var _last_pickup := -1
+var _item_count := 0
+var _recovery_progress := 0.0
+var _shell: Node3D
+var _driver: Node3D
+var _helmet: Node3D
+var _steering_wheel: Node3D
+var _visual_heading := 0.0
+var _visual_age := 0.0
+var _tires: Array[Node3D] = []
+var _steering: Array[Node3D] = []
+var _boost_flames: Array[MeshInstance3D] = []
+var _skids: Node3D
+var _draft_streaks: Array[MeshInstance3D] = []
+
+
+func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool) -> void:
+	_route = route.duplicate()
+	if _route.size() > 2 and _route[0].distance_to(_route[-1]) < 0.01:
+		_route.resize(_route.size() - 1)
+	assert(_route.size() >= 3, "Kart route must contain at least three points.")
+	_distances.clear()
+	_distances.append(0.0)
+	for i in _route.size():
+		var a := _route[i]
+		var b := _route[(i + 1) % _route.size()]
+		_distances.append(_distances[-1] + Vector2(b.x - a.x, b.z - a.z).length())
+	_length = _distances[-1]
+	_grid = grid
+	_bot = bot
+	speed = 0.0
+	lap = 1
+	finished = false
+	item_name = ""
+	boost_time = 0.0
+	lap_time = 0.0
+	best_lap = 0.0
+	last_lap = 0.0
+	total_time = 0.0
+	drifting = false
+	on_road = true
+	wall_impact = 0.0
+	slipstream_target = -1
+	slipstream_time = 0.0
+	_grip_time = 0.0
+	_draft_drag_time = 0.0
+	_slipstream_requested = false
+	_last_pickup = -1
+	_item_count = 0
+	_drift_charge = 0.0
+	_drift_sign = 0.0
+	_recovery_progress = -1.5 - floorf(grid * 0.5) * 3.6
+	progress = _recovery_progress
+	_place_on_route(progress, (-1.0 if grid % 2 == 0 else 1.0) * 1.5)
+	_build_body(color)
+
+
+func get_route_length() -> float:
+	return _length
+
+
+func sample_route(distance: float) -> Vector3:
+	var wrapped := fposmod(distance, _length)
+	var i := _segment_at(wrapped)
+	var width := _distances[i + 1] - _distances[i]
+	var ratio := (wrapped - _distances[i]) / maxf(width, 0.0001)
+	return _route[i].lerp(_route[(i + 1) % _route.size()], ratio)
+
+
+func give_item() -> bool:
+	if finished or not item_name.is_empty():
+		return false
+	item_name = ITEM_SEQUENCE[(_item_count + _grid) % ITEM_SEQUENCE.size()]
+	_item_count += 1
+	return true
+
+
+func animate_remote(dt: float) -> void:
+	var turn := angle_difference(_visual_heading, heading) / maxf(dt * 1.8, 0.001)
+	_animate(dt, clampf(turn, -1.0, 1.0))
+
+
+static func resolve_items(karts: Array) -> void:
+	for kart in karts:
+		if not kart._slipstream_requested:
+			continue
+		kart._slipstream_requested = false
+		if kart.finished:
+			continue
+		var nearest := SLIPSTREAM_RANGE
+		var forward := Vector3(sin(kart.heading), 0.0, cos(kart.heading))
+		var target := -1
+		for index in karts.size():
+			var rival = karts[index]
+			if rival == kart or rival.finished or rival.speed <= 4.0:
+				continue
+			var displacement: Vector3 = rival.position - kart.position
+			var gap := fposmod(rival.progress - kart.progress, kart._length)
+			if gap > 1.45 and gap < nearest and displacement.length() < SLIPSTREAM_RANGE and forward.dot(displacement.normalized()) > 0.68:
+				target = index
+				nearest = gap
+		if target >= 0:
+			var rival = karts[target]
+			rival.speed = maxf(2.0, rival.speed - 4.25)
+			rival._draft_drag_time = SLIPSTREAM_DURATION
+			kart.speed = minf(BOOST_SPEED, kart.speed + 4.25)
+			kart.boost_time = maxf(kart.boost_time, 1.25)
+			kart.slipstream_target = target
+			kart.slipstream_time = SLIPSTREAM_DURATION
+			kart.item_name = ""
+
+
+static func update_item_visuals(karts: Array) -> void:
+	for kart in karts:
+		var target: int = kart.slipstream_target
+		if not kart.finished and kart.slipstream_time > 0.0 and target >= 0 and target < karts.size():
+			kart._draw_draft(karts[target])
+		else:
+			for streak in kart._draft_streaks:
+				streak.hide()
+
+
+static func resolve_contacts(karts: Array, impact_callback: Callable = Callable()) -> void:
+	for first in karts.size():
+		var a = karts[first]
+		if a.finished:
+			continue
+		for second in range(first + 1, karts.size()):
+			var b = karts[second]
+			if b.finished:
+				continue
+			var offset: Vector3 = b.position - a.position
+			offset.y = 0.0
+			var distance := offset.length()
+			if distance >= 2.3:
+				continue
+			var forward_a := Vector3(sin(a.heading), 0.0, cos(a.heading))
+			var forward_b := Vector3(sin(b.heading), 0.0, cos(b.heading))
+			var normal := offset / distance if distance > 0.001 else Vector3(forward_a.z, 0.0, -forward_a.x)
+			var extent_a := lerpf(0.83, 1.15, absf(normal.dot(forward_a)))
+			var extent_b := lerpf(0.83, 1.15, absf(normal.dot(forward_b)))
+			var overlap := extent_a + extent_b - distance
+			if overlap <= 0.0:
+				continue
+			var separation := normal * minf(overlap * 0.42, 0.24)
+			a._constrain_contact(-separation)
+			b._constrain_contact(separation)
+			var closing_a := normal.dot(forward_a) * float(a.speed)
+			var closing_b := -normal.dot(forward_b) * float(b.speed)
+			var impact := clampf((closing_a + closing_b) * 0.12, 0.0, 2.6)
+			if closing_a > 0.0:
+				a.speed = move_toward(a.speed, 0.0, impact)
+			if closing_b > 0.0:
+				b.speed = move_toward(b.speed, 0.0, impact)
+			if impact_callback.is_valid() and impact >= 0.42:
+				impact_callback.call(a.global_position.lerp(b.global_position, 0.5), impact / 2.6)
+
+
+func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: bool, reset_pressed: bool) -> void:
+	if _length <= 0.0 or dt <= 0.0:
+		return
+	wall_impact = 0.0
+	slipstream_time = maxf(0.0, slipstream_time - dt)
+	if slipstream_time == 0.0:
+		slipstream_target = -1
+	_draft_drag_time = maxf(0.0, _draft_drag_time - dt)
+	if reset_pressed and not finished:
+		_recover()
+		return
+	if _bot or finished:
+		var input := _drive_bot()
+		steer = input.x
+		throttle = input.y
+		drift = false
+		item_pressed = absf(steer) < 0.27 and speed > 12.0
+	boost_time = maxf(0.0, boost_time - dt)
+	_grip_time = maxf(0.0, _grip_time - dt)
+	if item_pressed and not item_name.is_empty():
+		match item_name:
+			"Slipstream":
+				_slipstream_requested = true
+			"Grip":
+				_grip_time = 3.0
+				boost_time = maxf(boost_time, 0.55)
+				item_name = ""
+			"Turbo":
+				boost_time = maxf(boost_time, 1.9)
+				item_name = ""
+	var was_drifting := drifting
+	drifting = drift and speed > 10.0 and (absf(steer) > 0.18 or was_drifting) and _grip_time <= 0.0 and on_road
+	if drifting:
+		if not was_drifting:
+			_drift_sign = signf(steer)
+		_drift_charge += dt * (0.55 + 0.45 * absf(steer))
+	elif was_drifting:
+		if _drift_charge >= 0.42 and on_road:
+			boost_time = maxf(boost_time, 0.55 if _drift_charge < 0.95 else 1.2)
+		_drift_charge = 0.0
+
+	var speed_limit := BOOST_SPEED if boost_time > 0.0 else TOP_SPEED
+	if _bot or finished:
+		speed_limit *= 0.89 + (_grid % 5) * 0.017
+	if _draft_drag_time > 0.0:
+		speed_limit *= 0.88
+	if speed < 0.0 or throttle < 0.0:
+		speed = move_toward(speed, 0.0 if throttle > -0.1 else -6.0, dt * (31.0 if speed > 0.0 else 11.0))
+	elif throttle > 0.05 or boost_time > 0.0:
+		speed = move_toward(speed, speed_limit * maxf(throttle, 1.0 if boost_time > 0.0 else 0.0), dt * (25.0 if boost_time > 0.0 else 13.0))
+	else:
+		speed = move_toward(speed, 0.0, dt * 7.0)
+
+	var turn_rate := lerpf(0.6, 1.85, clampf(absf(speed) / 12.0, 0.0, 1.0))
+	var turn_input := steer
+	if drifting:
+		turn_rate *= 1.16
+		turn_input = clampf(steer * 0.72 + _drift_sign * 0.34, -1.0, 1.0)
+	if _grip_time > 0.0:
+		turn_rate *= 1.21
+	if absf(speed) > 0.2:
+		heading = wrapf(heading + turn_input * turn_rate * signf(speed) * dt, -PI, PI)
+	var slip_heading := heading - _drift_sign * 0.19 if drifting else heading
+	_travel_heading = lerp_angle(_travel_heading, slip_heading, 1.0 - exp(-dt * (7.0 if drifting else 17.0)))
+	_move_in_corridor(dt)
+	rotation.y = heading
+	_animate(dt, steer)
+
+
+func _drive_bot() -> Vector2:
+	var look_ahead := clampf(3.5 + speed * 0.27, 4.0, 10.0)
+	var target_distance := progress + look_ahead
+	var target := sample_route(target_distance)
+	var direction := sample_route(target_distance + 2.0) - sample_route(target_distance - 2.0)
+	var lateral := Vector3(direction.z, 0.0, -direction.x).normalized()
+	target += lateral * sin(float(_grid) * 1.7) * minf(1.45, road_half_width * 0.34)
+	var aim := target - position
+	var turn := angle_difference(heading, atan2(aim.x, aim.z))
+	var ahead := sample_route(progress + look_ahead + 8.0) - target
+	var bend := absf(angle_difference(atan2(direction.x, direction.z), atan2(ahead.x, ahead.z)))
+	var pace := clampf(0.99 - maxf(absf(turn) * 0.54, bend * 0.30), 0.43, 0.99)
+	return Vector2(clampf(turn * 2.1, -1.0, 1.0), pace)
+
+
+func _track_projection(point: Vector3, distance_hint: float, search_radius: float = 8.0) -> Vector4:
+	var nearest := Vector4.ZERO
+	var best_distance := INF
+	var start := _segment_at(fposmod(distance_hint - search_radius, _length))
+	var end := _segment_at(fposmod(distance_hint + search_radius, _length))
+	for offset in _route.size():
+		var j := (start + offset) % _route.size()
+		var a := _route[j]
+		var b := _route[(j + 1) % _route.size()]
+		var edge := Vector2(b.x - a.x, b.z - a.z)
+		var relative := Vector2(point.x - a.x, point.z - a.z)
+		var factor := clampf(relative.dot(edge) / maxf(0.0001, edge.length_squared()), 0.0, 1.0)
+		var distance := (relative - edge * factor).length_squared()
+		if distance < best_distance:
+			best_distance = distance
+			var center := a.lerp(b, factor)
+			nearest = Vector4(center.x, center.y + 0.04, center.z, _distances[j] + edge.length() * factor)
+		if j == end:
+			break
+	return nearest
+
+
+func _corridor_radius() -> float:
+	return maxf(0.25, road_half_width - RAIL_MARKER_DEPTH - KART_RADIUS)
+
+
+func _constrain_contact(offset: Vector3) -> void:
+	var candidate := position + offset
+	var projection := _track_projection(candidate, progress)
+	var center := Vector3(projection.x, projection.y, projection.z)
+	var lateral := Vector3(candidate.x - center.x, 0.0, candidate.z - center.z)
+	position = center + lateral.limit_length(_corridor_radius())
+
+
+func _move_in_corridor(dt: float) -> void:
+	var passes := maxi(1, ceili(absf(speed) * dt / MAX_SWEEP_STEP))
+	var substep := dt / passes
+	var projection := Vector4(0.0, 0.0, 0.0, progress)
+	for i in passes:
+		var motion := Vector3(sin(_travel_heading), 0.0, cos(_travel_heading)) * signf(speed)
+		var candidate := position + motion * absf(speed) * substep
+		projection = _track_projection(candidate, projection.w)
+		var center := Vector3(projection.x, projection.y, projection.z)
+		var lateral := Vector3(candidate.x - center.x, 0.0, candidate.z - center.z)
+		var edge := _corridor_radius()
+		if lateral.length_squared() > edge * edge:
+			var normal := lateral.normalized()
+			var into_wall := maxf(0.0, motion.dot(normal))
+			wall_impact = maxf(wall_impact, clampf(absf(speed) * into_wall / TOP_SPEED, 0.0, 1.0))
+			position = center + normal * edge
+			if into_wall > 0.0:
+				var tangent := sample_route(projection.w + 0.75) - sample_route(projection.w - 0.75)
+				tangent = Vector3(tangent.x, 0.0, tangent.z).normalized()
+				if tangent.dot(motion) < -0.16:
+					tangent = -tangent
+				var slide := (tangent - normal * 0.35) * signf(speed)
+				var target_heading := atan2(slide.x, slide.z)
+				heading = lerp_angle(heading, target_heading, 1.0 - exp(-7.5 * substep))
+				_travel_heading = lerp_angle(_travel_heading, target_heading, 1.0 - exp(-13.0 * substep))
+				speed *= 1.0 - minf(0.42, into_wall * 5.7 * substep)
+				drifting = false
+				_drift_charge = 0.0
+		else:
+			position = center + lateral
+	_follow_surface(dt, projection, position.distance_squared_to(Vector3(projection.x, projection.y, projection.z)))
+
+
+func _follow_surface(dt: float, projection: Vector4, best_distance: float) -> void:
+	var wrapped_progress := fposmod(progress, _length)
+	var delta := fposmod(projection.w - wrapped_progress + _length * 0.5, _length) - _length * 0.5
+	var previous := progress
+	var limit := absf(speed) * dt * 2.5 + 0.15
+	progress += clampf(delta, -limit, limit)
+	on_road = true
+	if progress > _recovery_progress:
+		_recovery_progress = progress
+
+	if finished:
+		return
+	total_time += dt
+	lap_time += dt if progress >= 0.0 or previous >= 0.0 else 0.0
+	if progress >= 0.0 and progress > previous:
+		var current_lap := floori(progress / _length)
+		for pickup_index in PICKUP_FRACTIONS.size():
+			var pickup: float = current_lap * _length + _length * PICKUP_FRACTIONS[pickup_index]
+			var token := current_lap * PICKUP_FRACTIONS.size() + pickup_index
+			if previous < pickup and progress >= pickup and best_distance <= pow(road_half_width * 0.8, 2.0) and token > _last_pickup:
+				_last_pickup = token
+				give_item()
+		if progress >= lap * _length:
+			last_lap = lap_time
+			best_lap = last_lap if best_lap <= 0.0 else minf(best_lap, last_lap)
+			lap_time = 0.0
+			if lap == RACE_LAPS:
+				finished = true
+			else:
+				lap += 1
+
+
+func _segment_at(wrapped: float) -> int:
+	var lo := 0
+	var hi := _route.size()
+	while lo + 1 < hi:
+		var mid := (lo + hi) >> 1
+		if _distances[mid] <= wrapped:
+			lo = mid
+		else:
+			hi = mid
+	return lo
+
+
+func _place_on_route(distance: float, lateral: float) -> void:
+	var center := sample_route(distance)
+	var direction := sample_route(distance + 1.0) - sample_route(distance - 1.0)
+	heading = atan2(direction.x, direction.z)
+	_travel_heading = heading
+	rotation.y = heading
+	position = center + Vector3(cos(heading) * lateral, 0.04, -sin(heading) * lateral)
+
+
+func _recover() -> void:
+	progress = _recovery_progress
+	_place_on_route(progress, 0.0)
+	speed = 0.0
+	boost_time = 0.0
+	_grip_time = 0.0
+	_draft_drag_time = 0.0
+	_slipstream_requested = false
+	slipstream_target = -1
+	slipstream_time = 0.0
+	_drift_charge = 0.0
+	drifting = false
+	on_road = true
+
+
+func _material(color: Color, metallic: float = 0.0, roughness: float = 0.55) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	material.metallic = metallic
+	material.roughness = roughness
+	return material
+
+
+func _glow(color: Color, energy: float) -> StandardMaterial3D:
+	var material := _material(color, 0.0, 0.30)
+	material.emission_enabled = true
+	material.emission = color
+	material.emission_energy_multiplier = energy
+	return material
+
+
+func _mesh(parent: Node3D, mesh: Mesh, center: Vector3, material: Material) -> MeshInstance3D:
+	var part := MeshInstance3D.new()
+	part.mesh = mesh
+	part.position = center
+	part.material_override = material
+	parent.add_child(part)
+	return part
+
+
+func _oval(parent: Node3D, center: Vector3, radii: Vector3, material: Material) -> MeshInstance3D:
+	if _unit_sphere == null:
+		_unit_sphere = SphereMesh.new()
+		_unit_sphere.radius = 1.0
+		_unit_sphere.height = 2.0
+		_unit_sphere.radial_segments = 24
+		_unit_sphere.rings = 12
+	var part := _mesh(parent, _unit_sphere, center, material)
+	part.scale = radii
+	return part
+
+
+func _ring(parent: Node3D, center: Vector3, inner: float, outer: float, material: Material) -> MeshInstance3D:
+	var mesh := TorusMesh.new()
+	mesh.inner_radius = inner
+	mesh.outer_radius = outer
+	mesh.rings = 32
+	mesh.ring_segments = 10
+	return _mesh(parent, mesh, center, material)
+
+
+func _round_tube(parent: Node3D, from: Vector3, to: Vector3, radius: float, material: Material) -> MeshInstance3D:
+	var part := _oval(parent, from.lerp(to, 0.5), Vector3(radius, from.distance_to(to) * 0.5 + radius * 0.4, radius), material)
+	part.quaternion = Quaternion(Vector3.UP, (to - from).normalized())
+	return part
+
+
+func _section_point(section: Vector4, around: int, sides: int, fullness: float) -> Vector3:
+	var angle := TAU * float(around % sides) / sides
+	var x := cos(angle)
+	var y := sin(angle)
+	return Vector3(signf(x) * pow(absf(x), fullness) * section.y, section.w + signf(y) * pow(absf(y), fullness) * section.z, section.x)
+
+
+func _panel(parent: Node3D, center: Vector3, sections: Array[Vector4], material: Material, fullness: float = 0.84) -> MeshInstance3D:
+	# Each section lists the longitudinal coordinate, half width, half height and vertical offset.
+	const SIDES := 28
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(sections.size() - 1):
+		for j in SIDES:
+			var a := _section_point(sections[i], j, SIDES, fullness)
+			var b := _section_point(sections[i + 1], j, SIDES, fullness)
+			var c := _section_point(sections[i], j + 1, SIDES, fullness)
+			var d := _section_point(sections[i + 1], j + 1, SIDES, fullness)
+			for point in [a, b, c, c, b, d]:
+				surface.add_vertex(point)
+	surface.generate_normals()
+	surface.index()
+	return _mesh(parent, surface.commit(), center, material)
+
+
+func _build_body(color: Color) -> void:
+	if is_instance_valid(_shell):
+		remove_child(_shell)
+		_shell.queue_free()
+	_tires.clear()
+	_steering.clear()
+	_boost_flames.clear()
+	_draft_streaks.clear()
+	_visual_age = 0.0
+	_visual_heading = heading
+	_shell = Node3D.new()
+	add_child(_shell)
+	_skids = SkidEffects.new()
+	_shell.add_child(_skids)
+
+	var paint := _material(color, 0.12, 0.24)
+	paint.clearcoat_enabled = true
+	paint.clearcoat = 0.62
+	paint.clearcoat_roughness = 0.18
+	var pearl := _material(color.lightened(0.52), 0.24, 0.26)
+	var shadow := _material(color.darkened(0.47), 0.22, 0.33)
+	var graphite := _material(Color("#232838"), 0.18, 0.68)
+	var rubber := _material(Color("#23242b"), 0.0, 0.85)
+	var metal := _material(Color("#cbd7e5"), 0.65, 0.27)
+	var cream := _material(Color("#fff3da"), 0.12, 0.35)
+	var visor := _material(Color("#162842"), 0.33, 0.19)
+	visor.clearcoat_enabled = true
+	var tail := _glow(Color("#ff463f"), 1.4)
+	var lamp := _glow(Color("#b6efff"), 0.75)
+	var flame := _glow(Color("#239bff"), 1.3)
+	var core := _glow(Color("#ffcd6a"), 1.65)
+
+	_panel(_shell, Vector3(0.0, 0.30, 0.0), [
+		Vector4(-1.30, 0.12, 0.018, 0.0), Vector4(-1.24, 0.63, 0.064, 0.0),
+		Vector4(-1.12, 0.73, 0.092, 0.0), Vector4(-0.72, 0.65, 0.104, 0.0),
+		Vector4(-0.25, 0.60, 0.084, 0.0), Vector4(0.38, 0.61, 0.078, 0.0),
+		Vector4(0.95, 0.69, 0.078, 0.0), Vector4(1.21, 0.66, 0.062, 0.0),
+		Vector4(1.38, 0.46, 0.044, -0.015), Vector4(1.42, 0.04, 0.012, -0.015),
+	], graphite, 0.49)
+	_panel(_shell, Vector3(0.0, 0.44, 0.0), [
+		Vector4(-1.20, 0.10, 0.020, 0.00), Vector4(-1.14, 0.59, 0.110, 0.00),
+		Vector4(-0.97, 0.65, 0.160, 0.04), Vector4(-0.67, 0.56, 0.168, 0.09),
+		Vector4(-0.28, 0.51, 0.130, 0.02), Vector4(0.12, 0.49, 0.130, 0.02),
+		Vector4(0.39, 0.51, 0.197, 0.08), Vector4(0.62, 0.51, 0.193, 0.03),
+		Vector4(0.84, 0.48, 0.145, 0.00), Vector4(1.07, 0.44, 0.097, -0.02),
+		Vector4(1.25, 0.34, 0.055, -0.05), Vector4(1.34, 0.07, 0.012, -0.05),
+	], paint)
+	_panel(_shell, Vector3(0.0, 0.56, 0.0), [
+		Vector4(0.31, 0.018, 0.009, 0.105), Vector4(0.42, 0.195, 0.037, 0.155),
+		Vector4(0.62, 0.204, 0.033, 0.092), Vector4(0.86, 0.164, 0.025, 0.025),
+		Vector4(1.11, 0.133, 0.017, -0.049), Vector4(1.27, 0.034, 0.007, -0.123),
+	], pearl)
+	_oval(_shell, Vector3(0.0, 0.58, -0.19), Vector3(0.43, 0.114, 0.53), graphite)
+	_oval(_shell, Vector3(0.0, 0.73, -0.55), Vector3(0.33, 0.22, 0.14), graphite).rotation.x = -0.24
+	_oval(_shell, Vector3(0.0, 0.77, -0.59), Vector3(0.32, 0.095, 0.08), pearl)
+	_panel(_shell, Vector3(0.0, 0.82, -1.01), [
+		Vector4(-0.24, 0.04, 0.009, 0.028), Vector4(-0.19, 0.62, 0.028, 0.037),
+		Vector4(-0.10, 0.71, 0.046, 0.032), Vector4(0.054, 0.66, 0.040, -0.012),
+		Vector4(0.11, 0.48, 0.023, -0.03), Vector4(0.13, 0.06, 0.007, -0.03),
+	], paint, 0.56)
+
+	for side in [-1.0, 1.0]:
+		_panel(_shell, Vector3(side * 0.56, 0.43, 0.0), [
+			Vector4(-0.82, 0.035, 0.035, -0.004), Vector4(-0.68, 0.19, 0.107, 0.016),
+			Vector4(-0.37, 0.235, 0.124, 0.03), Vector4(-0.10, 0.217, 0.112, 0.02),
+			Vector4(0.20, 0.171, 0.084, 0.01), Vector4(0.47, 0.13, 0.057, 0.00),
+			Vector4(0.64, 0.025, 0.020, 0.0),
+		], paint)
+		_oval(_shell, Vector3(side * 0.685, 0.460, -0.13), Vector3(0.13, 0.049, 0.42), shadow).rotation.y = side * -0.12
+		_oval(_shell, Vector3(side * 0.762, 0.49, -0.20), Vector3(0.060, 0.030, 0.295), pearl).rotation.y = side * -0.14
+		_oval(_shell, Vector3(side * 0.34, 0.462, 1.077), Vector3(0.154, 0.064, 0.132), graphite).rotation.y = side * 0.44
+		_oval(_shell, Vector3(side * 0.362, 0.477, 1.125), Vector3(0.123, 0.041, 0.111), lamp).rotation.y = side * 0.49
+		_oval(_shell, Vector3(side * 0.46, 0.508, -1.12), Vector3(0.155, 0.055, 0.076), graphite).rotation.y = side * 0.18
+		_oval(_shell, Vector3(side * 0.46, 0.521, -1.172), Vector3(0.115, 0.032, 0.043), tail).rotation.y = side * 0.18
+		_round_tube(_shell, Vector3(side * 0.43, 0.55, -0.94), Vector3(side * 0.50, 0.84, -1.08), 0.042, graphite)
+		_oval(_shell, Vector3(side * 0.67, 0.848, -1.05), Vector3(0.045, 0.068, 0.155), pearl).rotation.x = 0.18
+		_build_exhaust(side, metal, graphite, flame, core)
+		_build_wheel(side, -0.81, rubber, metal, graphite, pearl)
+		_build_wheel(side, 0.82, rubber, metal, graphite, pearl)
+
+	_build_driver(paint, pearl, cream, visor, graphite, lamp)
+	_build_livery(paint, pearl, cream, graphite)
+	for i in 8:
+		var streak := _oval(_shell, Vector3.ZERO, Vector3(0.027, 0.024, 0.31), flame if i % 3 != 0 else core)
+		streak.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		streak.hide()
+		_draft_streaks.append(streak)
+
+
+func _draw_draft(rival: Node3D) -> void:
+	var source := position + Vector3.UP * 0.46
+	var destination := rival.position + Vector3.UP * 0.53
+	var gap := source.distance_to(destination)
+	if gap < 1.5 or gap > SLIPSTREAM_RANGE + 4.0:
+		for streak in _draft_streaks:
+			streak.hide()
+		return
+	var direction := (destination - source) / gap
+	var sideways := direction.cross(Vector3.UP).normalized()
+	var to_shell := (transform * _shell.transform).affine_inverse()
+	var local_direction := to_shell.basis * direction
+	for i in _draft_streaks.size():
+		var streak := _draft_streaks[i]
+		var ratio := fposmod(slipstream_time * 2.4 + float(i) / _draft_streaks.size(), 1.0)
+		var turn := ratio * TAU + i * 2.7
+		streak.position = to_shell * (source.lerp(destination, ratio) + (sideways * sin(turn) + Vector3.UP * cos(turn)) * 0.37)
+		streak.basis = Basis.looking_at(local_direction).scaled_local(Vector3(0.021, 0.021, 0.42 + 0.19 * sin(turn)))
+		streak.show()
+
+
+func _build_wheel(side: float, axle: float, rubber: Material, metal: Material, graphite: Material, accent: Material) -> void:
+	var pivot := Node3D.new()
+	pivot.position = Vector3(side * 0.79, 0.326, axle)
+	_shell.add_child(pivot)
+	if axle > 0.0:
+		_steering.append(pivot)
+	var wheel := Node3D.new()
+	pivot.add_child(wheel)
+	_tires.append(wheel)
+	var tire := _ring(wheel, Vector3.ZERO, 0.146, 0.326, rubber)
+	tire.rotation.z = PI * 0.5
+	tire.scale.y = 1.88 if axle < 0.0 else 1.58
+	var face_offset := side * (0.158 if axle < 0.0 else 0.13)
+	var sidewall := _oval(wheel, Vector3(face_offset * 0.85, 0.0, 0.0), Vector3(0.031, 0.264, 0.264), rubber)
+	sidewall.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_ring(wheel, Vector3(face_offset, 0.0, 0.0), 0.168, 0.202, metal).rotation.z = PI * 0.5
+	_oval(wheel, Vector3(face_offset, 0.0, 0.0), Vector3(0.016, 0.168, 0.168), graphite)
+	for spoke in 6:
+		var angle := TAU * spoke / 6.0
+		var root := Vector3(face_offset + side * 0.013, cos(angle), sin(angle))
+		var end := Vector3(root.x, cos(angle + 0.21), sin(angle + 0.21))
+		_round_tube(wheel, Vector3(root.x, root.y * 0.036, root.z * 0.036), Vector3(end.x, end.y * 0.178, end.z * 0.178), 0.017, metal)
+	_oval(wheel, Vector3(face_offset + side * 0.027, 0.0, 0.0), Vector3(0.023, 0.066, 0.066), accent)
+
+
+func _build_exhaust(side: float, metal: Material, graphite: Material, flame: Material, core: Material) -> void:
+	var tip := Vector3(side * 0.23, 0.402, -1.235)
+	_oval(_shell, tip + Vector3.FORWARD * -0.109, Vector3(0.106, 0.098, 0.212), metal)
+	_ring(_shell, tip, 0.076, 0.108, metal).rotation.x = PI * 0.5
+	_oval(_shell, tip + Vector3.FORWARD * 0.008, Vector3(0.079, 0.079, 0.015), graphite)
+	var jet := _panel(_shell, tip, [
+		Vector4(-1.05, 0.002, 0.002, 0.0), Vector4(-0.76, 0.027, 0.019, 0.012),
+		Vector4(-0.43, 0.052, 0.041, -0.01), Vector4(-0.17, 0.100, 0.084, -0.006),
+		Vector4(-0.037, 0.067, 0.063, 0.0), Vector4(0.021, 0.027, 0.025, 0.0),
+	], flame)
+	var inner := _panel(jet, Vector3.ZERO, [
+		Vector4(-0.65, 0.002, 0.002, 0.0), Vector4(-0.37, 0.034, 0.033, 0.0),
+		Vector4(-0.13, 0.068, 0.055, 0.0), Vector4(0.021, 0.048, 0.048, 0.0),
+	], core)
+	jet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	inner.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	jet.hide()
+	_boost_flames.append(jet)
+
+func _build_driver(paint: Material, accent: Material, cream: Material, visor: Material, suit: Material, lamp: Material) -> void:
+	_driver = Node3D.new()
+	_driver.position = Vector3(0.0, 0.650, -0.226)
+	_shell.add_child(_driver)
+	_oval(_driver, Vector3(0.0, 0.15, 0.0), Vector3(0.236, 0.232, 0.164), suit).rotation.x = 0.20
+	_oval(_driver, Vector3(0.0, 0.253, -0.093), Vector3(0.205, 0.100, 0.084), paint)
+	_oval(_driver, Vector3(0.0, 0.156, -0.156), Vector3(0.104, 0.130, 0.030), accent)
+	_oval(_driver, Vector3(0.0, 0.332, 0.031), Vector3(0.14, 0.071, 0.126), cream)
+
+	_steering_wheel = Node3D.new()
+	_steering_wheel.position = Vector3(0.0, 0.738, 0.271)
+	_steering_wheel.rotation.x = PI * 0.31
+	_shell.add_child(_steering_wheel)
+	var wheel := _ring(_steering_wheel, Vector3.ZERO, 0.124, 0.158, suit)
+	var face := _oval(wheel, Vector3.ZERO, Vector3(0.061, 0.027, 0.061), accent)
+	face.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for side in [-1.0, 1.0]:
+		_round_tube(_driver, Vector3(side * 0.172, 0.214, 0.02), Vector3(side * 0.248, 0.118, 0.198), 0.072, paint)
+		_round_tube(_driver, Vector3(side * 0.244, 0.118, 0.198), Vector3(side * 0.132, 0.107, 0.456), 0.052, suit)
+		_oval(_steering_wheel, Vector3(side * 0.127, 0.014, -0.046), Vector3(0.063, 0.050, 0.061), cream)
+		_round_tube(wheel, Vector3.ZERO, Vector3(side * 0.139, 0.0, 0.0), 0.020, suit)
+
+	_helmet = Node3D.new()
+	_helmet.position = Vector3(0.0, 0.545, 0.055)
+	_driver.add_child(_helmet)
+	_build_helmet(paint, accent, cream, visor, suit, lamp)
+
+
+func _build_helmet(paint: Material, accent: Material, cream: Material, visor: Material, suit: Material, lamp: Material) -> void:
+	match _grid % 6:
+		0:
+			# Aviation: a leather flight cap, oversized goggles, and a streaming scarf.
+			var leather := _material(Color("#673f28"), 0.03, 0.58)
+			_oval(_helmet, Vector3(0.0, 0.021, -0.026), Vector3(0.287, 0.281, 0.271), leather)
+			_oval(_helmet, Vector3(0.0, -0.088, 0.105), Vector3(0.228, 0.179, 0.216), paint)
+			_oval(_helmet, Vector3(0.0, 0.053, -0.029), Vector3(0.301, 0.051, 0.275), suit)
+			_oval(_helmet, Vector3(0.0, 0.199, -0.13), Vector3(0.045, 0.107, 0.19), accent).rotation.x = -0.37
+			for side in [-1.0, 1.0]:
+				var frame := _oval(_helmet, Vector3(side * 0.137, 0.036, 0.238), Vector3(0.144, 0.115, 0.082), accent)
+				frame.rotation.y = side * 0.28
+				_oval(frame, Vector3(0.0, 0.0, 0.56), Vector3(0.77, 0.75, 0.56), visor)
+				_oval(frame, Vector3(0.05, 0.14, 1.05), Vector3(0.34, 0.075, 0.10), lamp).rotation.z = -0.20
+				_oval(_helmet, Vector3(side * 0.245, -0.126, -0.031), Vector3(0.073, 0.123, 0.106), leather)
+			var scarf := _ring(_helmet, Vector3(0.0, -0.203, 0.0), 0.149, 0.238, cream)
+			scarf.rotation.x = -0.12
+			_panel(_helmet, Vector3(0.17, -0.201, -0.11), [
+				Vector4(-0.60, 0.078, 0.012, -0.08), Vector4(-0.44, 0.089, 0.022, -0.032),
+				Vector4(-0.29, 0.080, 0.025, 0.012), Vector4(-0.13, 0.072, 0.026, 0.013),
+				Vector4(0.0, 0.064, 0.026, 0.0),
+			], paint).rotation.y = -0.31
+		1:
+			# Spaceflight: a white pressure collar, gold bubble, and twin life-support tanks.
+			var gold_glass := _material(Color("#ad6528"), 0.67, 0.19)
+			_oval(_helmet, Vector3(0.0, 0.037, -0.026), Vector3(0.345, 0.337, 0.318), cream)
+			_oval(_helmet, Vector3(0.0, 0.047, 0.135), Vector3(0.308, 0.25, 0.222), suit)
+			_oval(_helmet, Vector3(0.0, 0.050, 0.166), Vector3(0.276, 0.219, 0.223), gold_glass)
+			_oval(_helmet, Vector3(0.0, 0.151, 0.34), Vector3(0.178, 0.035, 0.040), cream).rotation.x = -0.30
+			_ring(_helmet, Vector3(0.0, -0.218, 0.0), 0.219, 0.351, paint).scale.y = 0.55
+			_oval(_helmet, Vector3(0.0, 0.019, -0.335), Vector3(0.111, 0.043, 0.019), paint)
+			for side in [-1.0, 1.0]:
+				_round_tube(_driver, Vector3(side * 0.162, 0.08, -0.22), Vector3(side * 0.162, 0.36, -0.22), 0.082, cream)
+				_oval(_driver, Vector3(side * 0.162, 0.39, -0.22), Vector3(0.058, 0.034, 0.056), paint)
+				_oval(_helmet, Vector3(side * 0.331, 0.045, -0.06), Vector3(0.044, 0.099, 0.099), paint)
+		2:
+			# Rail engineering: striped peak, squared face shield and brass ear protectors.
+			var brass := _material(Color("#ddb467"), 0.53, 0.27)
+			_oval(_helmet, Vector3(0.0, 0.010, -0.027), Vector3(0.297, 0.265, 0.286), suit)
+			_oval(_helmet, Vector3(0.0, 0.127, -0.011), Vector3(0.324, 0.215, 0.291), paint)
+			_oval(_helmet, Vector3(0.0, 0.067, 0.069), Vector3(0.366, 0.047, 0.388), paint).rotation.x = 0.12
+			for offset in [-0.137, 0.0, 0.137]:
+				_oval(_helmet, Vector3(offset, 0.264, -0.064), Vector3(0.033, 0.080, 0.238), cream).rotation.x = -0.27
+			_oval(_helmet, Vector3(0.0, -0.066, 0.199), Vector3(0.266, 0.093, 0.138), visor)
+			for side in [-1.0, 1.0]:
+				_oval(_helmet, Vector3(side * 0.305, -0.016, -0.024), Vector3(0.067, 0.117, 0.102), brass)
+				_oval(_helmet, Vector3(side * 0.358, -0.016, -0.024), Vector3(0.022, 0.066, 0.070), suit)
+				_oval(_helmet, Vector3(side * 0.114, -0.057, 0.309), Vector3(0.052, 0.015, 0.025), lamp)
+		3:
+			# Radio club: a teardrop streamliner with an offset communications aerial.
+			_oval(_helmet, Vector3(0.0, 0.037, -0.057), Vector3(0.273, 0.261, 0.344), paint)
+			_oval(_helmet, Vector3(0.0, 0.037, 0.117), Vector3(0.239, 0.131, 0.239), visor).rotation.x = 0.1
+			_oval(_helmet, Vector3(0.0, 0.16, -0.197), Vector3(0.075, 0.124, 0.255), accent).rotation.x = -0.21
+			_oval(_helmet, Vector3(-0.267, 0.039, -0.035), Vector3(0.076, 0.127, 0.119), suit)
+			_oval(_helmet, Vector3(-0.324, 0.039, -0.035), Vector3(0.023, 0.083, 0.078), accent)
+			_round_tube(_helmet, Vector3(-0.30, 0.10, -0.043), Vector3(-0.37, 0.431, -0.079), 0.020, suit)
+			_oval(_helmet, Vector3(-0.368, 0.407, -0.075), Vector3(0.037, 0.052, 0.035), lamp)
+			for i in 3:
+				_oval(_helmet, Vector3(0.126 - 0.10 * i, 0.092, -0.36), Vector3(0.025, 0.023, 0.038), lamp)
+		4:
+			# Grounds crew: a wide sun brim, canister mask, and neck flap.
+			var sand := _material(Color("#bb925e"), 0.03, 0.65)
+			_oval(_helmet, Vector3(0.0, 0.037, -0.025), Vector3(0.280, 0.254, 0.272), suit)
+			_oval(_helmet, Vector3(0.0, 0.146, -0.028), Vector3(0.288, 0.198, 0.262), sand)
+			_oval(_helmet, Vector3(0.0, 0.093, -0.025), Vector3(0.425, 0.043, 0.39), sand).rotation.x = 0.14
+			_oval(_helmet, Vector3(0.0, 0.118, -0.06), Vector3(0.289, 0.048, 0.25), paint)
+			_oval(_helmet, Vector3(0.0, -0.022, 0.195), Vector3(0.255, 0.109, 0.121), visor)
+			_oval(_helmet, Vector3(0.0, -0.125, 0.239), Vector3(0.145, 0.088, 0.105), paint)
+			_oval(_helmet, Vector3(0.0, -0.023, -0.277), Vector3(0.258, 0.154, 0.053), paint)
+			for side in [-1.0, 1.0]:
+				_oval(_helmet, Vector3(side * 0.135, -0.133, 0.260), Vector3(0.077, 0.065, 0.068), sand)
+				_oval(_helmet, Vector3(side * 0.093, -0.017, 0.307), Vector3(0.046, 0.014, 0.021), lamp)
+		_:
+			# Robotics lab: a white compound visor with two swept optical pods.
+			_oval(_helmet, Vector3(0.0, 0.031, -0.066), Vector3(0.26, 0.236, 0.269), cream)
+			_oval(_helmet, Vector3(0.0, 0.032, 0.111), Vector3(0.244, 0.163, 0.231), visor)
+			for side in [-1.0, 1.0]:
+				var pod := _oval(_helmet, Vector3(side * 0.218, 0.240, -0.102), Vector3(0.085, 0.224, 0.111), paint)
+				pod.rotation.z = side * -0.28
+				pod.rotation.x = -0.26
+				_oval(_helmet, Vector3(side * 0.253, 0.307, -0.177), Vector3(0.062, 0.095, 0.056), suit).rotation.z = side * -0.25
+				_oval(_helmet, Vector3(side * 0.285, 0.035, -0.08), Vector3(0.056, 0.134, 0.121), cream)
+				_oval(_helmet, Vector3(side * 0.305, 0.026, -0.18), Vector3(0.042, 0.044, 0.036), lamp)
+				_oval(_helmet, Vector3(side * 0.089, 0.053, 0.319), Vector3(0.043, 0.026, 0.015), lamp)
+
+
+func _build_livery(paint: Material, accent: Material, cream: Material, graphite: Material) -> void:
+	const HOOD_MARKS := ["AIR", "LUNA", "RAIL", "RF", "GROW", "LAB"]
+	var hood_mark := Label3D.new()
+	hood_mark.text = HOOD_MARKS[_grid % HOOD_MARKS.size()]
+	hood_mark.font_size = 54
+	hood_mark.pixel_size = 0.0022
+	hood_mark.outline_size = 0
+	hood_mark.modulate = Color("#273343")
+	hood_mark.position = Vector3(0.0, 0.689, 0.62)
+	hood_mark.rotation.x = -PI * 0.5 + 0.27
+	_shell.add_child(hood_mark)
+	for side in [-1.0, 1.0]:
+		match _grid % 6:
+			0:
+				for feather in 3:
+					var offset := float(feather) * 0.103
+					_oval(_shell, Vector3(side * (0.22 + offset), 0.866, -1.18), Vector3(0.103 - offset * 0.21, 0.010, 0.029), graphite).rotation.y = side * -0.33
+			1:
+				_oval(_shell, Vector3(side * 0.42, 0.822, -1.041), Vector3(0.116, 0.081, 0.225), cream).rotation.y = side * 0.09
+				_oval(_shell, Vector3(side * 0.42, 0.849, -1.235), Vector3(0.083, 0.065, 0.036), paint)
+			2:
+				for stripe in 3:
+					_oval(_shell, Vector3(side * (0.28 + 0.11 * stripe), 0.874, -1.15), Vector3(0.046, 0.008, 0.055), cream).rotation.y = -0.46
+			3:
+				_oval(_shell, Vector3(side * 0.595, 0.866, -1.113), Vector3(0.111, 0.059, 0.186), graphite).rotation.x = 0.35
+				_oval(_shell, Vector3(side * 0.583, 0.896, -1.244), Vector3(0.059, 0.023, 0.053), accent)
+			4:
+				_oval(_shell, Vector3(side * 0.44, 0.871, -1.135), Vector3(0.159, 0.012, 0.043), cream).rotation.y = side * -0.36
+				_oval(_shell, Vector3(side * 0.355, 0.882, -1.148), Vector3(0.118, 0.008, 0.032), graphite).rotation.y = side * 0.31
+			_:
+				_oval(_shell, Vector3(side * 0.51, 0.866, -1.181), Vector3(0.167, 0.057, 0.124), graphite).rotation.y = side * 0.44
+				_oval(_shell, Vector3(side * 0.543, 0.901, -1.205), Vector3(0.071, 0.016, 0.048), accent).rotation.y = side * 0.44
+
+
+func _animate(dt: float, steer: float) -> void:
+	_visual_heading = heading
+	_visual_age += dt
+	_shell.rotation.z = lerpf(_shell.rotation.z, clampf(steer * speed * 0.004, -0.12, 0.12), minf(dt * 8.0, 1.0))
+	_driver.rotation.z = lerpf(_driver.rotation.z, clampf(steer * speed * 0.007, -0.16, 0.16), minf(dt * 7.0, 1.0))
+	_helmet.rotation.y = lerpf(_helmet.rotation.y, steer * 0.28, minf(dt * 7.0, 1.0))
+	_helmet.position.y = 0.545 + 0.014 * sin(_visual_age * (3.5 + absf(speed) * 0.09))
+	_steering_wheel.rotation.y = lerpf(_steering_wheel.rotation.y, steer * -0.62, minf(dt * 12.0, 1.0))
+	for pivot in _steering:
+		pivot.rotation.y = lerpf(pivot.rotation.y, steer * 0.44, minf(dt * 13.0, 1.0))
+	for tire in _tires:
+		tire.rotation.x = wrapf(tire.rotation.x + speed * dt / 0.326, -PI, PI)
+	for flame in _boost_flames:
+		flame.visible = boost_time > 0.0
+		flame.scale.z = 0.87 + 0.22 * sin(_visual_age * 48.0)
+	_skids.drive(dt, global_position, Vector3(sin(heading), 0.0, cos(heading)), drifting and absf(speed) > 6.0, _drift_charge)

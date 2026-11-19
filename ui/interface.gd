@@ -1,0 +1,789 @@
+extends CanvasLayer
+
+signal start_requested(track: int, players: int)
+signal menu_requested
+signal restart_requested
+signal resume_requested
+signal host_requested(track: int)
+signal join_requested(address: String)
+signal cancel_network_requested
+
+const SIZE := Vector2(1280, 720)
+const INK := Color("#111514")
+const PAPER := Color("#f4efe4")
+const GOLD := Color("#eaca79")
+const MUTED := Color("#adaea1")
+const FRAME := Color("#454941")
+const PANEL := Color("#1b201e")
+const BLUE := Color("#9bd5eb")
+const BOOST := Color("#7df3e5")
+const BACKDROP_SHADER := """
+shader_type canvas_item;
+
+void fragment() {
+	vec2 uv = UV;
+	float matte = 1.0 - smoothstep(0.39, 0.77, uv.x);
+	float top = 1.0 - smoothstep(0.03, 0.23, uv.y);
+	float bottom = smoothstep(0.67, 1.0, uv.y);
+	float dark = max(matte * 0.89, max(top * 0.83, bottom * 0.97));
+	float diagonal = step(0.985, fract((uv.x + uv.y * 0.31) * 32.0));
+	COLOR = vec4(mix(vec3(0.035, 0.053, 0.056), vec3(0.25, 0.22, 0.15), diagonal * matte * 0.15),
+		mix(0.04, 1.0, dark));
+}
+"""
+
+var _screen: Control
+var _content: Control
+var _backdrop: Rect2
+var _overlay: Control
+var _curtain: ColorRect
+var _covered_controls: Dictionary = {}
+var _previous_focus: Control
+var _banners: Array[Label] = []
+var _hud: Array[Dictionary] = []
+var _track := 0
+var _players := 1
+var _local_index := -1
+var _address := ""
+var _titles: Array = []
+var _routes: Array = []
+var _minimaps: Array[Minimap] = []
+var _race_route := PackedVector2Array()
+var _page := ""
+var _heading_font := SystemFont.new()
+var _body_font := SystemFont.new()
+var _label_font := SystemFont.new()
+var _backdrop_material := ShaderMaterial.new()
+
+
+class RaceEffects extends Control:
+	const COLORS = [Color("#f7d57e"), Color("#fcf2d8"), Color("#7df3e5"), Color("#fc946e")]
+	var boost := 0.0
+	var _strength := 0.0
+	var _clock := 0.0
+	var _burst := -1.0
+
+	func celebrate() -> void:
+		_burst = 0.0
+		set_process(true)
+
+	func show_boost(value: float) -> void:
+		boost = value
+		if boost > 0.0:
+			set_process(true)
+
+	func _process(delta: float) -> void:
+		_clock += delta
+		_strength = move_toward(_strength, clampf(boost * 6.0, 0.0, 1.0), delta * 6.0)
+		if _burst >= 0.0:
+			_burst += delta
+			if _burst > 2.6:
+				_burst = -1.0
+		queue_redraw()
+		set_process(_strength > 0.0 or _burst >= 0.0)
+
+	func _draw() -> void:
+		var center := size * Vector2(0.5, 0.45)
+		if _strength > 0.0:
+			for index in 20:
+				var angle := index * TAU / 20.0 + sin(index * 27.7) * 0.17
+				var phase := fposmod(_clock * (1.65 + (index % 4) * 0.35) + sin(index * 13.17), 1.0)
+				var direction := Vector2(cos(angle) * size.x * 0.48, sin(angle) * size.y * 0.40)
+				var tip := center + direction * (0.62 + phase * 0.38)
+				var tail := tip - direction * (0.055 + phase * 0.12)
+				var alpha := sin(phase * PI) * _strength
+				draw_line(tail, tip, Color(0.24, 0.9, 0.84, alpha * 0.16), 5.0, true)
+				draw_line(tail, tip, Color(0.78, 1.0, 0.96, alpha * 0.66), 1.5, true)
+		if _burst >= 0.0:
+			var fade := 1.0 - smoothstep(1.25, 2.6, _burst)
+			for index in 82:
+				var side := -1.0 if index % 2 == 0 else 1.0
+				var launch := Vector2(size.x * (0.5 + side * 0.40), size.y * 0.86)
+				var t := maxf(0.0, _burst - fposmod(index * 0.037, 0.45))
+				if t <= 0.0:
+					continue
+				var spread := fposmod(sin(index * 7.23) * 76.51, 1.0)
+				var particle := launch + Vector2(-side * (95 + spread * 335) * t,
+					-(210 + spread * 310) * t + 169 * t * t)
+				if particle.y < 0.0 or particle.y > size.y or particle.x < 0.0 or particle.x > size.x:
+					continue
+				var color: Color = COLORS[index % COLORS.size()]
+				color.a = fade
+				var spin := Vector2.from_angle(index + t * (2.0 + spread * 10.0))
+				draw_line(particle - spin * 3.5, particle + spin * 3.5, color, 2.0 + spread * 1.8, true)
+
+
+func _effects(parent: Control, region: Rect2) -> RaceEffects:
+	var effect := RaceEffects.new()
+	effect.position = region.position
+	effect.size = region.size
+	effect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(effect)
+	effect.set_process(false)
+	return effect
+
+
+class CircuitArtwork extends Control:
+	var route: Array = []
+
+	func _draw() -> void:
+		var grid := Color("#383e35")
+		for x in range(22, 474, 24):
+			draw_line(Vector2(x, 10), Vector2(x, 303), grid)
+		for y in range(10, 304, 24):
+			draw_line(Vector2(22, y), Vector2(466, y), grid)
+		var north := Vector2(444, 36)
+		draw_line(north, north + Vector2(0, 16), Color("#adaea1"), 1, true)
+		draw_colored_polygon(PackedVector2Array([
+			north, north + Vector2(-4, 6), north + Vector2(4, 6)
+		]), Color("#adaea1"))
+		draw_string(ThemeDB.fallback_font, north + Vector2(-5, -6), "N",
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#adaea1"))
+		if route.size() < 3:
+			return
+		var first := Vector2(route[0][0], route[0][1])
+		var bounds := Rect2(first, Vector2.ZERO)
+		for sample in route:
+			bounds = bounds.expand(Vector2(sample[0], sample[1]))
+		var fit := minf(386.0 / maxf(bounds.size.x, 1), 231.0 / maxf(bounds.size.y, 1))
+		var path := PackedVector2Array()
+		for sample in route:
+			var point := Vector2(sample[0], sample[1])
+			path.append(Vector2(244, 156) + (point - bounds.get_center()) * fit)
+		path.append(path[0])
+		draw_polyline(path, Color("#101411"), 24, true)
+		draw_polyline(path, Color("#77705b"), 17, true)
+		draw_polyline(path, Color("#252a24"), 13, true)
+		draw_polyline(path, Color("#eaca79"), 2, true)
+		var checkpoint := path[0]
+		draw_circle(checkpoint, 12, Color("#171b16"), true, -1, true)
+		draw_circle(checkpoint, 9, Color("#eaca79"), true, -1, true)
+		for row in range(2):
+			for col in range(2):
+				if (row + col) % 2 == 0:
+					draw_rect(Rect2(checkpoint + Vector2(col * 5 - 5, row * 5 - 5), Vector2(5, 5)), Color("#171b16"))
+
+
+class Minimap extends Control:
+	var route: PackedVector2Array
+	var karts: PackedVector2Array
+	var players: int = 1
+	var local_index := -1
+	var _bounds: Rect2
+
+	func set_route(samples: PackedVector2Array) -> void:
+		route = samples
+		if not route.is_empty():
+			_bounds = Rect2(route[0], Vector2.ZERO)
+			for point in route:
+				_bounds = _bounds.expand(point)
+		queue_redraw()
+
+	func _fit_point(point: Vector2) -> Vector2:
+		var fit := minf((size.x - 28) / maxf(_bounds.size.x, 1), (size.y - 25) / maxf(_bounds.size.y, 1))
+		return size / 2 + (point - _bounds.get_center()) * fit
+
+	func _draw() -> void:
+		if route.size() < 3:
+			return
+		var path := PackedVector2Array()
+		for point in route:
+			path.append(_fit_point(point))
+		path.append(path[0])
+		draw_polyline(path, Color("#343f36"), 8, true)
+		draw_polyline(path, Color("#b7b9a2"), 2, true)
+		for index in range(karts.size() - 1, -1, -1):
+			var tint := Color("#c0c2b1")
+			if index < players or (local_index >= 0 and index < 2):
+				tint = Color("#eaca79") if index == 0 else Color("#9bd5eb")
+			var kart := _fit_point(karts[index])
+			var radius := 4.5 if index == local_index or (local_index < 0 and index < players) else 2.5
+			draw_circle(kart, radius + 1.5, Color("#121614"), true, -1, true)
+			draw_circle(kart, radius, tint, true, -1, true)
+
+
+class StripeArtwork extends Control:
+	func _draw() -> void:
+		var stripe := Color("#252b26")
+		for i in range(12):
+			var offset := i * 18.0
+			draw_colored_polygon(PackedVector2Array([
+				Vector2(offset + 45, 0), Vector2(offset + 52, 0),
+				Vector2(offset + 7, 54), Vector2(offset, 54)
+			]), stripe)
+
+
+func _ready() -> void:
+	layer = 10
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	var backdrop_shader := Shader.new()
+	backdrop_shader.code = BACKDROP_SHADER
+	_backdrop_material.shader = backdrop_shader
+	_heading_font.font_names = PackedStringArray(["Ubuntu Sans", "Arial"])
+	_heading_font.font_weight = 900
+	_heading_font.font_italic = true
+	_body_font.font_names = PackedStringArray(["Ubuntu Sans", "Arial"])
+	_body_font.font_weight = 600
+	_label_font.font_names = PackedStringArray(["Ubuntu Mono", "Consolas", "monospace"])
+	_screen = Control.new()
+	_screen.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_screen.size = SIZE
+	add_child(_screen)
+	get_viewport().size_changed.connect(_resize)
+	_resize()
+	var map_file := "res://map/campus_layout.json"
+	if FileAccess.file_exists(map_file):
+		var campus: Variant = JSON.parse_string(FileAccess.get_file_as_string(map_file))
+		if campus is Dictionary:
+			_routes = campus.get("routes", [])
+
+
+func _resize() -> void:
+	var visible_size := get_viewport().get_visible_rect().size
+	var fitting := maxf(0.01, minf(visible_size.x / SIZE.x, visible_size.y / SIZE.y))
+	_screen.scale = Vector2(fitting, fitting)
+	_screen.position = (visible_size - SIZE * fitting) / 2.0
+	_backdrop = Rect2(-_screen.position / fitting, visible_size / fitting)
+	if is_instance_valid(_overlay):
+		var shade := _overlay.get_node_or_null("Shade") as ColorRect
+		if shade:
+			shade.position = _backdrop.position
+			shade.size = _backdrop.size
+	if is_instance_valid(_content) and _page != "race":
+		var background := _content.get_node_or_null("Background") as ColorRect
+		if background:
+			background.position = _backdrop.position
+			background.size = _backdrop.size
+	if is_instance_valid(_content) and _page == "race":
+		var divider := _content.get_node_or_null("Divider") as ColorRect
+		if divider:
+			divider.position.x = _backdrop.position.x
+			divider.size.x = _backdrop.size.x
+	if is_instance_valid(_curtain):
+		_curtain.position = _backdrop.position
+		_curtain.size = _backdrop.size
+
+
+func _rect(parent: Control, bounds: Rect2, color: Color) -> ColorRect:
+	var node := ColorRect.new()
+	node.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	node.color = color
+	node.position = bounds.position
+	node.size = bounds.size
+	parent.add_child(node)
+	return node
+
+
+func _box(parent: Control, bounds: Rect2, color: Color, stroke := FRAME) -> Panel:
+	var node := Panel.new()
+	node.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	node.position = bounds.position
+	node.size = bounds.size
+	node.add_theme_stylebox_override("panel", _style(color, stroke))
+	parent.add_child(node)
+	return node
+
+
+func _style(color: Color, stroke: Color) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = color
+	style.border_color = stroke
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(4)
+	return style
+
+
+func _text(parent: Control, value: String, bounds: Rect2, pixels: int, color := PAPER, font: Font = null) -> Label:
+	var node := Label.new()
+	node.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	node.position = bounds.position
+	node.size = bounds.size
+	node.text = value
+	node.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	node.add_theme_font_override("font", font if font else _body_font)
+	node.add_theme_font_size_override("font_size", pixels)
+	node.add_theme_color_override("font_color", color)
+	parent.add_child(node)
+	return node
+
+
+func _button(parent: Control, value: String, bounds: Rect2, action: Callable, emphasized := false) -> Button:
+	var node := Button.new()
+	node.position = bounds.position
+	node.size = bounds.size
+	node.text = value
+	node.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	node.add_theme_font_override("font", _body_font)
+	node.add_theme_font_size_override("font_size", 19)
+	node.add_theme_stylebox_override("normal", _style(GOLD if emphasized else PANEL, GOLD if emphasized else FRAME))
+	node.add_theme_stylebox_override("hover", _style(Color("#f9dfa2") if emphasized else Color("#2d352e"), GOLD))
+	node.add_theme_stylebox_override("pressed", _style(Color("#c7a957") if emphasized else Color("#414639"), GOLD))
+	var focus := _style(Color.TRANSPARENT, PAPER)
+	focus.set_border_width_all(2)
+	node.add_theme_stylebox_override("focus", focus)
+	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+		node.add_theme_color_override(state, INK if emphasized else PAPER)
+	node.pressed.connect(action)
+	parent.add_child(node)
+	return node
+
+
+func _clear(page: String) -> void:
+	var previous_page := _page
+	if is_instance_valid(_content):
+		_content.hide()
+		_content.queue_free()
+	_overlay = null
+	_covered_controls.clear()
+	_previous_focus = null
+	_banners.clear()
+	_hud.clear()
+	_minimaps.clear()
+	_page = page
+	_content = Control.new()
+	_content.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_content.size = SIZE
+	_screen.add_child(_content)
+	if page != "race":
+		var background := _rect(_content, _backdrop, INK)
+		background.name = "Background"
+		if page == "menu":
+			background.material = _backdrop_material
+	if previous_page != page and not previous_page.is_empty():
+		if is_instance_valid(_curtain):
+			_curtain.hide()
+			_curtain.queue_free()
+		_curtain = _rect(_screen, _backdrop, Color("#0c1414"))
+		_curtain.z_index = 4
+		var reveal := _curtain.create_tween()
+		reveal.tween_property(_curtain, "modulate:a", 0.0, 0.36).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		reveal.tween_callback(_curtain.queue_free)
+
+
+func _logo(parent: Control, x: float, y: float) -> void:
+	for row in range(2):
+		for col in range(4):
+			if (row + col) % 2 == 0:
+				_rect(parent, Rect2(x + col * 7 - row * 3, y + row * 7, 7, 7), GOLD)
+
+
+func show_menu(titles: Array) -> void:
+	_local_index = -1
+	_titles = titles.duplicate()
+	_track = clampi(_track, 0, maxi(0, _titles.size() - 1))
+	_render_menu()
+
+
+func _render_menu(focus_name := "") -> void:
+	_clear("menu")
+	_logo(_content, 53, 37)
+	_text(_content, "PURDUE  /  WEST LAFAYETTE", Rect2(92, 29, 420, 32), 17, GOLD, _label_font)
+	var menu_type := _text(_content, "M  /  TOGGLE MUSIC", Rect2(901, 29, 326, 32), 17, MUTED, _label_font)
+	menu_type.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_rect(_content, Rect2(52, 76, 1176, 1), FRAME)
+
+	_text(_content, "CAMPUS", Rect2(47, 90, 625, 87), 89, PAPER, _heading_font)
+	_text(_content, "CIRCUIT", Rect2(47, 172, 625, 91), 89, GOLD, _heading_font)
+	_text(_content, "SELECT COURSE", Rect2(54, 280, 450, 23), 15, MUTED, _label_font)
+
+	if not _titles.is_empty():
+		var course_y := 311.0
+		var row_height := clampf(117.0 / _titles.size(), 28.0, 52.0)
+		var course_list := ScrollContainer.new()
+		course_list.position = Vector2(54, course_y)
+		course_list.size = Vector2(570, 117)
+		course_list.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		course_list.follow_focus = true
+		var rows := VBoxContainer.new()
+		rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		rows.add_theme_constant_override("separation", 6)
+		_content.add_child(course_list)
+		course_list.add_child(rows)
+		for course in _titles.size():
+			var mark := "●" if course == _track else "○"
+			var choice := _button(rows, "%s    %s" % [mark, _titles[course]], Rect2(), _choose_track.bind(course), course == _track)
+			choice.name = "Course%d" % course
+			choice.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			choice.custom_minimum_size = Vector2(0, row_height - 5)
+			for state in ["normal", "hover", "pressed"]:
+				choice.get_theme_stylebox(state).content_margin_left = 16
+
+	_text(_content, "RACE MODE", Rect2(54, 446, 400, 22), 15, MUTED, _label_font)
+	_button(_content, "SOLO", Rect2(54, 476, 185, 45), _choose_players.bind(1), _players == 1).name = "Players1"
+	_button(_content, "SPLIT SCREEN", Rect2(245, 476, 186, 45), _choose_players.bind(2), _players == 2).name = "Players2"
+	_button(_content, "LAN", Rect2(437, 476, 187, 45), _choose_players.bind(0), _players == 0).name = "Players0"
+	var launch: Button
+	if _players == 0:
+		launch = _button(_content, "HOST RACE   →", Rect2(54, 548, 282, 63), _host, true)
+		_button(_content, "JOIN BY ADDRESS", Rect2(342, 548, 282, 63), _join_dialog)
+	else:
+		launch = _button(_content, "START RACE   →", Rect2(54, 548, 570, 63), _start, true)
+	launch.disabled = _titles.is_empty()
+
+	_box(_content, Rect2(713, 397, 515, 215), Color("#111919ed"), Color("#929380"))
+	_rect(_content, Rect2(714, 397, 119, 3), GOLD)
+	_text(_content, "COURSE MAP", Rect2(737, 415, 229, 24), 16, GOLD, _label_font)
+	var course_name := str(_titles[_track]) if not _titles.is_empty() else "No circuits available"
+	var course_label := _text(_content, course_name, Rect2(733, 448, 208, 78), 32, PAPER, _heading_font)
+	course_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_rect(_content, Rect2(737, 547, 191, 1), FRAME)
+	_text(_content, "3 LAPS", Rect2(737, 557, 179, 35), 21, PAPER, _label_font)
+	var artwork := CircuitArtwork.new()
+	artwork.position = Vector2(939, 414)
+	artwork.scale = Vector2(0.57, 0.57)
+	artwork.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if _track < _routes.size():
+		artwork.route = _routes[_track]
+	_content.add_child(artwork)
+
+	_rect(_content, Rect2(52, 640, 1176, 1), FRAME)
+	_text(_content, "P1   WASD drive  ·  SPACE drift  ·  E item  ·  R recover", Rect2(54, 647, 570, 34), 16, MUTED, _label_font)
+	_text(_content, "P2  ARROWS drive · SHIFT drift · ENTER item · BACKSPACE recover", Rect2(684, 647, 550, 34), 15, MUTED, _label_font)
+
+	var focus_target := _content.find_child(focus_name, true, false) as Button if not focus_name.is_empty() else launch
+	if focus_target and not focus_target.disabled:
+		focus_target.grab_focus.call_deferred()
+
+
+func set_selected_track(course: int) -> void:
+	_track = clampi(course, 0, maxi(0, _titles.size() - 1))
+
+
+func _choose_track(course: int) -> void:
+	set_selected_track(course)
+	_render_menu("Course%d" % course)
+
+
+func _choose_players(players: int) -> void:
+	_players = players
+	_render_menu("Players%d" % players)
+
+
+func _start() -> void:
+	start_requested.emit(_track, _players)
+
+
+func _host() -> void:
+	host_requested.emit(_track)
+
+
+func _join_dialog() -> void:
+	_modal("JOIN LAN RACE")
+	_text(_overlay, "HOST IP ADDRESS", Rect2(419, 265, 442, 24), 15, GOLD, _label_font)
+	var address := LineEdit.new()
+	address.position = Vector2(419, 295)
+	address.size = Vector2(442, 47)
+	address.text = _address
+	address.placeholder_text = "For example, 192.168.1.20"
+	address.add_theme_font_override("font", _body_font)
+	address.add_theme_font_size_override("font_size", 21)
+	address.add_theme_stylebox_override("normal", _style(INK, FRAME))
+	var focus := _style(Color.TRANSPARENT, GOLD)
+	focus.set_border_width_all(2)
+	address.add_theme_stylebox_override("focus", focus)
+	_overlay.add_child(address)
+	var join := _button(_overlay, "JOIN RACE   →", Rect2(419, 373, 268, 52), _join.bind(address), true)
+	join.disabled = address.text.strip_edges().is_empty()
+	address.text_changed.connect(func(value: String): join.disabled = value.strip_edges().is_empty())
+	address.text_submitted.connect(func(_value: String): _join(address))
+	_button(_overlay, "BACK", Rect2(700, 373, 161, 52), hide_pause)
+	_text(_overlay, "Connect both computers to the same local network.", Rect2(419, 472, 442, 34), 15, MUTED)
+	address.grab_focus()
+	address.caret_column = address.text.length()
+
+
+func _join(address: LineEdit) -> void:
+	var value := address.text.strip_edges()
+	if value.is_empty():
+		return
+	_address = value
+	join_requested.emit(value)
+
+
+func show_network_status(message: String, failed := false) -> void:
+	_modal("CONNECTION ERROR" if failed else "LAN MULTIPLAYER")
+	var detail := _text(_overlay, message, Rect2(419, 273, 442, 130), 22)
+	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var cancel := _button(_overlay, "BACK" if failed else "CANCEL", Rect2(419, 449, 442, 52), _cancel_network)
+	cancel.grab_focus()
+
+
+func show_network_error(message: String) -> void:
+	show_network_status(message, true)
+
+
+func _cancel_network() -> void:
+	hide_pause()
+	cancel_network_requested.emit()
+
+
+func set_local_index(index: int) -> void:
+	_local_index = index
+	for minimap in _minimaps:
+		minimap.local_index = index
+		minimap.queue_redraw()
+
+
+func show_race(players: int) -> void:
+	_clear("race")
+	if players == 2:
+		_rect(_content, Rect2(_backdrop.position.x, 359, _backdrop.size.x, 2), Color("#141815")).name = "Divider"
+	for player in players:
+		var viewport_height := SIZE.y / players
+		var effects := _effects(_content, Rect2(0, player * viewport_height, SIZE.x, viewport_height))
+		_build_hud(player, players, effects)
+		var banner_y := (player + 0.44) * viewport_height - 53
+		var message := _text(_content, "", Rect2(190, banner_y, 900, 106), 80 if players == 1 else 62, GOLD, _heading_font)
+		message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		message.add_theme_color_override("font_outline_color", INK)
+		message.add_theme_constant_override("outline_size", 12)
+		message.pivot_offset = message.size / 2.0
+		_banners.append(message)
+
+
+func _build_hud(player: int, players: int, effects: RaceEffects) -> void:
+	var viewport_height := SIZE.y / players
+	var top := viewport_height * player
+	var bottom := top + viewport_height
+	var identity := _local_index if _local_index >= 0 else player
+	var tint := GOLD if identity == 0 else BLUE
+	var translucent := Color("#111715ed")
+	var left := 25.0
+	var right := 1032.0
+	_box(_content, Rect2(left, top + 20, 149, 77), translucent)
+	_rect(_content, Rect2(left, top + 20, 4, 77), tint)
+	var place := _text(_content, "1ST", Rect2(left + 15, top + 45, 135, 48), 41, PAPER, _heading_font)
+	_text(_content, "P%d  /  POSITION" % (identity + 1), Rect2(left + 15, top + 27, 124, 20), 13, tint, _label_font)
+	_box(_content, Rect2(right, top + 20, 223, 65), translucent)
+	_rect(_content, Rect2(right + 111, top + 31, 1, 43), FRAME)
+	_text(_content, "LAP", Rect2(right + 13, top + 26, 95, 18), 13, tint, _label_font)
+	var lap := _text(_content, "1 / 3", Rect2(right + 13, top + 45, 96, 29), 23, PAPER, _body_font)
+	_text(_content, "TIME", Rect2(right + 123, top + 26, 95, 18), 13, tint, _label_font)
+	var time := _text(_content, "0:00.0", Rect2(right + 123, top + 45, 98, 29), 23, PAPER, _body_font)
+	_box(_content, Rect2(left, bottom - 76, 209, 53), translucent)
+	_text(_content, "ITEM  /  %s" % ("E" if player == 0 or _local_index >= 0 else "ENTER"), Rect2(left + 13, bottom - 71, 190, 18), 13, tint, _label_font)
+	var item := _text(_content, "—", Rect2(left + 13, bottom - 51, 184, 22), 18)
+	item.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_box(_content, Rect2(1102, bottom - 85, 153, 62), translucent)
+	var speed := _text(_content, "0", Rect2(1112, bottom - 81, 90, 49), 39, PAPER, _heading_font)
+	speed.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_text(_content, "KM/H", Rect2(1207, bottom - 67, 45, 30), 14, tint, _label_font)
+	var gauge := _rect(_content, Rect2(1102, bottom - 25, 0, 2), tint)
+	var pace_label := _text(_content, "", Rect2(1102, bottom - 118, 153, 28), 17, BOOST, _heading_font)
+	pace_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	pace_label.add_theme_constant_override("outline_size", 6)
+	pace_label.add_theme_color_override("font_outline_color", INK)
+	var notice_panel := _box(_content, Rect2(422, bottom - 76, 436, 53), translucent)
+	_rect(notice_panel, Rect2(0, 0, 436, 3), tint)
+	var notice_label := _text(notice_panel, "", Rect2(14, 3, 408, 48), 26, tint, _heading_font)
+	notice_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	notice_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	var notice_timer := Timer.new()
+	notice_timer.one_shot = true
+	notice_timer.wait_time = 1.6
+	notice_timer.timeout.connect(notice_panel.hide)
+	notice_panel.add_child(notice_timer)
+	notice_panel.hide()
+	_hud.append({
+		"place": place, "lap": lap, "time": time, "item": item, "speed": speed,
+		"gauge": gauge, "notice_panel": notice_panel, "notice_label": notice_label,
+		"notice_timer": notice_timer, "effects": effects, "pace_label": pace_label,
+		"tint": tint, "finished": false
+	})
+
+	_box(_content, Rect2(1057, top + 96, 198, 108), translucent)
+	var minimap := Minimap.new()
+	minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	minimap.position = Vector2(1057, top + 96)
+	minimap.size = Vector2(198, 108)
+	minimap.players = players
+	minimap.local_index = _local_index
+	minimap.set_route(_race_route)
+	_content.add_child(minimap)
+	_minimaps.append(minimap)
+
+
+func set_course(route: Variant) -> void:
+	_race_route = _map_points(route)
+	for minimap in _minimaps:
+		minimap.set_route(_race_route)
+
+
+func set_positions(positions: Variant) -> void:
+	var points := _map_points(positions)
+	for minimap in _minimaps:
+		minimap.karts = points
+		minimap.queue_redraw()
+
+
+func _map_points(samples: Variant) -> PackedVector2Array:
+	var points := PackedVector2Array()
+	for sample in samples:
+		if sample is Vector3:
+			points.append(Vector2(sample.x, sample.z))
+		elif sample is Vector2:
+			points.append(sample)
+		elif sample is Array and sample.size() >= 2:
+			points.append(Vector2(sample[0], sample[1]))
+	return points
+
+
+func update_hud(player: int, lap: int, speed: float, place: int, item: String, elapsed: float,
+		boost_time: float = 0.0, drifting := false) -> void:
+	if player < 0 or player >= _hud.size():
+		return
+	var fields := _hud[player]
+	var suffix := "TH"
+	if place % 100 < 11 or place % 100 > 13:
+		match place % 10:
+			1: suffix = "ST"
+			2: suffix = "ND"
+			3: suffix = "RD"
+	fields.place.text = "%d%s" % [place, suffix]
+	fields.lap.text = "%d / 3" % clampi(lap, 1, 3)
+	var tenths := int(maxf(elapsed, 0.0) * 10.0)
+	fields.time.text = "%d:%02d.%d" % [int(tenths / 600.0), int(tenths / 10.0) % 60, tenths % 10]
+	fields.item.text = item if not item.is_empty() else "—"
+	fields.speed.text = str(roundi(absf(speed)))
+	var boosting := boost_time > 0.0 and not bool(fields.finished)
+	fields.pace_label.text = "BOOST" if boosting else ("DRIFT" if drifting and not fields.finished else "")
+	fields.pace_label.add_theme_color_override("font_color", BOOST if boosting else fields.tint)
+	fields.gauge.color = BOOST if boosting else fields.tint
+	fields.gauge.size.x = 153.0 * clampf(absf(speed) / 145.0, 0.0, 1.0)
+	fields.effects.show_boost(boost_time if boosting else 0.0)
+
+
+func notice(screen_index: int, value: String) -> void:
+	if screen_index < 0 or screen_index >= _hud.size():
+		return
+	var fields := _hud[screen_index]
+	if value.is_empty():
+		fields.notice_timer.stop()
+		fields.notice_panel.hide()
+		return
+	fields.notice_label.text = value
+	fields.notice_panel.show()
+	if value == "FINISHED":
+		fields.finished = true
+		fields.pace_label.text = ""
+		fields.gauge.color = fields.tint
+		fields.effects.celebrate()
+		fields.effects.show_boost(0.0)
+		fields.notice_timer.stop()
+	else:
+		fields.notice_timer.start()
+
+
+func banner(value: String) -> void:
+	for message in _banners:
+		if message.text == value:
+			continue
+		message.text = value
+		message.add_theme_color_override("font_color", BOOST if value == "GO!" else GOLD)
+		var prior: Variant = message.get_meta("banner_tween", false)
+		if prior is Tween and prior.is_valid():
+			prior.kill()
+		message.scale = Vector2.ONE
+		if not value.is_empty():
+			message.scale = Vector2.ONE * 1.22
+			var pulse := message.create_tween()
+			message.set_meta("banner_tween", pulse)
+			pulse.tween_property(message, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+func _modal(title: String) -> void:
+	hide_pause()
+	_previous_focus = get_viewport().gui_get_focus_owner()
+	for node in _content.find_children("*", "Control", true, false):
+		var control := node as Control
+		if control.is_visible_in_tree() and control.focus_mode != Control.FOCUS_NONE:
+			_covered_controls[control] = control.focus_mode
+			control.focus_mode = Control.FOCUS_NONE
+	_overlay = Control.new()
+	_overlay.size = SIZE
+	_content.add_child(_overlay)
+	var shade := _rect(_overlay, _backdrop, Color("#090b0ada"))
+	shade.name = "Shade"
+	shade.mouse_filter = Control.MOUSE_FILTER_STOP
+	_box(_overlay, Rect2(384, 156, 512, 408), PANEL)
+	_rect(_overlay, Rect2(384, 156, 512, 3), GOLD)
+	_text(_overlay, title, Rect2(419, 188, 442, 66), 37, GOLD, _heading_font)
+
+
+func show_pause() -> void:
+	if _page != "race" or is_instance_valid(_overlay):
+		return
+	var online := _local_index >= 0
+	_modal("ONLINE RACE" if online else "RACE PAUSED")
+	var resume := _button(_overlay, "RESUME RACE", Rect2(419, 278, 442, 56), _resume, true)
+	if not online:
+		_button(_overlay, "RESTART RACE", Rect2(419, 351, 442, 56), _restart)
+	_button(_overlay, "LEAVE RACE" if online else "MAIN MENU", Rect2(419, 424 if not online else 351, 442, 56), _menu)
+	resume.grab_focus()
+
+
+func hide_pause() -> void:
+	if is_instance_valid(_overlay):
+		_overlay.hide()
+		_overlay.queue_free()
+		_overlay = null
+		for control in _covered_controls:
+			if is_instance_valid(control):
+				control.focus_mode = _covered_controls[control]
+		_covered_controls.clear()
+		if is_instance_valid(_previous_focus):
+			_previous_focus.grab_focus()
+		_previous_focus = null
+
+
+func _resume() -> void:
+	resume_requested.emit()
+
+
+func _restart() -> void:
+	restart_requested.emit()
+
+
+func _menu() -> void:
+	menu_requested.emit()
+
+
+func show_results(lines: Array) -> void:
+	_clear("results")
+	_effects(_content, Rect2(Vector2.ZERO, SIZE)).celebrate()
+	_logo(_content, 53, 37)
+	_text(_content, "CAMPUS CIRCUIT", Rect2(92, 29, 420, 32), 17, GOLD, _label_font)
+	_rect(_content, Rect2(52, 76, 1176, 1), FRAME)
+	var stripes := StripeArtwork.new()
+	stripes.position = Vector2(968, 129)
+	stripes.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_content.add_child(stripes)
+	_text(_content, "RACE RESULTS", Rect2(53, 99, 1174, 100), 82, GOLD, _heading_font)
+	var course_name := str(_titles[_track]) if not _titles.is_empty() else ""
+	_text(_content, course_name, Rect2(61, 201, 1160, 40), 26, PAPER)
+	var results := ScrollContainer.new()
+	results.position = Vector2(61, 262)
+	results.size = Vector2(1158, 305)
+	results.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var rows := VBoxContainer.new()
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rows.add_theme_constant_override("separation", 7)
+	_content.add_child(results)
+	results.add_child(rows)
+	for index in lines.size():
+		var row := _box(rows, Rect2(), Color("#2d2b20") if index == 0 else PANEL)
+		row.custom_minimum_size.y = 45
+		_rect(row, Rect2(0, 0, 3, 45), GOLD if index == 0 else FRAME)
+		var result := str(lines[index]).split("     ", false, 1)
+		var driver := _text(row, result[0], Rect2(21, 0, 647, 45), 23, GOLD if index == 0 else PAPER, _heading_font)
+		driver.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		if result.size() > 1:
+			var record := _text(row, result[1], Rect2(678, 0, 448, 45), 20, GOLD if "COURSE BEST" in result[1] else PAPER, _label_font)
+			record.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	if _local_index == 1:
+		var menu := _button(_content, "MAIN MENU", Rect2(61, 610, 338, 58), _menu, true)
+		menu.grab_focus.call_deferred()
+	else:
+		var retry := _button(_content, "RACE AGAIN   →", Rect2(61, 610, 338, 58), _restart, true)
+		retry.grab_focus.call_deferred()
+		_button(_content, "MAIN MENU", Rect2(412, 610, 266, 58), _menu)

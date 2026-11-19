@@ -1,0 +1,904 @@
+extends Node3D
+
+const SCALE_METERS := 0.65
+const HALF_WIDTH := 4.4
+const LAYOUT_PATH := "res://map/campus_layout.json"
+const LANDMARKS_PATH := "res://map/campus_buildings.glb"
+const SURFACE_SHADER := preload("res://map/campus_surface.gdshader")
+const BANNER_SHADER := preload("res://map/course_banner.gdshader")
+const CampusEvent := preload("res://map/campus_event.gd")
+const FOLIAGE_SHADER := preload("res://map/foliage_cards.gdshader")
+enum Finish { TURF, ASPHALT, PAVING, BRICK, LIMESTONE, GLASS, FOLIAGE, OAK }
+const MASONRY_COLORS := [Color("#b27157"), Color("#a75f4b"), Color("#bb7c58"), Color("#a75c4e")]
+const STONE_COLORS := [Color("#d9c3a3"), Color("#c8b293"), Color("#bcb6a4")]
+
+var titles: Array[String] = ["Bell Tower Circuit", "Union Run"]
+var route := PackedVector3Array()
+var _content: Node3D
+var _materials: Dictionary
+var _seed := RandomNumberGenerator.new()
+
+
+func build(index: int) -> void:
+	if is_instance_valid(_content):
+		remove_child(_content)
+		_content.queue_free()
+	_content = Node3D.new()
+	_content.name = "CampusCourse"
+	add_child(_content)
+	_materials.clear()
+	_seed.seed = 1869
+	var layout: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(LAYOUT_PATH))
+	var course_index := posmod(index, titles.size())
+	route.clear()
+	for point: Array in layout["routes"][course_index]:
+		route.append(_point(point))
+
+	var grass := _surface_material("Mown campus lawn", Color("#3b6334"), Finish.TURF)
+	var ground := _box(Vector3(0, -0.58, 25), Vector3(1040, 1, 940), grass)
+	ground.name = "Campus Ground"
+	_collision_box(ground.position, ground.mesh.size)
+	_build_context(layout)
+	_build_track()
+	_build_landscape(layout, course_index)
+	_build_lobby(course_index == 1)
+	_build_signs(course_index)
+	var event := CampusEvent.new()
+	_content.add_child(event)
+	event.setup(course_index)
+
+
+func _point(point: Array, elevation: float = 0.0) -> Vector3:
+	return Vector3(float(point[0]), elevation, float(point[1]))
+
+
+func _campus_point(east: float, north: float, elevation: float = 0.0) -> Vector3:
+	return Vector3(east * SCALE_METERS, elevation, -north * SCALE_METERS)
+
+
+func _material(label: String, color: Color, emit: float = 0.0) -> StandardMaterial3D:
+	if _materials.has(label):
+		return _materials[label]
+	var material := StandardMaterial3D.new()
+	material.resource_name = label
+	material.albedo_color = color
+	material.roughness = 0.85
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	if emit > 0.0:
+		material.emission_enabled = true
+		material.emission = color
+		material.emission_energy_multiplier = emit
+	_materials[label] = material
+	return material
+
+
+func _surface_material(label: String, color: Color, finish: Finish, tinted: bool = false) -> ShaderMaterial:
+	if _materials.has(label):
+		return _materials[label]
+	var material := ShaderMaterial.new()
+	material.resource_name = label
+	material.shader = SURFACE_SHADER
+	material.set_shader_parameter("ink", color)
+	material.set_shader_parameter("finish", finish)
+	material.set_shader_parameter("tint_vertices", tinted)
+	_materials[label] = material
+	return material
+
+
+func _mesh_node(mesh: Mesh, material: Material) -> MeshInstance3D:
+	var node := MeshInstance3D.new()
+	node.mesh = mesh
+	node.material_override = material
+	_content.add_child(node)
+	return node
+
+
+func _box(at: Vector3, dimensions: Vector3, material: Material) -> MeshInstance3D:
+	var mesh := BoxMesh.new()
+	mesh.size = dimensions
+	var node := _mesh_node(mesh, material)
+	node.position = at
+	return node
+
+
+func _collision_box(at: Vector3, dimensions: Vector3) -> void:
+	var body := StaticBody3D.new()
+	body.position = at
+	var shape := BoxShape3D.new()
+	shape.size = dimensions
+	var collision := CollisionShape3D.new()
+	collision.shape = shape
+	body.add_child(collision)
+	_content.add_child(body)
+
+
+func _triangle(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, normal: Vector3) -> void:
+	for vertex: Vector3 in [a, b, c]:
+		surface.set_normal(normal)
+		surface.add_vertex(vertex)
+
+
+func _quad(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
+	var normal := (c - a).cross(b - a).normalized()
+	_triangle(surface, a, b, c, normal)
+	_triangle(surface, a, c, d, normal)
+
+
+func _build_context(layout: Dictionary) -> void:
+	if ResourceLoader.exists(LANDMARKS_PATH):
+		var asset := load(LANDMARKS_PATH) as PackedScene
+		if asset:
+			var campus := asset.instantiate() as Node3D
+			campus.name = "PurdueMap Buildings"
+			campus.scale = Vector3.ONE * SCALE_METERS
+			_content.add_child(campus)
+			_finish_landmarks(campus)
+
+	var paths := _surface()
+	for road: Array in layout["roads"]:
+		var half := float(road[0]) * 0.5
+		for i in range(2, road.size()):
+			var a := _point(road[i - 1], -0.068)
+			var b := _point(road[i], -0.068)
+			var side := (b - a).normalized().cross(Vector3.UP) * half
+			_quad(paths, a + side, a - side, b - side, b + side)
+	_mesh_node(paths.commit(), _surface_material("Campus paths and plazas", Color("#918779"), Finish.PAVING))
+	_build_context_facades(layout["buildings"])
+
+
+func _finish_landmarks(campus: Node3D) -> void:
+	for object: MeshInstance3D in campus.find_children("*", "MeshInstance3D", true, false):
+		for i in object.mesh.get_surface_count():
+			var original := object.mesh.surface_get_material(i) as StandardMaterial3D
+			if not original:
+				continue
+			var label := original.resource_name.to_lower()
+			# Translate the source materials to the same finishes used by the new streetscape.
+			var color := original.albedo_color
+			var material: Material
+			if "glass" in label or "glazing" in label:
+				material = _surface_material(label, color.lerp(Color("#366273"), 0.29).darkened(0.19), Finish.GLASS)
+			elif "brick" in label:
+				material = _surface_material(label, color.lerp(Color("#a05c45"), 0.34).darkened(0.19), Finish.BRICK)
+			elif "limestone" in label or "plaza_concrete" in label or "walkway_concrete" in label or "precast" in label:
+				material = _surface_material(label, color.lerp(Color("#baa78c"), 0.43).darkened(0.13), Finish.LIMESTONE)
+			if material:
+				object.set_surface_override_material(i, material)
+
+
+func _surface() -> SurfaceTool:
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	return surface
+
+
+func _build_context_facades(buildings: Array) -> void:
+	var brick := _surface()
+	var stone := _surface()
+	var roof := _surface()
+	var windows := _surface()
+	var metal := _surface()
+	for index in buildings.size():
+		var building: Array = buildings[index]
+		var outline := PackedVector2Array()
+		var height := float(building[0])
+		for i in range(1, building.size()):
+			var point: Array = building[i]
+			outline.append(Vector2(point[0], point[1]))
+		var triangles := Geometry2D.triangulate_polygon(outline)
+		var roof_color := Color("#6b6662").lerp(Color("#6f4d3c"), (index % 7) / 6.0)
+		roof.set_color(roof_color)
+		for triangle in range(0, triangles.size(), 3):
+			var a := outline[triangles[triangle]]
+			var b := outline[triangles[triangle + 1]]
+			var c := outline[triangles[triangle + 2]]
+			_triangle(roof, Vector3(a.x, height, a.y), Vector3(b.x, height, b.y), Vector3(c.x, height, c.y), Vector3.UP)
+		var winding := -1.0 if Geometry2D.is_polygon_clockwise(outline) else 1.0
+		var brick_color: Color = MASONRY_COLORS[index % MASONRY_COLORS.size()]
+		var stone_color: Color = STONE_COLORS[index % STONE_COLORS.size()]
+		for i in outline.size():
+			var a := outline[i]
+			var b := outline[(i + 1) % outline.size()]
+			var tangent := a.direction_to(b)
+			var outward := Vector2(tangent.y, -tangent.x) * winding
+			var distance := a.distance_to(b)
+			_facade_panel(brick, a, b, outward, -0.08, height, 0.0, brick_color)
+			_facade_panel(stone, a, b, outward, -0.08, 0.48, 0.07, stone_color.darkened(0.15))
+			_facade_panel(stone, a, b, outward, height - 0.3, height + 0.05, 0.14, stone_color)
+			_facade_panel(stone, a, b, outward, height + 0.05, height + 0.15, 0.24, stone_color.lightened(0.10))
+			if distance >= 4.5 and height >= 4.0:
+				_facade_bays(stone, windows, metal, a, b, outward, height, index)
+	_mesh_node(brick.commit(), _surface_material("Context brick", Color.WHITE, Finish.BRICK, true))
+	_mesh_node(stone.commit(), _surface_material("Context trim", Color.WHITE, Finish.LIMESTONE, true))
+	_mesh_node(roof.commit(), _surface_material("Context roof", Color.WHITE, Finish.PAVING, true))
+	_mesh_node(windows.commit(), _surface_material("Context glazing", Color.WHITE, Finish.GLASS, true))
+	_mesh_node(metal.commit(), _surface_material("Context mullions", Color.WHITE, Finish.LIMESTONE, true))
+
+
+func _facade_panel(surface: SurfaceTool, a: Vector2, b: Vector2, outward: Vector2,
+		low: float, high: float, depth: float, color: Color) -> void:
+	if high <= low or a.distance_squared_to(b) < 0.0001:
+		return
+	var face_a := a + outward * depth
+	var face_b := b + outward * depth
+	var p := Vector3(face_a.x, low, face_a.y)
+	var q := Vector3(face_b.x, low, face_b.y)
+	var r := Vector3(face_b.x, high, face_b.y)
+	var t := Vector3(face_a.x, high, face_a.y)
+	var normal := Vector3(outward.x, 0.0, outward.y)
+	surface.set_color(color.srgb_to_linear())
+	if (r - p).cross(q - p).dot(normal) > 0.0:
+		_triangle(surface, p, q, r, normal)
+		_triangle(surface, p, r, t, normal)
+	else:
+		_triangle(surface, p, t, r, normal)
+		_triangle(surface, p, r, q, normal)
+	# Add returns on raised stonework so sills and cornices read from glancing angles.
+	if depth > 0.049:
+		var inner_a := a + outward * maxf(0.0, depth - 0.14)
+		var inner_b := b + outward * maxf(0.0, depth - 0.14)
+		_quad(surface, t, r, Vector3(inner_b.x, high, inner_b.y), Vector3(inner_a.x, high, inner_a.y))
+		_quad(surface, q, p, Vector3(inner_a.x, low, inner_a.y), Vector3(inner_b.x, low, inner_b.y))
+
+
+func _facade_bays(stone: SurfaceTool, glass: SurfaceTool, metal: SurfaceTool, a: Vector2, b: Vector2,
+		outward: Vector2, height: float, style: int) -> void:
+	var tangent := a.direction_to(b)
+	var width := a.distance_to(b)
+	var modern := style % 5 == 0 or style % 5 == 3
+	var columns := maxi(1, roundi(width / (3.45 if modern else 3.2)))
+	var stories := maxi(1, roundi((height - 0.75) / 3.0))
+	var spacing := width / columns
+	var story_height := (height - 0.52) / stories
+	var pane_width := minf(spacing * (0.72 if modern else 0.54), 2.7)
+	var trim: Color = STONE_COLORS[style % STONE_COLORS.size()]
+	var frame := Color("#59483b") if modern else Color("#59453b").lerp(trim, 0.29)
+	for story in stories:
+		var sill := story * story_height + minf(0.8, story_height * 0.25)
+		var lintel := sill + story_height * (0.54 if modern else 0.49)
+		if story > 0 and (modern or story == 1):
+			_facade_panel(stone, a, b, outward, sill - 0.23, sill - 0.11, 0.11, trim.darkened(0.09))
+		for column in columns:
+			var midpoint := a + tangent * ((column + 0.5) * spacing)
+			var left := midpoint - tangent * (pane_width * 0.5)
+			var right := midpoint + tangent * (pane_width * 0.5)
+			var blue := Color("#3e6f86").lerp(Color("#7596a1"), ((column * 7 + story * 13 + style) % 11) / 13.0)
+			_facade_panel(glass, left, right, outward, sill, lintel, 0.038, blue)
+			_facade_panel(stone, left - tangent * 0.16, right + tangent * 0.16, outward, sill - 0.14, sill + 0.025, 0.15, trim)
+			_facade_panel(stone, left - tangent * 0.10, right + tangent * 0.10, outward, lintel - 0.02, lintel + 0.18, 0.10, trim)
+			_facade_panel(metal, left - tangent * 0.065, left + tangent * 0.045, outward, sill, lintel, 0.056, frame)
+			_facade_panel(metal, right - tangent * 0.045, right + tangent * 0.065, outward, sill, lintel, 0.056, frame)
+			_facade_panel(metal, midpoint - tangent * 0.032, midpoint + tangent * 0.032, outward, sill, lintel, 0.056, frame)
+			var transom := lintel - (lintel - sill) * 0.26
+			_facade_panel(metal, left, right, outward, transom, transom + 0.045, 0.058, frame)
+func _build_landscape(layout: Dictionary, course_index: int) -> void:
+	var trunks: Array[Transform3D] = []
+	var branches: Array[Transform3D] = []
+	var canopy: Array[Transform3D] = []
+	var canopy_colors: Array[Color] = []
+	var leaf_cards: Array[Transform3D] = []
+	var leaf_colors: Array[Color] = []
+	var shrubs: Array[Transform3D] = []
+	var shrub_colors: Array[Color] = []
+	var blossoms: Array[Transform3D] = []
+	var blossom_colors: Array[Color] = []
+	var blades: Array[Transform3D] = []
+	var blade_colors: Array[Color] = []
+	var beds: Array[Transform3D] = []
+	var greens := [Color("#438345"), Color("#639c40"), Color("#7da33f"), Color("#287554"), Color("#a4ac47")]
+	var flowers := [Color("#f0ac38"), Color("#ffcf58"), Color("#e78a52"), Color("#e6c77d"), Color("#a57cbd")]
+	for point: Array in layout["trees"]:
+		_add_tree(_point(point), greens, trunks, branches, canopy, canopy_colors, leaf_cards, leaf_colors)
+
+	var distance := 0.0
+	var next_decor := 7.0
+	var decor_index := 0
+	for i in route.size():
+		var a := route[i]
+		var b := route[(i + 1) % route.size()]
+		var length := a.distance_to(b)
+		var forward := (b - a).normalized()
+		while next_decor < distance + length:
+			var center := a + forward * (next_decor - distance)
+			var side := forward.cross(Vector3.UP)
+			for sign_value: float in [-1.0, 1.0]:
+				var outward := side * sign_value
+				var at := center + outward * 6.7
+				if course_index == 1 and absf(at.x - 160.55) < 8.0 and at.z > 140.0 and at.z < 214.0:
+					continue
+				if decor_index % 5 == (0 if sign_value > 0 else 2) and _route_clear(at, 6.1):
+					_build_banner(at, forward, decor_index, sign_value > 0)
+				if not _plantable(at, layout, 0.85):
+					at += outward * 2.5
+				if not _plantable(at, layout, 0.85):
+					continue
+				var group := (decor_index + (2 if sign_value < 0 else 0)) % greens.size()
+				var basis := Basis.looking_at(forward)
+				beds.append(Transform3D(basis.scaled(Vector3(2.15, 0.20, 4.5)), at))
+				for j in range(5):
+					var along := (j - 2) * 0.71
+					var plant := at + forward * along + outward * _seed.randf_range(-0.40, 0.40)
+					var size := _seed.randf_range(0.47, 0.92)
+					shrubs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.96, 0.91, 1.10) * size), plant + Vector3.UP * size * 0.29))
+					for cluster in range(3):
+						var turn := cluster * TAU / 3.0 + j * 0.43
+						_leaf_card(leaf_cards, leaf_colors, plant + Vector3.UP * size * 0.42 + Vector3(cos(turn), 0, sin(turn)) * size * 0.29,
+							turn, -0.48, size * 0.98, Color("#a7bb82").lerp(Color("#e5cf91"), group / 6.0))
+					shrub_colors.append(greens[(group + j % 2) % greens.size()])
+					for k in range(4):
+						var spread := forward * _seed.randf_range(-0.40, 0.40) + outward * _seed.randf_range(-0.59, 0.53)
+						var bloom := plant + spread + Vector3.UP * _seed.randf_range(size * 0.65, size * 0.91)
+						var flower_size := _seed.randf_range(0.12, 0.21)
+						blossoms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(1.0, 0.58, 1.0) * flower_size), bloom))
+						blossom_colors.append(flowers[(group + k % 2) % flowers.size()])
+				for j in range(12):
+					var plant := at + forward * _seed.randf_range(-3.15, 3.15) + outward * _seed.randf_range(0.88, 1.52)
+					var size := _seed.randf_range(0.28, 0.65)
+					var rotation_basis := Basis(Vector3.UP, _seed.randf() * TAU).scaled(Vector3.ONE * size)
+					blades.append(Transform3D(rotation_basis, plant))
+					blade_colors.append(greens[(group + j) % greens.size()].lightened(0.08))
+				var tree_at := at + outward * 4.6 + forward * 1.6
+				if decor_index % 4 == 0 and _plantable(tree_at, layout, 2.6):
+					_add_tree(tree_at, greens, trunks, branches, canopy, canopy_colors, leaf_cards, leaf_colors)
+			next_decor += 10.5
+			decor_index += 1
+		distance += length
+
+	var trunk_mesh := CylinderMesh.new()
+	trunk_mesh.top_radius = 0.12
+	trunk_mesh.bottom_radius = 0.21
+	trunk_mesh.radial_segments = 9
+	trunk_mesh.height = 1.0
+	var crown := SphereMesh.new()
+	crown.radial_segments = 12
+	crown.rings = 7
+	var bud := SphereMesh.new()
+	bud.radial_segments = 6
+	bud.rings = 3
+	var bark := _surface_material("Oak bark", Color("#604935"), Finish.OAK)
+	var leaves := _surface_material("Sunlit leaves", Color.WHITE, Finish.FOLIAGE, true)
+	_plant_batch(trunk_mesh, bark, trunks)
+	_plant_batch(trunk_mesh, bark, branches)
+	_plant_batch(crown, leaves, canopy, canopy_colors)
+	_plant_batch(crown, leaves, shrubs, shrub_colors)
+	_plant_batch(bud, leaves, blossoms, blossom_colors)
+	_plant_batch(crown, _material("Garden mulch", Color("#584535")), beds)
+	_plant_batch(_grass_blades(), leaves, blades, blade_colors)
+	_build_leaf_cards(leaf_cards, leaf_colors)
+
+
+func _plantable(at: Vector3, layout: Dictionary, clearance: float) -> bool:
+	if not _route_clear(at, HALF_WIDTH + 0.75 + clearance):
+		return false
+	var p := Vector2(at.x, at.z)
+	for building: Array in layout["buildings"]:
+		var first := Vector2(building[1][0], building[1][1])
+		if first.distance_squared_to(p) > 8100.0:
+			continue
+		var outline := PackedVector2Array()
+		for i in range(1, building.size()):
+			var point: Array = building[i]
+			outline.append(Vector2(point[0], point[1]))
+		if Geometry2D.is_point_in_polygon(p, outline):
+			return false
+		for i in outline.size():
+			var nearest := Geometry2D.get_closest_point_to_segment(p, outline[i], outline[(i + 1) % outline.size()])
+			if p.distance_squared_to(nearest) < clearance * clearance:
+				return false
+	for road: Array in layout["roads"]:
+		var distance: float = road[0] * 0.5 + clearance
+		for i in range(2, road.size()):
+			var a := Vector2(road[i - 1][0], road[i - 1][1])
+			var b := Vector2(road[i][0], road[i][1])
+			if p.distance_squared_to(Geometry2D.get_closest_point_to_segment(p, a, b)) < distance * distance:
+				return false
+	return true
+
+
+func _route_clear(at: Vector3, clearance: float) -> bool:
+	var distance := clearance * clearance
+	for i in route.size():
+		var nearest := Geometry3D.get_closest_point_to_segment(at, route[i], route[(i + 1) % route.size()])
+		if at.distance_squared_to(nearest) < distance:
+			return false
+	return true
+
+
+func _add_tree(at: Vector3, greens: Array, trunks: Array[Transform3D], branches: Array[Transform3D],
+		canopy: Array[Transform3D], colors: Array[Color], cards: Array[Transform3D], card_colors: Array[Color]) -> void:
+	var size := _seed.randf_range(0.74, 1.39)
+	var height := _seed.randf_range(2.7, 4.1) * size
+	var lean := Vector3(_seed.randf_range(-0.4, 0.4), 0.0, _seed.randf_range(-0.4, 0.4))
+	var fork := at + Vector3.UP * height + lean
+	trunks.append(_limb_transform(at, fork, size))
+	var tone := _seed.randi_range(0, greens.size() - 1)
+	var green: Color = greens[tone]
+	var shape := Vector3(2.93, _seed.randf_range(2.5, 3.2), 2.9) * size
+	canopy.append(Transform3D(Basis.IDENTITY.scaled(shape), fork + Vector3.UP * size * 0.98))
+	colors.append(green.darkened(0.14))
+	var turn := _seed.randf() * TAU
+	for i in range(7):
+		var phase := turn + i * TAU / 6.0
+		var radial := Vector3(cos(phase), 0, sin(phase))
+		var reach := _seed.randf_range(0.82, 1.55) * size if i < 6 else 0.1
+		var rise := _seed.randf_range(0.24, 1.15) * size if i < 6 else size * 2.3
+		var tip := fork + radial * reach + Vector3.UP * rise
+		if i % 2 == 0:
+			branches.append(_limb_transform(fork - Vector3.UP * size * 0.75, tip, size * 0.57))
+		var scale := Vector3(2.55, _seed.randf_range(2.1, 2.95), 2.44) * size
+		canopy.append(Transform3D(Basis(Vector3.UP, phase).scaled(scale * 0.73), tip + radial * 0.22))
+		colors.append(green.lightened(_seed.randf_range(0.01, 0.18)) if i >= 3 else green.darkened(0.04))
+		canopy.append(Transform3D(Basis.IDENTITY.scaled(scale * 0.45), tip + radial * size * 0.84 + Vector3.UP * size * 0.49))
+		colors.append(green.lightened(_seed.randf_range(0.04, 0.20)))
+		var tint := Color("#7cb49e").lerp(Color("#edd88f"), tone / 5.0)
+		var outward := PI * 0.5 - phase
+		_leaf_card(cards, card_colors, tip + radial * (size * 0.89), outward + 0.25, -0.24, size * 2.42, tint)
+		_leaf_card(cards, card_colors, tip + radial * (size * 0.63) + Vector3.UP * size * 0.58,
+			outward - 0.76, 0.51, size * 2.55, tint.lightened(0.13))
+		if i % 2 == 0:
+			_leaf_card(cards, card_colors, tip - radial * (size * 0.19) + Vector3.UP * size * 0.38,
+				outward + 1.30, -0.64, size * 2.38, tint.darkened(0.10))
+
+
+func _leaf_card(cards: Array[Transform3D], colors: Array[Color], at: Vector3, turn: float,
+		lean: float, size: float, tint: Color) -> void:
+	var basis := Basis(Vector3.UP, turn) * Basis(Vector3.RIGHT, lean)
+	cards.append(Transform3D(basis.scaled(Vector3(size, size * 0.88, 1.0)), at))
+	# The alpha-cut texture carries the main color. Instance tint shifts species and sun exposure.
+	colors.append(tint)
+
+
+func _build_leaf_cards(cards: Array[Transform3D], colors: Array[Color]) -> void:
+	var path := "res://art/foliage.png"
+	if not ResourceLoader.exists(path):
+		return
+	var quad := QuadMesh.new()
+	var material := ShaderMaterial.new()
+	material.shader = FOLIAGE_SHADER
+	material.set_shader_parameter("canopy", load(path) as Texture2D)
+	var count := _content.get_child_count()
+	_plant_batch(quad, material, cards, colors)
+	var batch := _content.get_child(count) as MultiMeshInstance3D
+	batch.name = "Wind animated canopy and shrub leaf cards"
+	batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+func _limb_transform(start: Vector3, end: Vector3, radius: float) -> Transform3D:
+	var axis := start.direction_to(end)
+	var right := axis.cross(Vector3.BACK).normalized()
+	var forward := right.cross(axis).normalized()
+	var basis := Basis(right * radius, axis * start.distance_to(end), forward * radius)
+	return Transform3D(basis, (start + end) * 0.5)
+
+
+func _plant_batch(mesh: Mesh, material: Material, transforms: Array[Transform3D], colors: Array[Color] = []) -> void:
+	if transforms.is_empty():
+		return
+	var batch := _multimesh(mesh, material, transforms.size(), not colors.is_empty())
+	for i in transforms.size():
+		batch.set_instance_transform(i, transforms[i])
+		if batch.use_colors:
+			batch.set_instance_color(i, colors[i].srgb_to_linear())
+
+
+func _grass_blades() -> ArrayMesh:
+	var surface := _surface()
+	for i in range(7):
+		var phi := i * TAU / 7.0
+		var direction := Vector3(sin(phi), 0.0, cos(phi))
+		var right := direction.cross(Vector3.UP) * 0.045
+		var base := direction * (0.026 * i)
+		var knee := base + direction * 0.13 + Vector3.UP * 0.42
+		var tip := knee + direction * 0.24 + Vector3.UP * (0.19 + 0.02 * i)
+		_quad(surface, base - right, base + right, knee + right * 0.62, knee - right * 0.62)
+		_triangle(surface, knee - right * 0.62, knee + right * 0.62, tip, (tip - knee).cross(right).normalized())
+	return surface.commit()
+
+
+func _build_banner(at: Vector3, forward: Vector3, index: int, gold: bool) -> void:
+	var metal := _material("Campus lantern bronze", Color("#39332c"))
+	var brass := _material("Campus lantern brass", Color("#b59050"))
+	var light := _material("Campus lantern glass", Color("#ffe4a1"), 0.42)
+	var right := forward.cross(Vector3.UP)
+	var stem := CylinderMesh.new()
+	stem.height = 4.45
+	stem.top_radius = 0.044
+	stem.bottom_radius = 0.095
+	stem.radial_segments = 9
+	_mesh_node(stem, metal).position = at + Vector3.UP * 2.18
+	var foot := _box(at + Vector3.UP * 0.15, Vector3(0.31, 0.38, 0.31), metal)
+	foot.rotation.y = atan2(forward.x, forward.z)
+	_box(at + Vector3.UP * 4.53, Vector3(0.22, 0.20, 0.22), brass)
+	var glass := _box(at + Vector3.UP * 4.72, Vector3(0.25, 0.25, 0.25), light)
+	glass.rotation.y = PI * 0.25
+	_box(at + Vector3.UP * 4.89, Vector3(0.33, 0.10, 0.33), metal)
+	var beam := _box(at + right * 0.70 + Vector3.UP * 3.99, Vector3(1.55, 0.07, 0.08), brass)
+	beam.rotation.y = atan2(forward.x, forward.z)
+	var cloth := PlaneMesh.new()
+	cloth.size = Vector2(1.34, 2.14)
+	cloth.subdivide_width = 8
+	cloth.subdivide_depth = 13
+	cloth.orientation = PlaneMesh.FACE_Z
+	var flag := ShaderMaterial.new()
+	flag.shader = BANNER_SHADER
+	flag.set_shader_parameter("field", Color("#cba457") if gold else Color("#2e2924"))
+	flag.set_shader_parameter("trim", Color("#3b3024") if gold else Color("#e6b754"))
+	flag.set_shader_parameter("phase", index * 0.61)
+	var banner := _mesh_node(cloth, flag)
+	banner.position = at + right * 0.74 + Vector3.UP * 2.88
+	banner.rotation.y = beam.rotation.y
+
+
+func _multimesh(mesh: Mesh, material: Material, count: int, colored: bool = false) -> MultiMesh:
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.use_colors = colored
+	batch.mesh = mesh
+	batch.instance_count = count
+	var node := MultiMeshInstance3D.new()
+	node.multimesh = batch
+	node.material_override = material
+	_content.add_child(node)
+	return batch
+
+
+func _track_side(i: int) -> Vector3:
+	var count := route.size()
+	var previous := (route[i] - route[posmod(i - 1, count)]).normalized()
+	var following := (route[(i + 1) % count] - route[i]).normalized()
+	var side := (previous + following).normalized().cross(Vector3.UP)
+	return side / maxf(side.dot(following.cross(Vector3.UP)), 0.72)
+
+
+func _build_track() -> void:
+	var road := _surface()
+	var wall := _surface()
+	var shoulder := _surface()
+	var paint := _surface()
+	var gold := _surface()
+	var pale := _surface()
+	var rail := _surface()
+	var wall_width := HALF_WIDTH + 0.35
+	var distance := 0.0
+	var next_block := 0
+	for i in route.size():
+		var next := (i + 1) % route.size()
+		var a := route[i]
+		var b := route[next]
+		var side_a := _track_side(i)
+		var side_b := _track_side(next)
+		var length := a.distance_to(b)
+		_track_quad(road, a + side_a * HALF_WIDTH, a - side_a * HALF_WIDTH,
+			b - side_b * HALF_WIDTH, b + side_b * HALF_WIDTH)
+		for edge: float in [-1.0, 1.0]:
+			var outer_a := a + side_a * (edge * wall_width)
+			var outer_b := b + side_b * (edge * wall_width)
+			_quad(wall, outer_a, outer_b, outer_b + Vector3.UP * 0.73, outer_a + Vector3.UP * 0.73)
+			_track_strip(shoulder, a, b, side_a, side_b, edge, HALF_WIDTH - 0.21, wall_width, 0.017)
+			_track_strip(paint, a, b, side_a, side_b, edge, HALF_WIDTH - 0.44, HALF_WIDTH - 0.33, 0.013)
+			_track_strip(rail, a, b, side_a, side_b, edge, wall_width - 0.075, wall_width + 0.075, 0.743)
+			var first := next_block
+			while first * 1.48 < distance + length:
+				var low := clampf((first * 1.48 - distance) / length, 0.0, 1.0)
+				var high := clampf(((first + 1) * 1.48 - distance) / length, 0.0, 1.0)
+				if high > low:
+					var curb := gold if first % 2 == 0 else pale
+					_track_strip(curb, a.lerp(b, low), a.lerp(b, high), side_a.lerp(side_b, low),
+						side_a.lerp(side_b, high), edge, HALF_WIDTH - 0.20, wall_width - 0.13, 0.032)
+				first += 1
+			_track_strip(gold, a, b, side_a, side_b, edge, wall_width - 0.105, wall_width - 0.08, 0.746)
+		distance += length
+		next_block = floori(distance / 1.48)
+	var asphalt := road.commit()
+	var barriers := wall.commit()
+	_mesh_node(asphalt, _surface_material("Dressed race asphalt", Color("#3d4650"), Finish.ASPHALT))
+	_mesh_node(shoulder.commit(), _surface_material("Track apron", Color("#9d896d"), Finish.PAVING))
+	_mesh_node(paint.commit(), _surface_material("Ivory race edge paint", Color("#e1dace"), Finish.PAVING))
+	_mesh_node(gold.commit(), _surface_material("Old Gold kerbs", Color("#b5883d"), Finish.PAVING))
+	_mesh_node(pale.commit(), _surface_material("Limestone kerbs", Color("#dfd3bf"), Finish.PAVING))
+	_mesh_node(rail.commit(), _material("Barrier top cap", Color("#4a4035")))
+	_mesh_node(barriers, _surface_material("Course barrier facing", Color("#514237"), Finish.LIMESTONE))
+	_mesh_collision(asphalt, "Track Surface")
+	_mesh_collision(barriers, "Track Barrier")
+	_track_markings(wall_width)
+
+
+func _track_quad(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
+	for vertex: Vector3 in [a, b, c, a, c, d]:
+		surface.set_normal(Vector3.UP)
+		surface.set_uv(Vector2(1, 0) if vertex == b or vertex == c else Vector2.ZERO)
+		surface.add_vertex(vertex)
+
+
+func _track_strip(surface: SurfaceTool, a: Vector3, b: Vector3, side_a: Vector3, side_b: Vector3,
+		edge: float, inner: float, outer: float, elevation: float) -> void:
+	var lift := Vector3.UP * elevation
+	var p := a + side_a * (inner * edge) + lift
+	var q := a + side_a * (outer * edge) + lift
+	var r := b + side_b * (outer * edge) + lift
+	var t := b + side_b * (inner * edge) + lift
+	if edge > 0:
+		_quad(surface, p, q, r, t)
+	else:
+		_quad(surface, q, p, t, r)
+
+
+func _mesh_collision(mesh: Mesh, label: String) -> void:
+	var body := StaticBody3D.new()
+	body.name = label
+	var shape := mesh.create_trimesh_shape()
+	shape.backface_collision = true
+	var collision := CollisionShape3D.new()
+	collision.shape = shape
+	body.add_child(collision)
+	_content.add_child(body)
+
+
+func _track_markings(width: float) -> void:
+	var post_mesh := BoxMesh.new()
+	post_mesh.size = Vector3(0.23, 0.42, 0.40)
+	var gold: Array[Transform3D] = []
+	var white: Array[Transform3D] = []
+	var distance := 0.0
+	var next_post := 0.6
+	var post_count := 0
+	for i in route.size():
+		var a := route[i]
+		var b := route[(i + 1) % route.size()]
+		var length := a.distance_to(b)
+		var forward := (b - a).normalized()
+		while next_post < distance + length:
+			var at := a + forward * (next_post - distance)
+			var side := forward.cross(Vector3.UP)
+			var basis := Basis.looking_at(forward)
+			for edge: float in [-1.0, 1.0]:
+				var marker := Transform3D(basis, at + side * (edge * width) + Vector3.UP * 0.49)
+				if post_count % 2 == 0:
+					gold.append(marker)
+				else:
+					white.append(marker)
+			post_count += 1
+			next_post += 3.5
+		distance += length
+	var gold_batch := _multimesh(post_mesh, _material("gold track markers", Color("#d19b3e")), gold.size())
+	var white_batch := _multimesh(post_mesh, _material("white track markers", Color("#c7bcaa")), white.size())
+	for i in gold.size():
+		gold_batch.set_instance_transform(i, gold[i])
+	for i in white.size():
+		white_batch.set_instance_transform(i, white[i])
+
+	var start := route[0]
+	var forward := (route[1] - start).normalized()
+	var side := forward.cross(Vector3.UP)
+	var heading := atan2(forward.x, forward.z)
+	var checker_white := _material("white checker", Color("#fff9e9"))
+	var checker_black := _material("black checker", Color("#171818"))
+	for row in 2:
+		for col in 12:
+			var at := start + side * ((col - 5.5) * 0.73) + forward * ((row - 0.5) * 0.69)
+			var color := checker_white if (row + col) % 2 == 0 else checker_black
+			var tile := _box(at + Vector3.UP * 0.014, Vector3(0.732, 0.019, 0.69), color)
+			tile.rotation.y = heading
+	var steel := _material("Gantry graphite", Color("#332a24"))
+	var metal := _material("Gantry Old Gold", Color("#b78b43"))
+	var light := _material("Gantry amber", Color("#f4b84d"), 0.25)
+	for edge: float in [-1.0, 1.0]:
+		var foot := start + side * (edge * 5.15)
+		_oriented_box(foot + Vector3.UP * 0.22, Vector3(0.88, 0.45, 0.95), metal, heading)
+		_oriented_box(foot + Vector3.UP * 2.17, Vector3(0.52, 4.33, 0.50), steel, heading)
+		_oriented_box(foot + Vector3.UP * 2.39 - forward * 0.26, Vector3(0.08, 3.48, 0.035), metal, heading)
+	var sign_height := Vector3.UP * 4.58
+	_oriented_box(start + sign_height, Vector3(10.95, 0.94, 0.53), steel, heading)
+	for edge: float in [-1.0, 1.0]:
+		_oriented_box(start + sign_height + Vector3.UP * edge * 0.44, Vector3(11.10, 0.07, 0.59), metal, heading)
+	var face := start + sign_height - forward * 0.29
+	_label("CAMPUS CIRCUIT", face + Vector3.UP * 0.035, -forward, 0.025)
+	for sign_value: float in [-1.0, 1.0]:
+		for i in range(3):
+			var detail := _oriented_box(face + side * (sign_value * (4.06 + i * 0.27)), Vector3(0.13, 0.38, 0.05), metal, heading)
+			detail.rotate_object_local(Vector3.FORWARD, -0.39)
+	for i in range(5):
+		_oriented_box(start + side * ((i - 2) * 0.48) + Vector3.UP * 3.98, Vector3(0.28, 0.23, 0.53), steel, heading)
+		_oriented_box(start + side * ((i - 2) * 0.48) + Vector3.UP * 3.98 - forward * 0.29, Vector3(0.16, 0.11, 0.025), light, heading)
+
+
+func _oriented_box(at: Vector3, size: Vector3, material: Material, heading: float) -> MeshInstance3D:
+	var box := _box(at, size, material)
+	box.rotation.y = heading
+	return box
+
+
+func _build_lobby(active: bool) -> void:
+	# The imported east wing opens onto this original campus axis.
+	var stone := _surface_material("Union limestone ashlar", Color("#b69972"), Finish.LIMESTONE)
+	var trim := _surface_material("Union pale carved stone", Color("#d4b387"), Finish.LIMESTONE)
+	var oak := _surface_material("Union quartersawn oak", Color("#694631"), Finish.OAK)
+	var shadow := _material("Union dark timber", Color("#382927"))
+	var brass := _material("Union brushed brass", Color("#a57a47"))
+	brass.metallic = 0.40
+	brass.roughness = 0.43
+	var amber := _material("Union opal glass", Color("#ffe2a0"), 0.7)
+	var glass := _union_glass()
+	var floor := _surface_material("Union side aisle terrazzo", Color("#8f7562"), Finish.PAVING)
+	var center := _campus_point(247, -274, 0)
+	var artwork := _union_artwork()
+	if not active:
+		_box(_campus_point(247, -274, -0.055), Vector3(14.8, 0.04, 78), floor)
+	_box(center + Vector3.UP * 4.42, Vector3(14.3, 0.18, 70), shadow)
+	for side: float in [-1.0, 1.0]:
+		var wall_x := center.x + side * 6.52
+		_box(Vector3(wall_x, 2.2, center.z), Vector3(0.29, 4.4, 70), stone)
+		_box(Vector3(wall_x - side * 0.17, 0.56, center.z), Vector3(0.10, 1.12, 70), oak)
+		_box(Vector3(wall_x - side * 0.22, 1.12, center.z), Vector3(0.19, 0.10, 70), brass)
+		_box(Vector3(wall_x - side * 0.24, 4.16, center.z), Vector3(0.30, 0.16, 70), trim)
+		_box(Vector3(wall_x - side * 0.26, 4.31, center.z), Vector3(0.34, 0.09, 70), oak)
+		_box(Vector3(center.x + side * 5.63, -0.029, center.z), Vector3(1.83, 0.049, 70), floor)
+		_box(Vector3(center.x + side * 5.05, 0.002, center.z), Vector3(0.10, 0.014, 70), brass)
+
+		for i in range(11):
+			var z := 144.30 + i * 6.75
+			_box(Vector3(wall_x - side * 0.30, 2.12, z), Vector3(0.44, 4.22, 0.44), trim)
+			_box(Vector3(wall_x - side * 0.36, 0.25, z), Vector3(0.53, 0.51, 0.61), stone)
+			_box(Vector3(wall_x - side * 0.38, 3.96, z), Vector3(0.58, 0.34, 0.71), trim)
+			if i == 10:
+				continue
+			var bay_z := z + 3.375
+			var hero := (i == 4 or i == 7) if side < 0.0 else (i == 2 or i == 6)
+			if hero:
+				_union_mural(Vector3(wall_x - side * 0.45, 2.47, bay_z), side, artwork, oak, brass, amber)
+			else:
+				_union_window(Vector3(wall_x - side * 0.19, 1.39, bay_z), side, glass, trim, brass)
+			_box(Vector3(wall_x - side * 0.22, 0.57, bay_z), Vector3(0.075, 0.50, 5.23), shadow)
+			for panel in range(3):
+				var panel_z := bay_z + (panel - 1) * 1.68
+				_box(Vector3(wall_x - side * 0.27, 0.57, panel_z), Vector3(0.070, 0.39, 1.52), oak)
+			if not hero:
+				for edge: float in [-1.0, 1.0]:
+					var sconce := Vector3(wall_x - side * 0.42, 2.85, bay_z + edge * 2.42)
+					_box(sconce, Vector3(0.14, 0.38, 0.17), amber)
+					for lift: float in [-1.0, 1.0]:
+						_box(sconce + Vector3.UP * lift * 0.21, Vector3(0.23, 0.06, 0.24), brass)
+
+	for i in range(10):
+		var z := 147.7 + i * 6.75
+		_box(Vector3(center.x, 4.20, z - 3.37), Vector3(12.72, 0.24, 0.38), oak)
+		_box(Vector3(center.x, 4.09, z - 3.37), Vector3(12.57, 0.039, 0.24), brass)
+		for side: float in [-1.0, 1.0]:
+			_box(Vector3(center.x + side * 3.05, 4.30, z), Vector3(0.26, 0.14, 6.4), oak)
+			_box(Vector3(center.x + side * 3.05, 4.23, z), Vector3(0.10, 0.040, 6.4), brass)
+		_box(Vector3(center.x, 4.25, z), Vector3(5.45, 0.12, 1.24), oak)
+		_box(Vector3(center.x, 4.15, z), Vector3(4.5, 0.11, 0.85), brass)
+		_box(Vector3(center.x, 4.08, z), Vector3(4.21, 0.055, 0.62), amber)
+		if active:
+			var light := OmniLight3D.new()
+			light.light_color = Color("#ffce9b")
+			light.light_energy = 1.0
+			light.omni_range = 6.2
+			light.omni_attenuation = 1.36
+			_content.add_child(light)
+			light.position = Vector3(center.x, 3.91, z)
+
+	var panel_at := _campus_point(247, -328, 3.74)
+	var panel := _box(panel_at, Vector3(8.85, 0.69, 0.24), shadow)
+	panel.name = "Union Run Entrance"
+	for cap: float in [-1.0, 1.0]:
+		_box(panel_at + Vector3.UP * cap * 0.32, Vector3(8.94, 0.065, 0.29), brass)
+	_label("PURDUE MEMORIAL UNION", panel_at + Vector3.BACK * 0.133, Vector3.BACK, 0.027)
+
+
+func _union_artwork() -> StandardMaterial3D:
+	var picture := _material("Union campus mural", Color.WHITE)
+	var image_path := "res://art/union-mural.png"
+	if ResourceLoader.exists(image_path):
+		picture.albedo_texture = load(image_path) as Texture2D
+		picture.emission_enabled = true
+		picture.emission = Color.WHITE
+		picture.emission_texture = picture.albedo_texture
+		picture.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
+		picture.emission_energy_multiplier = 0.30
+	picture.roughness = 0.56
+	picture.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	return picture
+
+
+func _union_mural(at: Vector3, side: float, picture: Material, oak: Material, brass: Material, amber: Material) -> void:
+	var angle := -side * 1.36
+	var facing := Vector3(sin(angle), 0.0, cos(angle))
+	var tangent := Vector3(cos(angle), 0.0, -sin(angle))
+	_oriented_box(at, Vector3(4.63, 3.19, 0.17), oak, angle)
+	_oriented_box(at + facing * 0.10, Vector3(4.48, 3.01, 0.055), brass, angle)
+	var canvas := QuadMesh.new()
+	canvas.size = Vector2(4.32, 2.88)
+	var panel := _mesh_node(canvas, picture)
+	panel.position = at + facing * 0.134
+	panel.rotation.y = angle
+	for edge: float in [-1.0, 1.0]:
+		_oriented_box(at + facing * 0.154 + tangent * edge * 2.21, Vector3(0.065, 3.01, 0.07), brass, angle)
+		_oriented_box(at + facing * 0.154 + Vector3.UP * edge * 1.49, Vector3(4.48, 0.055, 0.07), brass, angle)
+	_oriented_box(at + facing * 0.32 + Vector3.UP * 1.55, Vector3(2.07, 0.10, 0.32), brass, angle)
+	_oriented_box(at + facing * 0.37 + Vector3.UP * 1.48, Vector3(1.84, 0.038, 0.19), amber, angle)
+
+
+func _union_glass() -> StandardMaterial3D:
+	var glass := _material("Union stained glass", Color("#c2d1d3"))
+	var image_path := "res://art/union-glass.png"
+	if ResourceLoader.exists(image_path):
+		glass.albedo_texture = load(image_path) as Texture2D
+		glass.emission_enabled = true
+		glass.emission = Color.WHITE
+		glass.emission_texture = glass.albedo_texture
+		glass.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
+		glass.emission_energy_multiplier = 0.65
+	glass.roughness = 0.28
+	glass.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	return glass
+
+
+func _glass_triangle(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3,
+		at: Vector3, side: float, radius: float) -> void:
+	for point: Vector3 in [a, b, c]:
+		var u := 0.5 + side * (point.z - at.z) / (2.0 * radius)
+		var v := 1.0 - (point.y - at.y) / 2.30
+		surface.set_uv(Vector2(u, v))
+		surface.set_normal(Vector3(-side, 0, 0))
+		surface.add_vertex(point)
+
+
+func _union_window(at: Vector3, side: float, glass: Material, trim: Material, brass: Material) -> void:
+	var pane := _surface()
+	var bars := _surface()
+	var face_x := at.x - side * 0.06
+	var trim_x := at.x - side * 0.13
+	var mid_y := at.y + 1.27
+	var radius := 0.82
+	var sill_a := Vector3(face_x, at.y, at.z - radius)
+	var sill_b := Vector3(face_x, at.y, at.z + radius)
+	var spring_a := Vector3(face_x, mid_y, sill_a.z)
+	var spring_b := Vector3(face_x, mid_y, sill_b.z)
+	_glass_triangle(pane, sill_a, sill_b, spring_b, at, side, radius)
+	_glass_triangle(pane, sill_a, spring_b, spring_a, at, side, radius)
+	var previous := Vector3(face_x, mid_y, at.z + radius)
+	var previous_outer := Vector3(trim_x, mid_y, at.z + radius + 0.08)
+	var previous_inner := Vector3(trim_x, mid_y, at.z + radius - 0.022)
+	for i in range(1, 11):
+		var phase := i * PI / 10.0
+		var height := sin(phase) * 1.03
+		var point := Vector3(face_x, mid_y + height, at.z + cos(phase) * radius)
+		_glass_triangle(pane, Vector3(face_x, mid_y, at.z), previous, point, at, side, radius)
+		var outer := Vector3(trim_x, mid_y + height * 1.08, at.z + cos(phase) * (radius + 0.08))
+		var inner := Vector3(trim_x, mid_y + height * 0.98, at.z + cos(phase) * (radius - 0.022))
+		_quad(bars, previous_outer, outer, inner, previous_inner)
+		previous = point
+		previous_outer = outer
+		previous_inner = inner
+	_mesh_node(pane.commit(), glass)
+	_mesh_node(bars.commit(), brass)
+	for edge: float in [-1.0, 1.0]:
+		_box(Vector3(trim_x, at.y + 0.63, at.z + edge * (radius + 0.026)), Vector3(0.13, 1.29, 0.10), trim)
+	_box(Vector3(trim_x, at.y, at.z), Vector3(0.23, 0.13, 2.18), trim)
+
+
+func _label(text: String, at: Vector3, facing: Vector3, size: float) -> void:
+	var label := Label3D.new()
+	label.text = text
+	label.pixel_size = size
+	label.font_size = 32
+	label.outline_size = 1
+	label.modulate = Color("#fff3cc")
+	label.double_sided = false
+	_content.add_child(label)
+	label.position = at
+	label.look_at(at + facing, Vector3.UP, true)
+
+
+func _build_signs(course_index: int) -> void:
+	var sign := _material("campus signs", Color("#28251e"))
+	var start := route[0]
+	var forward := (route[1] - start).normalized()
+	var right := forward.cross(Vector3.UP)
+	var position := start + right * 6.5 + forward * 7.6
+	var board := _box(position + Vector3.UP * 1.3, Vector3(4.8, 0.84, 0.15), sign)
+	for edge: float in [-1.0, 1.0]:
+		_box(position + right * edge * 1.88 + Vector3.UP * 0.55, Vector3(0.12, 1.1, 0.12), sign)
+	board.rotation.y = atan2(forward.x, forward.z)
+	_label(titles[course_index].to_upper(), position - forward * 0.09 + Vector3.UP * 1.3, -forward, 0.013)

@@ -1,0 +1,427 @@
+extends Node
+
+const Presentation = preload("res://presentation.gd")
+var presentation := Presentation.new()
+const Spectators = preload("res://race_day/spectators.gd")
+const Campus = preload("res://map/campus.gd")
+const Kart = preload("res://racing/kart.gd")
+const Pickups = preload("res://racing/pickups.gd")
+const Interface = preload("res://ui/interface.gd")
+const Soundtrack = preload("res://audio.gd")
+const PAINT = [Color("#ffbd32"), Color("#38d8df"), Color("#fe605c"), Color("#9579ef"), Color("#9bdd6d"), Color("#e8e8e3")]
+const NAMES = ["Gold Rush", "Riptide", "Redline", "Afterglow", "Limewire", "Silver Arrow"]
+
+const Session = preload("res://net/session.gd")
+var lan = Session.new()
+var networked := false
+var local_index := 0
+var client_overlay := false
+var rows: Array = []
+var world := Node3D.new()
+var campus = Campus.new()
+var spectators = Spectators.new()
+var ui = Interface.new()
+var audio = Soundtrack.new()
+var screens := VBoxContainer.new()
+var cameras: Array[Camera3D] = []
+var karts: Array = []
+var last_buttons: Array = []
+var finish_times := {}
+var race_world: World3D
+var state := "menu"
+var previous_state := ""
+var course := 0
+var players := 1
+var elapsed := 0.0
+var countdown := 0.0
+var go_timer := 0.0
+var hud_timer := 0.0
+var menu_angle := 0.0
+var records := ConfigFile.new()
+var records_path := "user://course_records.cfg"
+
+func _ready():
+	if not records_path.is_empty() and FileAccess.file_exists(records_path): records.load(records_path)
+	add_child(screens)
+	screens.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	screens.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	screens.add_theme_constant_override("separation", 2)
+	add_child(world)
+	race_world = world.get_world_3d()
+	world.add_child(campus)
+	world.add_child(spectators)
+	var sun := DirectionalLight3D.new()
+	world.add_child(sun)
+	var env := Environment.new()
+	presentation.setup(world,sun,env)
+	lan.name = "LanSession"
+	add_child(lan)
+	lan.connection_changed.connect(connection_changed)
+	lan.race_started.connect(func(index:int): start_race(index,2))
+	lan.snapshot_received.connect(receive_snapshot)
+	add_child(audio)
+	add_child(ui)
+	ui.start_requested.connect(start_race)
+	ui.menu_requested.connect(open_menu)
+	ui.restart_requested.connect(restart)
+	ui.host_requested.connect(host)
+	ui.join_requested.connect(join_lan)
+	ui.cancel_network_requested.connect(open_menu)
+	ui.resume_requested.connect(resume_race)
+	open_menu()
+
+func clear_views():
+	cameras.clear()
+	for child in screens.get_children():
+		screens.remove_child(child)
+		child.queue_free()
+
+func add_view():
+	var container := SubViewportContainer.new()
+	container.stretch = true
+	container.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	container.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	screens.add_child(container)
+	var view := SubViewport.new()
+	view.world_3d = race_world
+	presentation.configure_view(view)
+	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	view.handle_input_locally = false
+	container.add_child(view)
+	var camera := Camera3D.new()
+	camera.far = 1100
+	camera.fov = 65
+	view.add_child(camera)
+	camera.current = true
+	cameras.append(camera)
+
+func clear_karts():
+	for kart in karts:
+		world.remove_child(kart)
+		kart.queue_free()
+	karts.clear()
+	last_buttons.clear()
+
+var built_course := -1
+var pads: Node3D
+
+func load_course(index:int):
+	if built_course == index: return
+	if built_course >= 0:
+		world.remove_child(campus)
+		campus.queue_free()
+		campus = Campus.new()
+		world.add_child(campus)
+	campus.build(index)
+	built_course = index
+	if is_instance_valid(pads):
+		world.remove_child(pads)
+		pads.queue_free()
+	pads = Pickups.new()
+	world.add_child(pads)
+	pads.build(campus.route)
+	spectators.build(campus.route,index)
+
+func open_menu():
+	networked = false
+	local_index = 0
+	client_overlay = false
+	lan.close()
+	ui.set_local_index(-1)
+	state = "menu"
+	clear_karts()
+	clear_views()
+	load_course(course)
+	add_view()
+	ui.show_menu(campus.titles)
+	audio.engine(0,false)
+	audio.music_scene(&"menu")
+
+func start_race(index:int, human_count:int):
+	course = index
+	players = clampi(human_count,1,2)
+	clear_karts()
+	clear_views()
+	load_course(course)
+	for i in range(6):
+		var kart = Kart.new()
+		world.add_child(kart)
+		kart.setup(campus.route, i, PAINT[i], i >= players)
+		karts.append(kart)
+		last_buttons.append([false,false])
+	for i in range(1 if networked else players):
+		add_view()
+		update_camera(i,1.0)
+	finish_times.clear()
+	elapsed = 0
+	countdown = 3
+	hud_timer = 0
+	state = "grid"
+	rows.clear()
+	client_overlay = false
+	ui.set_local_index(local_index if networked else -1)
+	ui.set_selected_track(course)
+	ui.show_race(1 if networked else players)
+	ui.set_course(campus.route)
+	audio.music_scene(&"grid")
+	ui.banner("3")
+	audio.cue(&"countdown")
+	refresh_hud()
+
+func _input(event):
+	if event.is_action_pressed("ui_cancel") or (event is InputEventJoypadButton and event.button_index == JOY_BUTTON_START and event.pressed):
+		if networked and lan.is_client and state in ["grid","race","paused"]:
+			client_overlay = not client_overlay
+			if client_overlay: ui.show_pause()
+			else: ui.hide_pause()
+			return
+		if state in ["grid","race"]:
+			previous_state = state
+			state = "paused"
+			ui.show_pause()
+			audio.cue(&"pause")
+			audio.music_scene(&"paused")
+			audio.engine(0,false)
+		elif state == "paused": resume_race()
+
+func resume_race():
+	if networked and lan.is_client:
+		client_overlay = false
+		ui.hide_pause()
+		return
+	if state != "paused": return
+	state = previous_state
+	audio.cue(&"resume")
+	audio.music_scene(&"final_lap" if karts[0].lap>=3 else StringName(state))
+	ui.hide_pause()
+
+func controls(i:int) -> Array:
+	var keys:Array = [KEY_W,KEY_S,KEY_A,KEY_D,KEY_SPACE,KEY_E,KEY_R] if i==0 else [KEY_UP,KEY_DOWN,KEY_LEFT,KEY_RIGHT,KEY_SHIFT,KEY_ENTER,KEY_BACKSPACE]
+	var thrust := float(Input.is_key_pressed(keys[0])) - float(Input.is_key_pressed(keys[1]))
+	var steer := float(Input.is_key_pressed(keys[3])) - float(Input.is_key_pressed(keys[2]))
+	var drift := Input.is_key_pressed(keys[4])
+	var item := Input.is_key_pressed(keys[5])
+	var reset := Input.is_key_pressed(keys[6])
+	var devices := Input.get_connected_joypads()
+	# In split screen a single pad pairs with P2, leaving P1 the keyboard.
+	var slot := i if networked or players == 1 or devices.size() >= 2 else i-1
+	if slot >= 0 and slot < devices.size():
+		var id := devices[slot]
+		var x := Input.get_joy_axis(id,JOY_AXIS_LEFT_X)
+		if absf(x)>0.15: steer=x
+		thrust = clampf(thrust + Input.get_joy_axis(id,JOY_AXIS_TRIGGER_RIGHT) - Input.get_joy_axis(id,JOY_AXIS_TRIGGER_LEFT),-1,1)
+		drift = drift or Input.is_joy_button_pressed(id,JOY_BUTTON_A)
+		item = item or Input.is_joy_button_pressed(id,JOY_BUTTON_X)
+		reset = reset or Input.is_joy_button_pressed(id,JOY_BUTTON_Y)
+	var result := [thrust, -steer, drift, item and not last_buttons[i][0], reset and not last_buttons[i][1]]
+	last_buttons[i] = [item,reset]
+	return result
+
+func update_camera(i:int,dt:float):
+	var kart = karts[local_index if networked else i]
+	var camera := cameras[i]
+	presentation.follow(camera,kart.position,kart.heading,kart.speed,kart.boost_time,kart.drifting,dt)
+
+func refresh_hud():
+	var positions := PackedVector3Array()
+	for kart in karts: positions.append(kart.position)
+	ui.set_positions(positions)
+	for screen in range(cameras.size()):
+		var i := local_index if networked else screen
+		var place := 1
+		for j in range(karts.size()):
+			if i == j: continue
+			if finish_times.has(i):
+				if finish_times.has(j) and finish_times[j] < finish_times[i]: place += 1
+			elif finish_times.has(j) or karts[j].progress > karts[i].progress or (is_equal_approx(karts[j].progress,karts[i].progress) and j<i): place += 1
+		ui.update_hud(screen,mini(3,karts[i].lap),absf(karts[i].speed)*3.6,place,karts[i].item_name,finish_times.get(i,elapsed),karts[i].boost_time,karts[i].drifting)
+
+func _physics_process(dt):
+	var racing := state == "race" and not client_overlay
+	spectators.update_listener(karts[local_index].position if racing else Vector3.ZERO, racing)
+	if networked and lan.connected and state in ["grid","race","paused","results"]:
+		if lan.is_client:
+			if state == "race":
+				lan.send_controls([0,0,false,false,false] if client_overlay else controls(0))
+				if client_overlay: audio.engine(0,false)
+				else: audio.drive(karts,[local_index])
+			for i in range(mini(karts.size(),rows.size())):
+				var kart = karts[i]
+				kart.position = kart.position.lerp(rows[i][0], 1-exp(-25*dt))
+				kart.heading = lerp_angle(kart.heading, rows[i][1], 1-exp(-25*dt))
+				kart.rotation.y = kart.heading
+				kart.animate_remote(dt)
+			Kart.update_item_visuals(karts)
+			update_camera(0,dt)
+			return
+		lan.publish(dt,state,elapsed,countdown,go_timer,finish_times,karts)
+	if state == "menu":
+		menu_angle += dt * 0.08
+		var center:Vector3 = campus.route[0]
+		cameras[0].position = center + Vector3(36*cos(menu_angle),29,36*sin(menu_angle))
+		cameras[0].look_at(center)
+	elif state == "grid":
+		audio.drive(karts,[0,1] if players==2 and not networked else [0])
+		var prev := ceili(countdown)
+		countdown -= dt
+		if countdown <= 0:
+			state = "race"
+			go_timer = 1.0
+			ui.banner("GO!")
+			audio.cue(&"go")
+			audio.music_scene(&"race")
+		elif ceili(countdown) != prev:
+			ui.banner(str(ceili(countdown)))
+			audio.cue(&"countdown")
+	elif state == "race":
+		elapsed += dt
+		if go_timer > 0:
+			go_timer -= dt
+			if go_timer <= 0: ui.banner("")
+		var loads := []
+		loads.resize(karts.size())
+		loads.fill(0.0)
+		var driver_feedback := {}
+		for i in range(karts.size()):
+			var kart = karts[i]
+			if finish_times.has(i): continue
+			var cmd:Array = [0,0,false,false,false]
+			if networked and i == 1: cmd = lan.remote_controls()
+			elif i < players: cmd = controls(i)
+			var held:String = kart.item_name
+			var old_lap:int = kart.lap
+			loads[i] = cmd[0] if i<players else clampf(kart.speed/18.0,0.3,1)
+			if cmd[4] and i<players: audio.cue(&"recover",0.7)
+			kart.step(dt,cmd[0],cmd[1],cmd[2],cmd[3],cmd[4])
+			if i < players and (not networked or i == local_index):
+				driver_feedback[i] = [old_lap, held]
+			if kart.wall_impact >= 0.22:
+				audio.contact(kart.position, kart.wall_impact)
+			if kart.finished: finish_times[i] = elapsed
+		Kart.resolve_contacts(karts,audio.contact)
+		Kart.resolve_items(karts)
+		Kart.update_item_visuals(karts)
+		for i in driver_feedback:
+			feedback(i, driver_feedback[i][0], driver_feedback[i][1], karts[i])
+		for i in range(cameras.size()): update_camera(i,dt)
+		audio.drive(karts,[0,1] if players==2 and not networked else [0],loads)
+		hud_timer -= dt
+		if hud_timer <= 0:
+			refresh_hud()
+			hud_timer = 0.08
+		if finish_times.has(0) and (players==1 or finish_times.has(1)): end_race()
+
+func end_race():
+	state = "results"
+	audio.engine(0,false)
+	audio.cue(&"finish")
+	audio.music_scene(&"results")
+	var order := range(karts.size())
+	order.sort_custom(func(a,b):
+		if finish_times.has(a) and finish_times.has(b): return finish_times[a]<finish_times[b]
+		if finish_times.has(a): return true
+		if finish_times.has(b): return false
+		return karts[a].progress>karts[b].progress)
+	var lines := []
+	for i in order:
+		var who:String = ("P%d · " % (i+1) if i<players else "") + NAMES[i]
+		var score := "%.2f s" % float(finish_times[i]) if finish_times.has(i) else "Racing · Lap %d" % karts[i].lap
+		if finish_times.has(i) and i < players and (not networked or i == local_index):
+			var record_key := str(course)
+			var best:float = records.get_value("best_time", record_key, INF)
+			if finish_times[i] < best:
+				records.set_value("best_time",record_key,finish_times[i])
+				if not records_path.is_empty(): records.save(records_path)
+				score += "    COURSE BEST"
+			else:
+				score += "    Best %.2f s" % best
+		lines.append("%d.   %s     %s" % [lines.size()+1,who,score])
+	ui.show_results(lines)
+
+func restart():
+	if networked:
+		if lan.is_client: return
+		lan.start_race(course)
+	start_race(course,players)
+
+func host(index:int):
+	course = index
+	networked = true
+	local_index = 0
+	state = "network"
+	var err:Error = lan.host_game()
+	if err != OK:
+		ui.show_network_error("Could not host: " + error_string(err))
+		return
+	var addresses := []
+	for address in IP.get_local_addresses():
+		if "." in address and not address.begins_with("127."): addresses.append(address)
+	ui.show_network_status("Waiting for a driver. Join at " + ", ".join(addresses))
+
+func join_lan(address:String):
+	networked = true
+	local_index = 1
+	state = "network"
+	ui.show_network_status("Connecting to " + address)
+	var err:Error = lan.join_game(address)
+	if err != OK: ui.show_network_error("Could not join: " + error_string(err))
+
+func connection_changed(connected:bool, message:String):
+	if not networked: return
+	if connected and lan.is_host:
+		lan.start_race(course)
+		start_race(course,2)
+	elif not connected:
+		audio.engine(0,false)
+		state = "network"
+		ui.show_network_error(message)
+
+func receive_snapshot(next:String, time:float, count:float, go:float, times:Dictionary, snapshots:Array):
+	if not networked or not lan.is_client or state == "network" or snapshots.size()!=karts.size(): return
+	var old := state
+	state = next
+	elapsed = time
+	countdown = count
+	go_timer = go
+	finish_times = times
+	rows = snapshots
+	for i in range(rows.size()):
+		var kart = karts[i]
+		var row:Array = rows[i]
+		var old_lap:int = kart.lap
+		var held:String = kart.item_name
+		var was_finished:bool = kart.finished
+		kart.speed = row[2]
+		kart.progress = row[3]
+		kart.lap = row[4]
+		kart.finished = row[5]
+		kart.item_name = row[6]
+		kart.boost_time = row[7]
+		kart.drifting = row[8]
+		kart.slipstream_target = row[9]
+		kart.slipstream_time = row[10]
+		if i==local_index and not was_finished and state=="race": feedback(0,old_lap,held,kart)
+	if state!=old and state!="results":
+		audio.music_scene(&"final_lap" if state=="race" and karts[local_index].lap>=3 else StringName(state))
+		if old=="grid" and state=="race": audio.cue(&"go")
+	if old != "results" and state=="results":
+		end_race()
+	elif state != "results":
+		ui.banner("HOST PAUSED" if state=="paused" else (str(ceili(count)) if state=="grid" else ("GO!" if go>0 else "")))
+		if state=="paused": audio.engine(0,false)
+		refresh_hud()
+
+func feedback(screen:int, old_lap:int, held:String, kart):
+	if kart.finished:
+		ui.notice(screen,"FINISHED")
+	elif old_lap != kart.lap:
+		ui.notice(screen,"FINAL LAP" if kart.lap==3 else "LAP %d" % kart.lap)
+		audio.cue(&"final_lap" if kart.lap==3 else &"lap")
+		if kart.lap==3: audio.music_scene(&"final_lap")
+	elif held != kart.item_name:
+		ui.notice(screen,("%s READY" % kart.item_name if held.is_empty() else held).to_upper())
+		match held:
+			"Turbo": audio.cue(&"turbo")
+			"Grip": audio.cue(&"grip")
+			"Slipstream": audio.cue(&"slipstream")
+			_: audio.cue(&"pickup")

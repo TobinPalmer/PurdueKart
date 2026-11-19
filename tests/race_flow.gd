@@ -1,0 +1,49 @@
+extends SceneTree
+## Integration smoke test: both local views, inputs, race clock, pause, results and replay.
+var game
+var failures := 0
+func check(ok:bool, message:String):
+	if not ok:
+		push_error(message)
+		failures += 1
+
+func _initialize():
+	call_deferred("run")
+
+func run():
+	game = load("res://main.tscn").instantiate()
+	game.records_path = ""
+	root.add_child(game)
+	await process_frame
+	check(game.state == "menu","Initial menu")
+	for track in range(game.campus.titles.size()):
+		game.ui.start_requested.emit(track,2)
+		check(game.karts.size()==6 and game.cameras.size()==2,"Split-screen grid")
+		for i in range(185): game._physics_process(1.0/60)
+		Input.action_press("ui_cancel")
+		var pause := InputEventAction.new()
+		pause.action="ui_cancel"
+		pause.pressed=true
+		game._input(pause)
+		check(game.state=="paused","Pause")
+		var before:float=game.elapsed
+		game._physics_process(1)
+		check(before==game.elapsed,"Paused clock")
+		game.ui.resume_requested.emit()
+		Input.action_release("ui_cancel")
+		for kart in game.karts: kart._bot=true
+		for i in range(14400):
+			game._physics_process(1.0/60)
+			if game.state=="results": break
+		check(game.state=="results" and game.finish_times.has(0) and game.finish_times.has(1),"Both players classified on track %d" % track)
+		game.ui.restart_requested.emit()
+		check(game.state=="grid" and game.elapsed==0,"Fresh restart")
+		game.ui.menu_requested.emit()
+		check(game.state=="menu" and game.karts.is_empty(),"Return to menu")
+	game.start_race(0,1)
+	check(game.cameras.size()==1,"Solo view")
+	game.open_menu()
+	game.queue_free()
+	await create_timer(0.4).timeout
+	print("Race flow verification failures: ",failures)
+	quit(1 if failures else 0)

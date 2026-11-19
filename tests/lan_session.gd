@@ -1,0 +1,135 @@
+extends SceneTree
+
+const Session = preload("res://net/session.gd")
+const Kart = preload("res://racing/kart.gd")
+const EXPECTED_STATES := ["grid", "race", "paused", "race", "results"]
+
+var _lan = Session.new()
+var _kart = Kart.new()
+var _server := false
+var _accumulated := 0.0
+var _race_announced := false
+var _state_index := 0
+var _state_age := 0.0
+var _axes_received := false
+var _item_count := 0
+var _reset_count := 0
+var _previous_state := ""
+var _sent_actions := false
+var _passed := false
+
+
+func _initialize() -> void:
+	call_deferred("_start")
+
+
+func _start() -> void:
+	var arguments := OS.get_cmdline_user_args()
+	if arguments.size() != 2:
+		_fail("Expected host or client and a port number")
+		return
+	_server = arguments[0] == "host"
+	_lan.name = "LanSession"
+	root.add_child(_lan)
+	root.add_child(_kart)
+	_kart.position = Vector3(2.0, 0.04, 5.0)
+	_kart.heading = 1.0
+	_kart.speed = 10.0
+	_kart.progress = 42.0
+	_kart.lap = 2
+	_kart.item_name = "Turbo"
+	_kart.slipstream_target = 2
+	_kart.slipstream_time = 0.5
+	_lan.connection_changed.connect(_connection_changed)
+	_lan.race_started.connect(_start_race)
+	_lan.snapshot_received.connect(_snapshot)
+	var port := int(arguments[1])
+	var error: Error = _lan.host_game(port) if _server else _lan.join_game("127.0.0.1", port)
+	if error != OK:
+		_fail(error_string(error))
+		return
+	if _server:
+		print("LAN host listening")
+
+
+func _physics_process(delta: float) -> bool:
+	_accumulated += delta
+	if _accumulated > 8.0 and not _passed:
+		_fail("Timed out waiting for LAN packets")
+		return false
+	if not _server or not _race_announced or _passed:
+		return false
+	_state_age += delta
+	var state: String = EXPECTED_STATES[_state_index]
+	if state == "race":
+		var input: Array = _lan.remote_controls()
+		_axes_received = _axes_received or (is_equal_approx(input[0], 0.75) and is_equal_approx(input[1], -0.25) and input[2])
+		_item_count += int(input[3])
+		_reset_count += int(input[4])
+	if _state_age >= 0.17 and _state_index < EXPECTED_STATES.size() - 1:
+		if _state_index != 1 or (_axes_received and _item_count > 0 and _reset_count > 0):
+			_state_index += 1
+			_state_age = 0.0
+			state = EXPECTED_STATES[_state_index]
+	var finishes := {0: 83.5} if state == "results" else {}
+	_lan.publish(delta, state, 83.5, 2.0, 0.3, finishes, [_kart])
+	return false
+
+
+func _connection_changed(success: bool, message: String) -> void:
+	if _server and success:
+		_lan.start_race(1)
+		_race_announced = true
+	elif _server and not success and _state_index == EXPECTED_STATES.size() - 1:
+		if not _axes_received or _item_count != 1 or _reset_count != 1:
+			_fail("Expected continuous input and exactly one action edge for each button")
+			return
+		_pass()
+	elif not success and not _passed:
+		_fail(message)
+
+
+func _start_race(course: int) -> void:
+	if course != 1:
+		_fail("Race-start course differed from the host")
+	_race_announced = true
+
+
+func _snapshot(state: String, elapsed: float, countdown: float, go_timer: float, finish_times: Dictionary, karts: Array) -> void:
+	if _passed:
+		return
+	if not _race_announced or karts.size() != 1 or karts[0].size() != 11:
+		_fail("Expected course announcement before receiving kart snapshots")
+		return
+	if karts[0][0].distance_to(Vector3(2.0, 0.04, 5.0)) > 0.001 or karts[0][6] != "Turbo" or karts[0][9] != 2 or not is_equal_approx(karts[0][10], 0.5):
+		_fail("Received wrong kart transform, inventory or slipstream effect")
+		return
+	if not is_equal_approx(elapsed, 83.5) or not is_equal_approx(countdown, 2.0) or not is_equal_approx(go_timer, 0.3):
+		_fail("Received wrong race timing")
+		return
+	if state != _previous_state:
+		if _state_index >= EXPECTED_STATES.size() or state != EXPECTED_STATES[_state_index]:
+			_fail("Unexpected race state %s" % state)
+			return
+		_state_index += 1
+		_previous_state = state
+	if state == "race":
+		_lan.send_controls([0.75, -0.25, true, not _sent_actions, not _sent_actions])
+		_sent_actions = true
+	if state == "results":
+		if not is_equal_approx(finish_times.get(0, -1.0), 83.5):
+			_fail("Finish timestamp was missing from results")
+			return
+		_pass()
+		_lan.close()
+
+
+func _pass() -> void:
+	_passed = true
+	print("LAN %s test passed" % ("host" if _server else "client"))
+	quit(0)
+
+
+func _fail(message: String) -> void:
+	push_error(message)
+	quit(1)

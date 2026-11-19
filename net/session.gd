@@ -1,0 +1,206 @@
+extends Node
+## One remote driver per LAN session. Peer 1 owns all race state.
+
+signal connection_changed(connected: bool, message: String)
+signal race_started(course: int)
+signal snapshot_received(state: String, elapsed: float, countdown: float, go_timer: float, finish_times: Dictionary, karts: Array)
+
+const DEFAULT_PORT := 24680
+const SNAPSHOT_INTERVAL := 1.0 / 24.0
+const CONTROL_TIMEOUT_MS := 500
+
+var is_host := false
+var is_client := false
+var connected := false
+
+var _remote_peer := 0
+var _race_id := 0
+var _snapshot_sequence := 0
+var _snapshot_timer := 0.0
+var _published_state := ""
+var _last_input_ticks := 0
+var _remote_axes := Vector2.ZERO
+var _remote_drift := false
+var _remote_item := false
+var _remote_reset := false
+
+
+func _ready() -> void:
+	multiplayer.peer_connected.connect(_on_peer_connected)
+	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
+	multiplayer.connected_to_server.connect(_on_connected_to_server)
+	multiplayer.connection_failed.connect(_on_connection_failed)
+	multiplayer.server_disconnected.connect(_on_server_disconnected)
+
+
+func host_game(port: int = DEFAULT_PORT) -> Error:
+	close()
+	if port < 1 or port > 65535:
+		return ERR_INVALID_PARAMETER
+	var peer := ENetMultiplayerPeer.new()
+	var error := peer.create_server(port, 1, 3)
+	if error == OK:
+		is_host = true
+		multiplayer.multiplayer_peer = peer
+	return error
+
+
+func join_game(address: String, port: int = DEFAULT_PORT) -> Error:
+	close()
+	if address.strip_edges().is_empty() or port < 1 or port > 65535:
+		return ERR_INVALID_PARAMETER
+	var peer := ENetMultiplayerPeer.new()
+	var error := peer.create_client(address.strip_edges(), port, 3)
+	if error == OK:
+		is_client = true
+		multiplayer.multiplayer_peer = peer
+	return error
+
+
+func close() -> void:
+	var peer := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	is_host = false
+	is_client = false
+	connected = false
+	_remote_peer = 0
+	_race_id = 0
+	_reset_race_streams()
+	if peer:
+		multiplayer.multiplayer_peer = null
+		peer.close()
+
+
+func start_race(course: int) -> void:
+	if not is_host or not connected:
+		return
+	_race_id += 1
+	_reset_race_streams()
+	_receive_race.rpc_id(_remote_peer, _race_id, course)
+
+
+func remote_controls() -> Array:
+	if not connected or Time.get_ticks_msec() - _last_input_ticks > CONTROL_TIMEOUT_MS:
+		_remote_axes = Vector2.ZERO
+		_remote_drift = false
+	var controls := [_remote_axes.x, _remote_axes.y, _remote_drift, _remote_item, _remote_reset]
+	_remote_item = false
+	_remote_reset = false
+	return controls
+
+
+func send_controls(controls: Array) -> void:
+	if not is_client or not connected or _race_id == 0:
+		return
+	_receive_controls.rpc_id(1, _race_id, Vector2(controls[0], controls[1]), bool(controls[2]))
+	if controls[3] or controls[4]:
+		_receive_actions.rpc_id(1, _race_id, bool(controls[3]), bool(controls[4]))
+
+
+func publish(dt: float, state: String, elapsed: float, countdown: float, go_timer: float, finish_times: Dictionary, karts: Array) -> void:
+	if not is_host or not connected or _race_id == 0:
+		return
+	_snapshot_timer -= dt
+	var transition := state != _published_state
+	if _snapshot_timer > 0.0 and not transition:
+		return
+	_snapshot_timer = SNAPSHOT_INTERVAL + maxf(_snapshot_timer, -dt)
+	_published_state = state
+	_snapshot_sequence += 1
+	var rows := []
+	for kart in karts:
+		rows.append([kart.position, kart.heading, kart.speed, kart.progress, kart.lap, kart.finished, kart.item_name, kart.boost_time, kart.drifting, kart.slipstream_target, kart.slipstream_time])
+	if transition:
+		_receive_transition.rpc_id(_remote_peer, _race_id, _snapshot_sequence, state, elapsed, countdown, go_timer, finish_times, rows)
+	else:
+		_receive_snapshot.rpc_id(_remote_peer, _race_id, _snapshot_sequence, state, elapsed, countdown, go_timer, finish_times, rows)
+
+
+@rpc("authority", "call_remote", "reliable", 0)
+func _receive_race(race_id: int, course: int) -> void:
+	if not is_client or race_id <= _race_id:
+		return
+	_race_id = race_id
+	_reset_race_streams()
+	race_started.emit(course)
+
+
+@rpc("any_peer", "call_remote", "unreliable_ordered", 1)
+func _receive_controls(race_id: int, axes: Vector2, drift: bool) -> void:
+	if not _accept_driver(race_id) or not axes.is_finite():
+		return
+	_remote_axes = axes.clamp(Vector2(-1.0, -1.0), Vector2(1.0, 1.0))
+	_remote_drift = drift
+	_last_input_ticks = Time.get_ticks_msec()
+
+
+@rpc("any_peer", "call_remote", "reliable", 0)
+func _receive_actions(race_id: int, item: bool, reset: bool) -> void:
+	if not _accept_driver(race_id):
+		return
+	_remote_item = _remote_item or item
+	_remote_reset = _remote_reset or reset
+
+
+@rpc("authority", "call_remote", "reliable", 0)
+func _receive_transition(race_id: int, sequence: int, state: String, elapsed: float, countdown: float, go_timer: float, finish_times: Dictionary, rows: Array) -> void:
+	_apply_snapshot(race_id, sequence, state, elapsed, countdown, go_timer, finish_times, rows)
+
+
+@rpc("authority", "call_remote", "unreliable_ordered", 2)
+func _receive_snapshot(race_id: int, sequence: int, state: String, elapsed: float, countdown: float, go_timer: float, finish_times: Dictionary, rows: Array) -> void:
+	_apply_snapshot(race_id, sequence, state, elapsed, countdown, go_timer, finish_times, rows)
+
+
+func _apply_snapshot(race_id: int, sequence: int, state: String, elapsed: float, countdown: float, go_timer: float, finish_times: Dictionary, rows: Array) -> void:
+	if not is_client or race_id != _race_id or sequence <= _snapshot_sequence:
+		return
+	_snapshot_sequence = sequence
+	snapshot_received.emit(state, elapsed, countdown, go_timer, finish_times, rows)
+
+
+func _accept_driver(race_id: int) -> bool:
+	return is_host and connected and race_id > 0 and race_id == _race_id and multiplayer.get_remote_sender_id() == _remote_peer
+
+
+func _reset_race_streams() -> void:
+	_snapshot_sequence = 0
+	_snapshot_timer = 0.0
+	_published_state = ""
+	_last_input_ticks = 0
+	_remote_axes = Vector2.ZERO
+	_remote_drift = false
+	_remote_item = false
+	_remote_reset = false
+
+
+func _on_peer_connected(peer_id: int) -> void:
+	if is_host:
+		_remote_peer = peer_id
+		connected = true
+		connection_changed.emit(true, "Player 2 joined")
+
+
+func _on_peer_disconnected(peer_id: int) -> void:
+	if is_host and peer_id == _remote_peer:
+		_remote_peer = 0
+		connected = false
+		_reset_race_streams()
+		connection_changed.emit(false, "Player 2 disconnected")
+
+
+func _on_connected_to_server() -> void:
+	if is_client:
+		connected = true
+		connection_changed.emit(true, "Connected to host")
+
+
+func _on_connection_failed() -> void:
+	if is_client:
+		close()
+		connection_changed.emit(false, "Could not connect to host")
+
+
+func _on_server_disconnected() -> void:
+	if is_client:
+		close()
+		connection_changed.emit(false, "Host disconnected")
