@@ -400,6 +400,6 @@ func _update_loop(player: AudioStreamPlayer2D, level: float, pitch: float, weigh
 		player.stop()
 
 
-func _input(event: InputEvent) -> void:
+func _unhandled_key_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_M:
 		music_enabled = not music_enabled
