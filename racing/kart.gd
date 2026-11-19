@@ -213,6 +213,7 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	_draft_drag_time = maxf(0.0, _draft_drag_time - dt)
 	if reset_pressed and not finished:
 		_recover()
+		_advance_clocks(dt)
 		return
 	if _bot or finished:
 		var input := _drive_bot()
@@ -366,8 +367,7 @@ func _follow_surface(dt: float, projection: Vector4, best_distance: float) -> vo
 
 	if finished:
 		return
-	total_time += dt
-	lap_time += dt if progress >= 0.0 or previous >= 0.0 else 0.0
+	_advance_clocks(dt)
 	if progress >= 0.0 and progress > previous:
 		var current_lap := floori(progress / _length)
 		for pickup_index in PICKUP_FRACTIONS.size():
@@ -384,6 +384,13 @@ func _follow_surface(dt: float, projection: Vector4, best_distance: float) -> vo
 				finished = true
 			else:
 				lap += 1
+
+
+func _advance_clocks(dt: float) -> void:
+	total_time += dt
+	# The furthest safe progress records whether this kart has crossed the start.
+	if _recovery_progress >= 0.0:
+		lap_time += dt
 
 
 func _segment_at(wrapped: float) -> int:

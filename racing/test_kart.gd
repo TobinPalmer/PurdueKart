@@ -53,10 +53,13 @@ func _run() -> void:
 	for frame in 90:
 		player.step(STEP, 1.0, 0.0, false, false, false)
 	var previous_progress := player.progress
+	var elapsed_before_reset := player.total_time
+	var lap_before_reset := player.lap_time
 	player.position += Vector3(0.0, 0.0, -20.0)
 	player.step(STEP, 0.0, 0.0, false, false, true)
 	passed = _check(player.on_road and is_zero_approx(player.speed), "Reset should stop the kart on the road") and passed
 	passed = _check(is_equal_approx(player.progress, previous_progress), "Reset should return to the last safe progress") and passed
+	passed = _check(is_equal_approx(player.total_time, elapsed_before_reset + STEP) and is_equal_approx(player.lap_time, lap_before_reset + STEP), "Recovery should count toward the race and lap clocks") and passed
 	passed = _check(player.give_item(), "An empty inventory should accept a pickup") and passed
 	player.step(STEP, 1.0, 0.0, false, true, false)
 	passed = _check(player.boost_time > 0.0 and player.item_name.is_empty(), "Using a Turbo should empty the inventory and activate boost") and passed
@@ -94,6 +97,16 @@ func _run() -> void:
 	Kart.update_item_visuals([player, opponent])
 	passed = _check(not player._draft_streaks[0].visible, "Slipstream wake should disappear when it expires") and passed
 	opponent.free()
+
+	player.setup(route, 0, Color.ORANGE, false)
+	player.step(STEP, 0.0, 0.0, false, false, false)
+	passed = _check(is_zero_approx(player.lap_time), "The first lap clock starts at the line") and passed
+	for frame in 60:
+		player.step(STEP, 1.0, 0.0, false, false, false)
+	var lap_before_reverse := player.lap_time
+	for frame in 240:
+		player.step(STEP, -1.0, 0.0, false, false, false)
+	passed = _check(player.progress < 0.0 and is_equal_approx(player.lap_time, lap_before_reverse + 240 * STEP), "Reversing behind the start line should keep the lap clock running") and passed
 
 	for side in [-1, 1]:
 		player.setup(route, 0, Color.ORANGE, false)
