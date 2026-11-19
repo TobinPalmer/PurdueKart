@@ -1,0 +1,48 @@
+# Contributing to Campus Circuit
+
+Campus Circuit is an original arcade kart racer set around Purdue landmarks. It runs in Godot 4.7.2 and supports solo play, two-player local split-screen, and two-computer LAN play. The project entry point is `main.tscn`. See the [player README](README.md) for controls and launch instructions.
+
+## Where to contribute
+
+When choosing unassigned work, look for reproducible problems or missing coverage in these areas. These are starting points for investigation.
+
+- **Race flow and controls.** Exercise course selection, countdown, pause and resume, recovery, results, replay, and course records. Check keyboard and controller behavior in solo and split-screen, including the single-controller assignment to Player 2 in split-screen.
+- **Course and kart behavior.** Play Bell Tower Circuit and Union Run after route or handling changes. Check that AI can finish, laps register, recovery returns karts to the route, and pickups and drifts work where expected.
+- **LAN reliability.** Exercise joining, racing, replay, returning to the lobby, and disconnect cleanup from both peers. Local loopback tests cover the session and game, while testing on two computers can reveal issues with joining over an actual LAN.
+- **Presentation and packaging.** Check HUD legibility, camera framing, effects, and audio in solo and split-screen. Verify the Windows export can find course data and launch with its companion PCK when changing resources or export settings.
+
+## Code map
+
+| Area | Entry points |
+| --- | --- |
+| Race lifecycle, input, views, and records | `main.tscn`, `main.gd` |
+| Driving, AI, items, and skid effects | `racing/` |
+| Campus routes, landmarks, scenery, and course events | `map/campus.gd`, `map/campus_layout.json`, `map/campus_event.gd` |
+| Menus, HUD, and results | `ui/interface.gd` |
+| LAN session, RPCs, and snapshots | `net/session.gd`, with race integration in `main.gd` |
+| Lighting, cameras, crowds, and sound | `presentation.gd`, `race_day/`, `audio.gd`, `sound/` |
+
+## Make a change
+
+- Check `git status --short --branch` before editing. Keep the diff focused, follow nearby GDScript patterns, and use the existing scene, UI signals, and race lifecycle for gameplay changes.
+- Preserve LAN host authority. The client sends driver inputs and applies host snapshots. Update the sender, receiver, and game integration together when changing their shared data. The default LAN port is UDP 24680.
+- Keep the closed route, visible road, kart boundaries, and recoverable positions aligned when editing a course. Preserve the map attribution in [map/README.md](map/README.md) and document the source and license of any new third-party assets.
+- Keep track of new or changed Godot `.uid` and `.import` sidecars alongside the resources they describe. Generated `.godot/` and `build/` output stays local. Keep the project runnable with the Godot version in the README unless the task includes a version upgrade.
+- Update [README.md](README.md) when controls, launch steps, LAN setup, or packaging instructions change. Use a focused commit message that describes the change and report the checks you ran and any gaps.
+
+## Verify before handoff
+
+From the project root, import assets on a fresh checkout, then run the checks relevant to your change. If your executable is called `godot4`, substitute it for `godot` and set `GODOT=godot4` when invoking the LAN scripts.
+
+```sh
+godot --headless --path . --editor --import --quit
+godot --headless --path . --script racing/test_kart.gd
+godot --headless --path . --script tests/race_flow.gd
+./tests/lan_loopback.sh
+./tests/lan_game.sh
+git diff --check
+```
+
+- Run the kart check for handling or route changes. Run the race-flow check for changes to the main scene, UI, race state, or courses. Run both LAN checks for session changes or shared race logic. The full-game LAN check uses UDP 24680, so stop any local host using that port before running it.
+- Launch `godot --path .` for changes that need a visual, audio, or input check. Use the affected play modes and courses.
+- For packaging changes, install the matching Windows export template and use the `Windows Desktop` preset in `export_presets.cfg`. The exported executable and PCK belong together.
