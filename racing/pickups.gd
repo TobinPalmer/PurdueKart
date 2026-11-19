@@ -5,6 +5,8 @@ const Kart = preload("res://racing/kart.gd")
 const ROW_SPACING := 2.38
 
 var _tokens: Array[Node3D] = []
+var _discs: Dictionary[Vector3, CylinderMesh] = {}
+var _rings: Dictionary[Vector2, TorusMesh] = {}
 var _time := 0.0
 
 
@@ -79,18 +81,24 @@ func _mesh(parent: Node3D, point: Vector3, mesh: Mesh, material: Material) -> Me
 
 
 func _disc(parent: Node3D, point: Vector3, top: float, bottom: float, height: float, material: Material) -> MeshInstance3D:
-	var mesh := CylinderMesh.new()
-	mesh.top_radius = top
-	mesh.bottom_radius = bottom
-	mesh.height = height
-	mesh.radial_segments = 36
-	return _mesh(parent, point, mesh, material)
+	var dimensions := Vector3(top, bottom, height)
+	if not _discs.has(dimensions):
+		var mesh := CylinderMesh.new()
+		mesh.top_radius = top
+		mesh.bottom_radius = bottom
+		mesh.height = height
+		mesh.radial_segments = 36
+		_discs[dimensions] = mesh
+	return _mesh(parent, point, _discs[dimensions], material)
 
 
 func _ring(parent: Node3D, point: Vector3, inner: float, outer: float, material: Material) -> MeshInstance3D:
-	var mesh := TorusMesh.new()
-	mesh.inner_radius = inner
-	mesh.outer_radius = outer
-	mesh.rings = 40
-	mesh.ring_segments = 8
-	return _mesh(parent, point, mesh, material)
+	var radii := Vector2(inner, outer)
+	if not _rings.has(radii):
+		var mesh := TorusMesh.new()
+		mesh.inner_radius = inner
+		mesh.outer_radius = outer
+		mesh.rings = 40
+		mesh.ring_segments = 8
+		_rings[radii] = mesh
+	return _mesh(parent, point, _rings[radii], material)
