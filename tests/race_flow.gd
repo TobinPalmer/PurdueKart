@@ -19,6 +19,11 @@ func run():
 	for track in range(game.campus.titles.size()):
 		game.ui.start_requested.emit(track,2)
 		check(game.karts.size()==6 and game.cameras.size()==2,"Split-screen grid")
+		game.finish_times = {0: 60.0, 1: 60.0}
+		game.refresh_hud()
+		check(game.ui._hud[0].place.text == "1ST" and game.ui._hud[1].place.text == "2ND",
+			"Same-frame finishers have distinct places in grid order")
+		game.finish_times.clear()
 		for i in range(185): game._physics_process(1.0/60)
 		Input.action_press("ui_cancel")
 		var pause := InputEventAction.new()

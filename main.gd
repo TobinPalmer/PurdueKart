@@ -222,6 +222,16 @@ func update_camera(i:int,dt:float):
 	var camera := cameras[i]
 	presentation.follow(camera,kart.position,kart.heading,kart.speed,kart.boost_time,kart.drifting,dt)
 
+func ranks_ahead(a:int, b:int) -> bool:
+	if finish_times.has(a) != finish_times.has(b):
+		return finish_times.has(a)
+	if finish_times.has(a):
+		if finish_times[a] != finish_times[b]:
+			return finish_times[a] < finish_times[b]
+	elif karts[a].progress != karts[b].progress:
+		return karts[a].progress > karts[b].progress
+	return a < b
+
 func refresh_hud():
 	var positions := PackedVector3Array()
 	for kart in karts: positions.append(kart.position)
@@ -230,10 +240,7 @@ func refresh_hud():
 		var i := local_index if networked else screen
 		var place := 1
 		for j in range(karts.size()):
-			if i == j: continue
-			if finish_times.has(i):
-				if finish_times.has(j) and finish_times[j] < finish_times[i]: place += 1
-			elif finish_times.has(j) or karts[j].progress > karts[i].progress or (is_equal_approx(karts[j].progress,karts[i].progress) and j<i): place += 1
+			if ranks_ahead(j,i): place += 1
 		ui.update_hud(screen,mini(3,karts[i].lap),absf(karts[i].speed)*3.6,place,karts[i].item_name,finish_times.get(i,elapsed),karts[i].boost_time,karts[i].drifting)
 
 func _physics_process(dt):
@@ -317,11 +324,7 @@ func end_race():
 	audio.cue(&"finish")
 	audio.music_scene(&"results")
 	var order := range(karts.size())
-	order.sort_custom(func(a,b):
-		if finish_times.has(a) and finish_times.has(b): return finish_times[a]<finish_times[b]
-		if finish_times.has(a): return true
-		if finish_times.has(b): return false
-		return karts[a].progress>karts[b].progress)
+	order.sort_custom(ranks_ahead)
 	var lines := []
 	for i in order:
 		var who:String = ("P%d · " % (i+1) if i<players else "") + NAMES[i]
