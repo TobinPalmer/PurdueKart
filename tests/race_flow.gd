@@ -64,6 +64,15 @@ func run():
 		game.ui.start_requested.emit(track,2)
 		if track == 0: check_controllers()
 		check(game.karts.size()==6 and game.cameras.size()==2,"Split-screen grid")
+		var recovering_kart = game.karts[1]
+		var other_view: Transform3D = game.cameras[0].transform
+		recovering_kart.heading += PI
+		game.update_camera(1, 1.0)
+		recovering_kart.step(1.0/60, 0.0, 0.0, false, false, true)
+		game.update_camera(1, 1.0/60)
+		check(game.cameras[1].is_position_in_frustum(recovering_kart.position + Vector3.UP),
+			"Recovery from facing backward keeps the kart in view on track %d" % track)
+		check(game.cameras[0].transform == other_view, "Recovery preserves the other driver's view")
 		game.finish_times = {0: 60.0, 1: 60.0}
 		game.refresh_hud()
 		check(game.ui._hud[0].place.text == "1ST" and game.ui._hud[1].place.text == "2ND",

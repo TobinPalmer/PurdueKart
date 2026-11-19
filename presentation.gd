@@ -127,7 +127,8 @@ func follow(camera: Camera3D, kart_position: Vector3, heading: float, speed: flo
 	var distance := 6.4 + pace * 0.5 + boost * 1.0
 	var height := 3.18 + pace * 0.20
 	var target := kart_position - forward * distance + Vector3.UP * height
-	var snap := delta >= 0.5 or camera.position.distance_squared_to(target) > 235.0
+	var ahead_of_kart := (camera.position - kart_position).dot(forward) > 0.0
+	var snap := ahead_of_kart or delta >= 0.5 or camera.position.distance_squared_to(target) > 235.0
 	var blend := 1.0 if snap else 1.0 - exp(-11.0 * delta)
 	camera.position = camera.position.lerp(target, blend)
 	var aim := kart_position + Vector3.UP * 1.50 + forward * (6.0 + pace * 2.1)
