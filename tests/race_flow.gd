@@ -12,7 +12,12 @@ func _initialize():
 
 func run():
 	game = load("res://main.tscn").instantiate()
-	game.records_path = ""
+	var record_path := "user://race_flow_%d_%d.cfg" % [OS.get_process_id(), Time.get_ticks_usec()]
+	var saved := ConfigFile.new()
+	saved.set_value("best_time", "0", "invalid")
+	saved.set_value("best_time", "1", 1.0)
+	check(saved.save(record_path) == OK, "Create isolated course records")
+	game.records_path = record_path
 	root.add_child(game)
 	await process_frame
 	check(game.state == "menu","Initial menu")
@@ -54,6 +59,12 @@ func run():
 			game._physics_process(1.0/60)
 			if game.state=="results": break
 		check(game.state=="results" and game.finish_times.has(0) and game.finish_times.has(1),"Both players classified on track %d" % track)
+		if track == 0:
+			check(game.ui._page == "results", "A damaged course record allows results to open")
+			check(saved.load(record_path) == OK, "Load the updated records from disk")
+			var best: Variant = saved.get_value("best_time", "0")
+			check(best is float and is_equal_approx(best, minf(game.finish_times[0], game.finish_times[1])),
+				"Store the faster split-screen finish for Bell Tower Circuit")
 		game.ui.restart_requested.emit()
 		check(game.state=="grid" and game.elapsed==0,"Fresh restart")
 		game.ui.menu_requested.emit()
@@ -63,5 +74,14 @@ func run():
 	game.open_menu()
 	game.queue_free()
 	await create_timer(0.4).timeout
+	game = load("res://main.tscn").instantiate()
+	game.records_path = record_path
+	root.add_child(game)
+	check(game.records.get_value("best_time", "0") == saved.get_value("best_time", "0")
+		and game.records.get_value("best_time", "1") == 1.0,
+		"Restart restores both courses and preserves a faster Union Run record")
+	game.queue_free()
+	await process_frame
+	check(DirAccess.remove_absolute(record_path) == OK, "Clean up isolated course records")
 	print("Race flow verification failures: ",failures)
 	quit(1 if failures else 0)
