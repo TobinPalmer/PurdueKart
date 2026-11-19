@@ -444,7 +444,7 @@ func _render_menu(focus_name := "") -> void:
 
 	var focus_target := _content.find_child(focus_name, true, false) as Button if not focus_name.is_empty() else launch
 	if focus_target and not focus_target.disabled:
-		focus_target.grab_focus.call_deferred()
+		focus_target.grab_focus()
 
 
 func set_selected_track(course: int) -> void:
@@ -792,8 +792,8 @@ func show_results(lines: Array) -> void:
 			record.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	if _local_index == 1:
 		var menu := _button(_content, "MAIN MENU", Rect2(61, 610, 338, 58), _menu, true)
-		menu.grab_focus.call_deferred()
+		menu.grab_focus()
 	else:
 		var retry := _button(_content, "RACE AGAIN   →", Rect2(61, 610, 338, 58), _restart, true)
-		retry.grab_focus.call_deferred()
+		retry.grab_focus()
 		_button(_content, "MAIN MENU", Rect2(412, 610, 266, 58), _menu)
