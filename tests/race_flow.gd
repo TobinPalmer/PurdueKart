@@ -81,7 +81,7 @@ func run():
 		and game.records.get_value("best_time", "1") == 1.0,
 		"Restart restores both courses and preserves a faster Union Run record")
 	game.queue_free()
-	await process_frame
+	await create_timer(0.4).timeout
 	check(DirAccess.remove_absolute(record_path) == OK, "Clean up isolated course records")
 	print("Race flow verification failures: ",failures)
 	quit(1 if failures else 0)
