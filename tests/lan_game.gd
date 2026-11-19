@@ -17,6 +17,7 @@ func _run() -> void:
 		_fail("Pass host or client after --")
 		return
 	_game = Race.instantiate()
+	_game.records_path = ""
 	root.add_child(_game)
 	await process_frame
 	if _game.state != "menu":
@@ -57,6 +58,23 @@ func _host() -> void:
 	if not await _wait_until(func(): return _game.karts[1].position.distance_to(paused_position) > 1.0):
 		_fail("Remote kart failed to resume movement on the host")
 		return
+	if not await _wait_until(func(): return _game.lan.remote_controls()[0] == 0.0):
+		_fail("The client did not release the accelerator after resuming")
+		return
+	# Finish both drivers on the same tick through the normal race classification.
+	_game.karts[0].finished = true
+	_game.karts[1].finished = true
+	if not await _wait_until(func(): return _game.state == "results"):
+		_fail("Host failed to classify both drivers")
+		return
+	# The client sends an item press to acknowledge its results assertions.
+	if not await _wait_until(func(): return _game.lan.remote_controls()[3]):
+		_fail("Client failed to acknowledge the results")
+		return
+	_game.ui.restart_requested.emit()
+	if _game.state != "grid" or not _game.finish_times.is_empty() or _game.elapsed != 0:
+		_fail("Host replay retained the previous classification or clock")
+		return
 	if not await _wait_until(func(): return not _game.lan.connected and _game.state == "network"):
 		_fail("Client exit did not update host connection state")
 		return
@@ -92,6 +110,26 @@ func _client() -> void:
 		_fail("The client did not resume from the host pause")
 		return
 	_accelerate(false)
+	if not await _wait_until(func(): return _game.state == "results"):
+		_fail("The client did not reach results")
+		return
+	if not _game.finish_times.has(0) or not _game.finish_times.has(1) or _game.finish_times[0] != _game.finish_times[1]:
+		_fail("The client did not receive both same-tick finish times")
+		return
+	_game.ui.restart_requested.emit()
+	if _game.state != "results":
+		_fail("Client replay bypassed host authority")
+		return
+	_game.lan.send_controls([0, 0, false, true, false])
+	if not await _wait_until(func(): return _game.state == "grid"):
+		_fail("The client did not receive the host replay")
+		return
+	if not _game.finish_times.is_empty() or _game.elapsed != 0 or _game.karts[1].finished or _game.course != 1:
+		_fail("Client replay did not start a fresh grid on the host course")
+		return
+	if not await _wait_until(func(): return _game.state == "race"):
+		_fail("The replay countdown never reached the race")
+		return
 	_game.ui.menu_requested.emit()
 	if _game.state != "menu" or _game.lan.connected or not _game.karts.is_empty():
 		_fail("Client failed to disconnect and return to the menu")
