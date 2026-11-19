@@ -22,6 +22,14 @@ When choosing unassigned work, look for reproducible problems or missing coverag
 | LAN session, RPCs, and snapshots | `net/session.gd`, with race integration in `main.gd` |
 | Lighting, cameras, crowds, and sound | `presentation.gd`, `race_day/`, `audio.gd`, `sound/` |
 
+## Agent orchestration
+
+Use Astra as the lead orchestrator when available. Astra owns the plan, decisions that affect multiple systems, integration, and final verification. For focused changes, Astra can work directly. Delegate when a task has a clear scope and independent work can proceed usefully in parallel.
+
+- **Sol** handles substantial implementation, debugging, and testing. For example, assign Sol a kart handling fix with its regression check or a LAN state change across `net/session.gd` and `main.gd`.
+- **Luna** handles bounded investigation and mechanical work. For example, ask Luna to trace how a route is loaded, locate relevant smoke tests, or summarize a failing test log with file references.
+- **Astra** gives each delegate an expected result, context, and verification criteria. Assign distinct file ownership for edits in a shared checkout. Astra reviews the findings and diffs, resolves dependencies, runs the relevant integration checks, and handles commits or pushes when requested.
+
 ## Make a change
 
 - Check `git status --short --branch` before editing. Keep the diff focused, follow nearby GDScript patterns, and use the existing scene, UI signals, and race lifecycle for gameplay changes.
