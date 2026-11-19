@@ -43,6 +43,8 @@ For split-screen play, choose two players. Both players can use the keyboard, or
 
 For a LAN race, choose **Host** on one computer and **Join** on the other, then enter the host computer's local IP address. Both computers must be on the same network. The game uses UDP port **24680**. The host selects the course and simulates the race.
 
+Press **Escape** to leave the address dialog or cancel a pending connection.
+
 ## Windows build
 
 A packaged build can be launched by running `Campus Circuit.exe` with `Campus Circuit.pck` beside it. To export from source, open the project in Godot 4.7.2, install the matching Windows export template, and export the Windows Desktop preset.

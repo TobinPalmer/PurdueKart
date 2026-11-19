@@ -16,6 +16,19 @@ func run():
 	root.add_child(game)
 	await process_frame
 	check(game.state == "menu","Initial menu")
+	var menu_focus := root.gui_get_focus_owner()
+	game.ui._join_dialog()
+	var escape := InputEventKey.new()
+	escape.keycode = KEY_ESCAPE
+	escape.pressed = true
+	root.push_input(escape)
+	check(game.ui._overlay == null and root.gui_get_focus_owner() == menu_focus,
+		"Escape closes address entry and returns focus to the menu")
+	game.ui.show_network_status("Waiting for a driver")
+	game.state = "network"
+	root.push_input(escape)
+	check(game.state == "menu" and game.ui._overlay == null,
+		"Escape cancels the connection and returns to the menu")
 	for track in range(game.campus.titles.size()):
 		game.ui.start_requested.emit(track,2)
 		check(game.karts.size()==6 and game.cameras.size()==2,"Split-screen grid")

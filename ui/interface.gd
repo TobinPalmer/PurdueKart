@@ -36,6 +36,7 @@ var _screen: Control
 var _content: Control
 var _backdrop: Rect2
 var _overlay: Control
+var _cancel_dialog: Callable
 var _curtain: ColorRect
 var _covered_controls: Dictionary = {}
 var _previous_focus: Control
@@ -334,6 +335,7 @@ func _clear(page: String) -> void:
 		_content.hide()
 		_content.queue_free()
 	_overlay = null
+	_cancel_dialog = Callable()
 	_covered_controls.clear()
 	_previous_focus = null
 	_banners.clear()
@@ -468,7 +470,7 @@ func _host() -> void:
 
 
 func _join_dialog() -> void:
-	_modal("JOIN LAN RACE")
+	_modal("JOIN LAN RACE", hide_pause)
 	_text(_overlay, "HOST IP ADDRESS", Rect2(419, 265, 442, 24), 15, GOLD, _label_font)
 	var address := LineEdit.new()
 	address.position = Vector2(419, 295)
@@ -501,7 +503,7 @@ func _join(address: LineEdit) -> void:
 
 
 func show_network_status(message: String, failed := false) -> void:
-	_modal("CONNECTION ERROR" if failed else "LAN MULTIPLAYER")
+	_modal("CONNECTION ERROR" if failed else "LAN MULTIPLAYER", _cancel_network)
 	var detail := _text(_overlay, message, Rect2(419, 273, 442, 130), 22)
 	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var cancel := _button(_overlay, "BACK" if failed else "CANCEL", Rect2(419, 449, 442, 52), _cancel_network)
@@ -691,8 +693,15 @@ func banner(value: String) -> void:
 			pulse.tween_property(message, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
-func _modal(title: String) -> void:
+func _input(event: InputEvent) -> void:
+	if _cancel_dialog.is_valid() and event.is_action_pressed("ui_cancel"):
+		get_viewport().set_input_as_handled()
+		_cancel_dialog.call()
+
+
+func _modal(title: String, cancel := Callable()) -> void:
 	hide_pause()
+	_cancel_dialog = cancel
 	_previous_focus = get_viewport().gui_get_focus_owner()
 	for node in _content.find_children("*", "Control", true, false):
 		var control := node as Control
@@ -723,6 +732,7 @@ func show_pause() -> void:
 
 
 func hide_pause() -> void:
+	_cancel_dialog = Callable()
 	if is_instance_valid(_overlay):
 		_overlay.hide()
 		_overlay.queue_free()
