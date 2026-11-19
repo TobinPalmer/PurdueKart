@@ -319,6 +319,7 @@ func _physics_process(dt):
 		if finish_times.has(0) and (players==1 or finish_times.has(1)): end_race()
 
 func end_race():
+	client_overlay = false
 	state = "results"
 	audio.engine(0,false)
 	audio.cue(&"finish")
@@ -378,7 +379,9 @@ func connection_changed(connected:bool, message:String):
 		lan.start_race(course)
 		start_race(course,2)
 	elif not connected:
+		client_overlay = false
 		audio.engine(0,false)
+		audio.music_scene(&"menu")
 		state = "network"
 		ui.show_network_error(message)
 

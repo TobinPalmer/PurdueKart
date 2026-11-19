@@ -78,7 +78,10 @@ func _host() -> void:
 	if not await _wait_until(func(): return not _game.lan.connected and _game.state == "network"):
 		_fail("Client exit did not update host connection state")
 		return
-	_game.ui.cancel_network_requested.emit()
+	if not await _wait_until(func(): return _game.state == "grid" and _game.lan.remote_controls()[3]):
+		_fail("The returning client did not open its menu on the new grid")
+		return
+	_game.ui.menu_requested.emit()
 	if _game.state != "menu" or not _game.karts.is_empty():
 		_fail("Host could not return to a clean menu")
 		return
@@ -109,9 +112,16 @@ func _client() -> void:
 	if not await _wait_until(func(): return _game.state == "race" and _game.elapsed > paused_time + 0.22):
 		_fail("The client did not resume from the host pause")
 		return
-	_accelerate(false)
+	_open_client_menu()
+	if not _game.client_overlay or _game.state != "race":
+		_fail("The client's menu should leave the host race running")
+		return
 	if not await _wait_until(func(): return _game.state == "results"):
 		_fail("The client did not reach results")
+		return
+	_accelerate(false)
+	if _game.client_overlay or _game.ui._overlay != null:
+		_fail("Race results must dismiss the client's driving menu")
 		return
 	if not _game.finish_times.has(0) or not _game.finish_times.has(1) or _game.finish_times[0] != _game.finish_times[1]:
 		_fail("The client did not receive both same-tick finish times")
@@ -134,7 +144,30 @@ func _client() -> void:
 	if _game.state != "menu" or _game.lan.connected or not _game.karts.is_empty():
 		_fail("Client failed to disconnect and return to the menu")
 		return
+	_game.ui.join_requested.emit("127.0.0.1")
+	if not await _wait_until(func(): return _game.state == "grid"):
+		_fail("Client could not rejoin the waiting host")
+		return
+	_open_client_menu()
+	_game.lan.send_controls([0, 0, false, true, false])
+	if not await _wait_until(func(): return _game.state == "network"):
+		_fail("Host departure did not reach the client's driving menu")
+		return
+	if _game.client_overlay or _game.ui._overlay == null or _game.audio._scene != &"menu":
+		_fail("Connection loss must replace the driving menu and leave the race soundtrack")
+		return
+	_game.ui.cancel_network_requested.emit()
+	if _game.state != "menu" or not _game.karts.is_empty():
+		_fail("Client could not return to the menu after the host left")
+		return
 	await _pass("client")
+
+
+func _open_client_menu() -> void:
+	var pause := InputEventAction.new()
+	pause.action = "ui_cancel"
+	pause.pressed = true
+	root.push_input(pause)
 
 
 func _pass(role: String) -> void:
