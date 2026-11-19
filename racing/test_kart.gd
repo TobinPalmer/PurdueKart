@@ -2,11 +2,46 @@ extends SceneTree
 ## Run with godot --headless --path . --script racing/test_kart.gd.
 
 const Kart = preload("res://racing/kart.gd")
+const Pickups = preload("res://racing/pickups.gd")
 const STEP := 1.0 / 60.0
 
 
 func _initialize() -> void:
 	call_deferred("_run")
+
+
+func _check_pickup_rows(route: PackedVector3Array, course: int) -> bool:
+	var passed := true
+	var markers := Pickups.new()
+	markers.build(route)
+	if markers.get_child_count() != Kart.PICKUP_FRACTIONS.size() * 3:
+		markers.free()
+		return _check(false, "Each pickup station should have three marked lanes")
+	var driver := Kart.new()
+	root.add_child(driver)
+	for lane in 3:
+		driver.setup(route, 0, Color.ORANGE, false)
+		for station in Kart.PICKUP_FRACTIONS.size():
+			var stand := markers.get_child(station * 3 + lane) as Node3D
+			var forward := stand.transform.basis.z
+			var distance: float = driver.get_route_length() * Kart.PICKUP_FRACTIONS[station]
+			var approach := stand.position - forward * 1.2 + Vector3.UP * 0.04
+			driver.progress = driver._track_projection(approach, distance).w
+			driver._place_on_route(driver.progress, 0.0)
+			driver.position = approach
+			driver.speed = 8.0
+			for frame in 24:
+				driver.step(STEP, 1.0, 0.0, false, false, false)
+				if not driver.item_name.is_empty():
+					break
+			var offset := driver.position.distance_to(stand.position)
+			passed = _check(not driver.item_name.is_empty() and offset < 0.5,
+				"Course %d station %d lane %d should award an item at the medallion (offset %.2f m)" %
+				[course, station, lane, offset]) and passed
+			driver.item_name = ""
+	driver.free()
+	markers.free()
+	return passed
 
 
 func _run() -> void:
@@ -16,6 +51,7 @@ func _run() -> void:
 		var course_route := PackedVector3Array()
 		for point in campus["routes"][course]:
 			course_route.append(Vector3(point[0], 0.0, point[1]))
+		passed = _check_pickup_rows(course_route, course) and passed
 		var karts: Array = []
 		var ai_used_slipstream := false
 		for grid in 6:
