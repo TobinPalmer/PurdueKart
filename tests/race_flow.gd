@@ -10,6 +10,32 @@ func check(ok:bool, message:String):
 func _initialize():
 	call_deferred("run")
 
+func trigger(device:int, strength:float):
+	var event := InputEventJoypadMotion.new()
+	event.device = device
+	event.axis = JOY_AXIS_TRIGGER_RIGHT
+	event.axis_value = strength
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+func check_controllers():
+	var pads: Array[int] = [9]
+	game._assign_pads(pads)
+	trigger(9, 0.75)
+	check(game.controls(0)[0] == 0 and game.controls(1)[0] == 0.75, "Single pad drives P2")
+	pads.append(3)
+	game._assign_pads(pads)
+	trigger(3, 0.25)
+	check(game.controls(0)[0] == 0.25 and game.controls(1)[0] == 0.75,
+		"Connecting another pad preserves P2's controller")
+	pads.erase(9)
+	game._assign_pads(pads)
+	check(game.controls(0)[0] == 0 and game.controls(1)[0] == 0.25,
+		"Remaining split-screen controller drives P2")
+	trigger(9, 0.0)
+	trigger(3, 0.0)
+	game._assign_pads(Input.get_connected_joypads())
+
 func run():
 	game = load("res://main.tscn").instantiate()
 	var record_path := "user://race_flow_%d_%d.cfg" % [OS.get_process_id(), Time.get_ticks_usec()]
@@ -36,6 +62,7 @@ func run():
 		"Escape cancels the connection and returns to the menu")
 	for track in range(game.campus.titles.size()):
 		game.ui.start_requested.emit(track,2)
+		if track == 0: check_controllers()
 		check(game.karts.size()==6 and game.cameras.size()==2,"Split-screen grid")
 		game.finish_times = {0: 60.0, 1: 60.0}
 		game.refresh_hud()
@@ -71,6 +98,11 @@ func run():
 		check(game.state=="menu" and game.karts.is_empty(),"Return to menu")
 	game.start_race(0,1)
 	check(game.cameras.size()==1,"Solo view")
+	var solo_pads: Array[int] = [9]
+	game._assign_pads(solo_pads)
+	trigger(9, 0.75)
+	check(game.controls(0)[0] == 0.75, "Single pad drives the solo kart")
+	trigger(9, 0.0)
 	game.open_menu()
 	game.queue_free()
 	await create_timer(0.4).timeout

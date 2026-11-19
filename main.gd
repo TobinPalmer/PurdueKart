@@ -26,6 +26,7 @@ var screens := VBoxContainer.new()
 var cameras: Array[Camera3D] = []
 var karts: Array = []
 var last_buttons: Array = []
+var driver_pads: Array[int] = [-1, -1]
 var finish_times := {}
 var race_world: World3D
 var state := "menu"
@@ -41,6 +42,7 @@ var records := ConfigFile.new()
 var records_path := "user://course_records.cfg"
 
 func _ready():
+	Input.joy_connection_changed.connect(_on_pad_connection_changed)
 	if not records_path.is_empty() and FileAccess.file_exists(records_path): records.load(records_path)
 	add_child(screens)
 	screens.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -140,6 +142,7 @@ func open_menu():
 func start_race(index:int, human_count:int):
 	course = index
 	players = clampi(human_count,1,2)
+	_assign_pads(Input.get_connected_joypads())
 	clear_karts()
 	clear_views()
 	load_course(course)
@@ -195,6 +198,26 @@ func resume_race():
 	audio.music_scene(&"final_lap" if karts[0].lap>=3 else StringName(state))
 	ui.hide_pause()
 
+func _on_pad_connection_changed(_device:int, _connected:bool) -> void:
+	_assign_pads(Input.get_connected_joypads())
+
+func _assign_pads(devices:Array[int]) -> void:
+	var split := players == 2 and not networked
+	if devices.size() < 2 or not split:
+		driver_pads.fill(-1)
+		if not devices.is_empty():
+			driver_pads[1 if split else 0] = devices[0]
+		return
+	# Keep connected drivers in their seats when another pad joins.
+	for i in driver_pads.size():
+		if driver_pads[i] not in devices:
+			driver_pads[i] = -1
+	for id in devices:
+		var seat := driver_pads.find(-1)
+		if seat < 0: break
+		if id not in driver_pads:
+			driver_pads[seat] = id
+
 func controls(i:int) -> Array:
 	var keys:Array = [KEY_W,KEY_S,KEY_A,KEY_D,KEY_SPACE,KEY_E,KEY_R] if i==0 else [KEY_UP,KEY_DOWN,KEY_LEFT,KEY_RIGHT,KEY_SHIFT,KEY_ENTER,KEY_BACKSPACE]
 	var thrust := float(Input.is_key_pressed(keys[0])) - float(Input.is_key_pressed(keys[1]))
@@ -202,11 +225,8 @@ func controls(i:int) -> Array:
 	var drift := Input.is_key_pressed(keys[4])
 	var item := Input.is_key_pressed(keys[5])
 	var reset := Input.is_key_pressed(keys[6])
-	var devices := Input.get_connected_joypads()
-	# In split screen a single pad pairs with P2, leaving P1 the keyboard.
-	var slot := i if networked or players == 1 or devices.size() >= 2 else i-1
-	if slot >= 0 and slot < devices.size():
-		var id := devices[slot]
+	var id := driver_pads[i]
+	if id >= 0:
 		var x := Input.get_joy_axis(id,JOY_AXIS_LEFT_X)
 		if absf(x)>0.15: steer=x
 		thrust = clampf(thrust + Input.get_joy_axis(id,JOY_AXIS_TRIGGER_RIGHT) - Input.get_joy_axis(id,JOY_AXIS_TRIGGER_LEFT),-1,1)
