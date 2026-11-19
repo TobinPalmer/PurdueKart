@@ -35,8 +35,21 @@ func _host() -> void:
 		_fail("LAN host could not open its game port")
 		return
 	print("LAN game host listening")
+	if not await _wait_until(func(): return _game.state == "race" or (_game.state == "grid" and _game.lan.remote_controls()[0] > 0.9)):
+		_fail("The host never reached the starting grid")
+		return
+	if _game.state != "grid":
+		_fail("The host never received the accelerator held on the grid")
+		return
+	if _game.elapsed != 0 or _game.karts[1].speed != 0:
+		_fail("Holding the accelerator moved the client before the start")
+		return
 	if not await _wait_until(func(): return _game.state == "race"):
 		_fail("The host never reached the race after joining")
+		return
+	await physics_frame
+	if _game.karts[1].speed <= 0:
+		_fail("The client missed the first driving tick despite holding the accelerator")
 		return
 	if not await _wait_until(func(): return _game.karts[1].speed > 8.0 and _game.karts[1].progress > 1.0):
 		_fail("Remote input did not move the kart in the authoritative host simulation")
@@ -90,8 +103,8 @@ func _host() -> void:
 
 func _client() -> void:
 	_game.ui.join_requested.emit("127.0.0.1")
-	if not await _wait_until(func(): return _game.state == "race"):
-		_fail("Client did not receive start and grid countdown")
+	if not await _wait_until(func(): return _game.state == "grid"):
+		_fail("Client did not receive the starting grid")
 		return
 	if _game.course != 1 or _game.local_index != 1 or _game.cameras.size() != 1 or _game.karts.size() != 6:
 		_fail("Client did not render the host course with the remote driver view")

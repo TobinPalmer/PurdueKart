@@ -218,7 +218,7 @@ func _assign_pads(devices:Array[int]) -> void:
 		if id not in driver_pads:
 			driver_pads[seat] = id
 
-func controls(i:int) -> Array:
+func controls(i:int, allow_actions := true) -> Array:
 	var keys:Array = [KEY_W,KEY_S,KEY_A,KEY_D,KEY_SPACE,KEY_E,KEY_R] if i==0 else [KEY_UP,KEY_DOWN,KEY_LEFT,KEY_RIGHT,KEY_SHIFT,KEY_ENTER,KEY_BACKSPACE]
 	var thrust := float(Input.is_key_pressed(keys[0])) - float(Input.is_key_pressed(keys[1]))
 	var steer := float(Input.is_key_pressed(keys[3])) - float(Input.is_key_pressed(keys[2]))
@@ -233,6 +233,8 @@ func controls(i:int) -> Array:
 		drift = drift or Input.is_joy_button_pressed(id,JOY_BUTTON_A)
 		item = item or Input.is_joy_button_pressed(id,JOY_BUTTON_X)
 		reset = reset or Input.is_joy_button_pressed(id,JOY_BUTTON_Y)
+	if not allow_actions:
+		return [thrust, -steer, drift, false, false]
 	var result := [thrust, -steer, drift, item and not last_buttons[i][0], reset and not last_buttons[i][1]]
 	last_buttons[i] = [item,reset]
 	return result
@@ -268,8 +270,9 @@ func _physics_process(dt):
 	spectators.update_listener(karts[local_index].position if racing else Vector3.ZERO, racing)
 	if networked and lan.connected and state in ["grid","race","paused","results"]:
 		if lan.is_client:
+			if state in ["grid","race"]:
+				lan.send_controls([0,0,false,false,false] if client_overlay else controls(0, state == "race"))
 			if state == "race":
-				lan.send_controls([0,0,false,false,false] if client_overlay else controls(0))
 				if client_overlay: audio.engine(0,false)
 				else: audio.drive(karts,[local_index])
 			for i in range(mini(karts.size(),rows.size())):
