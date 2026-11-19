@@ -6,6 +6,16 @@ const TIMEOUT_MS := 45000
 
 var _game
 
+class CountdownAudio extends "res://audio.gd":
+	var starting_cues: Array[String] = []
+
+	func cue(event: Variant, strength: float = 1.0) -> void:
+		if event == &"countdown":
+			starting_cues.append(str(ceili(get_parent().countdown)))
+		elif event == &"go":
+			starting_cues.append("GO")
+		super.cue(event, strength)
+
 
 func _initialize() -> void:
 	call_deferred("_run")
@@ -17,6 +27,8 @@ func _run() -> void:
 		_fail("Pass host or client after --")
 		return
 	_game = Race.instantiate()
+	_game.audio.free()
+	_game.audio = CountdownAudio.new()
 	_game.records_path = ""
 	root.add_child(_game)
 	await process_frame
@@ -48,6 +60,9 @@ func _host() -> void:
 		_fail("The host never reached the race after joining")
 		return
 	await physics_frame
+	if _game.audio.starting_cues != ["3", "2", "1", "GO"]:
+		_fail("Host countdown cues: %s" % str(_game.audio.starting_cues))
+		return
 	if _game.karts[1].speed <= 0:
 		_fail("The client missed the first driving tick despite holding the accelerator")
 		return
@@ -113,6 +128,9 @@ func _client() -> void:
 	_accelerate(true)
 	if not await _wait_until(func(): return _game.karts[1].speed > 5.0 and _game.karts[1].position.distance_to(start_position) > 1.0):
 		_fail("The client did not render authoritative movement")
+		return
+	if _game.audio.starting_cues != ["3", "2", "1", "GO"]:
+		_fail("Client countdown cues: %s" % str(_game.audio.starting_cues))
 		return
 	if not await _wait_until(func(): return _game.state == "paused"):
 		_fail("Host pause did not reach the client")

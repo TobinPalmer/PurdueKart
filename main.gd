@@ -411,9 +411,12 @@ func connection_changed(connected:bool, message:String):
 func receive_snapshot(next:String, time:float, count:float, go:float, times:Dictionary, snapshots:Array):
 	if not networked or not lan.is_client or state == "network" or snapshots.size()!=karts.size(): return
 	var old := state
+	var previous_count := ceili(countdown)
 	state = next
 	elapsed = time
 	countdown = count
+	if state == "grid" and ceili(countdown) < previous_count:
+		audio.cue(&"countdown")
 	go_timer = go
 	finish_times = times
 	rows = snapshots

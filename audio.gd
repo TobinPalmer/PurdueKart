@@ -78,7 +78,7 @@ class VehicleVoice:
 
 
 var music_enabled := true
-var _music := AudioStreamPlayer.new()
+@onready var _music := AudioStreamPlayer.new()
 var _score := AudioStreamSynchronized.new()
 var _scene: StringName = &"menu"
 var _duck := 0.0
