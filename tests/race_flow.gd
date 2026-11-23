@@ -69,6 +69,8 @@ func check_split_keyboard():
 	key(KEY_ENTER, false)
 
 func run():
+	var original_frame_limit := Engine.max_fps
+	Engine.max_fps = 0
 	game = load("res://main.tscn").instantiate()
 	var record_path := "user://race_flow_%d_%d.cfg" % [OS.get_process_id(), Time.get_ticks_usec()]
 	var saved := ConfigFile.new()
@@ -94,6 +96,7 @@ func run():
 		"Escape cancels the connection and returns to the menu")
 	for track in range(game.campus.titles.size()):
 		game.ui.start_requested.emit(track,2)
+		check(Engine.max_fps == 60, "Split-screen caps rendering at 60 FPS")
 		if track == 0: check_controllers()
 		check(game.karts.size()==6 and game.cameras.size()==2,"Split-screen grid")
 		check(game.ui._minimaps.size() == 2 and game.ui._minimaps[0].local_index == 0
@@ -138,8 +141,10 @@ func run():
 				"Store the faster split-screen finish for Bell Tower Circuit")
 		game.ui.restart_requested.emit()
 		check(game.state=="grid" and game.elapsed==0,"Fresh restart")
+		check(Engine.max_fps == 60, "Split-screen replay retains the frame limit")
 		game.ui.menu_requested.emit()
 		check(game.state=="menu" and game.karts.is_empty(),"Return to menu")
+		check(Engine.max_fps == 0, "Returning to the menu restores the unlimited frame rate")
 	game.start_race(0,1)
 	check(game.cameras.size()==1,"Solo view")
 	var solo_pads: Array[int] = [9]
@@ -156,8 +161,17 @@ func run():
 	check(game.records.get_value("best_time", "0") == saved.get_value("best_time", "0")
 		and game.records.get_value("best_time", "1") == 1.0,
 		"Restart restores both courses and preserves a faster Union Run record")
+	Engine.max_fps = 45
+	game.start_race(0, 2)
+	check(Engine.max_fps == 45, "Split-screen preserves an existing lower frame limit")
+	game.open_menu()
+	Engine.max_fps = 120
+	game.start_race(0, 2)
+	check(Engine.max_fps == 60, "Split-screen lowers an existing higher frame limit")
 	game.queue_free()
 	await create_timer(0.4).timeout
+	check(Engine.max_fps == 120, "Scene teardown restores the previous frame limit")
+	Engine.max_fps = original_frame_limit
 	check(DirAccess.remove_absolute(record_path) == OK, "Clean up isolated course records")
 	print("Race flow verification failures: ",failures)
 	quit(1 if failures else 0)

@@ -15,6 +15,7 @@ const DRIVER_KEYS = [
 	[KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_SHIFT, KEY_ENTER, KEY_BACKSPACE],
 ]
 const ITEM_BUTTON := JOY_BUTTON_X
+const SPLIT_SCREEN_FPS := 60
 
 const Session = preload("res://net/session.gd")
 var lan = Session.new()
@@ -46,6 +47,7 @@ var hud_timer := 0.0
 var menu_angle := 0.0
 var records := ConfigFile.new()
 var records_path := "user://course_records.cfg"
+var _previous_frame_limit := -1
 
 func _ready():
 	Input.joy_connection_changed.connect(_on_pad_connection_changed)
@@ -128,6 +130,7 @@ func load_course(index:int):
 	spectators.build(campus.route,index)
 
 func open_menu():
+	_restore_frame_limit()
 	networked = false
 	local_index = 0
 	client_overlay = false
@@ -145,6 +148,12 @@ func open_menu():
 func start_race(index:int, human_count:int):
 	course = index
 	players = clampi(human_count,1,2)
+	if players == 2 and not networked:
+		if _previous_frame_limit < 0:
+			_previous_frame_limit = Engine.max_fps
+			Engine.max_fps = mini(_previous_frame_limit, SPLIT_SCREEN_FPS) if _previous_frame_limit > 0 else SPLIT_SCREEN_FPS
+	else:
+		_restore_frame_limit()
 	_assign_pads(Input.get_connected_joypads())
 	clear_karts()
 	clear_views()
@@ -175,6 +184,15 @@ func start_race(index:int, human_count:int):
 	ui.banner("3")
 	audio.cue(&"countdown")
 	refresh_hud()
+
+func _restore_frame_limit() -> void:
+	if _previous_frame_limit < 0:
+		return
+	Engine.max_fps = _previous_frame_limit
+	_previous_frame_limit = -1
+
+func _exit_tree() -> void:
+	_restore_frame_limit()
 
 func _input(event):
 	if state in ["grid", "race"] and not client_overlay:
