@@ -544,40 +544,64 @@ func show_race(players: int) -> void:
 
 
 func _build_hud(player: int, players: int, effects: RaceEffects) -> void:
+	var split := players == 2
 	var viewport_height := SIZE.y / players
 	var top := viewport_height * player
 	var bottom := top + viewport_height
 	var identity := _local_index if _local_index >= 0 else player
 	var tint := GOLD if identity == 0 else BLUE
 	var translucent := Color("#111715ed")
-	var left := 25.0
-	var right := 1032.0
-	_box(_content, Rect2(left, top + 20, 149, 77), translucent)
-	_rect(_content, Rect2(left, top + 20, 4, 77), tint)
-	var place := _text(_content, "1ST", Rect2(left + 15, top + 45, 135, 48), 41, PAPER, _heading_font)
-	_text(_content, "P%d  /  POSITION" % (identity + 1), Rect2(left + 15, top + 27, 124, 20), 13, tint, _label_font)
-	_box(_content, Rect2(right, top + 20, 223, 65), translucent)
-	_rect(_content, Rect2(right + 111, top + 31, 1, 43), FRAME)
-	_text(_content, "LAP", Rect2(right + 13, top + 26, 95, 18), 13, tint, _label_font)
-	var lap := _text(_content, "1 / 3", Rect2(right + 13, top + 45, 96, 29), 23, PAPER, _body_font)
-	_text(_content, "TIME", Rect2(right + 123, top + 26, 95, 18), 13, tint, _label_font)
-	var time := _text(_content, "0:00.0", Rect2(right + 123, top + 45, 98, 29), 23, PAPER, _body_font)
-	_box(_content, Rect2(left, bottom - 76, 209, 53), translucent)
-	_text(_content, "ITEM  /  %s" % ("E" if player == 0 or _local_index >= 0 else "ENTER"), Rect2(left + 13, bottom - 71, 190, 18), 13, tint, _label_font)
-	var item := _text(_content, "—", Rect2(left + 13, bottom - 51, 184, 22), 18)
+	var place_bounds := Rect2(16, top + 12, 125, 57) if split else Rect2(25, top + 20, 149, 77)
+	var place_panel := _box(_content, place_bounds, translucent)
+	_rect(place_panel, Rect2(0, 0, 4, place_bounds.size.y), tint)
+	var position_title := "P%d / POSITION" if split else "P%d  /  POSITION"
+	_text(place_panel, position_title % (identity + 1),
+		Rect2(13, 5, 104, 18) if split else Rect2(15, 7, 124, 20), 13, tint, _label_font)
+	var place := _text(place_panel, "1ST", Rect2(15, 21 if split else 25, 105, 31 if split else 48),
+		28 if split else 41, PAPER, _heading_font)
+
+	var stats_bounds := Rect2(1094, top + 12, 170, 44) if split else Rect2(1032, top + 20, 223, 65)
+	var stats := _box(_content, stats_bounds, translucent)
+	var column := 68 if split else 111
+	var inset := 10 if split else 13
+	var value_y := 18 if split else 25
+	var value_height := 22 if split else 29
+	var value_font := 17 if split else 23
+	_rect(stats, Rect2(column, 7, 1, stats_bounds.size.y - 14), FRAME)
+	_text(stats, "LAP", Rect2(inset, 4, 50, 16), 13, tint, _label_font)
+	var lap := _text(stats, "1 / 3", Rect2(inset, value_y, column - inset, value_height), value_font)
+	_text(stats, "TIME", Rect2(column + inset, 4, 65, 16), 13, tint, _label_font)
+	var time := _text(stats, "0:00.0", Rect2(column + inset, value_y, stats_bounds.size.x - column - 2 * inset, value_height), value_font)
+
+	var item_bounds := Rect2(16, bottom - 47, 164, 34) if split else Rect2(25, bottom - 76, 209, 53)
+	var item_panel := _box(_content, item_bounds, translucent)
+	var empty_item := "ITEM" if split else "—"
+	var item := _text(item_panel, empty_item, Rect2(10, 0, 88, 34) if split else Rect2(13, 25, 184, 22), 16 if split else 18)
 	item.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_box(_content, Rect2(1102, bottom - 85, 153, 62), translucent)
-	var speed := _text(_content, "0", Rect2(1112, bottom - 81, 90, 49), 39, PAPER, _heading_font)
+	var item_hint := _text(item_panel, "", Rect2(101, 5, 54, 24) if split else Rect2(13, 5, 190, 18),
+		14 if split else 13, tint, _label_font)
+	if split:
+		_rect(item_panel, Rect2(99, 7, 1, 20), FRAME)
+		item_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+
+	var speed_bounds := Rect2(1150, bottom - 54, 114, 41) if split else Rect2(1102, bottom - 85, 153, 62)
+	var speed_panel := _box(_content, speed_bounds, translucent)
+	var speed := _text(speed_panel, "0", Rect2(5, 1, 58, 36) if split else Rect2(10, 4, 90, 49),
+		27 if split else 39, PAPER, _heading_font)
 	speed.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_text(_content, "KM/H", Rect2(1207, bottom - 67, 45, 30), 14, tint, _label_font)
-	var gauge := _rect(_content, Rect2(1102, bottom - 25, 0, 2), tint)
-	var pace_label := _text(_content, "", Rect2(1102, bottom - 118, 153, 28), 17, BOOST, _heading_font)
+	_text(speed_panel, "KM/H", Rect2(70, 4, 40, 34) if split else Rect2(105, 18, 45, 30), 14, tint, _label_font)
+	var gauge := _rect(speed_panel, Rect2(0, speed_bounds.size.y - 2, 0, 2), tint)
+	var pace_label := _text(_content, "", Rect2(speed_bounds.position.x, speed_bounds.position.y - 28, speed_bounds.size.x, 26),
+		16 if split else 17, BOOST, _heading_font)
 	pace_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	pace_label.add_theme_constant_override("outline_size", 6)
 	pace_label.add_theme_color_override("font_outline_color", INK)
-	var notice_panel := _box(_content, Rect2(422, bottom - 76, 436, 53), translucent)
-	_rect(notice_panel, Rect2(0, 0, 436, 3), tint)
-	var notice_label := _text(notice_panel, "", Rect2(14, 3, 408, 48), 26, tint, _heading_font)
+
+	var notice_bounds := Rect2(496, bottom - 47, 288, 34) if split else Rect2(422, bottom - 76, 436, 53)
+	var notice_panel := _box(_content, notice_bounds, translucent)
+	_rect(notice_panel, Rect2(0, 0, notice_bounds.size.x, 3), tint)
+	var notice_label := _text(notice_panel, "", Rect2(10, 3, notice_bounds.size.x - 20, notice_bounds.size.y - 5),
+		19 if split else 26, tint, _heading_font)
 	notice_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	notice_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	var notice_timer := Timer.new()
@@ -588,16 +612,19 @@ func _build_hud(player: int, players: int, effects: RaceEffects) -> void:
 	notice_panel.hide()
 	_hud.append({
 		"place": place, "lap": lap, "time": time, "item": item, "speed": speed,
+		"item_hint": item_hint, "item_hint_format": "%s" if split else "ITEM  /  %s", "empty_item": empty_item,
+		"gauge_width": speed_bounds.size.x,
 		"gauge": gauge, "notice_panel": notice_panel, "notice_label": notice_label,
 		"notice_timer": notice_timer, "effects": effects, "pace_label": pace_label,
 		"tint": tint, "finished": false
 	})
 
-	_box(_content, Rect2(1057, top + 96, 198, 108), translucent)
+	var map_bounds := Rect2(1116, top + 63, 148, 83) if split else Rect2(1057, top + 96, 198, 108)
+	_box(_content, map_bounds, translucent)
 	var minimap := Minimap.new()
 	minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	minimap.position = Vector2(1057, top + 96)
-	minimap.size = Vector2(198, 108)
+	minimap.position = map_bounds.position
+	minimap.size = map_bounds.size
 	minimap.players = players
 	minimap.local_index = _local_index
 	minimap.set_route(_race_route)
@@ -630,6 +657,12 @@ func _map_points(samples: Variant) -> PackedVector2Array:
 	return points
 
 
+func set_item_control(player: int, value: String) -> void:
+	if player >= 0 and player < _hud.size():
+		var fields := _hud[player]
+		fields.item_hint.text = fields.item_hint_format % value
+
+
 func update_hud(player: int, lap: int, speed: float, place: int, item: String, elapsed: float,
 		boost_time: float = 0.0, drifting := false) -> void:
 	if player < 0 or player >= _hud.size():
@@ -645,13 +678,13 @@ func update_hud(player: int, lap: int, speed: float, place: int, item: String, e
 	fields.lap.text = "%d / 3" % clampi(lap, 1, 3)
 	var tenths := int(maxf(elapsed, 0.0) * 10.0)
 	fields.time.text = "%d:%02d.%d" % [int(tenths / 600.0), int(tenths / 10.0) % 60, tenths % 10]
-	fields.item.text = item if not item.is_empty() else "—"
+	fields.item.text = item if not item.is_empty() else fields.empty_item
 	fields.speed.text = str(roundi(absf(speed)))
 	var boosting := boost_time > 0.0 and not bool(fields.finished)
 	fields.pace_label.text = "BOOST" if boosting else ("DRIFT" if drifting and not fields.finished else "")
 	fields.pace_label.add_theme_color_override("font_color", BOOST if boosting else fields.tint)
 	fields.gauge.color = BOOST if boosting else fields.tint
-	fields.gauge.size.x = 153.0 * clampf(absf(speed) / 145.0, 0.0, 1.0)
+	fields.gauge.size.x = fields.gauge_width * clampf(absf(speed) / 145.0, 0.0, 1.0)
 	fields.effects.show_boost(boost_time if boosting else 0.0)
 
 

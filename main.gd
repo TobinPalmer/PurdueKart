@@ -10,6 +10,11 @@ const Interface = preload("res://ui/interface.gd")
 const Soundtrack = preload("res://audio.gd")
 const PAINT = [Color("#ffbd32"), Color("#38d8df"), Color("#fe605c"), Color("#9579ef"), Color("#9bdd6d"), Color("#e8e8e3")]
 const NAMES = ["Gold Rush", "Riptide", "Redline", "Afterglow", "Limewire", "Silver Arrow"]
+const DRIVER_KEYS = [
+	[KEY_W, KEY_S, KEY_A, KEY_D, KEY_SPACE, KEY_E, KEY_R],
+	[KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_SHIFT, KEY_ENTER, KEY_BACKSPACE],
+]
+const ITEM_BUTTON := JOY_BUTTON_X
 
 const Session = preload("res://net/session.gd")
 var lan = Session.new()
@@ -27,6 +32,7 @@ var cameras: Array[Camera3D] = []
 var karts: Array = []
 var last_buttons: Array = []
 var driver_pads: Array[int] = [-1, -1]
+var _using_pad: Array[bool] = [false, false]
 var finish_times := {}
 var race_world: World3D
 var state := "menu"
@@ -165,6 +171,8 @@ func start_race(index:int, human_count:int):
 	ui.set_local_index(local_index if networked else -1)
 	ui.set_selected_track(course)
 	ui.show_race(1 if networked else players)
+	for i in cameras.size():
+		_update_item_control(i)
 	ui.set_course(campus.route)
 	audio.music_scene(&"grid")
 	ui.banner("3")
@@ -172,6 +180,8 @@ func start_race(index:int, human_count:int):
 	refresh_hud()
 
 func _input(event):
+	if state in ["grid", "race"] and not client_overlay:
+		_track_driver_input(event)
 	if event.is_action_pressed("ui_cancel") or (event is InputEventJoypadButton and event.button_index == JOY_BUTTON_START and event.pressed):
 		if networked and lan.is_client and state in ["grid","race","paused"]:
 			client_overlay = not client_overlay
@@ -202,24 +212,65 @@ func _on_pad_connection_changed(_device:int, _connected:bool) -> void:
 	_assign_pads(Input.get_connected_joypads())
 
 func _assign_pads(devices:Array[int]) -> void:
+	var previous := driver_pads.duplicate()
 	var split := players == 2 and not networked
 	if devices.size() < 2 or not split:
 		driver_pads.fill(-1)
 		if not devices.is_empty():
 			driver_pads[1 if split else 0] = devices[0]
-		return
-	# Keep connected drivers in their seats when another pad joins.
+	else:
+		# Keep connected drivers in their seats when another pad joins.
+		for i in driver_pads.size():
+			if driver_pads[i] not in devices:
+				driver_pads[i] = -1
+		for id in devices:
+			var seat := driver_pads.find(-1)
+			if seat < 0: break
+			if id not in driver_pads:
+				driver_pads[seat] = id
+
 	for i in driver_pads.size():
-		if driver_pads[i] not in devices:
-			driver_pads[i] = -1
-	for id in devices:
-		var seat := driver_pads.find(-1)
-		if seat < 0: break
-		if id not in driver_pads:
-			driver_pads[seat] = id
+		if driver_pads[i] != previous[i]:
+			_using_pad[i] = driver_pads[i] >= 0
+			_update_item_control(i)
+
+func _track_driver_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		for i in cameras.size():
+			if event.keycode in DRIVER_KEYS[i] and _using_pad[i]:
+				_using_pad[i] = false
+				_update_item_control(i)
+		return
+	if event is InputEventJoypadButton:
+		if not event.pressed or event.button_index not in [JOY_BUTTON_A, ITEM_BUTTON, JOY_BUTTON_Y]:
+			return
+	elif event is InputEventJoypadMotion:
+		if event.axis not in [JOY_AXIS_LEFT_X, JOY_AXIS_TRIGGER_LEFT, JOY_AXIS_TRIGGER_RIGHT] or absf(event.axis_value) < 0.2:
+			return
+	else:
+		return
+	var driver := driver_pads.find(event.device)
+	if driver >= 0 and driver < cameras.size() and not _using_pad[driver]:
+		_using_pad[driver] = true
+		_update_item_control(driver)
+
+func _update_item_control(driver: int) -> void:
+	# LAN peers both use local control slot 0, including the client racing as P2.
+	var label := OS.get_keycode_string(DRIVER_KEYS[driver][5]).to_upper()
+	if _using_pad[driver]:
+		label = _pad_item_label(Input.get_joy_name(driver_pads[driver]))
+	ui.set_item_control(driver, label)
+
+func _pad_item_label(device_name: String) -> String:
+	var device := device_name.to_lower()
+	if "playstation" in device or "dualshock" in device or "dualsense" in device or "sony" in device:
+		return "SQUARE"
+	if "nintendo" in device or "switch" in device or "joy-con" in device:
+		return "Y"
+	return "X"
 
 func controls(i:int, allow_actions := true) -> Array:
-	var keys:Array = [KEY_W,KEY_S,KEY_A,KEY_D,KEY_SPACE,KEY_E,KEY_R] if i==0 else [KEY_UP,KEY_DOWN,KEY_LEFT,KEY_RIGHT,KEY_SHIFT,KEY_ENTER,KEY_BACKSPACE]
+	var keys: Array = DRIVER_KEYS[i]
 	var thrust := float(Input.is_key_pressed(keys[0])) - float(Input.is_key_pressed(keys[1]))
 	var steer := float(Input.is_key_pressed(keys[3])) - float(Input.is_key_pressed(keys[2]))
 	var drift := Input.is_key_pressed(keys[4])
@@ -231,7 +282,7 @@ func controls(i:int, allow_actions := true) -> Array:
 		if absf(x)>0.15: steer=x
 		thrust = clampf(thrust + Input.get_joy_axis(id,JOY_AXIS_TRIGGER_RIGHT) - Input.get_joy_axis(id,JOY_AXIS_TRIGGER_LEFT),-1,1)
 		drift = drift or Input.is_joy_button_pressed(id,JOY_BUTTON_A)
-		item = item or Input.is_joy_button_pressed(id,JOY_BUTTON_X)
+		item = item or Input.is_joy_button_pressed(id,ITEM_BUTTON)
 		reset = reset or Input.is_joy_button_pressed(id,JOY_BUTTON_Y)
 	if not allow_actions:
 		return [thrust, -steer, drift, false, false]
