@@ -42,7 +42,7 @@ Hold drift through a turn and release to use the charge as a boost. Collect bell
 For split-screen play, choose two players. Both players can use the keyboard, or use separate controllers; a single connected controller drives Player 2.
 If Player 2 is already driving with one controller, connecting a second controller gives it to Player 1.
 
-For a LAN race, choose **Host** on one computer and **Join** on the other, then enter the host computer's local IP address. Both computers must be on the same network. The game uses UDP port **24680**. The host selects the course and simulates the race.
+For a LAN race, run the same game version on both computers. Choose **Host** on one computer and **Join** on the other, then enter the host computer's local IP address. Both computers must be on the same network. The game uses UDP port **24680**. The host selects the course and simulates the race.
 
 Press **Escape** to leave the address dialog or cancel a pending connection.
 

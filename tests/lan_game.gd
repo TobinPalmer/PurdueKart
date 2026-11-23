@@ -3,18 +3,30 @@ extends SceneTree
 
 const Race = preload("res://main.tscn")
 const TIMEOUT_MS := 45000
+const CONTACT_PROGRESS := 10.0
 
 var _game
 
-class CountdownAudio extends "res://audio.gd":
+class RaceAudio extends "res://audio.gd":
 	var starting_cues: Array[String] = []
+	var recoveries: Array[float] = []
+	var contacts: Array[Vector4] = []
+	var played_contacts := 0
 
 	func cue(event: Variant, strength: float = 1.0) -> void:
 		if event == &"countdown":
 			starting_cues.append(str(ceili(get_parent().countdown)))
 		elif event == &"go":
 			starting_cues.append("GO")
+		elif event == &"recover":
+			recoveries.append(strength)
 		super.cue(event, strength)
+
+	func contact(point: Vector3, strength: float) -> void:
+		var previous := _contact_index
+		super.contact(point, strength)
+		contacts.append(Vector4(point.x, point.y, point.z, strength))
+		played_contacts += int(_contact_index != previous)
 
 
 func _initialize() -> void:
@@ -28,7 +40,7 @@ func _run() -> void:
 		return
 	_game = Race.instantiate()
 	_game.audio.free()
-	_game.audio = CountdownAudio.new()
+	_game.audio = RaceAudio.new()
 	_game.records_path = ""
 	root.add_child(_game)
 	await process_frame
@@ -74,6 +86,11 @@ func _host() -> void:
 	if not is_zero_approx(_game.karts[0].speed):
 		_fail("Remote input moved the host kart")
 		return
+	# Isolate the two drivers for the contact fixtures after pause.
+	for i in range(2, _game.karts.size()):
+		_game.karts[i].finished = true
+	_game.lan.queue_contact(Vector3(123.0, 456.0, 789.0), 1.0)
+	_game.lan.queue_recovery(_game.elapsed)
 	var pause := InputEventAction.new()
 	pause.action = "ui_cancel"
 	pause.pressed = true
@@ -90,6 +107,22 @@ func _host() -> void:
 		return
 	if not await _wait_until(func(): return _game.lan.remote_controls()[0] == 0.0):
 		_fail("The client did not release the accelerator after resuming")
+		return
+	_set_key(KEY_R, true)
+	var host_recovered := await _wait_until(func(): return not _game.audio.recoveries.is_empty())
+	_set_key(KEY_R, false)
+	if not host_recovered or _game.audio.recoveries != [0.7]:
+		_fail("Host recovery did not play its local cue once")
+		return
+	if not await _force_contacts():
+		return
+	# Leave the guest's reset edge for the race tick while waiting for its acknowledgment.
+	if not await _wait_until(func(): return _game.lan._remote_item):
+		_fail("Client failed to acknowledge the contact and recovery cues")
+		return
+	_game.lan.remote_controls()
+	if _game.audio.recoveries != [0.7]:
+		_fail("Guest recovery played on the host")
 		return
 	# Finish both drivers on the same tick through the normal race classification.
 	_game.karts[0].finished = true
@@ -108,6 +141,9 @@ func _host() -> void:
 	if not await _wait_until(func(): return not _game.lan.connected and _game.state == "network"):
 		_fail("Client exit did not update host connection state")
 		return
+	if _game.audio.recoveries != [0.7]:
+		_fail("Replay recovery played on the host")
+		return
 	if not await _wait_until(func(): return _game.state == "grid" and _game.lan.remote_controls()[3]):
 		_fail("The returning client did not open its menu on the new grid")
 		return
@@ -116,6 +152,37 @@ func _host() -> void:
 		_fail("Host could not return to a clean menu")
 		return
 	await _pass("host")
+
+
+func _force_contacts() -> bool:
+	var host_kart = _game.karts[0]
+	var guest_kart = _game.karts[1]
+	_game.audio.contacts.clear()
+	host_kart.progress = -10.0
+	host_kart._place_on_route(host_kart.progress, 0.0)
+	guest_kart.progress = CONTACT_PROGRESS
+	guest_kart._place_on_route(guest_kart.progress, guest_kart._corridor_radius())
+	guest_kart.heading += PI / 2.0
+	guest_kart._travel_heading = guest_kart.heading
+	guest_kart.speed = 17.0
+	await physics_frame
+	guest_kart.speed = 0.0
+	if guest_kart.wall_impact < 0.22 or _game.audio.contacts.size() != 1:
+		_fail("The host fixture did not produce one wall impact")
+		return false
+	await create_timer(0.25).timeout
+	await physics_frame
+	host_kart.progress = CONTACT_PROGRESS
+	host_kart._place_on_route(host_kart.progress, 0.0)
+	guest_kart.progress = CONTACT_PROGRESS + 2.0
+	guest_kart._place_on_route(guest_kart.progress, 0.0)
+	host_kart.speed = 14.0
+	await physics_frame
+	host_kart.speed = 0.0
+	if host_kart.wall_impact >= 0.22 or guest_kart.wall_impact >= 0.22 or _game.audio.contacts.size() != 2:
+		_fail("The host fixture did not produce one kart impact: %s" % str(_game.audio.contacts))
+		return false
+	return true
 
 
 func _client() -> void:
@@ -129,7 +196,7 @@ func _client() -> void:
 	if not _check_minimap_driver(1):
 		return
 	var start_position: Vector3 = _game.karts[1].position
-	_accelerate(true)
+	_set_key(KEY_W, true)
 	if not await _wait_until(func(): return _game.karts[1].speed > 5.0 and _game.karts[1].position.distance_to(start_position) > 1.0):
 		_fail("The client did not render authoritative movement")
 		return
@@ -139,6 +206,8 @@ func _client() -> void:
 	if not await _wait_until(func(): return _game.state == "paused"):
 		_fail("Host pause did not reach the client")
 		return
+	_game.audio.contacts.clear()
+	_game.audio.played_contacts = 0
 	var paused_time: float = _game.elapsed
 	await create_timer(0.2).timeout
 	if _game.state != "paused" or _game.elapsed != paused_time:
@@ -147,14 +216,35 @@ func _client() -> void:
 	if not await _wait_until(func(): return _game.state == "race" and _game.elapsed > paused_time + 0.22):
 		_fail("The client did not resume from the host pause")
 		return
+	_set_key(KEY_W, false)
+	if not await _wait_until(func(): return _game.audio.contacts.size() >= 2):
+		_fail("The guest did not receive both the wall and kart impacts")
+		return
+	var kart = _game.karts[1]
+	var wall: Vector4 = _game.audio.contacts[0]
+	var bump: Vector4 = _game.audio.contacts[1]
+	var center: Vector3 = kart.sample_route(CONTACT_PROGRESS)
+	var wall_distance := Vector3(wall.x, wall.y, wall.z).distance_to(center)
+	var bump_distance := Vector3(bump.x, bump.y, bump.z).distance_to(center)
+	if absf(wall_distance - kart._corridor_radius()) > 0.25 or wall.w < 0.22 or bump_distance > 1.5 or bump.w < 0.16 or _game.audio.played_contacts != 2:
+		_fail("Guest impacts did not play through the spatial mixer at the expected points: %s" % str(_game.audio.contacts))
+		return
+	if not _game.audio.recoveries.is_empty():
+		_fail("The guest heard the host recovery or a recovery queued before pause")
+		return
+	if not await _check_guest_recovery(1):
+		return
+	if _game.audio.contacts.size() != 2:
+		_fail("Guest received a duplicate or paused contact")
+		return
 	_open_client_menu()
 	if not _game.client_overlay or _game.state != "race":
 		_fail("The client's menu should leave the host race running")
 		return
+	_game.lan.send_controls([0, 0, false, true, false])
 	if not await _wait_until(func(): return _game.state == "results"):
 		_fail("The client did not reach results")
 		return
-	_accelerate(false)
 	if _game.client_overlay or _game.ui._overlay != null:
 		_fail("Race results must dismiss the client's driving menu")
 		return
@@ -175,6 +265,12 @@ func _client() -> void:
 	if not await _wait_until(func(): return _game.state == "race"):
 		_fail("The replay countdown never reached the race")
 		return
+	await create_timer(0.22).timeout
+	if _game.audio.recoveries != [0.7] or _game.audio.contacts.size() != 2:
+		_fail("Replay played feedback from the previous race")
+		return
+	if not await _check_guest_recovery(2):
+		return
 	_game.ui.menu_requested.emit()
 	if _game.state != "menu" or _game.lan.connected or not _game.karts.is_empty():
 		_fail("Client failed to disconnect and return to the menu")
@@ -182,6 +278,9 @@ func _client() -> void:
 	_game.ui.join_requested.emit("127.0.0.1")
 	if not await _wait_until(func(): return _game.state == "grid"):
 		_fail("Client could not rejoin the waiting host")
+		return
+	if _game.audio.recoveries != [0.7, 0.7]:
+		_fail("Reconnect replayed an old recovery")
 		return
 	_open_client_menu()
 	_game.lan.send_controls([0, 0, false, true, false])
@@ -196,6 +295,18 @@ func _client() -> void:
 		_fail("Client could not return to the menu after the host left")
 		return
 	await _pass("client")
+
+
+func _check_guest_recovery(count: int) -> bool:
+	_set_key(KEY_R, true)
+	var received := await _wait_until(func(): return _game.audio.recoveries.size() >= count)
+	# Hold the button through repeated snapshots to check that only one cue plays.
+	await create_timer(0.22).timeout
+	_set_key(KEY_R, false)
+	if received and _game.audio.recoveries.size() == count and _game.audio.recoveries.back() == 0.7:
+		return true
+	_fail("Guest recovery cues: %s" % str(_game.audio.recoveries))
+	return false
 
 
 func _check_minimap_driver(expected: int) -> bool:
@@ -229,9 +340,9 @@ func _wait_until(condition: Callable) -> bool:
 	return false
 
 
-func _accelerate(holding: bool) -> void:
+func _set_key(code: Key, holding: bool) -> void:
 	var key := InputEventKey.new()
-	key.keycode = KEY_W
+	key.keycode = code
 	key.pressed = holding
 	Input.parse_input_event(key)
 
