@@ -53,6 +53,8 @@ func _host() -> void:
 	if _game.state != "grid":
 		_fail("The host never received the accelerator held on the grid")
 		return
+	if not _check_minimap_driver(0):
+		return
 	if _game.elapsed != 0 or _game.karts[1].speed != 0:
 		_fail("Holding the accelerator moved the client before the start")
 		return
@@ -124,6 +126,8 @@ func _client() -> void:
 	if _game.course != 1 or _game.local_index != 1 or _game.cameras.size() != 1 or _game.karts.size() != 6:
 		_fail("Client did not render the host course with the remote driver view")
 		return
+	if not _check_minimap_driver(1):
+		return
 	var start_position: Vector3 = _game.karts[1].position
 	_accelerate(true)
 	if not await _wait_until(func(): return _game.karts[1].speed > 5.0 and _game.karts[1].position.distance_to(start_position) > 1.0):
@@ -192,6 +196,14 @@ func _client() -> void:
 		_fail("Client could not return to the menu after the host left")
 		return
 	await _pass("client")
+
+
+func _check_minimap_driver(expected: int) -> bool:
+	var minimaps: Array = _game.ui._minimaps
+	if minimaps.size() == 1 and minimaps[0].local_index == expected and minimaps[0].human_count == 2:
+		return true
+	_fail("LAN minimap did not identify player %d as the local driver" % (expected + 1))
+	return false
 
 
 func _open_client_menu() -> void:

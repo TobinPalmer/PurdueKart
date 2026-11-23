@@ -96,6 +96,8 @@ func run():
 		game.ui.start_requested.emit(track,2)
 		if track == 0: check_controllers()
 		check(game.karts.size()==6 and game.cameras.size()==2,"Split-screen grid")
+		check(game.ui._minimaps.size() == 2 and game.ui._minimaps[0].local_index == 0
+			and game.ui._minimaps[1].local_index == 1, "Each split-screen minimap follows its own driver")
 		var recovering_kart = game.karts[1]
 		var other_view: Transform3D = game.cameras[0].transform
 		recovering_kart.heading += PI

@@ -166,11 +166,22 @@ class CircuitArtwork extends Control:
 
 
 class Minimap extends Control:
+	const LOCAL_RADIUS := 6.5
+	const RIVAL_RADIUS := 4.0
+	const MARKER_GAP := 1.5
+	const MARKER_OUTLINE := Color("#121614")
+	const AI_TINT := Color("#c0c2b1")
+
 	var route: PackedVector2Array
 	var karts: PackedVector2Array
-	var players: int = 1
-	var local_index := -1
+	var local_index := 0
+	var human_count := 1
 	var _bounds: Rect2
+
+	func set_view(view: int, view_count: int, network_index: int) -> void:
+		local_index = network_index if network_index >= 0 else view
+		human_count = 2 if network_index >= 0 else view_count
+		queue_redraw()
 
 	func set_route(samples: PackedVector2Array) -> void:
 		route = samples
@@ -184,6 +195,33 @@ class Minimap extends Control:
 		var fit := minf((size.x - 28) / maxf(_bounds.size.x, 1), (size.y - 25) / maxf(_bounds.size.y, 1))
 		return size / 2 + (point - _bounds.get_center()) * fit
 
+	func _marker_fits(point: Vector2, occupied: PackedVector2Array, local: Vector2) -> bool:
+		if point.distance_squared_to(local) < pow(LOCAL_RADIUS + RIVAL_RADIUS + MARKER_GAP, 2):
+			return false
+		for other in occupied:
+			if point.distance_squared_to(other) < pow(RIVAL_RADIUS * 2 + MARKER_GAP, 2):
+				return false
+		return true
+
+	func _callout_position(anchor: Vector2, occupied: PackedVector2Array, local: Vector2) -> Vector2:
+		var inset := Vector2.ONE * (RIVAL_RADIUS + 2.0)
+		for ring in range(1, 5):
+			for direction in 8:
+				var offset := Vector2.UP.rotated(direction * TAU / 8.0) * (ring * 13.0)
+				var candidate := (anchor + offset).clamp(inset, size - inset)
+				if _marker_fits(candidate, occupied, local):
+					return candidate
+		return anchor
+
+	func _driver_tint(index: int) -> Color:
+		if index >= human_count:
+			return AI_TINT
+		return GOLD if index == 0 else BLUE
+
+	func _draw_marker(point: Vector2, radius: float, tint: Color) -> void:
+		draw_circle(point, radius, MARKER_OUTLINE, true, -1, true)
+		draw_circle(point, radius - 1.5, tint, true, -1, true)
+
 	func _draw() -> void:
 		if route.size() < 3:
 			return
@@ -193,14 +231,38 @@ class Minimap extends Control:
 		path.append(path[0])
 		draw_polyline(path, Color("#343f36"), 8, true)
 		draw_polyline(path, Color("#b7b9a2"), 2, true)
-		for index in range(karts.size() - 1, -1, -1):
-			var tint := Color("#c0c2b1")
-			if index < players or (local_index >= 0 and index < 2):
-				tint = Color("#eaca79") if index == 0 else Color("#9bd5eb")
-			var kart := _fit_point(karts[index])
-			var radius := 4.5 if index == local_index or (local_index < 0 and index < players) else 2.5
-			draw_circle(kart, radius + 1.5, Color("#121614"), true, -1, true)
-			draw_circle(kart, radius, tint, true, -1, true)
+		if local_index >= karts.size():
+			return
+
+		var anchors := PackedVector2Array()
+		for kart in karts:
+			anchors.append(_fit_point(kart))
+		var local := anchors[local_index]
+		var markers := anchors.duplicate()
+		var occupied := PackedVector2Array()
+		var overlapping: Array[int] = []
+		# Reserve markers that fit at their true positions before placing callouts.
+		for index in anchors.size():
+			if index == local_index:
+				continue
+			if _marker_fits(anchors[index], occupied, local):
+				occupied.append(anchors[index])
+			else:
+				overlapping.append(index)
+		for index in overlapping:
+			var anchor := anchors[index]
+			var marker := _callout_position(anchor, occupied, local)
+			markers[index] = marker
+			occupied.append(marker)
+			if marker != anchor:
+				var tint := _driver_tint(index)
+				draw_line(anchor, marker, MARKER_OUTLINE, 3.0, true)
+				draw_line(anchor, marker, tint, 1.0, true)
+				draw_circle(anchor, 1.5, tint, true, -1, true)
+		for index in markers.size():
+			if index != local_index:
+				_draw_marker(markers[index], RIVAL_RADIUS, _driver_tint(index))
+		_draw_marker(local, LOCAL_RADIUS, _driver_tint(local_index))
 
 
 class StripeArtwork extends Control:
@@ -521,9 +583,8 @@ func _cancel_network() -> void:
 
 func set_local_index(index: int) -> void:
 	_local_index = index
-	for minimap in _minimaps:
-		minimap.local_index = index
-		minimap.queue_redraw()
+	for view in _minimaps.size():
+		_minimaps[view].set_view(view, _minimaps.size(), index)
 
 
 func show_race(players: int) -> void:
@@ -625,8 +686,7 @@ func _build_hud(player: int, players: int, effects: RaceEffects) -> void:
 	minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	minimap.position = map_bounds.position
 	minimap.size = map_bounds.size
-	minimap.players = players
-	minimap.local_index = _local_index
+	minimap.set_view(player, players, _local_index)
 	minimap.set_route(_race_route)
 	_content.add_child(minimap)
 	_minimaps.append(minimap)
