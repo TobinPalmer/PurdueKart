@@ -5,6 +5,7 @@ const SKY_SHADER := """
 shader_type sky;
 
 uniform bool linear_sky = false;
+global uniform float cloud_time;
 
 float hash(vec2 p) {
 	uvec2 cell = uvec2(ivec2(p));
@@ -36,7 +37,7 @@ void sky() {
 	gradient = mix(gradient, vec3(0.98, 0.77, 0.52), pow(sunward, 6.0) * 0.48);
 	if (!AT_CUBEMAP_PASS && EYEDIR.y > 0.005) {
 		vec2 p = EYEDIR.xz / (0.18 + elevation) * 4.1;
-		p = p * vec2(1.0, 1.65) + vec2(TIME * 0.025, -TIME * 0.003);
+		p = p * vec2(1.0, 1.65) + vec2(cloud_time * 0.025, -cloud_time * 0.003);
 		float cloud = cloud_field(p);
 		float cover = smoothstep(0.50, 0.64, cloud) * smoothstep(0.014, 0.22, elevation);
 		float lit = smoothstep(0.46, 0.71, cloud_field(p - vec2(0.15, 0.22)));
@@ -51,8 +52,11 @@ void sky() {
 }
 """
 
+var _sun: DirectionalLight3D
+
 
 func setup(world: Node3D, sun: DirectionalLight3D, environment: Environment) -> void:
+	_sun = sun
 	var renderer := RenderingServer.get_current_rendering_method()
 	sun.rotation_degrees = Vector3(-36, -48, 0)
 	sun.light_color = Color("#ffe5c2")
@@ -69,6 +73,9 @@ func setup(world: Node3D, sun: DirectionalLight3D, environment: Environment) -> 
 	sky.process_mode = Sky.PROCESS_MODE_QUALITY
 	sky.radiance_size = Sky.RADIANCE_SIZE_64
 	sky.sky_material = material
+	# Clouds only animate in the background. A shader global keeps the
+	# high-quality reflection map cached while the cloud phase changes.
+	RenderingServer.frame_pre_draw.connect(_update_cloud_time)
 	environment.background_mode = Environment.BG_SKY
 	environment.sky = sky
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
@@ -85,6 +92,10 @@ func setup(world: Node3D, sun: DirectionalLight3D, environment: Environment) -> 
 	if renderer == &"forward_plus":
 		_tune_forward_plus(sun, environment)
 	world.get_world_3d().environment = environment
+
+
+func _update_cloud_time() -> void:
+	RenderingServer.global_shader_parameter_set(&"cloud_time", Time.get_ticks_usec() * 0.000001)
 
 
 func _tune_forward_plus(sun: DirectionalLight3D, environment: Environment) -> void:
@@ -117,6 +128,17 @@ func _tune_forward_plus(sun: DirectionalLight3D, environment: Environment) -> vo
 
 func configure_view(view: SubViewport) -> void:
 	view.msaa_3d = Viewport.MSAA_2X
+	# Count the view containers after the race has added all of them.
+	view.ready.connect(_configure_shadows.bind(view), CONNECT_DEFERRED | CONNECT_ONE_SHOT)
+
+
+func _configure_shadows(view: SubViewport) -> void:
+	if not view.is_inside_tree():
+		return
+	var split := view.get_parent().get_parent().get_child_count() > 1
+	_sun.directional_shadow_mode = (DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if split
+		else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS)
+	_sun.directional_shadow_split_1 = 0.2 if split else 0.1
 
 
 func follow(camera: Camera3D, kart_position: Vector3, heading: float, speed: float,
