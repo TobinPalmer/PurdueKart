@@ -339,14 +339,6 @@ func _move_in_corridor(dt: float) -> void:
 			wall_impact = maxf(wall_impact, clampf(absf(speed) * into_wall / TOP_SPEED, 0.0, 1.0))
 			position = center + normal * edge
 			if into_wall > 0.0:
-				var tangent := sample_route(projection.w + 0.75) - sample_route(projection.w - 0.75)
-				tangent = Vector3(tangent.x, 0.0, tangent.z).normalized()
-				if tangent.dot(motion) < -0.16:
-					tangent = -tangent
-				var slide := (tangent - normal * 0.35) * signf(speed)
-				var target_heading := atan2(slide.x, slide.z)
-				heading = lerp_angle(heading, target_heading, 1.0 - exp(-7.5 * substep))
-				_travel_heading = lerp_angle(_travel_heading, target_heading, 1.0 - exp(-13.0 * substep))
 				speed *= 1.0 - minf(0.42, into_wall * 5.7 * substep)
 				drifting = false
 				_drift_charge = 0.0

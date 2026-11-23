@@ -4,6 +4,7 @@ extends SceneTree
 const Kart = preload("res://racing/kart.gd")
 const Pickups = preload("res://racing/pickups.gd")
 const STEP := 1.0 / 60.0
+const RACE_FRAMES := 180 * 60
 
 
 func _initialize() -> void:
@@ -52,6 +53,15 @@ func _run() -> void:
 		for point in campus["routes"][course]:
 			course_route.append(Vector3(point[0], 0.0, point[1]))
 		passed = _check_pickup_rows(course_route, course) and passed
+		var driver := Kart.new()
+		root.add_child(driver)
+		driver.setup(course_route, 0, Color.ORANGE, false)
+		for frame in RACE_FRAMES:
+			driver.step(STEP, 1.0, 0.0, false, false, false)
+			if driver.finished:
+				break
+		passed = _check(not driver.finished, "Throttle alone should not finish course %d (progress %.1f m)" % [course, driver.progress]) and passed
+		driver.free()
 		var karts: Array = []
 		var ai_used_slipstream := false
 		for grid in 6:
@@ -59,7 +69,7 @@ func _run() -> void:
 			root.add_child(kart)
 			kart.setup(course_route, grid, Color.ORANGE, true)
 			karts.append(kart)
-		for frame in 10800:
+		for frame in RACE_FRAMES:
 			var all_finished := true
 			for kart in karts:
 				kart.step(STEP, 0.0, 0.0, false, false, false)
@@ -151,9 +161,11 @@ func _run() -> void:
 		player.position = center + Vector3(0.0, 0.04, side * (width - 0.3))
 		player.heading = 0.0 if side > 0 else PI
 		player._travel_heading = player.heading
+		var impact_heading := player.heading
 		player.speed = 26.0
 		player.step(0.27, 1.0, 0.0, false, false, false)
 		passed = _check(player.wall_impact > 0.3, "Swept high-speed movement should report a wall collision") and passed
+		passed = _check(player.speed < Kart.TOP_SPEED, "A nose-in wall collision should slow the kart") and passed
 		var bounded := true
 		var after_impact: float = player.progress
 		for frame in 240:
@@ -162,7 +174,20 @@ func _run() -> void:
 			var lateral := Vector2(player.position.x - projection.x, player.position.z - projection.z)
 			bounded = bounded and lateral.length() <= width + 0.03
 		passed = _check(bounded, "Kart center should stay inside both physical rail boundaries") and passed
-		passed = _check(player.progress > after_impact + 22.0 and player.speed > 13.0, "Full throttle should carry a kart out of a nose-in wall impact") and passed
+		passed = _check(is_zero_approx(angle_difference(impact_heading, player.heading)) and player.progress < after_impact + 2.0,
+			"A nose-in wall impact should leave heading under player control and stall forward progress") and passed
+		var before_steering := player.progress
+		var escape_heading := PI * 0.5 + float(side) * 0.35
+		for frame in 180:
+			if absf(angle_difference(player.heading, escape_heading)) < 0.04:
+				break
+			player.step(STEP, 1.0, float(side), false, false, false)
+		for frame in 24:
+			player.step(STEP, 1.0, 0.0, false, false, false)
+		var projection := player._track_projection(player.position, player.progress)
+		var lateral := Vector2(player.position.x - projection.x, player.position.z - projection.z)
+		passed = _check(lateral.length() < width - 0.5 and player.progress > before_steering + 2.0,
+			"Steering inward under throttle should let the kart leave either rail and resume progress") and passed
 	player.free()
 	if passed:
 		print("Kart tests passed.")
