@@ -13,6 +13,10 @@ const MAX_SWEEP_STEP := 0.55
 const SLIPSTREAM_RANGE := 20.0
 const SLIPSTREAM_DURATION := 0.92
 const ITEM_SEQUENCE := ["Turbo", "Slipstream", "Grip"]
+const DRIFT_TURN_SCALE := 1.16
+const DRIFT_STEER_SCALE := 0.72
+const DRIFT_STEER_BIAS := 0.34
+const DRIFT_SLIP_ANGLE := 0.19
 
 static var _unit_sphere: SphereMesh
 
@@ -39,6 +43,8 @@ var _distances := PackedFloat32Array()
 var _length := 0.0
 var _bot := false
 var _grid := 0
+var _bot_lane := 0
+var _bot_offset := 0.0
 var _drift_charge := 0.0
 var _drift_sign := 0.0
 var _travel_heading := 0.0
@@ -75,6 +81,8 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool) -> voi
 	_length = _distances[-1]
 	_grid = grid
 	_bot = bot
+	_bot_lane = _preferred_bot_lane()
+	_bot_offset = _bot_lane * 1.5
 	speed = 0.0
 	lap = 1
 	finished = false
@@ -98,7 +106,7 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool) -> voi
 	_drift_sign = 0.0
 	_recovery_progress = -1.5 - floorf(grid * 0.5) * 3.6
 	progress = _recovery_progress
-	_place_on_route(progress, (-1.0 if grid % 2 == 0 else 1.0) * 1.5)
+	_place_on_route(progress, _bot_offset)
 	_build_body(color)
 
 
@@ -135,15 +143,10 @@ static func resolve_items(karts: Array) -> void:
 		if kart.finished:
 			continue
 		var nearest := SLIPSTREAM_RANGE
-		var forward := Vector3(sin(kart.heading), 0.0, cos(kart.heading))
 		var target := -1
 		for index in karts.size():
-			var rival = karts[index]
-			if rival == kart or rival.finished or rival.speed <= 4.0:
-				continue
-			var displacement: Vector3 = rival.position - kart.position
-			var gap := fposmod(rival.progress - kart.progress, kart._length)
-			if gap > 1.45 and gap < nearest and displacement.length() < SLIPSTREAM_RANGE and forward.dot(displacement.normalized()) > 0.68:
+			var gap: float = kart._slipstream_gap(karts[index])
+			if gap < nearest:
 				target = index
 				nearest = gap
 		if target >= 0:
@@ -215,8 +218,14 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 		_recover()
 		_advance_clocks(dt)
 		return
-	if _bot or finished:
-		var input := _drive_bot()
+	if _bot and not finished:
+		var input := _drive_bot(dt)
+		steer = input.x
+		throttle = input.y
+		drift = input.z > 0.0
+		item_pressed = input.w > 0.0
+	elif finished:
+		var input := _drive_finished()
 		steer = input.x
 		throttle = input.y
 		drift = false
@@ -247,7 +256,7 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 
 	var speed_limit := BOOST_SPEED if boost_time > 0.0 else TOP_SPEED
 	if _bot or finished:
-		speed_limit *= 0.89 + (_grid % 5) * 0.017
+		speed_limit *= _bot_pace_scale()
 	if _draft_drag_time > 0.0:
 		speed_limit *= 0.88
 	if speed < 0.0 or throttle < 0.0:
@@ -260,20 +269,20 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	var turn_rate := lerpf(0.6, 1.85, clampf(absf(speed) / 12.0, 0.0, 1.0))
 	var turn_input := steer
 	if drifting:
-		turn_rate *= 1.16
-		turn_input = clampf(steer * 0.72 + _drift_sign * 0.34, -1.0, 1.0)
+		turn_rate *= DRIFT_TURN_SCALE
+		turn_input = clampf(steer * DRIFT_STEER_SCALE + _drift_sign * DRIFT_STEER_BIAS, -1.0, 1.0)
 	if _grip_time > 0.0:
 		turn_rate *= 1.21
 	if absf(speed) > 0.2:
 		heading = wrapf(heading + turn_input * turn_rate * signf(speed) * dt, -PI, PI)
-	var slip_heading := heading - _drift_sign * 0.19 if drifting else heading
+	var slip_heading := heading - _drift_sign * DRIFT_SLIP_ANGLE if drifting else heading
 	_travel_heading = lerp_angle(_travel_heading, slip_heading, 1.0 - exp(-dt * (7.0 if drifting else 17.0)))
 	_move_in_corridor(dt)
 	rotation.y = heading
 	_animate(dt, steer)
 
 
-func _drive_bot() -> Vector2:
+func _drive_finished() -> Vector2:
 	var look_ahead := clampf(3.5 + speed * 0.27, 4.0, 10.0)
 	var target_distance := progress + look_ahead
 	var target := sample_route(target_distance)
@@ -286,6 +295,127 @@ func _drive_bot() -> Vector2:
 	var bend := absf(angle_difference(atan2(direction.x, direction.z), atan2(ahead.x, ahead.z)))
 	var pace := clampf(0.99 - maxf(absf(turn) * 0.54, bend * 0.30), 0.43, 0.99)
 	return Vector2(clampf(turn * 2.1, -1.0, 1.0), pace)
+
+
+func _slipstream_gap(rival) -> float:
+	if rival == self or rival.finished or rival.speed <= 4.0:
+		return INF
+	var gap := fposmod(rival.progress - progress, _length)
+	if gap <= 1.45 or gap >= SLIPSTREAM_RANGE:
+		return INF
+	var displacement: Vector3 = rival.position - position
+	var forward := Vector3(sin(heading), 0.0, cos(heading))
+	return gap if displacement.length() < SLIPSTREAM_RANGE and forward.dot(displacement.normalized()) > 0.68 else INF
+
+
+func _route_heading(distance: float) -> float:
+	var direction := sample_route(distance + 2.0) - sample_route(distance - 2.0)
+	return atan2(direction.x, direction.z)
+
+
+func _route_offset(point: Vector3, distance: float, tangent: float) -> float:
+	return (point - sample_route(distance)).dot(Vector3(cos(tangent), 0.0, -sin(tangent)))
+
+
+func _drive_bot(dt: float) -> Vector4:
+	var tangent := _route_heading(progress)
+	var near_heading := _route_heading(progress + 7.0)
+	var entry_heading := _route_heading(progress + 14.0)
+	var near_turn := angle_difference(tangent, near_heading)
+	var entry_turn := angle_difference(near_heading, entry_heading)
+	var bend := maxf(absf(near_turn), absf(entry_turn) * 0.85)
+	var offset := _route_offset(position, progress, tangent)
+	var room := _corridor_radius()
+	var lane_width := minf(1.8, room * 0.57)
+	var preferred := _preferred_bot_lane()
+	var lane_costs := Vector3(absf(-1.0 - preferred), 1.0, absf(1.0 - preferred)) * 0.24
+	var following_pace := 1.0
+	var can_draft := false
+	var clear_ahead := true
+	var field := get_parent()
+	for rival in field.get_children() if field else []:
+		if rival == self or rival.get_script() != get_script() or rival.finished or rival._length != _length:
+			continue
+		var gap := wrapf(rival.progress - progress, -_length * 0.5, _length * 0.5)
+		if gap < -3.5 or gap > 23.0 or position.distance_squared_to(rival.position) > 26.0 * 26.0:
+			continue
+		can_draft = can_draft or (item_name == "Slipstream" and gap > 3.5 and _slipstream_gap(rival) < INF)
+		var rival_offset := _route_offset(rival.position, rival.progress, _route_heading(rival.progress))
+		var closing := maxf(speed - float(rival.speed), 0.0)
+		var traffic_range := minf(22.0, 11.0 + closing * 0.7)
+		if gap < traffic_range:
+			var weight := clampf(1.2 - absf(gap) / traffic_range, 0.0, 1.0)
+			for lane in 3:
+				var separation := absf((lane - 1.0) * lane_width - rival_offset)
+				lane_costs[lane] += weight * maxf(0.0, 2.5 - separation)
+		if gap > 0.0 and absf(offset - rival_offset) < 1.9:
+			clear_ahead = false
+			if gap < 8.0:
+				var following_speed := maxf(5.0, rival.speed + (gap - 3.6) * 1.5)
+				following_pace = minf(following_pace, following_speed / (TOP_SPEED * _bot_pace_scale()))
+
+	# Favor the current line until another has enough room to justify moving.
+	lane_costs[_bot_lane + 1] -= 0.37
+	for lane in 3:
+		if lane_costs[lane] < lane_costs[_bot_lane + 1]:
+			_bot_lane = lane - 1
+	var lateral_target := _bot_lane * lane_width * lerpf(1.0, 0.72, clampf(bend, 0.0, 1.0))
+	var outward := sin(_travel_heading - tangent) * signf(offset)
+	var edge_risk := clampf((absf(offset) + maxf(0.0, outward) * speed * 0.19 - (room - 0.85)) / 1.3, 0.0, 1.0)
+	_bot_offset = move_toward(_bot_offset, lateral_target, dt * 3.8)
+
+	var look_ahead := clampf(4.0 + speed * 0.25 - bend * 2.2, 4.0, 11.0)
+	var target_distance := progress + look_ahead
+	var target_heading := _route_heading(target_distance)
+	var target := sample_route(target_distance)
+	target += Vector3(cos(target_heading), 0.0, -sin(target_heading)) * _bot_offset * (1.0 - edge_risk)
+	var aim := target - position
+	var turn := angle_difference(heading, atan2(aim.x, aim.z))
+	var steer := clampf(turn * 2.45, -1.0, 1.0)
+	var rhythm := sin(progress * 0.021 + _grid * 2.13) * 0.045
+	var pace := clampf(0.99 + rhythm - maxf(absf(turn) * 0.48, bend * 0.42) - edge_risk * 0.23, 0.28, 1.0)
+	pace = minf(pace, following_pace)
+
+	var drift := false
+	if _grip_time <= 0.0 and boost_time <= 0.0 and edge_risk < 0.2 and following_pace > 0.75:
+		if drifting:
+			drift = near_turn * _drift_sign > 0.10 and absf(turn) < 0.58
+			if drift:
+				# Compensate for the slide when aiming the kart's actual travel direction.
+				var desired_turn := (turn + _drift_sign * DRIFT_SLIP_ANGLE) * 2.45
+				var drift_steer := (desired_turn / DRIFT_TURN_SCALE - _drift_sign * DRIFT_STEER_BIAS) / DRIFT_STEER_SCALE
+				steer = clampf(drift_steer, -1.0, 1.0)
+		else:
+			drift = (speed > 12.0 and absf(near_turn) > 0.24 and absf(entry_turn) > 0.14
+				and near_turn * entry_turn > 0.0 and steer * signf(near_turn) > 0.18)
+
+	var use_item := false
+	if not drift and not drifting and boost_time <= dt and speed > 10.0 and edge_risk < 0.1:
+		match item_name:
+			"Turbo":
+				use_item = clear_ahead and absf(turn) < 0.17 and _bot_has_straight(28)
+			"Slipstream":
+				use_item = can_draft and absf(turn) < 0.28 and _bot_has_straight(18)
+			"Grip":
+				use_item = _grip_time <= dt and absf(turn) < 0.30 and bend > 0.26
+	return Vector4(steer, pace, float(drift), float(use_item))
+
+
+func _preferred_bot_lane() -> int:
+	return -1 if _grid % 2 == 0 else 1
+
+
+func _bot_pace_scale() -> float:
+	return 0.89 + (_grid % 5) * 0.017
+
+
+func _bot_has_straight(distance: int) -> bool:
+	var tangent := _route_heading(progress)
+	for sample in 5:
+		var offset := distance * (sample + 1) / 5.0
+		if absf(angle_difference(tangent, _route_heading(progress + offset))) > 0.20:
+			return false
+	return true
 
 
 func _track_projection(point: Vector3, distance_hint: float, search_radius: float = 8.0) -> Vector4:
@@ -417,6 +547,8 @@ func _recover() -> void:
 	slipstream_target = -1
 	slipstream_time = 0.0
 	_drift_charge = 0.0
+	_bot_lane = _preferred_bot_lane()
+	_bot_offset = 0.0
 	drifting = false
 	on_road = true
 

@@ -45,8 +45,110 @@ func _check_pickup_rows(route: PackedVector3Array, course: int) -> bool:
 	return passed
 
 
-func _run() -> void:
+func _stage_kart(kart: Kart, distance: float, offset: float, speed: float) -> void:
+	kart.progress = distance
+	kart._recovery_progress = distance
+	kart._place_on_route(distance, offset)
+	kart.speed = speed
+
+
+func _check_bot_tactics() -> bool:
+	# Two long straights connected by constant-radius turns.
+	const STRAIGHT := 72.0
+	const RADIUS := 16.0
+	var route := PackedVector3Array([Vector3.ZERO])
+	for end in 2:
+		for point in 25:
+			var angle := PI * float(point) / 24.0 + PI * end
+			route.append(Vector3(RADIUS * (1.0 - cos(angle)), 0.0,
+				(STRAIGHT if end == 0 else 0.0) + RADIUS * sin(angle)))
+	var bot := Kart.new()
+	var rival := Kart.new()
+	root.add_child(bot)
+	root.add_child(rival)
+	rival.setup(route, 1, Color.BLUE, false)
+
 	var passed := true
+	var first_finish := Vector3.ZERO
+	for attempt in 2:
+		bot.setup(route, 0, Color.ORANGE, true)
+		_stage_kart(bot, STRAIGHT - 14.0, -1.5, 17.0)
+		var closest := INF
+		var touched_rail := false
+		for frame in 180:
+			_stage_kart(rival, STRAIGHT - 5.0 + frame * STEP * 8.0, -1.5, 8.0)
+			bot.step(STEP, 0.0, 0.0, false, false, false)
+			closest = minf(closest, bot.position.distance_to(rival.position))
+			touched_rail = touched_rail or bot.wall_impact > 0.0
+			Kart.resolve_contacts([bot, rival])
+		passed = _check(bot.progress > rival.progress + 3.0 and closest > 1.8 and not touched_rail,
+			"A bot should pass a slower same-line rival through a bend (lead %.2f m, closest %.2f m)" %
+			[bot.progress - rival.progress, closest]) and passed
+		if attempt == 0:
+			first_finish = bot.position
+		else:
+			passed = _check(bot.position.is_equal_approx(first_finish),
+				"The same traffic setup should produce the same pass") and passed
+
+	rival.finished = true
+	bot.setup(route, 0, Color.ORANGE, true)
+	_stage_kart(bot, STRAIGHT - 13.0, -1.5, 17.0)
+	bot.item_name = "Turbo"
+	bot.step(STEP, 0.0, 0.0, false, false, false)
+	passed = _check(bot.item_name == "Turbo" and bot.boost_time == 0.0,
+		"A bot should save Turbo when a bend lies ahead of an aligned straight approach") and passed
+	_stage_kart(bot, 10.0, -1.5, 17.0)
+	bot.step(STEP, 0.0, 0.0, false, false, false)
+	passed = _check(bot.item_name.is_empty() and bot.boost_time > 0.0,
+		"A bot should use Turbo with a clear straight ahead") and passed
+
+	bot.boost_time = 0.0
+	bot.item_name = "Grip"
+	bot.step(STEP, 0.0, 0.0, false, false, false)
+	passed = _check(bot.item_name == "Grip", "A bot should save Grip on a straight") and passed
+	_stage_kart(bot, STRAIGHT - 6.0, -1.5, 17.0)
+	bot.step(STEP, 0.0, 0.0, false, false, false)
+	passed = _check(bot.item_name.is_empty() and bot._grip_time > 0.0,
+		"A bot should use Grip on the approach to a bend") and passed
+
+	bot.boost_time = 0.0
+	bot._grip_time = 0.0
+	bot.item_name = "Slipstream"
+	rival.finished = false
+	_stage_kart(bot, 10.0, -1.5, 17.0)
+	_stage_kart(rival, 4.0, -1.5, 16.0)
+	bot.step(STEP, 0.0, 0.0, false, false, false)
+	passed = _check(not bot._slipstream_requested, "A bot should wait for a viable Slipstream target") and passed
+	_stage_kart(rival, 20.0, -1.5, 16.0)
+	bot.step(STEP, 0.0, 0.0, false, false, false)
+	Kart.resolve_items([bot, rival])
+	passed = _check(bot.item_name.is_empty() and bot.slipstream_target == 1,
+		"A bot should use Slipstream when a moving rival is within reach on a straight") and passed
+
+	rival.finished = true
+	bot.setup(route, 0, Color.ORANGE, true)
+	_stage_kart(bot, STRAIGHT - 8.0, -1.5, 17.0)
+	var saw_drift := false
+	var exit_boost := false
+	for frame in 240:
+		var was_drifting := bot.drifting
+		bot.step(STEP, 0.0, 0.0, false, false, false)
+		saw_drift = saw_drift or bot.drifting
+		exit_boost = exit_boost or (was_drifting and not bot.drifting and bot.boost_time > 0.0)
+	passed = _check(saw_drift and exit_boost and bot.progress > STRAIGHT + PI * RADIUS,
+		"A bot should take a sustained bend in a drift and earn a boost on release") and passed
+	var before_recovery := bot.progress
+	bot.step(STEP, 0.0, 0.0, false, false, true)
+	for frame in 60:
+		bot.step(STEP, 0.0, 0.0, false, false, false)
+	passed = _check(bot.progress > before_recovery + 3.0, "A recovered bot should resume forward progress") and passed
+	bot.free()
+	rival.free()
+	return passed
+
+
+func _run() -> void:
+	var passed := _check_bot_tactics()
 	var campus: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://map/campus_layout.json"))
 	for course in campus["routes"].size():
 		var course_route := PackedVector3Array()
@@ -64,6 +166,8 @@ func _run() -> void:
 		driver.free()
 		var karts: Array = []
 		var ai_used_slipstream := false
+		var ai_drift_boosts := 0
+		var ai_rail_impacts := 0
 		for grid in 6:
 			var kart := Kart.new()
 			root.add_child(kart)
@@ -72,11 +176,16 @@ func _run() -> void:
 		for frame in RACE_FRAMES:
 			var all_finished := true
 			for kart in karts:
+				if kart.finished:
+					continue
+				var was_drifting: bool = kart.drifting
 				kart.step(STEP, 0.0, 0.0, false, false, false)
 				all_finished = all_finished and kart.finished
 				ai_used_slipstream = ai_used_slipstream or kart.slipstream_time > 0.0
-			Kart.resolve_items(karts)
+				ai_drift_boosts += int(was_drifting and not kart.drifting and kart.boost_time > 0.0)
+				ai_rail_impacts += int(kart.wall_impact >= 0.22)
 			Kart.resolve_contacts(karts)
+			Kart.resolve_items(karts)
 			if all_finished:
 				break
 		for grid in karts.size():
@@ -87,6 +196,9 @@ func _run() -> void:
 			) and passed
 			kart.free()
 		passed = _check(ai_used_slipstream, "At least one AI should use Slipstream on course %d" % course) and passed
+		passed = _check(ai_drift_boosts >= 6, "AI should earn drift boosts on course %d" % course) and passed
+		passed = _check(ai_rail_impacts < 25,
+			"AI should rarely hit the rails on course %d (%d impact frames)" % [course, ai_rail_impacts]) and passed
 
 	var route := PackedVector3Array()
 	for i in 80:
