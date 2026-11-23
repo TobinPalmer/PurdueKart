@@ -12,7 +12,8 @@ trap cleanup EXIT
 trap 'exit 1' INT TERM
 
 engine="${GODOT:-godot}"
-port="${1:-$((40000 + $$ % 20000))}"
+# Keep the default below the Windows dynamic port range.
+port="${1:-$((30000 + $$ % 10000))}"
 "$engine" --headless --path . --script tests/lan_session.gd -- host "$port" >"$logs/host" 2>&1 &
 host_pid=$!
 attempts=0
