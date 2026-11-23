@@ -36,6 +36,38 @@ func check_controllers():
 	trigger(3, 0.0)
 	game._assign_pads(Input.get_connected_joypads())
 
+func key(code: Key, pressed: bool):
+	var event := InputEventKey.new()
+	event.keycode = code
+	event.pressed = pressed
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+func check_split_keyboard():
+	var first = game.karts[0]
+	var second = game.karts[1]
+	var first_progress: float = first.progress
+	key(KEY_W, true)
+	for frame in 60:
+		game._physics_process(1.0 / 60.0)
+	check(first.speed > 10.0 and first.progress > first_progress + 3.0 and second.speed < 0.1,
+		"W accelerates only the first split-screen kart")
+	key(KEY_D, true)
+	key(KEY_SPACE, true)
+	game._physics_process(1.0 / 60.0)
+	check(first.drifting and not second.drifting, "Steer and Drift affect only the first kart")
+	key(KEY_SPACE, false)
+	key(KEY_D, false)
+	key(KEY_W, false)
+
+	first.item_name = "Turbo"
+	second.item_name = "Turbo"
+	key(KEY_ENTER, true)
+	game._physics_process(1.0 / 60.0)
+	check(second.boost_time > 0.0 and second.item_name.is_empty() and first.item_name == "Turbo",
+		"Enter uses only the second player's item")
+	key(KEY_ENTER, false)
+
 func run():
 	game = load("res://main.tscn").instantiate()
 	var record_path := "user://race_flow_%d_%d.cfg" % [OS.get_process_id(), Time.get_ticks_usec()]
@@ -90,6 +122,7 @@ func run():
 		check(before==game.elapsed,"Paused clock")
 		game.ui.resume_requested.emit()
 		Input.action_release("ui_cancel")
+		if track == 0: check_split_keyboard()
 		for kart in game.karts: kart._bot=true
 		for i in range(14400):
 			game._physics_process(1.0/60)
