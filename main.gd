@@ -516,7 +516,7 @@ func receive_snapshot(next:String, time:float, count:float, go:float, times:Dict
 		kart.drifting = row[8]
 		kart.slipstream_target = row[9]
 		kart.slipstream_time = row[10]
-		kart.drift_charge = row[11]
+		kart.drift_charge = row[11] if row.size() > 11 else 0.0
 		if i==local_index and not was_finished and state=="race": feedback(0,old_lap,held,kart)
 	if state!=old and state!="results":
 		audio.music_scene(&"final_lap" if state=="race" and karts[local_index].lap>=3 else StringName(state))
