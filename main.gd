@@ -121,6 +121,7 @@ func load_course(index:int):
 		campus = Campus.new()
 		world.add_child(campus)
 	campus.build(index)
+	presentation.set_course_lighting(posmod(index,campus.titles.size()))
 	built_course = index
 	if is_instance_valid(pads):
 		world.remove_child(pads)
