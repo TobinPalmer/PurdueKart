@@ -6,6 +6,7 @@ const LAYOUT_PATH := "res://map/campus_layout.json"
 const LANDMARKS_PATH := "res://map/campus_buildings.glb"
 const SURFACE_SHADER := preload("res://map/campus_surface.gdshader")
 const BANNER_SHADER := preload("res://map/course_banner.gdshader")
+const ContextArchitecture := preload("res://map/context_architecture.gd")
 const CampusEvent := preload("res://map/campus_event.gd")
 const FOLIAGE_SHADER := preload("res://map/foliage_cards.gdshader")
 const STEAM_GANTRY := Vector2(6, 0)
@@ -210,6 +211,14 @@ func _build_context_facades(buildings: Array) -> void:
 	var roof := _surface()
 	var windows := _surface()
 	var metal := _surface()
+	var architecture := ContextArchitecture.new(_content, [
+		_surface_material("Context brick", Color.WHITE, Finish.BRICK, true),
+		_surface_material("Context trim", Color.WHITE, Finish.LIMESTONE, true),
+		_surface_material("Context glazing", Color.WHITE, Finish.GLASS, true),
+		_surface_material("Architectural metal", Color.WHITE, Finish.ENAMEL, true),
+		_surface_material("Context roof", Color.WHITE, Finish.PAVING, true),
+		_surface_material("Roof tiles", Color.WHITE, Finish.BRICK, true),
+	])
 	for index in buildings.size():
 		var building: Array = buildings[index]
 		var outline := PackedVector2Array()
@@ -217,6 +226,9 @@ func _build_context_facades(buildings: Array) -> void:
 		for i in range(1, building.size()):
 			var point: Array = building[i]
 			outline.append(Vector2(point[0], point[1]))
+		if ContextArchitecture.BUILDINGS.has(index):
+			architecture.build(index, outline)
+			continue
 		var triangles := Geometry2D.triangulate_polygon(outline)
 		var roof_color := Color("#6b6662").lerp(Color("#6f4d3c"), (index % 7) / 6.0)
 		roof.set_color(roof_color)
