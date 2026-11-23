@@ -4,6 +4,9 @@ render_mode cull_disabled;
 uniform vec4 ink : source_color = vec4(1.0);
 uniform int finish = 0;
 uniform bool tint_vertices = false;
+uniform sampler2D verge_finish : filter_linear_mipmap, repeat_enable;
+uniform bool baked_verge = false;
+uniform int barrier_profile = 0;
 
 varying vec3 position_world;
 varying vec3 normal_world;
@@ -101,6 +104,30 @@ void fragment() {
 		float leaf = noise_field(position_world.xz * 8.5 + position_world.y * 3.6);
 		base *= 0.73 + leaf * 0.38 + max(normal_world.y, 0.0) * 0.22;
 		ROUGHNESS = 0.96;
+	}
+	if (baked_verge) {
+		// Red is limestone pores, green is brushed enamel. Project onto the face
+		// so the finish has the same scale on mouldings, terraces and long rails.
+		vec3 weights = abs(normal_world);
+		weights /= max(dot(weights, vec3(1.0)), 0.001);
+		vec2 finish_sample = texture(verge_finish, position_world.zy * 0.83).rg * weights.x
+			+ texture(verge_finish, ground * 0.83).rg * weights.y
+			+ texture(verge_finish, position_world.xy * 0.83).rg * weights.z;
+		base *= finish == 8 ? 0.66 + finish_sample.g * 0.48 : 0.57 + finish_sample.r * 0.61;
+	}
+	if (finish == 8) {
+		ROUGHNESS = 0.42;
+		SPECULAR = 0.41;
+	}
+	if (barrier_profile == 1) {
+		float footing = 1.0 - smoothstep(0.08, 0.16, position_world.y);
+		base = mix(base, base * 0.65, footing);
+	} else if (barrier_profile == 2) {
+		float plinth = 1.0 - smoothstep(0.12, 0.15, position_world.y);
+		float bead = 1.0 - smoothstep(0.012, 0.022, abs(position_world.y - 0.55));
+		float recess = 1.0 - smoothstep(0.027, 0.045, abs(position_world.y - 0.61));
+		base = mix(base, base * 0.51, max(plinth, recess));
+		base = mix(base, vec3(0.38, 0.26, 0.13), bead * 0.83);
 	}
 	ALBEDO = base;
 }

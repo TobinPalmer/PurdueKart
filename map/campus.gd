@@ -8,7 +8,28 @@ const SURFACE_SHADER := preload("res://map/campus_surface.gdshader")
 const BANNER_SHADER := preload("res://map/course_banner.gdshader")
 const CampusEvent := preload("res://map/campus_event.gd")
 const FOLIAGE_SHADER := preload("res://map/foliage_cards.gdshader")
-enum Finish { TURF, ASPHALT, PAVING, BRICK, LIMESTONE, GLASS, FOLIAGE, OAK }
+enum Finish { TURF, ASPHALT, PAVING, BRICK, LIMESTONE, GLASS, FOLIAGE, OAK, ENAMEL }
+const VERGE_FINISHES := preload("res://map/verge-finishes.png")
+# Segment ranges for the inside kerb, from turn-in through the opening of the exit.
+const CORNER_SPANS := [
+	[Vector3i(6, 16, -1), Vector3i(47, 66, -1), Vector3i(81, 92, -1),
+		Vector3i(123, 145, -1), Vector3i(164, 174, -1), Vector3i(186, 196, 1),
+		Vector3i(197, 206, -1)],
+	[Vector3i(25, 35, -1), Vector3i(72, 82, -1), Vector3i(111, 122, -1),
+		Vector3i(150, 169, -1)],
+]
+# The midpoint of each chosen segment anchors a verge composition. The last
+# component is the signed offset from that segment, in metres.
+const GARDEN_TERRACES := [
+	Vector2(6, 8.0), Vector2(16, -7.5), Vector2(52, -8.0), Vector2(66, -7.5),
+	Vector2(83, 7.9), Vector2(92, -8.0), Vector2(126, -8.0), Vector2(136, 8.0),
+	Vector2(164, -7.8), Vector2(174, -7.4), Vector2(186, 7.7), Vector2(205, -7.8),
+]
+const UNION_MARQUEES := [
+	Vector2(26, 8.0), Vector2(35, -7.2), Vector2(76, 7.6), Vector2(82, -7.5),
+	Vector2(89, 7.4), Vector2(89, -7.4), Vector2(112, 7.7), Vector2(121, -7.5),
+	Vector2(150, 7.6), Vector2(169, -7.4),
+]
 const MASONRY_COLORS := [Color("#b27157"), Color("#a75f4b"), Color("#bb7c58"), Color("#a75c4e")]
 const STONE_COLORS := [Color("#d9c3a3"), Color("#c8b293"), Color("#bcb6a4")]
 
@@ -39,7 +60,8 @@ func build(index: int) -> void:
 	ground.name = "Campus Ground"
 	_collision_box(ground.position, ground.mesh.size)
 	_build_context(layout)
-	_build_track()
+	_build_track(course_index)
+	_build_verges(course_index)
 	_build_landscape(layout, course_index)
 	_build_lobby(course_index == 1)
 	_build_signs(course_index)
@@ -72,7 +94,7 @@ func _material(label: String, color: Color, emit: float = 0.0) -> StandardMateri
 	return material
 
 
-func _surface_material(label: String, color: Color, finish: Finish, tinted: bool = false) -> ShaderMaterial:
+func _surface_material(label: String, color: Color, finish: Finish, tinted: bool = false, baked: bool = false) -> ShaderMaterial:
 	if _materials.has(label):
 		return _materials[label]
 	var material := ShaderMaterial.new()
@@ -81,6 +103,9 @@ func _surface_material(label: String, color: Color, finish: Finish, tinted: bool
 	material.set_shader_parameter("ink", color)
 	material.set_shader_parameter("finish", finish)
 	material.set_shader_parameter("tint_vertices", tinted)
+	if baked:
+		material.set_shader_parameter("verge_finish", VERGE_FINISHES)
+		material.set_shader_parameter("baked_verge", true)
 	_materials[label] = material
 	return material
 
@@ -271,6 +296,140 @@ func _facade_bays(stone: SurfaceTool, glass: SurfaceTool, metal: SurfaceTool, a:
 			_facade_panel(metal, midpoint - tangent * 0.032, midpoint + tangent * 0.032, outward, sill, lintel, 0.056, frame)
 			var transom := lintel - (lintel - sill) * 0.26
 			_facade_panel(metal, left, right, outward, transom, transom + 0.045, 0.058, frame)
+
+
+func _verge_frame(placement: Vector2) -> Transform3D:
+	var i := int(placement.x)
+	var a := route[i]
+	var b := route[(i + 1) % route.size()]
+	var basis := Basis.looking_at(a.direction_to(b))
+	return Transform3D(basis, a.lerp(b, 0.5) + basis.x * placement.y)
+
+
+func _build_verges(course_index: int) -> void:
+	if course_index == 0:
+		var limestone := _surface_material("Terrace cut limestone", Color("#c6ae86"), Finish.LIMESTONE, false, true)
+		var plinth := _surface_material("Terrace weathered stone", Color("#958165"), Finish.LIMESTONE, false, true)
+		var bronze := _surface_material("Patinated bronze urns", Color("#536850"), Finish.ENAMEL, false, true)
+		var yew := _surface_material("Clipped terrace yew", Color("#446640"), Finish.FOLIAGE)
+		var cypress := _surface_material("Terrace cypress", Color("#395a43"), Finish.FOLIAGE)
+		var soil := _surface_material("Terrace planting soil", Color("#433529"), Finish.PAVING)
+		for i in GARDEN_TERRACES.size():
+			var placement: Vector2 = GARDEN_TERRACES[i]
+			var frame := _verge_frame(placement)
+			var length := 5.6 if i % 2 == 0 else 4.3
+			_verge_box(frame, Vector3(0, 0.09, 0), Vector3(2.35, 0.30, length + 0.36), plinth)
+			_verge_box(frame, Vector3(0, 0.39, 0), Vector3(2.20, 0.43, length), limestone)
+			_verge_box(frame, Vector3(0, 0.63, 0), Vector3(2.27, 0.12, length + 0.09), limestone)
+			_verge_box(frame, Vector3(0, 0.70, 0), Vector3(1.86, 0.06, length - 0.28), soil)
+			# The long, clipped bed on entry gives way to a taller stone pier at the exit.
+			if i % 2 == 0:
+				_verge_tiers(frame, Vector3(0, 0.68, 0), [
+					Vector3(0, 1.50, length - 0.38), Vector3(0.44, 1.45, length - 0.42),
+					Vector3(0.66, 1.22, length - 0.67), Vector3(0.73, 0.93, length - 0.96),
+				], yew)
+				if i in [0, 4, 6, 10]:
+					var back := signf(placement.y) * 0.49
+					_verge_cypress(frame, Vector3(back, 0.73, -1.16), 4.4, cypress)
+					_verge_cypress(frame, Vector3(back, 0.73, 1.08), 3.5, cypress)
+			else:
+				var outer := signf(placement.y) * 0.34
+				_verge_tiers(frame, Vector3(outer, 0.66, -0.9), [
+					Vector3(0, 1.30, 1.38), Vector3(0.16, 1.30, 1.38), Vector3(0.29, 1.04, 1.10),
+					Vector3(1.32, 0.88, 0.94), Vector3(1.43, 1.21, 1.28), Vector3(1.57, 1.21, 1.28),
+				], limestone)
+				_verge_urn(frame, Vector3(outer, 2.23, -0.9), bronze)
+				_verge_tiers(frame, Vector3(0, 0.70, 0.87), [
+					Vector3(0, 1.45, 1.74), Vector3(0.50, 1.36, 1.66), Vector3(0.71, 1.08, 1.42),
+				], yew)
+	else:
+		var enamel := _surface_material("Marquee blue-green enamel", Color("#285f68"), Finish.ENAMEL, false, true)
+		var bronze := _surface_material("Marquee brushed bronze", Color("#a17a4d"), Finish.ENAMEL, false, true)
+		var stone := _surface_material("Marquee honed limestone", Color("#b6a080"), Finish.LIMESTONE, false, true)
+		var opal := _material("Marquee amber opal", Color("#f4cc8f"), 0.35)
+		for i in UNION_MARQUEES.size():
+			var placement: Vector2 = UNION_MARQUEES[i]
+			var frame := _verge_frame(placement)
+			var inward := -signf(placement.y)
+			var canopy := i in [1, 3, 4, 5, 7, 9]
+			var height := 3.7 if canopy else 2.8
+			var lobby_portal := i == 4 or i == 5
+			var length := 4.5 if lobby_portal else (3.8 if canopy else 1.62)
+			_verge_box(frame, Vector3(0, 0.08, 0), Vector3(1.93, 0.27, length + 0.15), stone)
+			_verge_tiers(frame, Vector3.ZERO, [
+				Vector3(0.20, 1.36, 1.35), Vector3(0.44, 1.36, 1.35), Vector3(0.57, 1.08, 1.04),
+				Vector3(height - 0.55, 0.86, 0.87), Vector3(height, 0.69, 0.80),
+			], enamel)
+			for z in [-0.26, 0.26]:
+				_verge_box(frame, Vector3(inward * 0.49, height * 0.49, z), Vector3(0.17, height - 0.85, 0.075), bronze)
+			_verge_box(frame, Vector3(inward * 0.47, height * 0.52, 0), Vector3(0.13, height - 1.27, 0.27), opal)
+			_verge_box(frame, Vector3(inward * 0.20, height - 0.03, 0), Vector3(1.63, 0.19, length), enamel)
+			_verge_box(frame, Vector3(inward * 0.14, height + 0.13, 0), Vector3(1.41, 0.12, length - 0.19), bronze)
+			_verge_box(frame, Vector3(inward * 0.11, height + 0.25, 0), Vector3(1.05, 0.14, length - 0.55), enamel)
+			if canopy:
+				_verge_box(frame, Vector3(inward * 0.77, height - 0.14, 0), Vector3(0.18, 0.06, length - 0.24), opal)
+				for z: float in [-1.0, 1.0]:
+					_verge_box(frame, Vector3(inward * 0.15, height - 0.22, z * (length * 0.5 - 0.24)),
+						Vector3(1.32, 0.12, 0.18), bronze)
+					_verge_box(frame, Vector3(-inward * 0.39, (height - 0.15) * 0.5, z * (length * 0.5 - 0.34)),
+						Vector3(0.11, height - 0.15, 0.15), enamel)
+
+
+func _verge_box(frame: Transform3D, at: Vector3, size: Vector3, material: Material) -> void:
+	var detail := _box(frame * at, size, material)
+	detail.basis = frame.basis
+
+
+func _verge_tiers(frame: Transform3D, at: Vector3, tiers: Array, material: Material) -> void:
+	var rings: Array[PackedVector3Array] = []
+	for tier: Vector3 in tiers:
+		var ring := PackedVector3Array()
+		for corner: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+			ring.append(at + Vector3(corner.x * tier.y * 0.5, tier.x, corner.y * tier.z * 0.5))
+		rings.append(ring)
+	_verge_rings(frame, rings, material)
+
+
+func _verge_cypress(frame: Transform3D, at: Vector3, height: float, material: Material) -> void:
+	_verge_round_profile(frame, at, [
+		Vector2(0.00, 0.24), Vector2(0.11, 0.43), Vector2(0.30, 0.51), Vector2(0.54, 0.44),
+		Vector2(0.71, 0.35), Vector2(0.86, 0.26), Vector2(0.94, 0.17), Vector2(1.00, 0.03),
+	], height, material)
+
+
+func _verge_urn(frame: Transform3D, at: Vector3, material: Material) -> void:
+	_verge_round_profile(frame, at, [
+		Vector2(0.00, 0.29), Vector2(0.12, 0.31), Vector2(0.24, 0.22), Vector2(0.38, 0.38),
+		Vector2(0.62, 0.51), Vector2(0.73, 0.48), Vector2(0.79, 0.52),
+		Vector2(0.85, 0.51), Vector2(0.85, 0.43), Vector2(0.71, 0.39),
+	], 1.0, material)
+
+
+func _verge_round_profile(frame: Transform3D, at: Vector3, profile: Array, height: float, material: Material) -> void:
+	var rings: Array[PackedVector3Array] = []
+	for tier: Vector2 in profile:
+		var ring := PackedVector3Array()
+		for i in range(16):
+			var angle := i * TAU / 16.0
+			ring.append(at + Vector3(cos(angle) * tier.y, tier.x * height, sin(angle) * tier.y))
+		rings.append(ring)
+	_verge_rings(frame, rings, material)
+
+
+func _verge_rings(frame: Transform3D, rings: Array[PackedVector3Array], material: Material) -> void:
+	var surface := _surface()
+	for i in range(1, rings.size()):
+		var lower := rings[i - 1]
+		var upper := rings[i]
+		for j in lower.size():
+			var next := (j + 1) % lower.size()
+			_quad(surface, lower[j], lower[next], upper[next], upper[j])
+	var top := rings[rings.size() - 1]
+	for i in range(1, top.size() - 1):
+		_triangle(surface, top[0], top[i], top[i + 1], Vector3.UP)
+	_mesh_node(surface.commit(), material).transform = frame
+
+
 func _build_landscape(layout: Dictionary, course_index: int) -> void:
 	var trunks: Array[Transform3D] = []
 	var branches: Array[Transform3D] = []
@@ -286,7 +445,13 @@ func _build_landscape(layout: Dictionary, course_index: int) -> void:
 	var blade_colors: Array[Color] = []
 	var beds: Array[Transform3D] = []
 	var greens := [Color("#438345"), Color("#639c40"), Color("#7da33f"), Color("#287554"), Color("#a4ac47")]
-	var flowers := [Color("#f0ac38"), Color("#ffcf58"), Color("#e78a52"), Color("#e6c77d"), Color("#a57cbd")]
+	var union := course_index == 1
+	var flowers := [Color("#ddcab0"), Color("#e6bb8a"), Color("#a68183")] if union else [
+		Color("#f0ac38"), Color("#ffcf58"), Color("#e78a52"), Color("#e6c77d"), Color("#a57cbd")]
+	var compositions := UNION_MARQUEES if union else GARDEN_TERRACES
+	var verge_centers := PackedVector3Array()
+	for placement: Vector2 in compositions:
+		verge_centers.append(_verge_frame(placement).origin)
 	for point: Array in layout["trees"]:
 		_add_tree(_point(point), greens, trunks, branches, canopy, canopy_colors, leaf_cards, leaf_colors)
 
@@ -303,10 +468,17 @@ func _build_landscape(layout: Dictionary, course_index: int) -> void:
 			var side := forward.cross(Vector3.UP)
 			for sign_value: float in [-1.0, 1.0]:
 				var outward := side * sign_value
-				var at := center + outward * 6.7
+				var at := center + outward * (7.8 if union else 6.7)
 				if course_index == 1 and absf(at.x - 160.55) < 8.0 and at.z > 140.0 and at.z < 214.0:
 					continue
-				if decor_index % 5 == (0 if sign_value > 0 else 2) and _route_clear(at, 6.1):
+				var occupied := false
+				for composition in verge_centers:
+					if at.distance_squared_to(composition) < 31.0:
+						occupied = true
+						break
+				if occupied:
+					continue
+				if not union and decor_index % 6 == (0 if sign_value > 0 else 3) and _route_clear(at, 6.1):
 					_build_banner(at, forward, decor_index, sign_value > 0)
 				if not _plantable(at, layout, 0.85):
 					at += outward * 2.5
@@ -318,14 +490,14 @@ func _build_landscape(layout: Dictionary, course_index: int) -> void:
 				for j in range(5):
 					var along := (j - 2) * 0.71
 					var plant := at + forward * along + outward * _seed.randf_range(-0.40, 0.40)
-					var size := _seed.randf_range(0.47, 0.92)
+					var size := _seed.randf_range(0.38, 0.66) if union else _seed.randf_range(0.47, 0.92)
 					shrubs.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.96, 0.91, 1.10) * size), plant + Vector3.UP * size * 0.29))
 					for cluster in range(3):
 						var turn := cluster * TAU / 3.0 + j * 0.43
 						_leaf_card(leaf_cards, leaf_colors, plant + Vector3.UP * size * 0.42 + Vector3(cos(turn), 0, sin(turn)) * size * 0.29,
 							turn, -0.48, size * 0.98, Color("#a7bb82").lerp(Color("#e5cf91"), group / 6.0))
 					shrub_colors.append(greens[(group + j % 2) % greens.size()])
-					for k in range(4):
+					for k in range(2 if union else 4):
 						var spread := forward * _seed.randf_range(-0.40, 0.40) + outward * _seed.randf_range(-0.59, 0.53)
 						var bloom := plant + spread + Vector3.UP * _seed.randf_range(size * 0.65, size * 0.91)
 						var flower_size := _seed.randf_range(0.12, 0.21)
@@ -340,7 +512,7 @@ func _build_landscape(layout: Dictionary, course_index: int) -> void:
 				var tree_at := at + outward * 4.6 + forward * 1.6
 				if decor_index % 4 == 0 and _plantable(tree_at, layout, 2.6):
 					_add_tree(tree_at, greens, trunks, branches, canopy, canopy_colors, leaf_cards, leaf_colors)
-			next_decor += 10.5
+			next_decor += 15.0 if union else 10.5
 			decor_index += 1
 		distance += length
 
@@ -550,57 +722,58 @@ func _track_side(i: int) -> Vector3:
 	return side / maxf(side.dot(following.cross(Vector3.UP)), 0.72)
 
 
-func _build_track() -> void:
+func _corner_kerb(course_index: int, segment: int, edge: float) -> bool:
+	for span: Vector3i in CORNER_SPANS[course_index]:
+		if segment >= span.x and segment <= span.y and edge == span.z:
+			return true
+	return false
+
+
+func _build_track(course_index: int) -> void:
+	var union := course_index == 1
 	var road := _surface()
 	var wall := _surface()
 	var shoulder := _surface()
 	var paint := _surface()
-	var gold := _surface()
-	var pale := _surface()
+	var accent := _surface()
 	var rail := _surface()
 	var wall_width := HALF_WIDTH + 0.35
-	var distance := 0.0
-	var next_block := 0
 	for i in route.size():
 		var next := (i + 1) % route.size()
 		var a := route[i]
 		var b := route[next]
 		var side_a := _track_side(i)
 		var side_b := _track_side(next)
-		var length := a.distance_to(b)
 		_track_quad(road, a + side_a * HALF_WIDTH, a - side_a * HALF_WIDTH,
 			b - side_b * HALF_WIDTH, b + side_b * HALF_WIDTH)
 		for edge: float in [-1.0, 1.0]:
 			var outer_a := a + side_a * (edge * wall_width)
 			var outer_b := b + side_b * (edge * wall_width)
 			_quad(wall, outer_a, outer_b, outer_b + Vector3.UP * 0.73, outer_a + Vector3.UP * 0.73)
-			_track_strip(shoulder, a, b, side_a, side_b, edge, HALF_WIDTH - 0.21, wall_width, 0.017)
+			_track_strip(shoulder, a, b, side_a, side_b, edge, HALF_WIDTH - 0.22, wall_width, 0.017)
 			_track_strip(paint, a, b, side_a, side_b, edge, HALF_WIDTH - 0.44, HALF_WIDTH - 0.33, 0.013)
 			_track_strip(rail, a, b, side_a, side_b, edge, wall_width - 0.075, wall_width + 0.075, 0.743)
-			var first := next_block
-			while first * 1.48 < distance + length:
-				var low := clampf((first * 1.48 - distance) / length, 0.0, 1.0)
-				var high := clampf(((first + 1) * 1.48 - distance) / length, 0.0, 1.0)
-				if high > low:
-					var curb := gold if first % 2 == 0 else pale
-					_track_strip(curb, a.lerp(b, low), a.lerp(b, high), side_a.lerp(side_b, low),
-						side_a.lerp(side_b, high), edge, HALF_WIDTH - 0.20, wall_width - 0.13, 0.032)
-				first += 1
-			_track_strip(gold, a, b, side_a, side_b, edge, wall_width - 0.105, wall_width - 0.08, 0.746)
-		distance += length
-		next_block = floori(distance / 1.48)
+			if _corner_kerb(course_index, i, edge):
+				_track_strip(accent, a, b, side_a, side_b, edge, HALF_WIDTH - 0.20, wall_width - 0.13, 0.032)
 	var asphalt := road.commit()
 	var barriers := wall.commit()
-	_mesh_node(asphalt, _surface_material("Dressed race asphalt", Color("#3d4650"), Finish.ASPHALT))
-	_mesh_node(shoulder.commit(), _surface_material("Track apron", Color("#9d896d"), Finish.PAVING))
-	_mesh_node(paint.commit(), _surface_material("Ivory race edge paint", Color("#e1dace"), Finish.PAVING))
-	_mesh_node(gold.commit(), _surface_material("Old Gold kerbs", Color("#b5883d"), Finish.PAVING))
-	_mesh_node(pale.commit(), _surface_material("Limestone kerbs", Color("#dfd3bf"), Finish.PAVING))
-	_mesh_node(rail.commit(), _material("Barrier top cap", Color("#4a4035")))
-	_mesh_node(barriers, _surface_material("Course barrier facing", Color("#514237"), Finish.LIMESTONE))
+	var apron_color := Color("#7a6958") if union else Color("#9b8f75")
+	var kerb_color := Color("#c18a5a") if union else Color("#e5c183")
+	var cap_color := Color("#a88756") if union else Color("#ac976e")
+	var barrier_color := Color("#2c6c70") if union else Color("#867557")
+	var asphalt_color := Color("#42444c") if union else Color("#404952")
+	_mesh_node(asphalt, _surface_material("Dressed race asphalt", asphalt_color, Finish.ASPHALT))
+	_mesh_node(shoulder.commit(), _surface_material("Track apron", apron_color, Finish.PAVING, false, true))
+	_mesh_node(paint.commit(), _surface_material("Race edge paint", Color("#e1dace"), Finish.PAVING))
+	_mesh_node(accent.commit(), _surface_material("Inside turn kerbs", kerb_color, Finish.PAVING, false, true))
+	_mesh_node(rail.commit(), _surface_material("Barrier top cap", cap_color, Finish.PAVING, false, true))
+	var barrier_finish := Finish.ENAMEL if union else Finish.LIMESTONE
+	var facing := _surface_material("Course barrier facing", barrier_color, barrier_finish, false, true)
+	facing.set_shader_parameter("barrier_profile", 2 if union else 1)
+	_mesh_node(barriers, facing)
 	_mesh_collision(asphalt, "Track Surface")
 	_mesh_collision(barriers, "Track Barrier")
-	_track_markings(wall_width)
+	_track_markings(course_index)
 
 
 func _track_quad(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
@@ -634,39 +807,8 @@ func _mesh_collision(mesh: Mesh, label: String) -> void:
 	_content.add_child(body)
 
 
-func _track_markings(width: float) -> void:
-	var post_mesh := BoxMesh.new()
-	post_mesh.size = Vector3(0.23, 0.42, 0.40)
-	var gold: Array[Transform3D] = []
-	var white: Array[Transform3D] = []
-	var distance := 0.0
-	var next_post := 0.6
-	var post_count := 0
-	for i in route.size():
-		var a := route[i]
-		var b := route[(i + 1) % route.size()]
-		var length := a.distance_to(b)
-		var forward := (b - a).normalized()
-		while next_post < distance + length:
-			var at := a + forward * (next_post - distance)
-			var side := forward.cross(Vector3.UP)
-			var basis := Basis.looking_at(forward)
-			for edge: float in [-1.0, 1.0]:
-				var marker := Transform3D(basis, at + side * (edge * width) + Vector3.UP * 0.49)
-				if post_count % 2 == 0:
-					gold.append(marker)
-				else:
-					white.append(marker)
-			post_count += 1
-			next_post += 3.5
-		distance += length
-	var gold_batch := _multimesh(post_mesh, _material("gold track markers", Color("#d19b3e")), gold.size())
-	var white_batch := _multimesh(post_mesh, _material("white track markers", Color("#c7bcaa")), white.size())
-	for i in gold.size():
-		gold_batch.set_instance_transform(i, gold[i])
-	for i in white.size():
-		white_batch.set_instance_transform(i, white[i])
-
+func _track_markings(course_index: int) -> void:
+	var union := course_index == 1
 	var start := route[0]
 	var forward := (route[1] - start).normalized()
 	var side := forward.cross(Vector3.UP)
@@ -679,8 +821,8 @@ func _track_markings(width: float) -> void:
 			var color := checker_white if (row + col) % 2 == 0 else checker_black
 			var tile := _box(at + Vector3.UP * 0.014, Vector3(0.732, 0.019, 0.69), color)
 			tile.rotation.y = heading
-	var steel := _material("Gantry graphite", Color("#332a24"))
-	var metal := _material("Gantry Old Gold", Color("#b78b43"))
+	var steel := _material("Gantry graphite", Color("#204e54") if union else Color("#332a24"))
+	var metal := _material("Gantry trim", Color("#c09765") if union else Color("#b78b43"))
 	var light := _material("Gantry amber", Color("#f4b84d"), 0.25)
 	for edge: float in [-1.0, 1.0]:
 		var foot := start + side * (edge * 5.15)
