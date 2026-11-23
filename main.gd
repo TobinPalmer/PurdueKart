@@ -115,11 +115,6 @@ var pads: Node3D
 
 func load_course(index:int):
 	if built_course == index: return
-	if built_course >= 0:
-		world.remove_child(campus)
-		campus.queue_free()
-		campus = Campus.new()
-		world.add_child(campus)
 	campus.build(index)
 	built_course = index
 	if is_instance_valid(pads):

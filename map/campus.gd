@@ -40,34 +40,38 @@ const STONE_COLORS := [Color("#d9c3a3"), Color("#c8b293"), Color("#bcb6a4")]
 
 var titles: Array[String] = ["Bell Tower Circuit", "Union Run"]
 var route := PackedVector3Array()
+var _layout: Dictionary
 var _content: Node3D
 var _materials: Dictionary
 var _seed := RandomNumberGenerator.new()
+var _building_outlines: Array[PackedVector2Array] = []
+var _building_bounds: Array[Rect2] = []
+var _road_lines: Array[PackedVector2Array] = []
+var _road_bounds: Array[Rect2] = []
+var _road_half_widths := PackedFloat64Array()
 
 
 func build(index: int) -> void:
 	if is_instance_valid(_content):
 		remove_child(_content)
 		_content.queue_free()
+	else:
+		_layout = JSON.parse_string(FileAccess.get_file_as_string(LAYOUT_PATH))
+		_prepare_plant_clearance()
+		_build_static_context()
 	_content = Node3D.new()
 	_content.name = "CampusCourse"
 	add_child(_content)
 	_materials.clear()
 	_seed.seed = 1869
-	var layout: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(LAYOUT_PATH))
 	var course_index := posmod(index, titles.size())
 	route.clear()
-	for point: Array in layout["routes"][course_index]:
+	for point: Array in _layout["routes"][course_index]:
 		route.append(_point(point))
 
-	var grass := _surface_material("Mown campus lawn", Color("#3b6334"), Finish.TURF)
-	var ground := _box(Vector3(0, -0.58, 25), Vector3(1040, 1, 940), grass)
-	ground.name = "Campus Ground"
-	_collision_box(ground.position, ground.mesh.size)
-	_build_context(layout)
 	_build_track(course_index)
 	_build_verges(course_index)
-	_build_landscape(layout, course_index)
+	_build_landscape(_layout, course_index)
 	_build_lobby(course_index == 1)
 	_build_signs(course_index)
 	var event := CampusEvent.new()
@@ -155,6 +159,18 @@ func _quad(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3)
 	var normal := (c - a).cross(b - a).normalized()
 	_triangle(surface, a, b, c, normal)
 	_triangle(surface, a, c, d, normal)
+
+
+func _build_static_context() -> void:
+	# Keep one copy of the shared geometry and ground collider mounted for both courses.
+	_content = Node3D.new()
+	_content.name = "CampusContext"
+	add_child(_content)
+	var grass := _surface_material("Mown campus lawn", Color("#3b6334"), Finish.TURF)
+	var ground := _box(Vector3(0, -0.58, 25), Vector3(1040, 1, 940), grass)
+	ground.name = "Campus Ground"
+	_collision_box(ground.position, ground.mesh.size)
+	_build_context(_layout)
 
 
 func _build_context(layout: Dictionary) -> void:
@@ -507,9 +523,9 @@ func _build_landscape(layout: Dictionary, course_index: int) -> void:
 				if not union and decor_index % 6 == (0 if sign_value > 0 else 3) and _route_clear(at, 6.1):
 					if at.distance_squared_to(gantry_center) >= 110.0 and at.distance_squared_to(fountain_center) >= 144.0:
 						_build_banner(at, forward, decor_index, sign_value > 0)
-				if not _plantable(at, layout, 0.85):
+				if not _plantable(at, 0.85):
 					at += outward * 2.5
-				if not _plantable(at, layout, 0.85):
+				if not _plantable(at, 0.85):
 					continue
 				var group := (decor_index + (2 if sign_value < 0 else 0)) % greens.size()
 				var basis := Basis.looking_at(forward)
@@ -537,7 +553,7 @@ func _build_landscape(layout: Dictionary, course_index: int) -> void:
 					blades.append(Transform3D(rotation_basis, plant))
 					blade_colors.append(greens[(group + j) % greens.size()].lightened(0.08))
 				var tree_at := at + outward * 4.6 + forward * 1.6
-				if decor_index % 4 == 0 and _plantable(tree_at, layout, 2.6):
+				if decor_index % 4 == 0 and _plantable(tree_at, 2.6):
 					_add_tree(tree_at, greens, trunks, branches, canopy, canopy_colors, leaf_cards, leaf_colors)
 			next_decor += 15.0 if union else 10.5
 			decor_index += 1
@@ -566,30 +582,60 @@ func _build_landscape(layout: Dictionary, course_index: int) -> void:
 	_build_leaf_cards(leaf_cards, leaf_colors)
 
 
-func _plantable(at: Vector3, layout: Dictionary, clearance: float) -> bool:
+func _prepare_plant_clearance() -> void:
+	for building: Array in _layout["buildings"]:
+		var outline := _layout_points(building)
+		_building_outlines.append(outline)
+		_building_bounds.append(_point_bounds(outline))
+	for road: Array in _layout["roads"]:
+		var line := _layout_points(road)
+		_road_lines.append(line)
+		_road_bounds.append(_point_bounds(line))
+		_road_half_widths.append(road[0] * 0.5)
+
+
+func _layout_points(row: Array) -> PackedVector2Array:
+	var points := PackedVector2Array()
+	for i in range(1, row.size()):
+		points.append(Vector2(row[i][0], row[i][1]))
+	return points
+
+
+func _point_bounds(points: PackedVector2Array) -> Rect2:
+	var bounds := Rect2(points[0], Vector2.ZERO)
+	for point in points:
+		bounds = bounds.expand(point)
+	return bounds
+
+
+func _plantable(at: Vector3, clearance: float) -> bool:
 	if not _route_clear(at, HALF_WIDTH + 0.75 + clearance):
 		return false
 	var p := Vector2(at.x, at.z)
-	for building: Array in layout["buildings"]:
-		var first := Vector2(building[1][0], building[1][1])
-		if first.distance_squared_to(p) > 8100.0:
+	# Pad the broad phase for rounding and Rect2's exclusive right and bottom edges.
+	var margin := absf(clearance) + 0.01
+	var clearance_squared := clearance * clearance
+	for building in _building_outlines.size():
+		if not _building_bounds[building].grow(margin).has_point(p):
 			continue
-		var outline := PackedVector2Array()
-		for i in range(1, building.size()):
-			var point: Array = building[i]
-			outline.append(Vector2(point[0], point[1]))
+		var outline := _building_outlines[building]
+		if outline[0].distance_squared_to(p) > 8100.0:
+			continue
 		if Geometry2D.is_point_in_polygon(p, outline):
 			return false
 		for i in outline.size():
 			var nearest := Geometry2D.get_closest_point_to_segment(p, outline[i], outline[(i + 1) % outline.size()])
-			if p.distance_squared_to(nearest) < clearance * clearance:
+			if p.distance_squared_to(nearest) < clearance_squared:
 				return false
-	for road: Array in layout["roads"]:
-		var distance: float = road[0] * 0.5 + clearance
-		for i in range(2, road.size()):
-			var a := Vector2(road[i - 1][0], road[i - 1][1])
-			var b := Vector2(road[i][0], road[i][1])
-			if p.distance_squared_to(Geometry2D.get_closest_point_to_segment(p, a, b)) < distance * distance:
+	for road in _road_lines.size():
+		var distance := _road_half_widths[road] + clearance
+		if not _road_bounds[road].grow(absf(distance) + 0.01).has_point(p):
+			continue
+		var line := _road_lines[road]
+		var distance_squared := distance * distance
+		for i in range(1, line.size()):
+			var nearest := Geometry2D.get_closest_point_to_segment(p, line[i - 1], line[i])
+			if p.distance_squared_to(nearest) < distance_squared:
 				return false
 	return true
 
