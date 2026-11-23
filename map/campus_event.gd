@@ -26,6 +26,121 @@ func setup_union(gateway_frame: Transform3D, pavilion_frame: Transform3D) -> voi
 	_fly_plane()
 
 
+func add_bell_cues(approach_frame: Transform3D, exit_frame: Transform3D) -> void:
+	var stone := _finish("#cfad79", 0.0, 0.72)
+	var bronze := _finish("#63483a", 0.19, 0.50)
+	var gold := _finish("#e3ac55", 0.15, 0.48)
+	var ivory := _finish("#fff0bf", 0.0, 0.60)
+	var box := BoxMesh.new()
+
+	# The spreading trellis and three broad inlays mark the braking approach.
+	var approach := _cue_frame("Garden trellis approach", approach_frame, 28.0)
+	_cue_surface(approach, box, stone, [
+		_cue_box(Vector3(0, 0.13, 0), Vector3(1.40, 0.38, 0.87)),
+		_cue_box(Vector3(0, 0.35, 0), Vector3(1.22, 0.14, 0.72)),
+	])
+	_cue_surface(approach, box, bronze, [
+		_cue_box(Vector3(0, 1.68, 0), Vector3(0.62, 2.58, 0.24)),
+		_cue_box(Vector3(0, 2.58, 0), Vector3(1.18, 1.31, 0.23)),
+		_cue_box(Vector3(0, 3.24, 0), Vector3(1.85, 0.12, 0.24)),
+	])
+	var ribs: Array[Transform3D] = []
+	for side: float in [-1.0, 1.0]:
+		ribs.append(_cue_rib(Vector3(side * 0.22, 0.40, 0.03), Vector3(side * 0.39, 2.08, 0.03), 0.10, 0.15))
+		ribs.append(_cue_rib(Vector3(side * 0.39, 2.08, 0.03), Vector3(side * 0.88, 3.27, 0.03), 0.10, 0.15))
+	_cue_surface(approach, box, gold, ribs)
+	_cue_surface(approach, box, ivory, [
+		_cue_box(Vector3(0, 2.19, 0.14), Vector3(0.62, 0.18, 0.06)),
+		_cue_box(Vector3(0, 2.58, 0.14), Vector3(0.87, 0.18, 0.06)),
+		_cue_box(Vector3(0, 2.97, 0.14), Vector3(1.10, 0.18, 0.06)),
+	])
+
+	# The open garden gable picks out the exit as the road straightens.
+	var exit := _cue_frame("Garden gable exit", exit_frame, -32.0)
+	var piers: Array[Transform3D] = []
+	for side: float in [-1.0, 1.0]:
+		piers.append(_cue_box(Vector3(side * 0.91, 0.12, 0), Vector3(0.66, 0.34, 0.78)))
+		piers.append(_cue_box(Vector3(side * 0.91, 0.73, 0), Vector3(0.37, 1.15, 0.42)))
+		piers.append(_cue_box(Vector3(side * 0.91, 1.31, 0), Vector3(0.51, 0.16, 0.54)))
+	_cue_surface(exit, box, stone, piers)
+	var gable := _cue_chevron(0.99, 1.32, 2.24, 0.0, 0.30, 0.33)
+	gable.append(_cue_box(Vector3(0, 1.24, 0), Vector3(1.81, 0.17, 0.18)))
+	_cue_surface(exit, box, bronze, gable)
+	_cue_surface(exit, box, gold, _cue_chevron(0.99, 1.32, 2.24, 0.17, 0.18, 0.08))
+	_cue_surface(exit, box, ivory, _cue_chevron(0.56, 1.21, 1.73, 0.09, 0.13, 0.11))
+
+
+func add_union_cues(approach_frame: Transform3D, exit_frame: Transform3D) -> void:
+	var blue := _finish("#214a66", 0.18, 0.49)
+	var teal := _finish("#398e99", 0.14, 0.45)
+	var silver := _finish("#d1e9ed", 0.12, 0.48)
+	var stone := _finish("#a5afb5", 0.0, 0.69)
+	var box := BoxMesh.new()
+
+	# Runway-style slashes stay readable against the dark enamel fin.
+	var approach := _cue_frame("Airfield approach board", approach_frame, -28.0)
+	_cue_surface(approach, box, stone, [
+		_cue_box(Vector3(0, 0.12, 0), Vector3(1.44, 0.36, 0.92)),
+	])
+	_cue_surface(approach, box, teal, [
+		_cue_box(Vector3(0, 0.88, 0), Vector3(0.53, 1.40, 0.43)),
+		_cue_box(Vector3(0, 2.12, 0), Vector3(1.66, 1.47, 0.26)),
+		_cue_box(Vector3(0, 2.93, 0), Vector3(1.34, 0.20, 0.24)),
+	])
+	_cue_surface(approach, box, blue, [
+		_cue_box(Vector3(0, 2.12, 0.14), Vector3(1.48, 1.30, 0.14)),
+	])
+	var slashes: Array[Transform3D] = []
+	for x: float in [-0.40, 0.0, 0.40]:
+		slashes.append(_cue_rib(Vector3(x - 0.16, 1.70, 0.22), Vector3(x + 0.16, 2.55, 0.22), 0.16, 0.06))
+	_cue_surface(approach, box, silver, slashes)
+
+	# High-contrast swept spars give the exit a silhouette distinct from the marquees.
+	var exit := _cue_frame("Airfield wing exit", exit_frame, -36.0)
+	_cue_surface(exit, box, stone, [
+		_cue_box(Vector3(0, 0.12, 0), Vector3(1.18, 0.36, 0.92)),
+	])
+	_cue_surface(exit, box, blue, [
+		_cue_box(Vector3(0, 0.99, 0), Vector3(0.52, 1.66, 0.54)),
+		_cue_box(Vector3(0, 1.83, 0), Vector3(0.68, 0.19, 0.61)),
+	])
+	_cue_surface(exit, box, teal, _cue_chevron(1.37, 1.67, 2.25, 0.0, 0.36, 0.23))
+	_cue_surface(exit, box, silver, _cue_chevron(1.24, 1.73, 2.24, 0.14, 0.19, 0.09))
+
+
+func _cue_frame(label: String, frame: Transform3D, yaw: float) -> Node3D:
+	var cue := _landmark(label, frame)
+	cue.rotate_y(deg_to_rad(yaw))
+	return cue
+
+
+func _cue_box(at: Vector3, size: Vector3, tilt: float = 0.0) -> Transform3D:
+	return Transform3D(Basis(Vector3.BACK, tilt).scaled_local(size), at)
+
+
+func _cue_rib(a: Vector3, b: Vector3, width: float, depth: float) -> Transform3D:
+	var line := b - a
+	return _cue_box((a + b) * 0.5, Vector3(width, line.length(), depth), atan2(-line.x, line.y))
+
+
+func _cue_chevron(half_span: float, low: float, high: float, z: float, width: float, depth: float) -> Array[Transform3D]:
+	var peak := Vector3(0, high, z)
+	return [
+		_cue_rib(Vector3(-half_span, low, z), peak, width, depth),
+		_cue_rib(Vector3(half_span, low, z), peak, width, depth),
+	]
+
+
+func _cue_surface(parent: Node3D, box: BoxMesh, material: Material, parts: Array[Transform3D]) -> void:
+	# Batch the shared box primitive into one static draw surface per finish.
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for part in parts:
+		surface.append_from(box, 0, part)
+	var visual := _mesh(parent, surface.commit(), material, Vector3.ZERO)
+	visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
 func _landmark(label: String, frame: Transform3D) -> Node3D:
 	var landmark := Node3D.new()
 	landmark.name = label

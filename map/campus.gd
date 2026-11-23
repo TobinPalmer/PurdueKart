@@ -13,6 +13,11 @@ const STEAM_GANTRY := Vector2(6, 0)
 const FOUNTAIN_GARDEN := Vector2(48, -16.5)
 const UNION_GATEWAY := Vector2(24, 0)
 const FLIGHT_HALL := Vector2(70, -14.5)
+# Open shoulders at the Bell Tower garden bend and Union's east straight.
+const BELL_APPROACH := Vector2(161, -6.4)
+const BELL_EXIT := Vector2(170, 6.7)
+const UNION_APPROACH := Vector2(110, 6.4)
+const UNION_EXIT := Vector2(121, 6.7)
 enum Finish { TURF, ASPHALT, PAVING, BRICK, LIMESTONE, GLASS, FOLIAGE, OAK, ENAMEL }
 const VERGE_FINISHES := preload("res://map/verge-finishes.png")
 # Segment ranges for the inside kerb, from turn-in through the opening of the exit.
@@ -78,8 +83,10 @@ func build(index: int) -> void:
 	_content.add_child(event)
 	if course_index == 0:
 		event.setup_bell(_verge_frame(STEAM_GANTRY), _verge_frame(FOUNTAIN_GARDEN))
+		event.add_bell_cues(_verge_frame(BELL_APPROACH), _verge_frame(BELL_EXIT))
 	else:
 		event.setup_union(_verge_frame(UNION_GATEWAY), _verge_frame(FLIGHT_HALL))
+		event.add_union_cues(_verge_frame(UNION_APPROACH), _verge_frame(UNION_EXIT))
 
 
 func _point(point: Array, elevation: float = 0.0) -> Vector3:
