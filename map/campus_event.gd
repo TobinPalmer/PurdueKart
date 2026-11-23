@@ -26,7 +26,7 @@ func setup_union(gateway_frame: Transform3D, pavilion_frame: Transform3D) -> voi
 	_fly_plane()
 
 
-func add_bell_cues(approach_frame: Transform3D, exit_frame: Transform3D) -> void:
+func add_bell_cues(approach_frame: Transform3D, exhibit_frame: Transform3D) -> void:
 	var stone := _finish("#cfad79", 0.0, 0.72)
 	var bronze := _finish("#63483a", 0.19, 0.50)
 	var gold := _finish("#e3ac55", 0.15, 0.48)
@@ -55,22 +55,10 @@ func add_bell_cues(approach_frame: Transform3D, exit_frame: Transform3D) -> void
 		_cue_box(Vector3(0, 2.97, 0.14), Vector3(1.10, 0.18, 0.06)),
 	])
 
-	# The open garden gable picks out the exit as the road straightens.
-	var exit := _cue_frame("Garden gable exit", exit_frame, -32.0)
-	var piers: Array[Transform3D] = []
-	for side: float in [-1.0, 1.0]:
-		piers.append(_cue_box(Vector3(side * 0.91, 0.12, 0), Vector3(0.66, 0.34, 0.78)))
-		piers.append(_cue_box(Vector3(side * 0.91, 0.73, 0), Vector3(0.37, 1.15, 0.42)))
-		piers.append(_cue_box(Vector3(side * 0.91, 1.31, 0), Vector3(0.51, 0.16, 0.54)))
-	_cue_surface(exit, box, stone, piers)
-	var gable := _cue_chevron(0.99, 1.32, 2.24, 0.0, 0.30, 0.33)
-	gable.append(_cue_box(Vector3(0, 1.24, 0), Vector3(1.81, 0.17, 0.18)))
-	_cue_surface(exit, box, bronze, gable)
-	_cue_surface(exit, box, gold, _cue_chevron(0.99, 1.32, 2.24, 0.17, 0.18, 0.08))
-	_cue_surface(exit, box, ivory, _cue_chevron(0.56, 1.21, 1.73, 0.09, 0.13, 0.11))
+	_build_bandstand(_cue_frame("Garden bandstand", exhibit_frame, -24.0))
 
 
-func add_union_cues(approach_frame: Transform3D, exit_frame: Transform3D) -> void:
+func add_union_cues(approach_frame: Transform3D, exhibit_frame: Transform3D) -> void:
 	var blue := _finish("#214a66", 0.18, 0.49)
 	var teal := _finish("#398e99", 0.14, 0.45)
 	var silver := _finish("#d1e9ed", 0.12, 0.48)
@@ -95,17 +83,7 @@ func add_union_cues(approach_frame: Transform3D, exit_frame: Transform3D) -> voi
 		slashes.append(_cue_rib(Vector3(x - 0.16, 1.70, 0.22), Vector3(x + 0.16, 2.55, 0.22), 0.16, 0.06))
 	_cue_surface(approach, box, silver, slashes)
 
-	# High-contrast swept spars give the exit a silhouette distinct from the marquees.
-	var exit := _cue_frame("Airfield wing exit", exit_frame, -36.0)
-	_cue_surface(exit, box, stone, [
-		_cue_box(Vector3(0, 0.12, 0), Vector3(1.18, 0.36, 0.92)),
-	])
-	_cue_surface(exit, box, blue, [
-		_cue_box(Vector3(0, 0.99, 0), Vector3(0.52, 1.66, 0.54)),
-		_cue_box(Vector3(0, 1.83, 0), Vector3(0.68, 0.19, 0.61)),
-	])
-	_cue_surface(exit, box, teal, _cue_chevron(1.37, 1.67, 2.25, 0.0, 0.36, 0.23))
-	_cue_surface(exit, box, silver, _cue_chevron(1.24, 1.73, 2.24, 0.14, 0.19, 0.09))
+	_build_rocket_exhibit(_cue_frame("Rocketry club exhibit", exhibit_frame, -36.0))
 
 
 func _cue_frame(label: String, frame: Transform3D, yaw: float) -> Node3D:
@@ -121,14 +99,6 @@ func _cue_box(at: Vector3, size: Vector3, tilt: float = 0.0) -> Transform3D:
 func _cue_rib(a: Vector3, b: Vector3, width: float, depth: float) -> Transform3D:
 	var line := b - a
 	return _cue_box((a + b) * 0.5, Vector3(width, line.length(), depth), atan2(-line.x, line.y))
-
-
-func _cue_chevron(half_span: float, low: float, high: float, z: float, width: float, depth: float) -> Array[Transform3D]:
-	var peak := Vector3(0, high, z)
-	return [
-		_cue_rib(Vector3(-half_span, low, z), peak, width, depth),
-		_cue_rib(Vector3(half_span, low, z), peak, width, depth),
-	]
 
 
 func _cue_surface(parent: Node3D, box: BoxMesh, material: Material, parts: Array[Transform3D]) -> void:
@@ -632,3 +602,203 @@ func _build_pavilion(pavilion: Node3D) -> void:
 	display.position = Vector3(0, 9.85, 0.95)
 	display.rotation = Vector3(0.10, PI + 0.40, 0.15)
 	display.scale = Vector3.ONE * 1.56
+
+
+# One local mesh per finish lets either exhibit disappear at the edge of the view.
+# The low-sided primitives keep the detailed silhouettes inexpensive in split-screen.
+class ExhibitMesh:
+	var _surfaces: Dictionary[Material, SurfaceTool] = {}
+	var _box := BoxMesh.new()
+	var _sphere := SphereMesh.new()
+
+	func _init() -> void:
+		_sphere.radial_segments = 10
+		_sphere.rings = 5
+
+	func _append(mesh: Mesh, frame: Transform3D, finish: Material) -> void:
+		if not _surfaces.has(finish):
+			var surface := SurfaceTool.new()
+			surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+			_surfaces[finish] = surface
+		_surfaces[finish].append_from(mesh, 0, frame)
+
+	func box(at: Vector3, size: Vector3, finish: Material, yaw: float = 0.0) -> void:
+		_append(_box, Transform3D(Basis(Vector3.UP, yaw).scaled_local(size), at), finish)
+
+	func beam(a: Vector3, b: Vector3, width: float, finish: Material) -> void:
+		var basis := Basis.looking_at(a.direction_to(b))
+		basis = basis.scaled_local(Vector3(width, width, a.distance_to(b)))
+		_append(_box, Transform3D(basis, (a + b) * 0.5), finish)
+
+	func round(at: Vector3, size: Vector3, finish: Material) -> void:
+		_append(_sphere, Transform3D(Basis.from_scale(size), at), finish)
+
+	func cylinder(at: Vector3, height: float, bottom: float, top: float, finish: Material,
+			sides: int = 12, basis: Basis = Basis.IDENTITY) -> void:
+		var mesh := CylinderMesh.new()
+		mesh.radial_segments = sides
+		mesh.rings = 0
+		mesh.height = height
+		mesh.bottom_radius = bottom
+		mesh.top_radius = top
+		_append(mesh, Transform3D(basis, at), finish)
+
+	func fin(at: Vector3, yaw: float, finish: Material) -> void:
+		var mesh := PrismMesh.new()
+		mesh.size = Vector3(0.93, 2.35, 0.15)
+		mesh.left_to_right = 0.0
+		_append(mesh, Transform3D(Basis(Vector3.UP, yaw), at), finish)
+
+	func install(parent: Node3D, shadow_finish: Material = null) -> void:
+		for finish: Material in _surfaces:
+			var batch := MeshInstance3D.new()
+			batch.mesh = _surfaces[finish].commit()
+			batch.material_override = finish
+			if finish != shadow_finish:
+				batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			parent.add_child(batch)
+
+
+func _build_bandstand(bandstand: Node3D) -> void:
+	var stone := _finish("#dfbd87", 0.0, 0.79)
+	var cream := _finish("#fff0cb", 0.0, 0.7)
+	var copper := _finish("#356c62", 0.26, 0.58)
+	var gold := _finish("#d99a49", 0.21, 0.49)
+	var brick := _finish("#9a4840", 0.0, 0.72)
+	var wood := _finish("#514139", 0.0, 0.8)
+	var skin := _finish("#b67c54", 0.0, 0.75)
+	var exhibit := ExhibitMesh.new()
+
+	# The octagonal roof stays visible above the garden terraces on approach.
+	exhibit.cylinder(Vector3(0, 0.16, 0), 0.37, 4.48, 4.32, stone, 8)
+	exhibit.cylinder(Vector3(0, 0.46, 0), 0.26, 4.24, 4.24, brick, 8)
+	exhibit.cylinder(Vector3(0, 0.64, 0), 0.14, 4.27, 4.27, cream, 8)
+	exhibit.cylinder(Vector3(0, 0.725, 0), 0.05, 4.13, 4.13, wood, 8)
+	for step in 3:
+		exhibit.box(Vector3(0, 0.11 + step * 0.11, 4.52 - step * 0.28),
+			Vector3(2.6, 0.26 + step * 0.22, 0.58), stone)
+	exhibit.cylinder(Vector3(0, 3.91, 0), 0.29, 4.19, 4.19, cream, 8)
+	exhibit.cylinder(Vector3(0, 4.11, 0), 0.16, 4.32, 4.32, gold, 8)
+	exhibit.cylinder(Vector3(0, 4.41, 0), 0.49, 4.43, 3.18, copper, 8)
+	exhibit.cylinder(Vector3(0, 5.23, 0), 1.16, 3.18, 1.20, copper, 8)
+	exhibit.cylinder(Vector3(0, 5.95, 0), 0.28, 1.20, 1.20, cream, 8)
+	exhibit.cylinder(Vector3(0, 6.22, 0), 0.28, 1.34, 0.33, copper, 8)
+	exhibit.cylinder(Vector3(0, 6.45, 0), 0.19, 0.32, 0.10, gold)
+	exhibit.round(Vector3(0, 6.64, 0), Vector3(0.28, 0.28, 0.28), gold)
+
+	for i in 8:
+		var angle := (i + 0.5) * TAU / 8.0
+		var seam := Vector3(sin(i * TAU / 8.0), 0, cos(i * TAU / 8.0))
+		exhibit.beam(seam * 4.39 + Vector3.UP * 4.20, seam * 3.18 + Vector3.UP * 4.67, 0.055, gold)
+		exhibit.beam(seam * 3.18 + Vector3.UP * 4.67, seam * 1.20 + Vector3.UP * 5.82, 0.055, gold)
+		var direction := Vector3(sin(angle), 0, cos(angle))
+		exhibit.box(direction * 1.10 + Vector3.UP * 5.96, Vector3(0.49, 0.17, 0.057), wood, angle)
+		var post := direction * 3.70
+		exhibit.box(post + Vector3.UP * 0.89, Vector3(0.52, 0.28, 0.52), stone, angle)
+		exhibit.box(post + Vector3.UP * 2.33, Vector3(0.25, 2.85, 0.25), cream, angle)
+		exhibit.box(post + Vector3.UP * 3.67, Vector3(0.45, 0.20, 0.45), gold, angle)
+		var next := direction.rotated(Vector3.UP, TAU / 8.0) * 3.70
+		var mid := (post + next) * 0.5
+		exhibit.beam(post + Vector3.UP * 3.03, post.lerp(mid, 0.58) + Vector3.UP * 3.77, 0.14, cream)
+		exhibit.beam(next + Vector3.UP * 3.03, next.lerp(mid, 0.58) + Vector3.UP * 3.77, 0.14, cream)
+		if i != 7:
+			exhibit.beam(post + Vector3.UP * 1.59, next + Vector3.UP * 1.59, 0.12, copper)
+			for rail in range(1, 7):
+				exhibit.box(post.lerp(next, rail / 7.0) + Vector3.UP * 1.13, Vector3(0.065, 0.85, 0.065), copper)
+
+	# Student brass ensemble, with the drum visible across the low rail.
+	var deck := Vector3.UP * 0.75
+	_exhibit_student(exhibit, deck + Vector3(-1.38, 0, 1.10), -0.25, brick, wood, skin)
+	_exhibit_student(exhibit, deck + Vector3(1.26, 0, 1.02), 0.30, copper, wood, cream)
+	_exhibit_student(exhibit, deck + Vector3(0.16, 0, -1.12), 0.12, brick, wood, skin)
+	var toward_road := Basis(Vector3.RIGHT, PI * 0.5)
+	for horn in [Vector3(-1.52, 1.86, 1.48), Vector3(1.42, 1.87, 1.43)]:
+		exhibit.cylinder(horn, 0.52, 0.075, 0.10, gold, 10, toward_road)
+		exhibit.cylinder(horn + Vector3.BACK * 0.31, 0.19, 0.10, 0.24, gold, 12, toward_road)
+	exhibit.cylinder(Vector3(0.18, 1.39, -0.45), 0.62, 0.62, 0.62, brick, 16, toward_road)
+	exhibit.cylinder(Vector3(0.18, 1.39, -0.11), 0.07, 0.63, 0.63, gold, 16, toward_road)
+	exhibit.cylinder(Vector3(0.18, 1.39, -0.067), 0.022, 0.53, 0.53, cream, 16, toward_road)
+	exhibit.cylinder(Vector3(0.94, 1.19, -0.60), 0.90, 0.034, 0.034, wood)
+	exhibit.cylinder(Vector3(0.94, 1.66, -0.60), 0.058, 0.31, 0.17, gold)
+	for x: float in [-1.38, 1.26]:
+		exhibit.box(Vector3(x, 1.74, 2.34), Vector3(0.50, 0.31, 0.08), wood)
+		exhibit.box(Vector3(x, 1.23, 2.33), Vector3(0.075, 0.94, 0.075), wood)
+	exhibit.install(bandstand, copper)
+
+
+func _build_rocket_exhibit(display: Node3D) -> void:
+	var teal := _finish("#277c86", 0.28, 0.44)
+	var navy := _finish("#263b55", 0.07, 0.60)
+	var cream := _finish("#f9efd5", 0.09, 0.45)
+	var vermilion := _finish("#bf4839", 0.17, 0.47)
+	var gold := _finish("#e9b256", 0.30, 0.47)
+	var stone := _finish("#afada3", 0.0, 0.8)
+	var skin := _finish("#9f664f", 0.0, 0.76)
+	var exhibit := ExhibitMesh.new()
+
+	# Club-built sounding rocket on a stepped apron, framed by ground equipment.
+	var pad := Vector3(0, 0, -0.50)
+	exhibit.cylinder(pad + Vector3.UP * 0.13, 0.29, 2.69, 2.59, stone, 12)
+	exhibit.cylinder(pad + Vector3.UP * 0.31, 0.13, 2.59, 2.59, teal, 12)
+	exhibit.cylinder(pad + Vector3.UP * 0.40, 0.08, 2.48, 2.48, navy, 12)
+	exhibit.cylinder(pad + Vector3.UP * 0.64, 0.49, 0.84, 0.63, navy, 20)
+	exhibit.cylinder(pad + Vector3.UP * 1.04, 0.33, 0.63, 0.79, vermilion, 20)
+	exhibit.cylinder(pad + Vector3.UP * 2.72, 3.08, 0.79, 0.79, cream, 20)
+	exhibit.cylinder(pad + Vector3.UP * 4.52, 0.53, 0.795, 0.795, teal, 20)
+	exhibit.cylinder(pad + Vector3.UP * 5.62, 1.68, 0.78, 0.72, cream, 20)
+	exhibit.cylinder(pad + Vector3.UP * 6.56, 0.22, 0.725, 0.716, gold, 20)
+	exhibit.cylinder(pad + Vector3.UP * 6.95, 0.58, 0.71, 0.63, vermilion, 20)
+	exhibit.cylinder(pad + Vector3.UP * 7.50, 0.52, 0.63, 0.44, vermilion, 20)
+	exhibit.cylinder(pad + Vector3.UP * 7.99, 0.46, 0.44, 0.22, vermilion, 20)
+	exhibit.cylinder(pad + Vector3.UP * 8.32, 0.21, 0.22, 0.035, vermilion, 20)
+	for i in 4:
+		var yaw := i * TAU / 4.0
+		var radial := Vector3.RIGHT.rotated(Vector3.UP, yaw)
+		exhibit.fin(pad + radial * 1.16 + Vector3.UP * 2.24, yaw, vermilion)
+		exhibit.box(pad + radial * 0.78 + Vector3.UP * 3.68, Vector3(0.075, 0.63, 0.14), navy, yaw)
+		exhibit.box(pad + radial * 2.08 + Vector3.UP * 0.45, Vector3(0.46, 0.06, 0.14), gold, yaw)
+
+	# The open service stand gives the rocket a second silhouette below the nose.
+	for x: float in [-1.48, 1.48]:
+		exhibit.box(Vector3(x, 2.37, -1.70), Vector3(0.16, 3.86, 0.16), teal)
+		exhibit.box(Vector3(x, 0.51, -1.70), Vector3(0.38, 0.14, 0.38), navy)
+		exhibit.beam(Vector3(x, 0.59, -2.18), Vector3(x, 2.14, -1.70), 0.11, teal)
+	for y: float in [0.87, 2.30, 3.65]:
+		exhibit.box(Vector3(0, y, -1.70), Vector3(2.97, 0.13, 0.14), teal)
+	exhibit.beam(Vector3(-1.48, 0.87, -1.70), Vector3(1.48, 2.30, -1.70), 0.095, gold)
+	exhibit.beam(Vector3(1.48, 2.30, -1.70), Vector3(-1.48, 3.65, -1.70), 0.095, gold)
+
+	# Student demonstration bench: spare motor casing, prototype and open cases.
+	var bench := Vector3(0.56, 0, 3.02)
+	for x: float in [-1.18, 1.18]:
+		exhibit.box(bench + Vector3(x, 0.46, 0), Vector3(0.16, 0.92, 0.80), teal)
+	exhibit.box(bench + Vector3.UP * 0.95, Vector3(2.65, 0.13, 0.96), cream)
+	exhibit.box(bench + Vector3(-0.28, 1.18, -0.08), Vector3(0.58, 0.32, 0.66), navy)
+	exhibit.box(bench + Vector3(-0.28, 1.42, -0.31), Vector3(0.58, 0.45, 0.10), teal)
+	exhibit.cylinder(bench + Vector3(0.58, 1.13, 0.06), 0.79, 0.13, 0.13,
+		vermilion, 12, Basis(Vector3.FORWARD, PI * 0.5))
+	exhibit.cylinder(bench + Vector3(1.05, 1.13, 0.06), 0.17, 0.13, 0.025,
+		gold, 12, Basis(Vector3.FORWARD, PI * 0.5))
+	_exhibit_student(exhibit, Vector3(1.42, 0, 2.24), 0.19, teal, navy, skin)
+	_exhibit_student(exhibit, Vector3(-1.43, 0, 3.51), 2.00, vermilion, navy, cream)
+	_exhibit_student(exhibit, Vector3(2.36, 0, 3.57), -1.55, gold, navy, skin)
+	exhibit.install(display)
+
+
+func _exhibit_student(exhibit: ExhibitMesh, at: Vector3, yaw: float,
+		shirt: Material, trousers: Material, skin: Material) -> void:
+	var side := Vector3.RIGHT.rotated(Vector3.UP, yaw)
+	var forward := Vector3.BACK.rotated(Vector3.UP, yaw)
+	for edge: float in [-1.0, 1.0]:
+		var leg := at + side * edge * 0.103
+		exhibit.box(leg + Vector3.UP * 0.43, Vector3(0.15, 0.73, 0.18), trousers, yaw)
+		exhibit.box(leg + forward * 0.055 + Vector3.UP * 0.064, Vector3(0.16, 0.13, 0.30), trousers, yaw)
+		var shoulder := at + side * edge * 0.241 + Vector3.UP * 1.30
+		var elbow := at + side * edge * 0.29 + Vector3.UP * 1.06 + forward * 0.10
+		var hand := at + side * edge * 0.17 + Vector3.UP * 1.14 + forward * 0.30
+		exhibit.beam(shoulder, elbow, 0.145, shirt)
+		exhibit.beam(elbow, hand, 0.11, skin)
+	exhibit.round(at + Vector3.UP * 1.09, Vector3(0.44, 0.66, 0.34), shirt)
+	exhibit.round(at + Vector3.UP * 1.58, Vector3(0.28, 0.33, 0.27), skin)
+	exhibit.cylinder(at + Vector3.UP * 1.70, 0.11, 0.151, 0.135, trousers)
+	exhibit.box(at + Vector3.UP * 1.663 + forward * 0.105, Vector3(0.25, 0.036, 0.21), trousers, yaw)
