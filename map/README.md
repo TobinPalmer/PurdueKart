@@ -5,3 +5,5 @@ The campus layout uses the supplied PurdueMap repository's `purdue_roads.json`, 
 The landmark scene contains exports of PurdueMap's modular Blender buildings, placed in the specified campus coordinate system at 0.65× scale. Road racing widths, rounded turns, grass and trees are gameplay adaptations. The Union Run course cuts through an adapted race lobby in Purdue Memorial Union's east wing, with new entry openings and arcade set dressing.
 
 The race verges are original course dressing built from the active route. Bell Tower Circuit uses limestone garden terraces, clipped evergreens, and bronze urns. Union Run uses enamel and bronze marquees with opal light panels. The original `verge-finishes.png` is a seamless material bake with limestone grain in red and brushed enamel in green.
+
+The Steam Works gantry, fountain garden, Union Exposition gateway and Flight Hall are original scenery modeled in `campus_event.gd`. The gantry and gateway span the race as overhead landmarks. Their supports and the two off-track exhibits sit beyond the barriers. The fountain water and gantry steam use original procedural shaders.

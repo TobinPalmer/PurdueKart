@@ -8,6 +8,10 @@ const SURFACE_SHADER := preload("res://map/campus_surface.gdshader")
 const BANNER_SHADER := preload("res://map/course_banner.gdshader")
 const CampusEvent := preload("res://map/campus_event.gd")
 const FOLIAGE_SHADER := preload("res://map/foliage_cards.gdshader")
+const STEAM_GANTRY := Vector2(6, 0)
+const FOUNTAIN_GARDEN := Vector2(48, -16.5)
+const UNION_GATEWAY := Vector2(24, 0)
+const FLIGHT_HALL := Vector2(70, -14.5)
 enum Finish { TURF, ASPHALT, PAVING, BRICK, LIMESTONE, GLASS, FOLIAGE, OAK, ENAMEL }
 const VERGE_FINISHES := preload("res://map/verge-finishes.png")
 # Segment ranges for the inside kerb, from turn-in through the opening of the exit.
@@ -67,7 +71,10 @@ func build(index: int) -> void:
 	_build_signs(course_index)
 	var event := CampusEvent.new()
 	_content.add_child(event)
-	event.setup(course_index)
+	if course_index == 0:
+		event.setup_bell(_verge_frame(STEAM_GANTRY), _verge_frame(FOUNTAIN_GARDEN))
+	else:
+		event.setup_union(_verge_frame(UNION_GATEWAY), _verge_frame(FLIGHT_HALL))
 
 
 func _point(point: Array, elevation: float = 0.0) -> Vector3:
@@ -316,6 +323,9 @@ func _build_verges(course_index: int) -> void:
 		var soil := _surface_material("Terrace planting soil", Color("#433529"), Finish.PAVING)
 		for i in GARDEN_TERRACES.size():
 			var placement: Vector2 = GARDEN_TERRACES[i]
+			# Reserve these planted verges for the gantry and fountain garden.
+			if placement.x in [STEAM_GANTRY.x, 52.0]:
+				continue
 			var frame := _verge_frame(placement)
 			var length := 5.6 if i % 2 == 0 else 4.3
 			_verge_box(frame, Vector3(0, 0.09, 0), Vector3(2.35, 0.30, length + 0.36), plinth)
@@ -450,8 +460,12 @@ func _build_landscape(layout: Dictionary, course_index: int) -> void:
 		Color("#f0ac38"), Color("#ffcf58"), Color("#e78a52"), Color("#e6c77d"), Color("#a57cbd")]
 	var compositions := UNION_MARQUEES if union else GARDEN_TERRACES
 	var verge_centers := PackedVector3Array()
+	var gantry_center := _verge_frame(STEAM_GANTRY).origin if not union else Vector3.ZERO
+	var fountain_center := _verge_frame(FOUNTAIN_GARDEN).origin if not union else Vector3.ZERO
 	for placement: Vector2 in compositions:
 		verge_centers.append(_verge_frame(placement).origin)
+	if not union:
+		verge_centers.append(_verge_frame(Vector2(STEAM_GANTRY.x, -8.0)).origin)
 	for point: Array in layout["trees"]:
 		_add_tree(_point(point), greens, trunks, branches, canopy, canopy_colors, leaf_cards, leaf_colors)
 
@@ -479,7 +493,8 @@ func _build_landscape(layout: Dictionary, course_index: int) -> void:
 				if occupied:
 					continue
 				if not union and decor_index % 6 == (0 if sign_value > 0 else 3) and _route_clear(at, 6.1):
-					_build_banner(at, forward, decor_index, sign_value > 0)
+					if at.distance_squared_to(gantry_center) >= 110.0 and at.distance_squared_to(fountain_center) >= 144.0:
+						_build_banner(at, forward, decor_index, sign_value > 0)
 				if not _plantable(at, layout, 0.85):
 					at += outward * 2.5
 				if not _plantable(at, layout, 0.85):
