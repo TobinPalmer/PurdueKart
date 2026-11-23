@@ -5,6 +5,11 @@ const SKY_SHADER := """
 shader_type sky;
 
 uniform bool linear_sky = false;
+uniform vec3 zenith_color;
+uniform vec3 horizon_color;
+uniform vec3 sunward_color;
+uniform vec3 cloud_sun_color;
+uniform vec3 sun_glow_color;
 global uniform float cloud_time;
 
 float hash(vec2 p) {
@@ -30,11 +35,9 @@ float cloud_field(vec2 p) {
 
 void sky() {
 	float elevation = max(0.0, EYEDIR.y);
-	vec3 zenith = vec3(0.10, 0.36, 0.62);
-	vec3 horizon = vec3(0.68, 0.81, 0.90);
-	vec3 gradient = mix(horizon, zenith, pow(elevation, 0.52));
+	vec3 gradient = mix(horizon_color, zenith_color, pow(elevation, 0.52));
 	float sunward = max(0.0, dot(EYEDIR, LIGHT0_DIRECTION));
-	gradient = mix(gradient, vec3(0.98, 0.77, 0.52), pow(sunward, 6.0) * 0.48);
+	gradient = mix(gradient, sunward_color, pow(sunward, 6.0) * 0.48);
 	if (!AT_CUBEMAP_PASS && EYEDIR.y > 0.005) {
 		vec2 p = EYEDIR.xz / (0.18 + elevation) * 4.1;
 		p = p * vec2(1.0, 1.65) + vec2(cloud_time * 0.025, -cloud_time * 0.003);
@@ -42,56 +45,75 @@ void sky() {
 		float cover = smoothstep(0.50, 0.64, cloud) * smoothstep(0.014, 0.22, elevation);
 		float lit = smoothstep(0.46, 0.71, cloud_field(p - vec2(0.15, 0.22)));
 		vec3 cloud_color = mix(vec3(0.48, 0.60, 0.74), vec3(0.96, 0.96, 0.91), lit);
-		cloud_color = mix(cloud_color, vec3(1.04, 0.87, 0.67), pow(sunward, 4.0) * 0.38);
+		cloud_color = mix(cloud_color, cloud_sun_color, pow(sunward, 4.0) * 0.38);
 		gradient = mix(gradient, cloud_color, cover * 0.94);
 	}
 	float disc = smoothstep(0.9996, 0.99985, sunward);
-	gradient += vec3(0.94, 0.62, 0.30) * (pow(sunward, 60.0) * 0.19 + disc * 0.85);
+	gradient += sun_glow_color * (pow(sunward, 60.0) * 0.19 + disc * 0.85);
 	gradient = mix(gradient, vec3(0.53, 0.65, 0.67), smoothstep(0.0, 0.29, -EYEDIR.y));
 	COLOR = linear_sky ? pow((gradient + vec3(0.055)) / 1.055, vec3(2.4)) : gradient;
 }
 """
 
 var _sun: DirectionalLight3D
+var _environment: Environment
+var _sky_material: ShaderMaterial
 
 
 func setup(world: Node3D, sun: DirectionalLight3D, environment: Environment) -> void:
 	_sun = sun
+	_environment = environment
 	var renderer := RenderingServer.get_current_rendering_method()
-	sun.rotation_degrees = Vector3(-36, -48, 0)
-	sun.light_color = Color("#ffe5c2")
 	sun.light_energy = 0.77
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 115.0
 	sun.directional_shadow_blend_splits = true
 	var shader := Shader.new()
 	shader.code = SKY_SHADER
-	var material := ShaderMaterial.new()
-	material.shader = shader
-	material.set_shader_parameter("linear_sky", renderer != &"gl_compatibility")
+	_sky_material = ShaderMaterial.new()
+	_sky_material.shader = shader
+	_sky_material.set_shader_parameter("linear_sky", renderer != &"gl_compatibility")
 	var sky := Sky.new()
 	sky.process_mode = Sky.PROCESS_MODE_QUALITY
 	sky.radiance_size = Sky.RADIANCE_SIZE_64
-	sky.sky_material = material
+	sky.sky_material = _sky_material
 	# Clouds only animate in the background. A shader global keeps the
 	# high-quality reflection map cached while the cloud phase changes.
 	RenderingServer.frame_pre_draw.connect(_update_cloud_time)
 	environment.background_mode = Environment.BG_SKY
 	environment.sky = sky
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = Color("#c4d3e5")
 	environment.ambient_light_energy = 0.46
 	environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	environment.tonemap_exposure = 0.89
 	environment.fog_enabled = true
-	environment.fog_light_color = Color("#a4b9cc")
 	environment.fog_light_energy = 0.75
-	environment.fog_density = 0.0022
 	environment.fog_sky_affect = 0.0
 	if renderer == &"forward_plus":
 		_tune_forward_plus(sun, environment)
 	world.get_world_3d().environment = environment
+
+
+func set_course_lighting(course_index: int) -> void:
+	var union := course_index == 1
+	_sun.rotation_degrees = Vector3(-48 if union else -28, -48, 0)
+	_sun.light_color = Color("#fff3e5") if union else Color("#ffdfb8")
+	_environment.ambient_light_color = Color("#ccd9e8") if union else Color("#e0d8cd")
+	_environment.fog_light_color = Color("#afc4d8") if union else Color("#c7b5a5")
+	_environment.fog_density = 0.0012 if union else 0.0021
+
+	# The shader converts these sRGB values after blending on linear renderers.
+	_sky_material.set_shader_parameter("zenith_color",
+		Vector3(0.10, 0.37, 0.65) if union else Vector3(0.15, 0.34, 0.56))
+	_sky_material.set_shader_parameter("horizon_color",
+		Vector3(0.65, 0.79, 0.91) if union else Vector3(0.78, 0.79, 0.81))
+	_sky_material.set_shader_parameter("sunward_color",
+		Vector3(0.85, 0.91, 0.96) if union else Vector3(0.98, 0.79, 0.60))
+	_sky_material.set_shader_parameter("cloud_sun_color",
+		Vector3(0.99, 0.99, 0.96) if union else Vector3(1.02, 0.89, 0.73))
+	_sky_material.set_shader_parameter("sun_glow_color",
+		Vector3(0.75, 0.72, 0.67) if union else Vector3(0.91, 0.63, 0.36))
 
 
 func _update_cloud_time() -> void:
