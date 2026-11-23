@@ -67,6 +67,7 @@ func _ready():
 	lan.connection_changed.connect(connection_changed)
 	lan.race_started.connect(func(index:int): start_race(index,2))
 	lan.snapshot_received.connect(receive_snapshot)
+	lan.feedback_received.connect(_play_lan_feedback)
 	add_child(audio)
 	add_child(ui)
 	ui.start_requested.connect(start_race)
@@ -187,6 +188,7 @@ func _input(event):
 		if state in ["grid","race"]:
 			previous_state = state
 			state = "paused"
+			if networked: lan.clear_feedback()
 			ui.show_pause()
 			audio.cue(&"pause")
 			audio.music_scene(&"paused")
@@ -368,14 +370,16 @@ func _physics_process(dt):
 			var held:String = kart.item_name
 			var old_lap:int = kart.lap
 			loads[i] = cmd[0] if i<players else clampf(kart.speed/18.0,0.3,1)
-			if cmd[4] and i<players: audio.cue(&"recover",0.7)
+			if cmd[4] and i<players:
+				if networked and i != local_index: lan.queue_recovery(elapsed)
+				else: audio.cue(&"recover",0.7)
 			kart.step(dt,cmd[0],cmd[1],cmd[2],cmd[3],cmd[4])
 			if i < players and (not networked or i == local_index):
 				driver_feedback[i] = [old_lap, held]
 			if kart.wall_impact >= 0.22:
-				audio.contact(kart.position, kart.wall_impact)
+				_contact_feedback(kart.position, kart.wall_impact)
 			if kart.finished: finish_times[i] = elapsed
-		Kart.resolve_contacts(karts,audio.contact)
+		Kart.resolve_contacts(karts,_contact_feedback)
 		Kart.resolve_items(karts)
 		Kart.update_item_visuals(karts)
 		for i in driver_feedback:
@@ -387,6 +391,16 @@ func _physics_process(dt):
 			refresh_hud()
 			hud_timer = 0.08
 		if finish_times.has(0) and (players==1 or finish_times.has(1)): end_race()
+
+func _contact_feedback(point: Vector3, strength: float) -> void:
+	audio.contact(point, strength)
+	if networked: lan.queue_contact(point, strength)
+
+func _play_lan_feedback(contacts: PackedVector4Array, recovered: bool) -> void:
+	if not networked or not lan.is_client or state != "race": return
+	if recovered: audio.cue(&"recover",0.7)
+	for impact in contacts:
+		audio.contact(Vector3(impact.x, impact.y, impact.z), impact.w)
 
 func end_race():
 	client_overlay = false
@@ -486,6 +500,7 @@ func receive_snapshot(next:String, time:float, count:float, go:float, times:Dict
 	if state!=old and state!="results":
 		audio.music_scene(&"final_lap" if state=="race" and karts[local_index].lap>=3 else StringName(state))
 		if old=="grid" and state=="race": audio.cue(&"go")
+		if state=="race" and not client_overlay: audio.drive(karts,[local_index])
 	if old != "results" and state=="results":
 		end_race()
 	elif state != "results":

@@ -4,9 +4,11 @@ extends Node
 signal connection_changed(connected: bool, message: String)
 signal race_started(course: int)
 signal snapshot_received(state: String, elapsed: float, countdown: float, go_timer: float, finish_times: Dictionary, karts: Array)
+signal feedback_received(contacts: PackedVector4Array, recovered: bool)
 
 const DEFAULT_PORT := 24680
 const SNAPSHOT_INTERVAL := 1.0 / 24.0
+const RECOVERY_REPEAT_TIME := 4.0 * SNAPSHOT_INTERVAL
 const CONTROL_TIMEOUT_MS := 500
 
 var is_host := false
@@ -18,6 +20,9 @@ var _race_id := 0
 var _snapshot_sequence := 0
 var _snapshot_timer := 0.0
 var _published_state := ""
+var _pending_contacts := PackedVector4Array()
+var _recovery_time := -1.0
+var _played_recovery_time := -1.0
 var _last_input_ticks := 0
 var _remote_axes := Vector2.ZERO
 var _remote_drift := false
@@ -96,6 +101,19 @@ func send_controls(controls: Array) -> void:
 		_receive_actions.rpc_id(1, _race_id, bool(controls[3]), bool(controls[4]))
 
 
+func queue_contact(point: Vector3, strength: float) -> void:
+	_pending_contacts.append(Vector4(point.x, point.y, point.z, strength))
+
+
+func queue_recovery(elapsed: float) -> void:
+	_recovery_time = elapsed
+
+
+func clear_feedback() -> void:
+	_pending_contacts.clear()
+	_recovery_time = -1.0
+
+
 func publish(dt: float, state: String, elapsed: float, countdown: float, go_timer: float, finish_times: Dictionary, karts: Array) -> void:
 	if not is_host or not connected or _race_id == 0:
 		return
@@ -110,9 +128,13 @@ func publish(dt: float, state: String, elapsed: float, countdown: float, go_time
 	for kart in karts:
 		rows.append([kart.position, kart.heading, kart.speed, kart.progress, kart.lap, kart.finished, kart.item_name, kart.boost_time, kart.drifting, kart.slipstream_target, kart.slipstream_time])
 	if transition:
+		clear_feedback()
 		_receive_transition.rpc_id(_remote_peer, _race_id, _snapshot_sequence, state, elapsed, countdown, go_timer, finish_times, rows)
 	else:
-		_receive_snapshot.rpc_id(_remote_peer, _race_id, _snapshot_sequence, state, elapsed, countdown, go_timer, finish_times, rows)
+		# Contacts are transient. Repeat a recent recovery to survive a dropped snapshot.
+		var recovery_time := _recovery_time if elapsed - _recovery_time <= RECOVERY_REPEAT_TIME else -1.0
+		_receive_snapshot.rpc_id(_remote_peer, _race_id, _snapshot_sequence, state, elapsed, countdown, go_timer, finish_times, rows, _pending_contacts, recovery_time)
+		_pending_contacts.clear()
 
 
 @rpc("authority", "call_remote", "reliable", 0)
@@ -147,15 +169,22 @@ func _receive_transition(race_id: int, sequence: int, state: String, elapsed: fl
 
 
 @rpc("authority", "call_remote", "unreliable_ordered", 2)
-func _receive_snapshot(race_id: int, sequence: int, state: String, elapsed: float, countdown: float, go_timer: float, finish_times: Dictionary, rows: Array) -> void:
-	_apply_snapshot(race_id, sequence, state, elapsed, countdown, go_timer, finish_times, rows)
-
-
-func _apply_snapshot(race_id: int, sequence: int, state: String, elapsed: float, countdown: float, go_timer: float, finish_times: Dictionary, rows: Array) -> void:
-	if not is_client or race_id != _race_id or sequence <= _snapshot_sequence:
+func _receive_snapshot(race_id: int, sequence: int, state: String, elapsed: float, countdown: float, go_timer: float, finish_times: Dictionary, rows: Array, contacts: PackedVector4Array, recovery_time: float) -> void:
+	if not _apply_snapshot(race_id, sequence, state, elapsed, countdown, go_timer, finish_times, rows) or state != "race":
 		return
+	var recovered := recovery_time > _played_recovery_time
+	if recovered:
+		_played_recovery_time = recovery_time
+	if recovered or not contacts.is_empty():
+		feedback_received.emit(contacts, recovered)
+
+
+func _apply_snapshot(race_id: int, sequence: int, state: String, elapsed: float, countdown: float, go_timer: float, finish_times: Dictionary, rows: Array) -> bool:
+	if not is_client or race_id != _race_id or sequence <= _snapshot_sequence:
+		return false
 	_snapshot_sequence = sequence
 	snapshot_received.emit(state, elapsed, countdown, go_timer, finish_times, rows)
+	return true
 
 
 func _accept_driver(race_id: int) -> bool:
@@ -166,6 +195,8 @@ func _reset_race_streams() -> void:
 	_snapshot_sequence = 0
 	_snapshot_timer = 0.0
 	_published_state = ""
+	clear_feedback()
+	_played_recovery_time = -1.0
 	_last_input_ticks = 0
 	_remote_axes = Vector2.ZERO
 	_remote_drift = false
