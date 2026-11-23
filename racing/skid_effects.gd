@@ -13,6 +13,7 @@ var _mark_expiry: Array[float] = []
 var _spark_points: Array[Vector3] = []
 var _spark_velocity: Array[Vector3] = []
 var _spark_life: Array[float] = []
+var _spark_colors: PackedColorArray = []
 var _left := Vector3.ZERO
 var _right := Vector3.ZERO
 var _has_contacts := false
@@ -21,7 +22,7 @@ var _spray_timer := 0.0
 var _serial := 0
 
 
-func drive(dt: float, center: Vector3, forward: Vector3, skidding: bool, charge: float) -> void:
+func drive(dt: float, center: Vector3, forward: Vector3, skidding: bool, charge: float, tint: Color) -> void:
 	if not skidding and _marks == null:
 		return
 	if _marks == null:
@@ -47,8 +48,8 @@ func drive(dt: float, center: Vector3, forward: Vector3, skidding: bool, charge:
 
 		if _spray_timer <= 0.0 and travel > 0.008:
 			_spray_timer = 0.042
-			_emit_sparks(left, -lateral, forward, charge)
-			_emit_sparks(right, lateral, forward, charge)
+			_emit_sparks(left, -lateral, forward, charge, tint)
+			_emit_sparks(right, lateral, forward, charge, tint)
 	else:
 		_has_contacts = false
 
@@ -105,7 +106,7 @@ func _add_mark(from: Vector3, to: Vector3) -> void:
 	_mark_expiry.append(_time + MARK_LIFETIME)
 
 
-func _emit_sparks(contact: Vector3, away: Vector3, forward: Vector3, charge: float) -> void:
+func _emit_sparks(contact: Vector3, away: Vector3, forward: Vector3, charge: float, tint: Color) -> void:
 	for i in 3:
 		if _spark_points.size() == MAX_SPARKS:
 			break
@@ -116,6 +117,7 @@ func _emit_sparks(contact: Vector3, away: Vector3, forward: Vector3, charge: flo
 		_spark_points.append(contact + Vector3.UP * 0.095)
 		_spark_velocity.append((velocity + Vector3.UP * (1.0 + mix * 2.35)) * intensity)
 		_spark_life.append(0.17 + 0.13 * mix)
+		_spark_colors.append(tint.srgb_to_linear())
 
 
 func _update_batches(dt: float) -> void:
@@ -136,9 +138,12 @@ func _update_batches(dt: float) -> void:
 			_spark_points.remove_at(index)
 			_spark_velocity.remove_at(index)
 			_spark_life.remove_at(index)
+			_spark_colors.remove_at(index)
 	_sparks.visible_instance_count = _spark_points.size()
 	for index in _spark_points.size():
 		var life := _spark_life[index]
 		var axis := Basis.looking_at(_spark_velocity[index], Vector3.UP).scaled_local(Vector3(0.020, 0.020, 0.062 + life * 0.43))
 		_sparks.set_instance_transform(index, Transform3D(axis, _spark_points[index]))
-		_sparks.set_instance_color(index, Color(1.0, lerpf(0.25, 0.88, life * 3.0), life * 1.4, minf(life * 12.0, 1.0)))
+		var tint := _spark_colors[index].lerp(Color.WHITE, life * 1.5)
+		tint.a = minf(life * 12.0, 1.0)
+		_sparks.set_instance_color(index, tint)

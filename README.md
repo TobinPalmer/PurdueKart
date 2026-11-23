@@ -35,7 +35,7 @@ godot4 --path .
 | Recover to track | R | Backspace | Y |
 | Pause | Escape | Escape | Start |
 
-Hold drift through a turn and release to use the charge as a boost. Collect bell medallions with an empty item slot to get Turbo, Grip, or Slipstream. Press **M** to toggle the soundtrack. Each course saves its best race time locally.
+Hold drift through a turn until **Boost Ready** appears, then release for a boost. Release at **Full Charge** for a longer boost. Collect bell medallions with an empty item slot to get Turbo, Grip, or Slipstream. Press **M** to toggle the soundtrack. Each course saves its best race time locally.
 
 ## Local multiplayer
 

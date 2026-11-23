@@ -126,7 +126,9 @@ func publish(dt: float, state: String, elapsed: float, countdown: float, go_time
 	_snapshot_sequence += 1
 	var rows := []
 	for kart in karts:
-		rows.append([kart.position, kart.heading, kart.speed, kart.progress, kart.lap, kart.finished, kart.item_name, kart.boost_time, kart.drifting, kart.slipstream_target, kart.slipstream_time])
+		rows.append([kart.position, kart.heading, kart.speed, kart.progress, kart.lap, kart.finished,
+			kart.item_name, kart.boost_time, kart.drifting, kart.slipstream_target, kart.slipstream_time,
+			kart.drift_charge])
 	if transition:
 		clear_feedback()
 		_receive_transition.rpc_id(_remote_peer, _race_id, _snapshot_sequence, state, elapsed, countdown, go_timer, finish_times, rows)

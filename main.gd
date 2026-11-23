@@ -330,7 +330,9 @@ func refresh_hud():
 		var place := 1
 		for j in range(karts.size()):
 			if ranks_ahead(j,i): place += 1
-		ui.update_hud(screen,mini(3,karts[i].lap),absf(karts[i].speed)*3.6,place,karts[i].item_name,finish_times.get(i,elapsed),karts[i].boost_time,karts[i].drifting)
+		var kart = karts[i]
+		ui.update_hud(screen, mini(3, kart.lap), absf(kart.speed) * 3.6, place, kart.item_name,
+			finish_times.get(i, elapsed), kart.boost_time, kart.drifting, kart.drift_charge)
 
 func _physics_process(dt):
 	var racing := state == "race" and not client_overlay
@@ -514,6 +516,7 @@ func receive_snapshot(next:String, time:float, count:float, go:float, times:Dict
 		kart.drifting = row[8]
 		kart.slipstream_target = row[9]
 		kart.slipstream_time = row[10]
+		kart.drift_charge = row[11]
 		if i==local_index and not was_finished and state=="race": feedback(0,old_lap,held,kart)
 	if state!=old and state!="results":
 		audio.music_scene(&"final_lap" if state=="race" and karts[local_index].lap>=3 else StringName(state))

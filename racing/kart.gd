@@ -17,6 +17,11 @@ const DRIFT_TURN_SCALE := 1.16
 const DRIFT_STEER_SCALE := 0.72
 const DRIFT_STEER_BIAS := 0.34
 const DRIFT_SLIP_ANGLE := 0.19
+const MIN_DRIFT_CHARGE := 0.42
+const FULL_DRIFT_CHARGE := 0.95
+const DRIFT_TINT := Color("#ffb45f")
+const READY_DRIFT_TINT := Color("#7df3e5")
+const FULL_DRIFT_TINT := Color("#e7a8ff")
 
 static var _unit_sphere: SphereMesh
 
@@ -33,6 +38,7 @@ var last_lap := 0.0
 var total_time := 0.0
 var heading := 0.0
 var drifting := false
+var drift_charge := 0.0
 var on_road := true
 var wall_impact := 0.0
 var slipstream_target := -1
@@ -45,7 +51,6 @@ var _bot := false
 var _grid := 0
 var _bot_lane := 0
 var _bot_offset := 0.0
-var _drift_charge := 0.0
 var _drift_sign := 0.0
 var _travel_heading := 0.0
 var _grip_time := 0.0
@@ -102,7 +107,7 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool) -> voi
 	_slipstream_requested = false
 	_last_pickup = -1
 	_item_count = 0
-	_drift_charge = 0.0
+	drift_charge = 0.0
 	_drift_sign = 0.0
 	_recovery_progress = -1.5 - floorf(grid * 0.5) * 3.6
 	progress = _recovery_progress
@@ -248,11 +253,11 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	if drifting:
 		if not was_drifting:
 			_drift_sign = signf(steer)
-		_drift_charge += dt * (0.55 + 0.45 * absf(steer))
+		drift_charge += dt * (0.55 + 0.45 * absf(steer))
 	elif was_drifting:
-		if _drift_charge >= 0.42 and on_road:
-			boost_time = maxf(boost_time, 0.55 if _drift_charge < 0.95 else 1.2)
-		_drift_charge = 0.0
+		if drift_charge >= MIN_DRIFT_CHARGE and on_road:
+			boost_time = maxf(boost_time, 0.55 if drift_charge < FULL_DRIFT_CHARGE else 1.2)
+		drift_charge = 0.0
 
 	var speed_limit := BOOST_SPEED if boost_time > 0.0 else TOP_SPEED
 	if _bot or finished:
@@ -471,7 +476,7 @@ func _move_in_corridor(dt: float) -> void:
 			if into_wall > 0.0:
 				speed *= 1.0 - minf(0.42, into_wall * 5.7 * substep)
 				drifting = false
-				_drift_charge = 0.0
+				drift_charge = 0.0
 		else:
 			position = center + lateral
 	_follow_surface(dt, projection, position.distance_squared_to(Vector3(projection.x, projection.y, projection.z)))
@@ -546,7 +551,7 @@ func _recover() -> void:
 	_slipstream_requested = false
 	slipstream_target = -1
 	slipstream_time = 0.0
-	_drift_charge = 0.0
+	drift_charge = 0.0
 	_bot_lane = _preferred_bot_lane()
 	_bot_offset = 0.0
 	drifting = false
@@ -947,4 +952,10 @@ func _animate(dt: float, steer: float) -> void:
 	for flame in _boost_flames:
 		flame.visible = boost_time > 0.0
 		flame.scale.z = 0.87 + 0.22 * sin(_visual_age * 48.0)
-	_skids.drive(dt, global_position, Vector3(sin(heading), 0.0, cos(heading)), drifting and absf(speed) > 6.0, _drift_charge)
+	var spark_tint := DRIFT_TINT
+	if drift_charge >= FULL_DRIFT_CHARGE:
+		spark_tint = FULL_DRIFT_TINT
+	elif drift_charge >= MIN_DRIFT_CHARGE:
+		spark_tint = READY_DRIFT_TINT
+	_skids.drive(dt, global_position, Vector3(sin(heading), 0.0, cos(heading)),
+		drifting and absf(speed) > 6.0, drift_charge, spark_tint)

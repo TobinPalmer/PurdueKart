@@ -56,6 +56,15 @@ func check_split_keyboard():
 	key(KEY_SPACE, true)
 	game._physics_process(1.0 / 60.0)
 	check(first.drifting and not second.drifting, "Steer and Drift affect only the first kart")
+	game.refresh_hud()
+	check(game.ui._hud[0].pace_label.text == "DRIFT" and game.ui._hud[1].pace_label.text.is_empty(),
+		"Only the drifting driver sees their charge")
+	first.drift_charge = first.MIN_DRIFT_CHARGE
+	game.refresh_hud()
+	check(game.ui._hud[0].pace_label.text == "BOOST READY", "HUD shows the first boost threshold")
+	first.drift_charge = first.FULL_DRIFT_CHARGE
+	game.refresh_hud()
+	check(game.ui._hud[0].pace_label.text == "FULL CHARGE", "HUD shows the full boost threshold")
 	key(KEY_SPACE, false)
 	key(KEY_D, false)
 	key(KEY_W, false)
@@ -64,6 +73,9 @@ func check_split_keyboard():
 	second.item_name = "Turbo"
 	key(KEY_ENTER, true)
 	game._physics_process(1.0 / 60.0)
+	game.refresh_hud()
+	check(first.drift_charge == 0.0 and game.ui._hud[0].pace_label.text == "BOOST",
+		"Releasing a charged drift switches the HUD to boost")
 	check(second.boost_time > 0.0 and second.item_name.is_empty() and first.item_name == "Turbo",
 		"Enter uses only the second player's item")
 	key(KEY_ENTER, false)

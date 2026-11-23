@@ -17,6 +17,7 @@ const FRAME := Color("#454941")
 const PANEL := Color("#1b201e")
 const BLUE := Color("#9bd5eb")
 const BOOST := Color("#7df3e5")
+const Kart := preload("res://racing/kart.gd")
 const BACKDROP_SHADER := """
 shader_type canvas_item;
 
@@ -652,7 +653,7 @@ func _build_hud(player: int, players: int, effects: RaceEffects) -> void:
 	speed.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_text(speed_panel, "KM/H", Rect2(70, 4, 40, 34) if split else Rect2(105, 18, 45, 30), 14, tint, _label_font)
 	var gauge := _rect(speed_panel, Rect2(0, speed_bounds.size.y - 2, 0, 2), tint)
-	var pace_label := _text(_content, "", Rect2(speed_bounds.position.x, speed_bounds.position.y - 28, speed_bounds.size.x, 26),
+	var pace_label := _text(_content, "", Rect2(speed_bounds.position.x - 26, speed_bounds.position.y - 28, speed_bounds.size.x + 26, 26),
 		16 if split else 17, BOOST, _heading_font)
 	pace_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	pace_label.add_theme_constant_override("outline_size", 6)
@@ -724,7 +725,7 @@ func set_item_control(player: int, value: String) -> void:
 
 
 func update_hud(player: int, lap: int, speed: float, place: int, item: String, elapsed: float,
-		boost_time: float = 0.0, drifting := false) -> void:
+		boost_time: float = 0.0, drifting := false, drift_charge := 0.0) -> void:
 	if player < 0 or player >= _hud.size():
 		return
 	var fields := _hud[player]
@@ -740,11 +741,26 @@ func update_hud(player: int, lap: int, speed: float, place: int, item: String, e
 	fields.time.text = "%d:%02d.%d" % [int(tenths / 600.0), int(tenths / 10.0) % 60, tenths % 10]
 	fields.item.text = item if not item.is_empty() else fields.empty_item
 	fields.speed.text = str(roundi(absf(speed)))
-	var boosting := boost_time > 0.0 and not bool(fields.finished)
-	fields.pace_label.text = "BOOST" if boosting else ("DRIFT" if drifting and not fields.finished else "")
-	fields.pace_label.add_theme_color_override("font_color", BOOST if boosting else fields.tint)
-	fields.gauge.color = BOOST if boosting else fields.tint
-	fields.gauge.size.x = fields.gauge_width * clampf(absf(speed) / 145.0, 0.0, 1.0)
+	var active := not bool(fields.finished)
+	var boosting := active and boost_time > 0.0
+	var label := "BOOST" if boosting else ""
+	var tint: Color = BOOST if boosting else fields.tint
+	var gauge := absf(speed) / 145.0
+	if active and drifting:
+		if drift_charge >= Kart.FULL_DRIFT_CHARGE:
+			label = "FULL CHARGE"
+			tint = Kart.FULL_DRIFT_TINT
+		elif drift_charge >= Kart.MIN_DRIFT_CHARGE:
+			label = "BOOST READY"
+			tint = Kart.READY_DRIFT_TINT
+		else:
+			label = "DRIFT"
+			tint = Kart.DRIFT_TINT
+		gauge = drift_charge / Kart.FULL_DRIFT_CHARGE
+	fields.pace_label.text = label
+	fields.pace_label.add_theme_color_override("font_color", tint)
+	fields.gauge.color = tint
+	fields.gauge.size.x = fields.gauge_width * clampf(gauge, 0.0, 1.0)
 	fields.effects.show_boost(boost_time if boosting else 0.0)
 
 
