@@ -4,6 +4,14 @@ const SkidEffects = preload("res://racing/skid_effects.gd")
 const ItemCatalog = preload("res://racing/item_catalog.gd")
 const AirborneVisual = preload("res://racing/airborne_visual.gd")
 const KartMotion = preload("res://racing/kart_motion.gd")
+const BODYWORK := [
+	preload("res://art/karts/gold-rush.glb"),
+	preload("res://art/karts/riptide.glb"),
+	preload("res://art/karts/redline.glb"),
+	preload("res://art/karts/afterglow.glb"),
+	preload("res://art/karts/limewire.glb"),
+	preload("res://art/karts/silver-arrow.glb"),
+]
 ## Arcade kart. Distances are in meters along a closed route.
 
 const RACE_LAPS := 3
@@ -1098,62 +1106,18 @@ func _build_body(color: Color) -> void:
 	var cream := _material(Color("#fff3da"), 0.12, 0.35)
 	var visor := _material(Color("#162842"), 0.33, 0.19)
 	visor.clearcoat_enabled = true
-	var tail := _glow(Color("#ff463f"), 1.4)
 	var lamp := _glow(Color("#b6efff"), 0.75)
 	var flame := _glow(Color("#239bff"), 1.3)
 	var core := _glow(Color("#ffcd6a"), 1.65)
 
-	_panel(_shell, Vector3(0.0, 0.30, 0.0), [
-		Vector4(-1.30, 0.12, 0.018, 0.0), Vector4(-1.24, 0.63, 0.064, 0.0),
-		Vector4(-1.12, 0.73, 0.092, 0.0), Vector4(-0.72, 0.65, 0.104, 0.0),
-		Vector4(-0.25, 0.60, 0.084, 0.0), Vector4(0.38, 0.61, 0.078, 0.0),
-		Vector4(0.95, 0.69, 0.078, 0.0), Vector4(1.21, 0.66, 0.062, 0.0),
-		Vector4(1.38, 0.46, 0.044, -0.015), Vector4(1.42, 0.04, 0.012, -0.015),
-	], graphite, 0.49)
-	_panel(_shell, Vector3(0.0, 0.44, 0.0), [
-		Vector4(-1.20, 0.10, 0.020, 0.00), Vector4(-1.14, 0.59, 0.110, 0.00),
-		Vector4(-0.97, 0.65, 0.160, 0.04), Vector4(-0.67, 0.56, 0.168, 0.09),
-		Vector4(-0.28, 0.51, 0.130, 0.02), Vector4(0.12, 0.49, 0.130, 0.02),
-		Vector4(0.39, 0.51, 0.197, 0.08), Vector4(0.62, 0.51, 0.193, 0.03),
-		Vector4(0.84, 0.48, 0.145, 0.00), Vector4(1.07, 0.44, 0.097, -0.02),
-		Vector4(1.25, 0.34, 0.055, -0.05), Vector4(1.34, 0.07, 0.012, -0.05),
-	], paint)
-	_panel(_shell, Vector3(0.0, 0.56, 0.0), [
-		Vector4(0.31, 0.018, 0.009, 0.105), Vector4(0.42, 0.195, 0.037, 0.155),
-		Vector4(0.62, 0.204, 0.033, 0.092), Vector4(0.86, 0.164, 0.025, 0.025),
-		Vector4(1.11, 0.133, 0.017, -0.049), Vector4(1.27, 0.034, 0.007, -0.123),
-	], pearl)
-	_oval(_shell, Vector3(0.0, 0.58, -0.19), Vector3(0.43, 0.114, 0.53), graphite)
-	_oval(_shell, Vector3(0.0, 0.73, -0.55), Vector3(0.33, 0.22, 0.14), graphite).rotation.x = -0.24
-	_oval(_shell, Vector3(0.0, 0.77, -0.59), Vector3(0.32, 0.095, 0.08), pearl)
-	_panel(_shell, Vector3(0.0, 0.82, -1.01), [
-		Vector4(-0.24, 0.04, 0.009, 0.028), Vector4(-0.19, 0.62, 0.028, 0.037),
-		Vector4(-0.10, 0.71, 0.046, 0.032), Vector4(0.054, 0.66, 0.040, -0.012),
-		Vector4(0.11, 0.48, 0.023, -0.03), Vector4(0.13, 0.06, 0.007, -0.03),
-	], paint, 0.56)
-
+	_mount_bodywork(paint, pearl, shadow)
 	for side in [-1.0, 1.0]:
-		_panel(_shell, Vector3(side * 0.56, 0.43, 0.0), [
-			Vector4(-0.82, 0.035, 0.035, -0.004), Vector4(-0.68, 0.19, 0.107, 0.016),
-			Vector4(-0.37, 0.235, 0.124, 0.03), Vector4(-0.10, 0.217, 0.112, 0.02),
-			Vector4(0.20, 0.171, 0.084, 0.01), Vector4(0.47, 0.13, 0.057, 0.00),
-			Vector4(0.64, 0.025, 0.020, 0.0),
-		], paint)
-		_oval(_shell, Vector3(side * 0.685, 0.460, -0.13), Vector3(0.13, 0.049, 0.42), shadow).rotation.y = side * -0.12
-		_oval(_shell, Vector3(side * 0.762, 0.49, -0.20), Vector3(0.060, 0.030, 0.295), pearl).rotation.y = side * -0.14
-		_oval(_shell, Vector3(side * 0.34, 0.462, 1.077), Vector3(0.154, 0.064, 0.132), graphite).rotation.y = side * 0.44
-		_oval(_shell, Vector3(side * 0.362, 0.477, 1.125), Vector3(0.123, 0.041, 0.111), lamp).rotation.y = side * 0.49
-		_oval(_shell, Vector3(side * 0.46, 0.508, -1.12), Vector3(0.155, 0.055, 0.076), graphite).rotation.y = side * 0.18
-		_oval(_shell, Vector3(side * 0.46, 0.521, -1.172), Vector3(0.115, 0.032, 0.043), tail).rotation.y = side * 0.18
-		_round_tube(_shell, Vector3(side * 0.43, 0.55, -0.94), Vector3(side * 0.50, 0.84, -1.08), 0.042, graphite)
-		_oval(_shell, Vector3(side * 0.67, 0.848, -1.05), Vector3(0.045, 0.068, 0.155), pearl).rotation.x = 0.18
 		_build_exhaust(side, metal, graphite, flame, core)
 		_build_wheel(side, -0.81, rubber, metal, graphite, pearl)
 		_build_wheel(side, 0.82, rubber, metal, graphite, pearl)
 
 	_build_driver(paint, pearl, cream, visor, graphite, lamp)
 	_build_custom_body(paint, pearl, graphite)
-	_build_livery(paint, pearl, cream, graphite)
 	for i in 8:
 		var streak := _oval(_shell, Vector3.ZERO, Vector3(0.027, 0.024, 0.31), flame if i % 3 != 0 else core)
 		streak.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1161,16 +1125,34 @@ func _build_body(color: Color) -> void:
 		_draft_streaks.append(streak)
 
 
+func _mount_bodywork(paint: Material, trim: Material, shade: Material) -> void:
+	var model: Node3D = BODYWORK[_grid % BODYWORK.size()].instantiate()
+	model.name = "Bodywork"
+	_shell.add_child(model)
+	var meshes := model.find_children("*", "MeshInstance3D", true, false)
+	if model is MeshInstance3D:
+		meshes.append(model)
+	for mesh in meshes:
+		var part := mesh as MeshInstance3D
+		for surface in part.mesh.get_surface_count():
+			var material_name := part.mesh.surface_get_material(surface).resource_name
+			if material_name.begins_with("KartPaint"):
+				part.set_surface_override_material(surface, paint)
+			elif material_name.begins_with("KartAccent"):
+				part.set_surface_override_material(surface, trim)
+			elif material_name.begins_with("KartShade"):
+				part.set_surface_override_material(surface, shade)
+
+
 func _build_custom_body(paint: Material, trim: Material, graphite: Material) -> void:
 	match _body_model:
 		1:
-			_panel(_shell, Vector3(0.0, 0.48, 0.0), [
-				Vector4(0.33, 0.18, 0.04, 0.12), Vector4(0.58, 0.49, 0.14, 0.10),
-				Vector4(1.04, 0.46, 0.09, 0.04), Vector4(1.33, 0.33, 0.05, -0.04),
-				Vector4(1.43, 0.07, 0.02, -0.06),
-			], paint, 0.55)
+			_panel(_shell, Vector3(0.0, 0.34, 0.0), [
+				Vector4(1.16, 0.57, 0.032, 0.025), Vector4(1.29, 0.61, 0.030, 0.015),
+				Vector4(1.42, 0.55, 0.023, 0.0), Vector4(1.48, 0.39, 0.010, -0.015),
+			], trim, 0.48)
 			for side: float in [-1.0, 1.0]:
-				_oval(_shell, Vector3(side * 0.77, 0.62, 0.83), Vector3(0.24, 0.105, 0.43), paint)
+				_oval(_shell, Vector3(side * 0.55, 0.48, 0.85), Vector3(0.09, 0.068, 0.26), paint)
 		2:
 			for side: float in [-1.0, 1.0]:
 				_round_tube(_shell, Vector3(side * 0.38, 0.61, -0.90), Vector3(side * 0.53, 1.04, -1.15),
@@ -1363,40 +1345,6 @@ func _build_helmet(paint: Material, accent: Material, cream: Material, visor: Ma
 				_oval(_helmet, Vector3(side * 0.285, 0.035, -0.08), Vector3(0.056, 0.134, 0.121), cream)
 				_oval(_helmet, Vector3(side * 0.305, 0.026, -0.18), Vector3(0.042, 0.044, 0.036), lamp)
 				_oval(_helmet, Vector3(side * 0.089, 0.053, 0.319), Vector3(0.043, 0.026, 0.015), lamp)
-
-
-func _build_livery(paint: Material, accent: Material, cream: Material, graphite: Material) -> void:
-	const HOOD_MARKS := ["AIR", "LUNA", "RAIL", "RF", "GROW", "LAB"]
-	var hood_mark := Label3D.new()
-	hood_mark.text = HOOD_MARKS[_grid % HOOD_MARKS.size()]
-	hood_mark.font_size = 54
-	hood_mark.pixel_size = 0.0022
-	hood_mark.outline_size = 0
-	hood_mark.modulate = Color("#273343")
-	hood_mark.position = Vector3(0.0, 0.689, 0.62)
-	hood_mark.rotation.x = -PI * 0.5 + 0.27
-	_shell.add_child(hood_mark)
-	for side in [-1.0, 1.0]:
-		match _grid % 6:
-			0:
-				for feather in 3:
-					var offset := float(feather) * 0.103
-					_oval(_shell, Vector3(side * (0.22 + offset), 0.866, -1.18), Vector3(0.103 - offset * 0.21, 0.010, 0.029), graphite).rotation.y = side * -0.33
-			1:
-				_oval(_shell, Vector3(side * 0.42, 0.822, -1.041), Vector3(0.116, 0.081, 0.225), cream).rotation.y = side * 0.09
-				_oval(_shell, Vector3(side * 0.42, 0.849, -1.235), Vector3(0.083, 0.065, 0.036), paint)
-			2:
-				for stripe in 3:
-					_oval(_shell, Vector3(side * (0.28 + 0.11 * stripe), 0.874, -1.15), Vector3(0.046, 0.008, 0.055), cream).rotation.y = -0.46
-			3:
-				_oval(_shell, Vector3(side * 0.595, 0.866, -1.113), Vector3(0.111, 0.059, 0.186), graphite).rotation.x = 0.35
-				_oval(_shell, Vector3(side * 0.583, 0.896, -1.244), Vector3(0.059, 0.023, 0.053), accent)
-			4:
-				_oval(_shell, Vector3(side * 0.44, 0.871, -1.135), Vector3(0.159, 0.012, 0.043), cream).rotation.y = side * -0.36
-				_oval(_shell, Vector3(side * 0.355, 0.882, -1.148), Vector3(0.118, 0.008, 0.032), graphite).rotation.y = side * 0.31
-			_:
-				_oval(_shell, Vector3(side * 0.51, 0.866, -1.181), Vector3(0.167, 0.057, 0.124), graphite).rotation.y = side * 0.44
-				_oval(_shell, Vector3(side * 0.543, 0.901, -1.205), Vector3(0.071, 0.016, 0.048), accent).rotation.y = side * 0.44
 
 
 func _motion_pose(dt: float, moving: bool) -> Array:

@@ -96,6 +96,21 @@ func check_split_keyboard():
 	for index in range(2, game.karts.size()):
 		game.karts[index]._bot = true
 
+func check_bodywork() -> void:
+	var models := {}
+	for kart in game.karts:
+		var body: Node3D = kart._shell.get_node("Bodywork")
+		var mesh := body.find_children("*", "MeshInstance3D", true, false)[0] as MeshInstance3D
+		models[mesh.mesh] = true
+		var paint: StandardMaterial3D
+		for surface in mesh.mesh.get_surface_count():
+			if mesh.mesh.surface_get_material(surface).resource_name.begins_with("KartPaint"):
+				paint = mesh.get_surface_override_material(surface)
+		check(paint != null and paint.albedo_color == game.PAINT[kart._grid],
+			"Imported bodywork retains the kart's configured paint")
+	check(models.size() == game.karts.size(), "All six grid karts mount distinct body meshes")
+
+
 func check_brake_drift_controls() -> void:
 	game.start_race(0, 1)
 	key(KEY_UP, true)
@@ -161,7 +176,9 @@ func run():
 	for track in range(game.campus.titles.size()):
 		game.ui.start_requested.emit(track,2)
 		check(Engine.max_fps == 60, "Split-screen caps rendering at 60 FPS")
-		if track == 0: check_controllers()
+		if track == 0:
+			check_controllers()
+			check_bodywork()
 		check(game.karts.size()==6 and game.cameras.size()==2,"Split-screen grid")
 		check(game.ui._minimaps.size() == 2 and game.ui._minimaps[0].local_index == 0
 			and game.ui._minimaps[1].local_index == 1, "Each split-screen minimap follows its own driver")
