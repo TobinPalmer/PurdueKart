@@ -774,38 +774,46 @@ func _build_hud(player: int, players: int, effects: RaceEffects, time_trial: boo
 	var identity := _local_index if _local_index >= 0 else player
 	var tint := GOLD if identity == 0 else BLUE
 	var translucent := Color("#171411d6")
-	var place_bounds := Rect2(16, top + 12, 125, 57) if split else Rect2(25, top + 20, 149, 77)
-	var place_panel := _box(_content, place_bounds, translucent)
-	_rect(place_panel, Rect2(0, 0, 4, place_bounds.size.y), tint)
-	var position_title := "P%d / POSITION" if split else "P%d  /  POSITION"
-	var place_heading := _text(place_panel, "TIME TRIAL" if time_trial else position_title % (identity + 1),
-		Rect2(13, 5, 104, 18) if split else Rect2(15, 7, 124, 20), 13, tint, _label_font)
-	var place := _text(place_panel, "1ST", Rect2(15, 21 if split else 25, 105, 31 if split else 48),
-		28 if split else 41, PAPER, _heading_font)
-	place.visible = not time_trial
+	var standings_width := 190.0 if split else 242.0
+	var standings_bounds := Rect2(16, bottom - 54, standings_width, 41) if split else Rect2(25, bottom - 85, standings_width, 62)
 	if time_trial:
-		_text(place_panel, "SOLO", Rect2(15, 26, 115, 42), 30, PAPER, _heading_font)
-
-	var stats_bounds := Rect2(1094, top + 12, 170, 44) if split else Rect2(1032, top + 20, 223, 65)
-	var stats := _box(_content, stats_bounds, translucent)
-	var column := 68 if split else 111
-	var inset := 10 if split else 13
-	var value_y := 18 if split else 25
-	var value_height := 22 if split else 29
-	var value_font := 17 if split else 23
-	_rect(stats, Rect2(column, 7, 1, stats_bounds.size.y - 14), FRAME)
+		standings_bounds.size.x = 88.0
+	var standings := _box(_content, standings_bounds, translucent)
+	var column := 0 if time_trial else (121 if split else 151)
+	var inset := 11
+	var value_y := 17 if split else 22
+	var value_height := 21 if split else 35
+	var heading_y := 2 if split else 5
+	var place_width := maxf(0, column - inset)
+	_rect(standings, Rect2(0, standings_bounds.size.y - 2, standings_bounds.size.x, 2), tint)
+	var place_heading := _text(standings, "P%d  /  POSITION" % (identity + 1),
+		Rect2(inset, heading_y, place_width, 16), 11 if split else 13, tint, _label_font)
+	var place := _text(standings, "1ST", Rect2(inset, value_y - 2, place_width, value_height),
+		19 if split else 30, PAPER, _heading_font)
+	place_heading.visible = not time_trial
+	place.visible = not time_trial
+	if not time_trial:
+		_rect(standings, Rect2(column, 7, 1, standings_bounds.size.y - 14), FRAME)
 	var stat_title := "LAP" if battle_mode < 0 else ("SHIELD" if battle_mode == 0 else "SCORE")
-	_text(stats, stat_title, Rect2(inset, 4, 57, 16), 13, tint, _label_font)
-	var lap := _text(stats, "1 / 3", Rect2(inset, value_y, column - inset, value_height), value_font)
-	var time_heading := _text(stats, "TIME", Rect2(column + inset, 4, 83, 16), 13, tint, _label_font)
-	var time := _text(stats, "0:00.0", Rect2(column + inset, value_y, stats_bounds.size.x - column - 2 * inset, value_height), value_font)
+	var lap_bounds := Rect2(column + inset, value_y, standings_bounds.size.x - column - inset, value_height)
+	_text(standings, stat_title, Rect2(column + inset, heading_y, 58, 16), 11 if split else 13, tint, _label_font)
+	var lap := _text(standings, "1 / 3", lap_bounds, 17 if split else 24)
 
-	var item_bounds := Rect2(16, bottom - 63, 180, 50) if split else Rect2(25, bottom - 98, 231, 75)
-	var reserve_bounds := Rect2(item_bounds.end.x + 7.0, item_bounds.position.y + 5.0,
-		170 if split else 211, item_bounds.size.y - 5.0)
+	var time_bounds := Rect2(1102, top + 12, 162, 43) if split else Rect2(1053, top + 20, 202, 55)
+	var clock := _box(_content, time_bounds, translucent)
+	var time_heading := _text(clock, "TIME", Rect2(inset, heading_y, time_bounds.size.x - inset * 2, 16),
+		11 if split else 13, tint, _label_font)
+	var time := _text(clock, "0:00.000", Rect2(inset, value_y, time_bounds.size.x - inset * 2, 24 if split else 29),
+		19 if split else 25, PAPER, _label_font)
+	time_heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	time.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+
+	var item_bounds := Rect2(16, top + 12, 65, 65) if split else Rect2(25, top + 20, 94, 94)
+	var reserve_size := 51.0 if split else 70.0
+	var reserve_bounds := Rect2(item_bounds.end.x + 7.0, item_bounds.position.y + 4.0, reserve_size, reserve_size)
 	var item := _item_slot(item_bounds, tint, true, split)
 	var reserve := _item_slot(reserve_bounds, tint, false, split)
-	var item_status := _text(_content, "", Rect2(item_bounds.position.x, item_bounds.position.y - 27, 320, 23),
+	var item_status := _text(_content, "", Rect2(item_bounds.position.x, item_bounds.end.y + 5, 375, 23),
 		15 if split else 18, GOLD, _heading_font)
 	item_status.add_theme_constant_override("outline_size", 6)
 	item_status.add_theme_color_override("font_outline_color", INK)
@@ -847,8 +855,8 @@ func _build_hud(player: int, players: int, effects: RaceEffects, time_trial: boo
 		"tint": tint, "finished": false
 	})
 
-	var map_bounds := Rect2(1116, top + 63, 148, 83) if split else Rect2(1057, top + 96, 198, 108)
-	_box(_content, map_bounds, translucent)
+	var map_bounds := Rect2(1120, bottom - 166, 144, 80) if split else Rect2(1040, bottom - 259, 215, 139)
+	_box(_content, map_bounds, Color("#17141168"))
 	var minimap := Minimap.new()
 	minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	minimap.position = map_bounds.position
@@ -860,34 +868,35 @@ func _build_hud(player: int, players: int, effects: RaceEffects, time_trial: boo
 
 
 func _item_slot(bounds: Rect2, tint: Color, active: bool, split: bool) -> Dictionary:
-	var edge := Color(tint, 0.72) if active else FRAME
-	var panel := _box(_content, bounds, Color("#211c18db"), edge)
+	var edge := Color(tint, 0.88) if active else Color(tint, 0.50)
+	var panel := _box(_content, bounds, Color("#141719de"), edge)
 	panel.mouse_filter = Control.MOUSE_FILTER_PASS
-	var tile := bounds.size.y - 10.0
-	var inset := 5.0
-	var well := _box(panel, Rect2(inset, inset, tile, tile), Color("#0c1016b8"), Color(tint, 0.25))
-	_rect(panel, Rect2(inset + tile + 8.0, 7, 17, 2), edge)
+	var bezel := _style(Color("#141719de"), edge)
+	bezel.corner_radius_top_left = 18 if split else 24
+	bezel.corner_radius_bottom_right = bezel.corner_radius_top_left
+	bezel.border_width_left = 3 if active else 1
+	panel.add_theme_stylebox_override("panel", bezel)
+
 	var icon := TextureRect.new()
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	icon.position = Vector2.ONE
-	icon.size = Vector2.ONE * (tile - 2.0)
+	icon.position = Vector2(9, 2)
+	icon.size = Vector2.ONE * (bounds.size.x - 18.0)
 	icon.pivot_offset = icon.size / 2.0
-	well.add_child(icon)
-	var badge := _box(well, Rect2(tile - 23, tile - 17, 22, 16), INK, edge)
-	var count := _text(badge, "", Rect2(0, 0, 22, 16), 11, PAPER, _heading_font)
+	panel.add_child(icon)
+
+	var badge_width := 25.0 if split else 31.0
+	var badge_height := 16.0 if split else 20.0
+	var badge := _box(panel, Rect2(bounds.size.x - badge_width - 4, 4, badge_width, badge_height), INK, edge)
+	var count := _text(badge, "", Rect2(0, 0, badge_width, badge_height), 11 if split else 14, PAPER, _heading_font)
 	count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	badge.hide()
-	var text_x := tile + inset + 8.0
-	var text_width := bounds.size.x - text_x - 5.0
-	var caption := _text(panel, "ITEM" if active else "NEXT", Rect2(text_x, 10, text_width, 15),
-		11 if split else 13, tint if active else MUTED, _label_font)
-	var name := _text(panel, "—", Rect2(text_x, 23, text_width, bounds.size.y - 27),
-		15 if split else 18, PAPER, _heading_font)
-	name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	var caption := _text(panel, "ITEM" if active else "NEXT", Rect2(4, bounds.size.y - 18, bounds.size.x - 8, 13),
+		10 if split else 11, tint if active else MUTED, _label_font)
+	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	return {"panel": panel, "icon": icon, "badge": badge, "count": count, "caption": caption,
-		"label": name, "id": "", "tween": null}
+		"id": "", "tween": null}
 
 
 func _update_item_slot(slot: Dictionary, item: String, charges: int) -> void:
@@ -898,8 +907,8 @@ func _update_item_slot(slot: Dictionary, item: String, charges: int) -> void:
 		if slot.tween != null:
 			slot.tween.kill()
 		icon.texture = _item_texture(role)
-		slot.label.text = "—" if role == ItemCatalog.Role.NONE else ItemCatalog.get_display_name(item)
-		slot.panel.tooltip_text = ItemCatalog.get_description(item)
+		slot.panel.tooltip_text = "" if role == ItemCatalog.Role.NONE else (
+			ItemCatalog.get_display_name(item) + "\n" + ItemCatalog.get_description(item))
 		if icon.texture != null:
 			icon.scale = Vector2.ONE * 0.8
 			var tween := icon.create_tween()
@@ -953,7 +962,7 @@ func _map_points(samples: Variant) -> PackedVector2Array:
 func set_item_control(player: int, value: String) -> void:
 	if player >= 0 and player < _hud.size():
 		var fields := _hud[player]
-		fields.item.caption.text = "ITEM  /  %s" % value
+		fields.item.caption.text = value
 
 
 func show_item_status(player: int, guard: float, obscured: float, stagger: float, warned: bool) -> void:
@@ -1000,8 +1009,8 @@ func update_hud(player: int, lap: int, speed: float, place: int, item: String, e
 			3: suffix = "RD"
 	fields.place.text = "%d%s" % [place, suffix]
 	fields.lap.text = "%d / 3" % clampi(lap, 1, 3)
-	var tenths := int(maxf(elapsed, 0.0) * 10.0)
-	fields.time.text = "%d:%02d.%d" % [int(tenths / 600.0), int(tenths / 10.0) % 60, tenths % 10]
+	var millis := int(maxf(elapsed, 0.0) * 1000.0)
+	fields.time.text = "%d:%02d.%03d" % [millis / 60000, (millis / 1000) % 60, millis % 1000]
 	_update_item_slot(fields.item, item, charges)
 	_update_item_slot(fields.reserve, reserve_item, ItemCatalog.get_charges(reserve_item))
 	fields.speed.text = str(roundi(absf(speed)))
