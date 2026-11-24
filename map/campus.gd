@@ -2,6 +2,8 @@ extends Node3D
 
 const SCALE_METERS := 0.65
 const HALF_WIDTH := 4.4
+const CAMERA_LAYER := 1 << 1
+const CAMERA_COLLISION_MASK := 1 | CAMERA_LAYER
 const LAYOUT_PATH := "res://map/campus_layout.json"
 const LANDMARKS_PATH := "res://map/campus_buildings.glb"
 const SURFACE_SHADER := preload("res://map/campus_surface.gdshader")
@@ -904,13 +906,13 @@ func _build_track(course_index: int) -> void:
 	var union := course_index == 1
 	var road := _surface()
 	var wall := _surface()
+	var camera_wall := _surface()
 	var shoulder := _surface()
 	var paint := _surface()
 	var accent := _surface()
 	var rail := _surface()
 	for i in route.size():
-		if CourseFeatures.gap_at(course_index, i):
-			continue
+		var gap := CourseFeatures.gap_at(course_index, i)
 		var next := (i + 1) % route.size()
 		var a := route[i]
 		var b := route[next]
@@ -920,11 +922,17 @@ func _build_track(course_index: int) -> void:
 		var wall_b := route_widths[next]
 		var width_a := wall_a - 0.35
 		var width_b := wall_b - 0.35
-		_track_quad(road, a + side_a * width_a, a - side_a * width_a,
-			b - side_b * width_b, b + side_b * width_b)
+		if not gap:
+			_track_quad(road, a + side_a * width_a, a - side_a * width_a,
+				b - side_b * width_b, b + side_b * width_b)
 		for edge: float in [-1.0, 1.0]:
 			var outer_a := a + side_a * (edge * wall_a)
 			var outer_b := b + side_b * (edge * wall_b)
+			# Continue the camera boundary above the low rails and through flight gaps.
+			_quad(camera_wall, outer_a + Vector3.DOWN * 4.0, outer_b + Vector3.DOWN * 4.0,
+				outer_b + Vector3.UP * 12.0, outer_a + Vector3.UP * 12.0)
+			if gap:
+				continue
 			_quad(wall, outer_a, outer_b, outer_b + Vector3.UP * 0.73, outer_a + Vector3.UP * 0.73)
 			_track_strip(shoulder, outer_a, outer_b, side_a, side_b, edge, -0.57, 0.0, 0.017)
 			_track_strip(paint, outer_a, outer_b, side_a, side_b, edge, -0.79, -0.68, 0.013)
@@ -949,6 +957,7 @@ func _build_track(course_index: int) -> void:
 	_mesh_node(barriers, facing)
 	_mesh_collision(asphalt, "Track Surface")
 	_mesh_collision(barriers, "Track Barrier")
+	_mesh_collision(camera_wall.commit(), "Course camera boundary", CAMERA_LAYER)
 	_build_turn_markings(course_index)
 	_track_markings(course_index)
 
@@ -998,7 +1007,9 @@ func _build_course_structures(course: int) -> void:
 			_content.add_child(light)
 			light.position = middle - Vector3.UP * 0.32
 	_mesh_node(tunnel_edge.commit(), masonry).name = "Underpass retaining walls"
-	_mesh_node(roof_underside.commit(), deep).name = "Underpass ceiling"
+	var ceiling := roof_underside.commit()
+	_mesh_node(ceiling, deep).name = "Underpass ceiling"
+	_mesh_collision(ceiling, "Underpass camera ceiling", CAMERA_LAYER)
 	_mesh_node(roof_ground.commit(), _surface_material("Underpass lawn above", Color("#3b6334"), Finish.TURF)).name = "Underpass ground cover"
 	var portal := route[trench.y]
 	var portal_forward := route[trench.y].direction_to(route[trench.y + 1])
@@ -1211,9 +1222,10 @@ func _track_strip(surface: SurfaceTool, a: Vector3, b: Vector3, side_a: Vector3,
 		_quad(surface, q, p, t, r)
 
 
-func _mesh_collision(mesh: Mesh, label: String) -> void:
+func _mesh_collision(mesh: Mesh, label: String, layer := 1) -> void:
 	var body := StaticBody3D.new()
 	body.name = label
+	body.collision_layer = layer
 	var shape := mesh.create_trimesh_shape()
 	shape.backface_collision = true
 	var collision := CollisionShape3D.new()

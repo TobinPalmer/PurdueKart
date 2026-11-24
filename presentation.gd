@@ -5,6 +5,7 @@ enum Quality { PERFORMANCE, BALANCED, HIGH, ULTRA }
 const DAYLIGHT_PANORAMA := "res://art/lighting/kloofendal-daylight.hdr"
 const PANORAMA_SUN_AZIMUTH := TAU * 0.594727
 const PANORAMA_SUN_ELEVATION := -90.0 + 180.0 * 0.233398
+const CAMERA_CLEARANCE := 0.28
 
 # Use a sky shader so the same cloud layer stays continuous across all race cameras.
 const SKY_SHADER := """
@@ -77,6 +78,13 @@ var _world_split := false
 var _union := false
 var _registered_views: Array[WeakRef] = []
 var _view_refresh_pending := false
+var _camera_query := PhysicsShapeQueryParameters3D.new()
+
+
+func _init() -> void:
+	var probe := SphereShape3D.new()
+	probe.radius = CAMERA_CLEARANCE
+	_camera_query.shape = probe
 
 
 func setup(world: Node3D, sun: DirectionalLight3D, environment: Environment) -> void:
@@ -380,19 +388,28 @@ func _apply_world_quality(split: bool) -> void:
 
 
 func follow(camera: Camera3D, kart_position: Vector3, heading: float, speed: float,
-		boost_time: float, drifting: bool, delta: float) -> void:
+		boost_time: float, drifting: bool, delta: float, collision_mask: int, rear_view := false) -> void:
 	var forward := Vector3(sin(heading), 0.0, cos(heading))
+	if rear_view:
+		forward = -forward
 	var pace := clampf(absf(speed) / 39.0, 0.0, 1.0)
 	var boost := clampf(boost_time * 5.0, 0.0, 1.0)
 	var distance := 6.4 + pace * 0.5 + boost * 1.0
 	var height := 3.18 + pace * 0.20
 	var target := kart_position - forward * distance + Vector3.UP * height
-	var ahead_of_kart := (camera.position - kart_position).dot(forward) > 0.0
-	var snap := ahead_of_kart or delta >= 0.5 or camera.position.distance_squared_to(target) > 235.0
+	var ahead_of_kart := (camera.global_position - kart_position).dot(forward) > 0.0
+	var snap := ahead_of_kart or delta >= 0.5 or camera.global_position.distance_squared_to(target) > 235.0
 	var blend := 1.0 if snap else 1.0 - exp(-11.0 * delta)
-	camera.position = camera.position.lerp(target, blend)
+	var pivot := kart_position + Vector3.UP * 1.50
+	var candidate := camera.global_position.lerp(target, blend)
+	# Sweep the smoothed position so camera lag cannot carry the view through a wall.
+	_camera_query.transform.origin = pivot
+	_camera_query.motion = candidate - pivot
+	_camera_query.collision_mask = collision_mask
+	var hit := camera.get_world_3d().direct_space_state.cast_motion(_camera_query)
+	camera.global_position = pivot + _camera_query.motion * hit[0] if not hit.is_empty() else candidate
 	var aim := kart_position + Vector3.UP * 1.50 + forward * (6.0 + pace * 2.1)
-	var lateral := (camera.position - target).dot(forward.cross(Vector3.UP))
+	var lateral := (camera.global_position - target).dot(forward.cross(Vector3.UP))
 	var bank := clampf(lateral * (0.024 if drifting else 0.009), -0.045, 0.045)
 	camera.look_at(aim, Vector3.UP.rotated(forward, bank))
 	camera.fov = lerpf(camera.fov, 63.0 + pace * 11.0 + boost * 7.0,

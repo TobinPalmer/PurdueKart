@@ -83,7 +83,7 @@ func _check_player_steering_and_contacts() -> bool:
 		"Small stick inputs should stay proportional with extra precision near center") and passed
 	player.step(STEP, 1.0, -1.0, true, false, false)
 	passed = _check(player._steer_response < 0.0 and player.drifting and player._drift_sign < 0.0,
-		"Countersteer should respond quickly and drift should follow the current input") and passed
+		"Countersteer should respond quickly and drift entry should use the current input") and passed
 
 	_stage_kart(player, 40.0, 0.0, 14.0)
 	player._steer_response = 1.0
@@ -166,6 +166,34 @@ func _check_committed_drifts() -> bool:
 	kart.step(STEP, 1.0, 0.0, false, false, false)
 	passed = _check(kart.boost_time == 0.0,
 		"Alternating steering on a straight should not earn a drift boost") and passed
+
+	for direction: float in [-1.0, 1.0]:
+		kart.setup(straight, 0, Color.ORANGE, false)
+		_stage_kart(kart, 35.0, 0.0, 17.0)
+		kart.step(STEP, 1.0, direction, true, false, false)
+		var held_direction := true
+		var wide_turn := 0.0
+		for frame in 12:
+			var previous_heading := kart.heading
+			var previous_travel := kart._travel_heading
+			kart.step(STEP, 1.0, -direction, true, false, false)
+			wide_turn = direction * angle_difference(previous_heading, kart.heading)
+			held_direction = (held_direction and kart.drifting and kart._drift_sign == direction
+				and wide_turn >= -0.00001
+				and direction * angle_difference(previous_travel, kart._travel_heading) >= -0.00001)
+		for frame in 8:
+			kart.step(STEP, 1.0, direction, true, false, false)
+		var previous_heading := kart.heading
+		kart.step(STEP, 1.0, direction, true, false, false)
+		var tight_turn := direction * angle_difference(previous_heading, kart.heading)
+		passed = _check(held_direction and kart.drifting and tight_turn > wide_turn + 0.01,
+			"Countersteering should widen the drift arc and steering into it should tighten the same arc") and passed
+		passed = _check(tight_turn / STEP < deg_to_rad(90.0),
+			"Full inward drift steering should stay under 90 degrees per second") and passed
+		kart.step(STEP, 1.0, -direction, false, false, false)
+		kart.step(STEP, 1.0, -direction, true, false, false)
+		passed = _check(kart.drifting and kart._drift_sign == -direction,
+			"Starting a new drift should let the kart choose the opposite direction") and passed
 
 	var curve := PackedVector3Array()
 	for sample in 128:

@@ -43,6 +43,34 @@ func key(code: Key, pressed: bool):
 	Input.parse_input_event(event)
 	Input.flush_buffered_events()
 
+func check_race_camera() -> void:
+	var kart := game.karts[0] as Node3D
+	var camera: Camera3D = game.cameras[0]
+	var other_view: Transform3D = game.cameras[1].transform
+	var saved_position := kart.position
+	var saved_heading: float = game.karts[0].heading
+	var center: Vector3 = game.campus.route[1]
+	var along: Vector3 = center.direction_to(game.campus.route[2])
+	var across := Vector3(along.z, 0.0, -along.x).normalized()
+	kart.position = center + Vector3.UP * 0.04
+	game.karts[0].heading = atan2(across.x, across.z)
+	var rail: float = game.campus.route_widths[1]
+	game.update_camera(0, 1.0)
+	var offset := (camera.position - center).dot(across)
+	check(offset < -0.5 and offset > -rail, "Chase camera stays inside the track corridor above the rail")
+	key(KEY_C, true)
+	game.update_camera(0, 1.0 / 60.0)
+	offset = (camera.position - center).dot(across)
+	check(offset > 0.5 and offset < rail and camera.global_basis.z.dot(across) > 0.0,
+		"Holding C looks behind the kart and respects the opposite rail")
+	key(KEY_C, false)
+	game.update_camera(0, 1.0 / 60.0)
+	check((camera.position - center).dot(across) < 0.0 and game.cameras[1].transform == other_view,
+		"Releasing C immediately restores the chase view without changing the second view")
+	kart.position = saved_position
+	game.karts[0].heading = saved_heading
+	game.update_camera(0, 1.0)
+
 func check_split_keyboard():
 	var first = game.karts[0]
 	var second = game.karts[1]
@@ -208,7 +236,9 @@ func run():
 		check(before==game.elapsed,"Paused clock")
 		game.ui.resume_requested.emit()
 		Input.action_release("ui_cancel")
-		if track == 0: check_split_keyboard()
+		if track == 0:
+			check_race_camera()
+			check_split_keyboard()
 		for kart in game.karts: kart._bot=true
 		for i in range(14400):
 			game._physics_process(1.0/60)

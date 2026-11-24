@@ -29,7 +29,7 @@ const STEER_RETURN_RATE := 13.5
 const SLIPSTREAM_RANGE := 20.0
 const SLIPSTREAM_DURATION := 0.92
 const ITEM_SEQUENCE := ["Turbo", "Slipstream", "Grip"]
-const DRIFT_TURN_SCALE := 1.16
+const DRIFT_TURN_SCALE := 0.82
 const DRIFT_STEER_SCALE := 0.72
 const DRIFT_STEER_BIAS := 0.34
 const DRIFT_SLIP_ANGLE := 0.19
@@ -567,7 +567,9 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 		turn_rate *= lerpf(1.0, 0.73 if not drifting else 0.88, high_speed)
 	if drifting:
 		turn_rate *= DRIFT_TURN_SCALE
-		turn_input = clampf(turn_input * DRIFT_STEER_SCALE + _drift_sign * DRIFT_STEER_BIAS, -1.0, 1.0)
+		var steer_into_drift := turn_input * _drift_sign
+		var steer_scale := DRIFT_STEER_BIAS if steer_into_drift < 0.0 else DRIFT_STEER_SCALE
+		turn_input = _drift_sign * clampf(DRIFT_STEER_BIAS + steer_into_drift * steer_scale, 0.0, 1.0)
 	if _grip_time > 0.0:
 		turn_rate *= 1.21
 	if _airborne():
@@ -583,7 +585,9 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 		if was_drifting:
 			var slip_heading := heading - _drift_sign * DRIFT_SLIP_ANGLE
 			var traction := lerpf(DRIFT_VELOCITY_TURN_RATE, 0.86, smoothstep(16.0, BOOST_SPEED, speed))
-			_travel_heading = rotate_toward(_travel_heading, slip_heading, dt * traction)
+			# Keep carrying entry momentum until the slip target turns into the drift.
+			var slip_turn := angle_difference(_travel_heading, slip_heading) * _drift_sign
+			_travel_heading = wrapf(_travel_heading + _drift_sign * clampf(slip_turn, 0.0, dt * traction), -PI, PI)
 	else:
 		_travel_heading = lerp_angle(_travel_heading, heading, 1.0 - exp(-dt * 22.0))
 	var touched_rail := _move_in_corridor(dt)
@@ -710,9 +714,9 @@ func _drive_bot(dt: float) -> Vector4:
 			drift = near_turn * _drift_sign > 0.10 and absf(turn) < 0.58
 			if drift:
 				# Compensate for the slide when aiming the kart's actual travel direction.
-				var desired_turn := (turn + _drift_sign * DRIFT_SLIP_ANGLE) * 2.45
-				var drift_steer := (desired_turn / DRIFT_TURN_SCALE - _drift_sign * DRIFT_STEER_BIAS) / DRIFT_STEER_SCALE
-				steer = clampf(drift_steer, -1.0, 1.0)
+				var desired_turn := (turn * _drift_sign + DRIFT_SLIP_ANGLE) * 2.45 / DRIFT_TURN_SCALE
+				var steer_scale := DRIFT_STEER_BIAS if desired_turn < DRIFT_STEER_BIAS else DRIFT_STEER_SCALE
+				steer = _drift_sign * clampf((desired_turn - DRIFT_STEER_BIAS) / steer_scale, -1.0, 1.0)
 		else:
 			drift = (speed > 12.0 and absf(near_turn) > 0.24 and absf(entry_turn) > 0.14
 				and near_turn * entry_turn > 0.0 and steer * signf(near_turn) > 0.18)

@@ -6,6 +6,7 @@ const CAMPUS_DETAIL := preload("res://art/surface/campus-detail.png")
 const FOLIAGE := preload("res://map/foliage_cards.gdshader")
 const TITLE := "Foundry Proving Loop"
 const ROAD_HALF_WIDTH := 9.0
+const CAMERA_COLLISION_MASK := 1 << 2
 const _TURN_RADIUS := 27.0
 const _STRAIGHT_HALF_LENGTH := 20.0
 const _TURN_STEPS := 18
@@ -100,6 +101,7 @@ func _edge_at(index: int) -> Vector3:
 
 func _build_deck() -> void:
 	var asphalt := _surface()
+	var camera_wall := _surface()
 	var footing := _surface()
 	var curb := _surface()
 	var rail := _surface()
@@ -109,8 +111,7 @@ func _build_deck() -> void:
 	var retaining := _surface()
 	var ground := _surface()
 	for i in route.size():
-		if i >= _GAP_START and i < _GAP_END:
-			continue
+		var gap := i >= _GAP_START and i < _GAP_END
 		var j := (i + 1) % route.size()
 		var a := route[i]
 		var b := route[j]
@@ -118,10 +119,14 @@ func _build_deck() -> void:
 		var edge_b := _edge_at(j)
 		var width_a := route_widths[i]
 		var width_b := route_widths[j]
-		_strip(asphalt, a, b, edge_a, edge_b, -width_a, width_a, 0.0, Vector2(-width_b, width_b))
+		if not gap:
+			_strip(asphalt, a, b, edge_a, edge_b, -width_a, width_a, 0.0, Vector2(-width_b, width_b))
 		for side: float in [-1.0, 1.0]:
 			var edge_start := a + edge_a * width_a * side
 			var edge_end := b + edge_b * width_b * side
+			_wall(camera_wall, edge_start, edge_end, -4.0, 12.0, side)
+			if gap:
+				continue
 			_strip(curb, edge_start, edge_end, edge_a, edge_b, -side * 0.33, side * 0.22, 0.012)
 			_strip(paint, edge_start, edge_end, edge_a, edge_b, -side * 0.70, -side * 0.55, 0.014)
 			_wall(footing, edge_start, edge_end, 0.0, 0.21, side)
@@ -135,7 +140,7 @@ func _build_deck() -> void:
 					edge_a, edge_b, -side * 0.42, -side * 0.12, 0.019)
 			if i >= _TRENCH_START and i < _TRENCH_END:
 				_trench_side(retaining, ground, edge_start, edge_end, side)
-		if i % 2 == 0:
+		if not gap and i % 2 == 0:
 			_strip(paint, a.lerp(b, 0.17), a.lerp(b, 0.64), edge_a, edge_b, -0.068, 0.068, 0.016)
 	_mesh(self, asphalt, _campus_finish("Weathered proving ground asphalt", Color("#535961"), 1))
 	_mesh(self, footing, _campus_finish("Cast retaining ledge", Color("#9f9584"), 4))
@@ -152,6 +157,20 @@ func _build_deck() -> void:
 	_grade_tile(ground, _TRENCH_LEFT, _TRENCH_RIGHT, -600.0, trench_far)
 	_grade_tile(ground, _TRENCH_LEFT, _TRENCH_RIGHT, trench_near, 600.0)
 	_mesh(self, ground, _campus_finish("Foundry verge", Color("#616743"), 0))
+	_camera_collision(camera_wall)
+	_camera_collision(asphalt)
+
+
+func _camera_collision(surface: SurfaceTool) -> void:
+	var body := StaticBody3D.new()
+	body.collision_layer = CAMERA_COLLISION_MASK
+	body.collision_mask = 0
+	var shape := surface.commit().create_trimesh_shape()
+	shape.backface_collision = true
+	var collider := CollisionShape3D.new()
+	collider.shape = shape
+	body.add_child(collider)
+	add_child(body)
 
 
 func _grade_tile(surface: SurfaceTool, left: float, right: float, near: float, far: float) -> void:
@@ -228,7 +247,12 @@ func _build_track_features() -> void:
 		for span in 5:
 			_box(lamps, pool_center + Vector3(edge * 8.9, 0.19, -9.0 + float(span) * 4.5), Vector3(0.24, 0.07, 0.63))
 	# The covered part of the trench is a ribbed service gallery under the verge.
-	_box(concrete, Vector3(-27.0, 0.10, 0.0), Vector3(16.2, 0.38, 13.2))
+	var ceiling_center := Vector3(-27.0, 0.10, 0.0)
+	var ceiling_size := Vector3(16.2, 0.38, 13.2)
+	_box(concrete, ceiling_center, ceiling_size)
+	var camera_ceiling := _surface()
+	_box(camera_ceiling, ceiling_center, ceiling_size)
+	_camera_collision(camera_ceiling)
 	for z: float in [-6.5, -3.25, 0.0, 3.25, 6.5]:
 		_box(frames, Vector3(-27.0, -0.28, z), Vector3(16.1, 0.28, 0.19))
 		for edge: float in [-1.0, 1.0]:

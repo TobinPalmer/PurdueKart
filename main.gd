@@ -20,6 +20,7 @@ const DRIVER_KEYS = [
 ]
 const ITEM_BUTTON := JOY_BUTTON_X
 const TRICK_KEYS := [KEY_Q, KEY_CTRL]
+const REAR_VIEW_KEYS := [KEY_C, KEY_SLASH]
 const STEER_DEAD_ZONE := 0.12
 const SPLIT_SCREEN_FPS := 60
 const PRIX_RACE_LIMIT := 240.0
@@ -41,6 +42,7 @@ var ui = Interface.new()
 var audio = Soundtrack.new()
 var screens := VBoxContainer.new()
 var cameras: Array[Camera3D] = []
+var _rear_views: Array[bool] = []
 var karts: Array = []
 var last_buttons: Array = []
 var driver_pads: Array[int] = [-1, -1]
@@ -169,6 +171,7 @@ func _apply_graphics_settings() -> void:
 
 func clear_views():
 	cameras.clear()
+	_rear_views.clear()
 	_spectator_targets.fill(-1)
 	for child in screens.get_children():
 		screens.remove_child(child)
@@ -192,6 +195,7 @@ func add_view():
 	view.add_child(camera)
 	camera.current = true
 	cameras.append(camera)
+	_rear_views.append(false)
 
 func clear_karts():
 	item_field.clear()
@@ -529,7 +533,16 @@ func update_camera(i:int,dt:float):
 	var target := _spectator_targets[i]
 	var kart = karts[target if target >= 0 else (local_index if networked else i)]
 	var camera := cameras[i]
-	presentation.follow(camera,kart.position,kart.heading,kart.speed,kart.boost_time,kart.drifting,dt)
+	var pad := driver_pads[i]
+	var rear_view := state == "race" and not client_overlay and target < 0 and (
+		Input.is_key_pressed(REAR_VIEW_KEYS[i])
+		or (pad >= 0 and Input.is_joy_button_pressed(pad, JOY_BUTTON_LEFT_SHOULDER)))
+	var switched_view := rear_view != _rear_views[i]
+	_rear_views[i] = rear_view
+	var collision_mask := Campus.CAMERA_COLLISION_MASK if battle.rules.get_mode() < 0 \
+		else BattleRound.Arena.CAMERA_COLLISION_MASK
+	presentation.follow(camera, kart.position, kart.heading, kart.speed, kart.boost_time, kart.drifting,
+		1.0 if switched_view else dt, collision_mask, rear_view)
 
 func _can_spectate(screen: int) -> bool:
 	return state == "race" and not client_overlay and _championship.get_race_index() >= 0 \

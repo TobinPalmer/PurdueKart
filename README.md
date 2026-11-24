@@ -31,12 +31,13 @@ godot4 --path .
 | Accelerate / brake or reverse | W / S | Up / Down | RT / LT |
 | Steer | A / D | Left / Right | Left stick |
 | Drift | Space | Shift | A |
+| Look behind (hold) | C | / | LB / L1 |
 | Use item | E | Enter | X |
 | Air trick | Space (or Q) | Shift (or Ctrl) | RB / R1 |
 | Recover to track | R | Backspace | Y |
 | Pause | Escape | Escape | Start |
 
-The arrow keys also drive in Solo and LAN. To slide, turn while holding accelerate and brake. The dedicated drift button is also available. A slide carries your entry momentum, so slow down or set your line before the corner. Only clean cornering builds charge. Release drift when **Boost Ready** appears, or hold for **Full Charge** and a longer boost. A rail hit or a hard kart impact wipes the charge.
+The arrow keys also drive in Solo and LAN. To slide, turn while holding the drift button or while pressing accelerate and brake together. Steer into the drift to tighten the arc or countersteer to widen it. Release the drift before starting one in the opposite direction. Only clean cornering builds charge. Release drift when **Boost Ready** appears, or hold for **Full Charge** and a longer boost. A rail hit or a hard kart impact wipes the charge.
 
 Drive over track pads to boost, bounce, or deploy your glider. Tap Space (Shift for Player 2, RB / R1 on controller) as you take off or while airborne for a boost on a clean landing. Glider ramps also accept a tap just before takeoff. Hard wall impacts shed much more speed than light scrapes.
 
@@ -77,3 +78,7 @@ Press **Escape** to leave the address dialog or cancel a pending connection.
 ## Windows build
 
 A packaged build can be launched by running `Campus Circuit.exe` with `Campus Circuit.pck` beside it. To export from source, open the project in Godot 4.7.2, install the matching Windows export template, and export the Windows Desktop preset.
+
+## macOS build
+
+Extract the ZIP and open `Campus Circuit.app` on an Apple silicon Mac. To export from source, install the matching Godot 4.7.2 export templates and select the macOS Apple Silicon preset. Local builds use an ad-hoc signature.
