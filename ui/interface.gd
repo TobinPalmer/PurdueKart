@@ -64,6 +64,7 @@ var _backdrop_material := ShaderMaterial.new()
 class RaceEffects extends Control:
 	const COLORS = [Color("#f7d57e"), Color("#fcf2d8"), Color("#7df3e5"), Color("#fc946e")]
 	var boost := 0.0
+	var obscured := 0.0
 	var _strength := 0.0
 	var _clock := 0.0
 	var _burst := -1.0
@@ -77,6 +78,11 @@ class RaceEffects extends Control:
 		if boost > 0.0:
 			set_process(true)
 
+	func show_obscured(value: float) -> void:
+		if not is_equal_approx(obscured, value):
+			obscured = value
+			queue_redraw()
+
 	func _process(delta: float) -> void:
 		_clock += delta
 		_strength = move_toward(_strength, clampf(boost * 6.0, 0.0, 1.0), delta * 6.0)
@@ -89,6 +95,13 @@ class RaceEffects extends Control:
 
 	func _draw() -> void:
 		var center := size * Vector2(0.5, 0.45)
+		if obscured > 0.0:
+			var fade := minf(obscured * 2.0, 1.0)
+			for grain in 18:
+				var x := fposmod(grain * 0.618034, 1.0)
+				var y := fposmod(grain * 0.414214 + 0.12, 1.0)
+				var radius := minf(size.x, size.y) * (0.11 + 0.025 * (grain % 4))
+				draw_circle(size * Vector2(x, y), radius, Color(0.8, 0.78, 0.69, 0.26 * fade), true, -1, true)
 		if _strength > 0.0:
 			for index in 20:
 				var angle := index * TAU / 20.0 + sin(index * 27.7) * 0.17
@@ -653,15 +666,15 @@ func _build_hud(player: int, players: int, effects: RaceEffects, time_trial: boo
 	_text(stats, "TIME", Rect2(column + inset, 4, 65, 16), 13, tint, _label_font)
 	var time := _text(stats, "0:00.0", Rect2(column + inset, value_y, stats_bounds.size.x - column - 2 * inset, value_height), value_font)
 
-	var item_bounds := Rect2(16, bottom - 47, 164, 34) if split else Rect2(25, bottom - 76, 209, 53)
+	var item_bounds := Rect2(16, bottom - 47, 213, 34) if split else Rect2(25, bottom - 76, 209, 53)
 	var item_panel := _box(_content, item_bounds, translucent)
 	var empty_item := "ITEM" if split else "—"
-	var item := _text(item_panel, empty_item, Rect2(10, 0, 88, 34) if split else Rect2(13, 25, 184, 22), 16 if split else 18)
+	var item := _text(item_panel, empty_item, Rect2(10, 0, 137, 34) if split else Rect2(13, 25, 184, 22), 16 if split else 18)
 	item.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	var item_hint := _text(item_panel, "", Rect2(101, 5, 54, 24) if split else Rect2(13, 5, 190, 18),
+	var item_hint := _text(item_panel, "", Rect2(150, 5, 54, 24) if split else Rect2(13, 5, 190, 18),
 		14 if split else 13, tint, _label_font)
 	if split:
-		_rect(item_panel, Rect2(99, 7, 1, 20), FRAME)
+		_rect(item_panel, Rect2(148, 7, 1, 20), FRAME)
 		item_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var reserve_width := 122.0 if split else 150.0
 	var reserve_bounds := Rect2(item_bounds.end.x + 5.0, item_bounds.position.y,
@@ -671,6 +684,10 @@ func _build_hud(player: int, players: int, effects: RaceEffects, time_trial: boo
 	var reserve_item := _text(reserve_panel, "—", Rect2(10, 15, reserve_width - 20,
 		18 if split else 31), 14 if split else 17)
 	reserve_item.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	var item_status := _text(_content, "", Rect2(item_bounds.position.x, item_bounds.position.y - 27, 320, 23),
+		15 if split else 18, GOLD, _heading_font)
+	item_status.add_theme_constant_override("outline_size", 6)
+	item_status.add_theme_color_override("font_outline_color", INK)
 
 	var speed_bounds := Rect2(1150, bottom - 54, 114, 41) if split else Rect2(1102, bottom - 85, 153, 62)
 	var speed_panel := _box(_content, speed_bounds, translucent)
@@ -700,6 +717,7 @@ func _build_hud(player: int, players: int, effects: RaceEffects, time_trial: boo
 	notice_panel.hide()
 	_hud.append({
 		"place": place, "lap": lap, "time": time, "item": item, "reserve_item": reserve_item, "speed": speed,
+		"item_status": item_status,
 		"item_hint": item_hint, "item_hint_format": "%s" if split else "ITEM  /  %s", "empty_item": empty_item,
 		"gauge_width": speed_bounds.size.x,
 		"gauge": gauge, "notice_panel": notice_panel, "notice_label": notice_label,
@@ -748,6 +766,23 @@ func set_item_control(player: int, value: String) -> void:
 	if player >= 0 and player < _hud.size():
 		var fields := _hud[player]
 		fields.item_hint.text = fields.item_hint_format % value
+
+
+func show_item_status(player: int, guard: float, obscured: float, stagger: float, warned: bool) -> void:
+	if player < 0 or player >= _hud.size():
+		return
+	var fields := _hud[player]
+	var indicators := PackedStringArray()
+	if warned:
+		indicators.append("LEAD SIGNAL INCOMING")
+	if guard > 0.0:
+		indicators.append("PROTECTED")
+	if stagger > 0.0:
+		indicators.append("SLOWED")
+	if obscured > 0.0:
+		indicators.append("CHALK CLOUD")
+	fields.item_status.text = "  ·  ".join(indicators)
+	fields.effects.show_obscured(obscured)
 
 
 func update_hud(player: int, lap: int, speed: float, place: int, item: String, elapsed: float,

@@ -3,6 +3,8 @@ extends SceneTree
 const Session = preload("res://net/session.gd")
 const Kart = preload("res://racing/kart.gd")
 const EXPECTED_STATES := ["grid", "race", "paused", "race", "results"]
+var _effects := PackedVector4Array([Vector4(3.0, 0.0, 7.0, 1.0), Vector4(4.0, 0.0, 0.25, -1.0)])
+var _received_effects := PackedVector4Array()
 
 var _lan = Session.new()
 var _kart = Kart.new()
@@ -39,12 +41,15 @@ func _start() -> void:
 	_kart.lap = 2
 	_kart.item_name = "Turbo"
 	_kart.reserve_item_name = "Grip"
+	_kart.item_charges = 3
+	_kart.item_guard = 1.25
 	_kart.slipstream_target = 2
 	_kart.slipstream_time = 0.5
 	_kart.drift_charge = 0.625
 	_lan.connection_changed.connect(_connection_changed)
 	_lan.race_started.connect(_start_race)
 	_lan.snapshot_received.connect(_snapshot)
+	_lan.item_field_received.connect(func(effects: PackedVector4Array): _received_effects = effects)
 	var port := int(arguments[1])
 	var error: Error = _lan.host_game(port) if _server else _lan.join_game("127.0.0.1", port)
 	if error != OK:
@@ -74,7 +79,7 @@ func _physics_process(delta: float) -> bool:
 			_state_age = 0.0
 			state = EXPECTED_STATES[_state_index]
 	var finishes := {0: 83.5} if state == "results" else {}
-	_lan.publish(delta, state, 83.5, 2.0, 0.3, finishes, [_kart])
+	_lan.publish(delta, state, 83.5, 2.0, 0.3, finishes, [_kart], _effects)
 	return false
 
 
@@ -100,7 +105,7 @@ func _start_race(course: int) -> void:
 func _snapshot(state: String, elapsed: float, countdown: float, go_timer: float, finish_times: Dictionary, karts: Array) -> void:
 	if _passed:
 		return
-	if not _race_announced or karts.size() != 1 or karts[0].size() != 13:
+	if not _race_announced or karts.size() != 1 or karts[0].size() != 15:
 		_fail("Expected course announcement before receiving kart snapshots")
 		return
 	if karts[0][0].distance_to(Vector3(2.0, 0.04, 5.0)) > 0.001 or karts[0][6] != "Turbo" or karts[0][9] != 2 or not is_equal_approx(karts[0][10], 0.5):
@@ -109,8 +114,11 @@ func _snapshot(state: String, elapsed: float, countdown: float, go_timer: float,
 	if not is_equal_approx(karts[0][11], 0.625):
 		_fail("Received wrong drift charge")
 		return
-	if karts[0][12] != "Grip":
-		_fail("Received wrong reserve item")
+	if karts[0][12] != "Grip" or karts[0][13] != 3 or karts[0][14] != Vector4(1.25, 0.0, 0.0, 0.0):
+		_fail("Received wrong reserve item, charge count or item status")
+		return
+	if _received_effects != _effects:
+		_fail("Received wrong item field presentation")
 		return
 	if not is_equal_approx(elapsed, 83.5) or not is_equal_approx(countdown, 2.0) or not is_equal_approx(go_timer, 0.3):
 		_fail("Received wrong race timing")

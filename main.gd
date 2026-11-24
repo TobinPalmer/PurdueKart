@@ -9,6 +9,8 @@ const Pickups = preload("res://racing/pickups.gd")
 const Interface = preload("res://ui/interface.gd")
 const Soundtrack = preload("res://audio.gd")
 const Championship := preload("res://racing/championship.gd")
+const ItemField := preload("res://racing/item_field.gd")
+const ItemRules := preload("res://racing/item_rules.gd")
 const PAINT = [Color("#ffbd32"), Color("#38d8df"), Color("#fe605c"), Color("#9579ef"), Color("#9bdd6d"), Color("#e8e8e3")]
 const NAMES = ["Gold Rush", "Riptide", "Redline", "Afterglow", "Limewire", "Silver Arrow"]
 const DRIVER_KEYS = [
@@ -24,6 +26,8 @@ var networked := false
 var local_index := 0
 var client_overlay := false
 var rows: Array = []
+var item_field := ItemField.new()
+var guest_item_field := ItemField.new(true)
 var world := Node3D.new()
 var campus = Campus.new()
 var spectators = Spectators.new()
@@ -64,6 +68,9 @@ func _ready():
 	race_world = world.get_world_3d()
 	world.add_child(campus)
 	world.add_child(spectators)
+	world.add_child(item_field)
+	world.add_child(guest_item_field)
+	item_field.hit.connect(_on_item_field_hit)
 	var sun := DirectionalLight3D.new()
 	world.add_child(sun)
 	var env := Environment.new()
@@ -73,6 +80,7 @@ func _ready():
 	lan.connection_changed.connect(connection_changed)
 	lan.race_started.connect(func(index:int): start_race(index,2))
 	lan.snapshot_received.connect(receive_snapshot)
+	lan.item_field_received.connect(guest_item_field.apply_presentation_snapshot)
 	lan.feedback_received.connect(_play_lan_feedback)
 	add_child(audio)
 	add_child(ui)
@@ -114,6 +122,8 @@ func add_view():
 	cameras.append(camera)
 
 func clear_karts():
+	item_field.clear()
+	guest_item_field.clear()
 	for kart in karts:
 		world.remove_child(kart)
 		kart.queue_free()
@@ -194,12 +204,14 @@ func _start_event(index: int, human_count: int) -> void:
 	clear_karts()
 	clear_views()
 	load_course(course)
+	item_field.configure_route(campus.route)
 	pads.visible = not _time_trial
 	_trial_laps.clear()
 	for i in (1 if _time_trial else 6):
 		var kart = Kart.new()
 		world.add_child(kart)
 		kart.setup(campus.route, i, PAINT[i], i >= players)
+		kart.ranked_items = not _time_trial
 		if _time_trial:
 			kart.pickups_enabled = false
 			kart.store_item("Turbo")
@@ -363,19 +375,28 @@ func ranks_ahead(a:int, b:int) -> bool:
 		return karts[a].progress > karts[b].progress
 	return a < b
 
+func race_place(driver: int) -> int:
+	var place := 1
+	for other in karts.size():
+		if ranks_ahead(other, driver):
+			place += 1
+	return place
+
 func refresh_hud():
 	var positions := PackedVector3Array()
 	for kart in karts: positions.append(kart.position)
 	ui.set_positions(positions)
 	for screen in range(cameras.size()):
 		var i := local_index if networked else screen
-		var place := 1
-		for j in range(karts.size()):
-			if ranks_ahead(j,i): place += 1
 		var kart = karts[i]
-		ui.update_hud(screen, mini(3, kart.lap), absf(kart.speed) * 3.6, place, kart.item_name,
+		var display_item: String = kart.item_name
+		if kart.item_charges > 1:
+			display_item += " ×%d" % kart.item_charges
+		ui.update_hud(screen, mini(3, kart.lap), absf(kart.speed) * 3.6, race_place(i), display_item,
 			finish_times.get(i, elapsed), kart.boost_time, kart.drifting, kart.drift_charge,
 			kart.reserve_item_name)
+		var field := guest_item_field if networked and lan.is_client else item_field
+		ui.show_item_status(screen, kart.item_guard, kart.item_obscured, kart.item_stagger, field.is_warned(i))
 
 func _physics_process(dt):
 	var racing := state == "race" and not client_overlay
@@ -396,7 +417,7 @@ func _physics_process(dt):
 			Kart.update_item_visuals(karts)
 			update_camera(0,dt)
 			return
-		lan.publish(dt,state,elapsed,countdown,go_timer,finish_times,karts)
+		lan.publish(dt,state,elapsed,countdown,go_timer,finish_times,karts,item_field.presentation_snapshot())
 	if state == "menu":
 		menu_angle += dt * 0.08
 		var center:Vector3 = campus.route[0]
@@ -424,6 +445,10 @@ func _physics_process(dt):
 		loads.resize(karts.size())
 		loads.fill(0.0)
 		var driver_feedback := {}
+		var previous_positions := ItemField.capture_positions(karts)
+		for i in karts.size():
+			karts[i].pickup_place = race_place(i)
+			karts[i].pickup_field_size = karts.size()
 		for i in range(karts.size()):
 			var kart = karts[i]
 			if finish_times.has(i): continue
@@ -438,6 +463,8 @@ func _physics_process(dt):
 				if networked and i != local_index: lan.queue_recovery(elapsed)
 				else: audio.cue(&"recover",0.7)
 			kart.step(dt,cmd[0],cmd[1],cmd[2],cmd[3],cmd[4])
+			if cmd[4]:
+				previous_positions[i] = kart.global_position
 			if _time_trial and (kart.lap != old_lap or kart.finished):
 				_trial_laps.append(kart.last_lap)
 			if i < players and (not networked or i == local_index):
@@ -447,6 +474,10 @@ func _physics_process(dt):
 			if kart.finished: finish_times[i] = elapsed
 		Kart.resolve_contacts(karts,_contact_feedback)
 		Kart.resolve_items(karts)
+		item_field.advance(dt, karts, previous_positions)
+		for i in karts.size():
+			if not karts[i].finished and karts[i].item_requested:
+				ItemRules.release(item_field, karts, i, _apply_item_hit)
 		Kart.update_item_visuals(karts)
 		for i in driver_feedback:
 			feedback(i, driver_feedback[i][0], driver_feedback[i][1], driver_feedback[i][2], karts[i])
@@ -457,6 +488,13 @@ func _physics_process(dt):
 			refresh_hud()
 			hud_timer = 0.08
 		if finish_times.has(0) and (players==1 or finish_times.has(1)): end_race()
+
+func _on_item_field_hit(_id: int, kind: int, owner: int, target: int, _at: Vector3) -> void:
+	var heavy := kind in [ItemField.Kind.TIMED_BLAST, ItemField.Kind.LEADER_SEEKER]
+	_apply_item_hit(owner, target, 1.45 if heavy else 0.95, 0.32 if heavy else 0.49)
+
+func _apply_item_hit(_owner: int, target: int, duration: float, speed_scale: float) -> void:
+	karts[target].receive_item_hit(duration, speed_scale)
 
 func _contact_feedback(point: Vector3, strength: float) -> void:
 	audio.contact(point, strength)
@@ -571,6 +609,8 @@ func connection_changed(connected:bool, message:String):
 		start_race(course,2)
 	elif not connected:
 		client_overlay = false
+		item_field.clear()
+		guest_item_field.clear()
 		audio.engine(0,false)
 		audio.music_scene(&"menu")
 		state = "network"
@@ -606,6 +646,13 @@ func receive_snapshot(next:String, time:float, count:float, go:float, times:Dict
 		kart.slipstream_time = row[10]
 		kart.drift_charge = row[11] if row.size() > 11 else 0.0
 		kart.reserve_item_name = row[12] if row.size() > 12 else ""
+		if row.size() > 14:
+			kart.item_charges = row[13]
+			var status: Vector4 = row[14]
+			kart.item_guard = status.x
+			kart.item_obscured = status.y
+			kart.item_stagger = status.z
+			kart.item_hop = status.w
 		if i==local_index and not was_finished and state=="race": feedback(0,old_lap,held,reserve,kart)
 	if state!=old and state!="results":
 		audio.music_scene(&"final_lap" if state=="race" and karts[local_index].lap>=3 else StringName(state))

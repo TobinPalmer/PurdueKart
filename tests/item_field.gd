@@ -1,0 +1,285 @@
+extends SceneTree
+
+const ItemField = preload("res://racing/item_field.gd")
+const Kind = ItemField.Kind
+
+class TestKart extends Node3D:
+	var finished := false
+	var progress := 0.0
+
+var _field: Node3D
+var _hits: Array = []
+var _failures := 0
+
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+
+func _run() -> void:
+	_field = ItemField.new()
+	root.add_child(_field)
+	_field.hit.connect(_record_hit)
+	_straight()
+	_ricochet()
+	_seekers()
+	_areas()
+	_return_disc()
+	_snapshots()
+	if _failures == 0:
+		print("Item field checks passed")
+	quit(0 if _failures == 0 else 1)
+
+
+func _straight() -> void:
+	_reset()
+	var owner := _kart(Vector3.ZERO)
+	var crossing := _kart(Vector3(-4.0, 0, 9.0))
+	var tied := _kart(crossing.position)
+	var finished := _kart(Vector3(0, 0, 4))
+	finished.finished = true
+	var slots := [owner, crossing, tied, finished, null]
+	var start := ItemField.capture_positions(slots)
+	crossing.position.x = 4.0
+	tied.position.x = 4.0
+	var id: int = _field.spawn(Kind.STRAIGHT, 0, Vector3.ZERO, Vector3.BACK)
+	_field.advance(0.5, slots, start)
+	_expect(_hit_slots() == [1] and _hits[0].id == id, "Straight shot sweeps moving karts, skips owner and finished slots, and breaks ties by slot")
+	_expect(_field.presentation_snapshot().is_empty(), "Straight shot is consumed")
+
+	_reset()
+	var target := _kart(Vector3(0, 0, 14))
+	var earlier := _kart(Vector3(20, 0, 4))
+	var later_id: int = _field.spawn(Kind.STRAIGHT, 0, Vector3.ZERO, Vector3.BACK)
+	var earlier_id: int = _field.spawn(Kind.STRAIGHT, 0, Vector3(20, 0, 0), Vector3.BACK)
+	_field.advance(0.5, [null, target, earlier])
+	_expect(_hits.size() == 2 and _hits[0].id == earlier_id and _hits[1].id == later_id, "Hits across effects are emitted in contact-time order")
+
+
+func _ricochet() -> void:
+	_reset()
+	var layout: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://map/campus_layout.json"))
+	for course in layout.routes:
+		var route := PackedVector3Array()
+		for point in course:
+			route.append(Vector3(point[0], 0.0, point[1]))
+		_field.configure_route(route)
+		var center := route[1].lerp(route[2], 0.5)
+		var tangent := route[1].direction_to(route[2])
+		var across := tangent.cross(Vector3.UP)
+		var target := _kart(center + tangent * 4.75)
+		var direction := (across * 2.0 + tangent).normalized()
+		_field.spawn(Kind.STRAIGHT, 0, center, direction)
+		_field.advance(0.40, [null, target])
+		_expect(_hits.is_empty() and _field.presentation_snapshot().is_empty(), "Straight shot stops at the campus rail")
+		_field.spawn(Kind.RICOCHET, 0, center, direction)
+		_field.advance(0.40, [null, target])
+		_expect(_hit_slots() == [1], "Ricochet tests the reflected leg against karts on the same tick")
+		_hits.clear()
+		_field.spawn(Kind.RICOCHET, 0, center, across)
+		_field.advance(1.0, [])
+		_expect(_field.presentation_snapshot().is_empty(), "Ricochet exhausts its two-bounce budget")
+
+		var leader := _kart(route[43], 80.0)
+		var launch := route[10]
+		var forward := launch.direction_to(route[11])
+		_field.spawn(Kind.LEADER_SEEKER, 0, launch, forward)
+		for _tick in 350:
+			_field.advance(1.0 / 60.0, [null, leader])
+		_expect(_hit_slots() == [1], "Warned seeker follows the campus route around a corner")
+		_hits.clear()
+
+
+func _seekers() -> void:
+	_reset()
+	var offset := _kart(Vector3(4, 0, 14))
+	var behind := _kart(Vector3(0, 0, -6))
+	_field.spawn(Kind.FORWARD_SEEKER, 0, Vector3.ZERO, Vector3.BACK)
+	for _tick in 30:
+		_field.advance(1.0 / 60.0, [null, offset, behind])
+	_expect(_hit_slots() == [1], "Forward seeker turns toward an off-axis target in its cone")
+
+	_reset()
+	var rival := _kart(Vector3(0, 0, 8), 50.0)
+	var leader := _kart(Vector3(0, 0, 20), 120.0)
+	var tied := _kart(Vector3(0, 0, 24), 120.0)
+	var slots := [null, rival, leader, tied]
+	var id: int = _field.spawn(Kind.LEADER_SEEKER, 0, Vector3.ZERO)
+	_field.advance(0.25, slots)
+	var warning: PackedVector4Array = _field.presentation_snapshot()
+	_expect(warning.size() == 2 and int(warning[0].w) == id and warning[0].z == 20.0 and warning[1].w == 2.0, "Leader warning identifies the highest progress and breaks ties by slot")
+	rival.progress = 130.0
+	leader.position.z = 19.0
+	_field.advance(0.75, slots)
+	warning = _field.presentation_snapshot()
+	_expect(_hits.is_empty() and warning[0].z == 19.0 and warning[1].w == 2.0, "Warning follows the locked leader through a pass and deals no damage")
+	_field.advance(0.15, slots)
+	for _tick in 45:
+		_field.advance(1.0 / 60.0, slots)
+	_expect(_hit_slots() == [2], "Warned seeker launches after its lead time and strikes the locked kart")
+
+	_reset()
+	_field.spawn(Kind.LEADER_SEEKER, 0, Vector3.ZERO)
+	_field.advance(0.2, slots)
+	rival.finished = true
+	_field.advance(0.2, slots)
+	_expect(_field.presentation_snapshot().is_empty() and _hits.is_empty(), "A seeker expires when its warned target finishes")
+
+
+func _areas() -> void:
+	_reset()
+	var owner := _kart(Vector3.ZERO)
+	var target := _kart(Vector3(5, 0, 0))
+	var slots := [owner, target]
+	_field.spawn(Kind.TRAP, 0, Vector3.ZERO)
+	_field.advance(ItemField.TRAP_ARM_TIME, slots)
+	_expect(_hits.is_empty(), "Trap arms without hitting its protected owner")
+	_field.advance(0.01, slots)
+	_expect(_hits.is_empty(), "Trap still respects the full owner grace after arming")
+	var start := ItemField.capture_positions(slots)
+	target.position.x = -5
+	_field.advance(0.02, slots, start)
+	_expect(_hit_slots() == [1] and _field.presentation_snapshot().is_empty(), "Armed trap catches a moving kart and is consumed")
+
+	_reset()
+	_field.spawn(Kind.TRAP, 0, Vector3.ZERO)
+	_field.advance(ItemField.OWNER_GRACE + 0.01, [owner])
+	_expect(_hit_slots() == [0], "Owner becomes eligible after the grace period")
+
+	_reset()
+	target.position.x = 7
+	var second := _kart(Vector3(-4, 0, 0))
+	var late := _kart(Vector3(7, 0, 0))
+	slots = [null, target, second, late]
+	_field.spawn(Kind.TIMED_BLAST, 0, Vector3.ZERO)
+	_field.advance(0.9, slots)
+	_expect(_hits.is_empty(), "Timed blast has no contact before the fuse")
+	start = ItemField.capture_positions(slots)
+	target.position.x = -7
+	_field.advance(0.2, slots, start)
+	_expect(_hit_slots() == [1, 2], "Blast tests every kart at the interpolated fuse time")
+	late.position.x = 0
+	_field.advance(0.1, slots)
+	_expect(_hit_slots() == [1, 2], "Blast afterglow cannot deal damage")
+
+	_reset()
+	target.position.x = 4
+	second.position.x = -7
+	_field.spawn(Kind.RADIUS_SWEEP, 0, Vector3.ZERO)
+	_field.advance(0.22, [null, target, second])
+	_expect(_hit_slots() == [1], "Sweep reaches the nearer target first")
+	_field.advance(0.55, [null, target, second])
+	_expect(_hit_slots() == [1, 2] and _field.presentation_snapshot().is_empty(), "Sweep grows, hits each target once, and expires")
+
+
+func _return_disc() -> void:
+	_reset()
+	var owner := _kart(Vector3.ZERO)
+	var target := _kart(Vector3(0.0, 0.0, 8.0))
+	_field.spawn(Kind.RETURN_DISC, 0, Vector3.ZERO, Vector3.BACK)
+	for _tick in 65:
+		_field.advance(1.0 / 60.0, [owner, target])
+	_expect(_hit_slots() == [1], "Return disc passes through a rival, hits once and returns to its owner")
+	_expect(_field.presentation_snapshot().is_empty(), "Catching the disc removes it from the field")
+	_field.spawn(Kind.TRAP, 1, Vector3(1.0, 0.0, 0.0))
+	_field.spawn(Kind.TRAP, 1, Vector3(15.0, 0.0, 0.0))
+	var sweep: int = _field.spawn(Kind.RADIUS_SWEEP, 0, Vector3.ZERO)
+	_field.clear_hazards(Vector3.ZERO, ItemField.SWEEP_RADIUS, sweep)
+	_field.advance(0.4, [owner, target])
+	var rows: PackedVector4Array = _field.presentation_snapshot()
+	_expect(rows.size() == 4 and rows[0].x == 15.0, "Sweep clears nearby hazards and preserves distant ones")
+
+
+func _snapshots() -> void:
+	_reset()
+	var guest := ItemField.new(true)
+	root.add_child(guest)
+	guest.hit.connect(_record_hit)
+	var target := _kart(Vector3(0, 0, 4))
+	var id: int = _field.spawn(Kind.TRAP, 0, Vector3.ZERO)
+	_field.advance(0.1, [])
+	var rows: PackedVector4Array = _field.presentation_snapshot()
+	_expect(ItemField.validate_presentation_snapshot(rows) and guest.apply_presentation_snapshot(rows), "Guest accepts host presentation rows")
+	var visual: Node3D = guest.get_child(0)
+	_field.advance(0.02, [])
+	_expect(guest.apply_presentation_snapshot(_field.presentation_snapshot()) and guest.get_child(0) == visual, "Guest reuses the visual for the same ID")
+	_expect(guest.spawn(Kind.TRAP, 0, Vector3.ZERO) == 0 and not _field.apply_presentation_snapshot(rows), "Host and guest operations are role guarded")
+	guest.advance(10.0, [null, target])
+	_expect(_hits.is_empty() and visual.visible, "Guest never advances hit physics")
+
+	var malformed := rows.duplicate()
+	malformed[0].x = NAN
+	_expect(not guest.apply_presentation_snapshot(malformed) and visual.visible, "Invalid snapshot is rejected atomically")
+	malformed = rows.duplicate()
+	malformed[1].x = 100
+	_expect(not ItemField.validate_presentation_snapshot(malformed), "Unknown kind is rejected")
+	malformed = rows.duplicate()
+	malformed[1].w = 1
+	_expect(not ItemField.validate_presentation_snapshot(malformed), "Warning slot is valid only for the leader seeker")
+	malformed = rows + rows
+	_expect(not ItemField.validate_presentation_snapshot(malformed), "Duplicate IDs are rejected")
+	_expect(not ItemField.validate_presentation_snapshot([]) and not ItemField.validate_presentation_snapshot(rows.slice(0, 1)), "Wrong snapshot type and partial rows are rejected")
+
+	_expect(guest.apply_presentation_snapshot(PackedVector4Array()) and not visual.visible, "Empty snapshot hides prior visuals")
+	_field.clear()
+	_expect(_field.spawn(Kind.TRAP, 0, Vector3(1, 0, 0)) > id, "IDs stay unique after clear")
+	_expect(guest.apply_presentation_snapshot(_field.presentation_snapshot()) and guest.get_child(0) == visual and visual.visible, "Guest pools the removed visual by kind")
+
+	_reset()
+	for kind in Kind.values():
+		_field.spawn(kind, 0, Vector3.ZERO, Vector3.BACK)
+	target.position.z = 90.0
+	_field.advance(0.1, [null, target])
+	_expect(guest.apply_presentation_snapshot(_field.presentation_snapshot()), "Guest builds every visual kind, including the leader warning")
+	var seeker := _visible_seeker(guest)
+	_expect(seeker != null and seeker.get_node("Warning").visible and not seeker.get_node("Body").visible, "Warning reticle is visible during lead time")
+	_field.advance(1.1, [null, target])
+	_expect(guest.apply_presentation_snapshot(_field.presentation_snapshot()), "Guest accepts the launched visual phase")
+	_expect(seeker != null and seeker == _visible_seeker(guest) and not seeker.get_node("Warning").visible and seeker.get_node("Body").visible, "Leader launch reuses the warning node for the projectile")
+	guest.free()
+
+	_reset()
+	for kind in range(ItemField.MAX_EFFECTS):
+		_expect(_field.spawn(kind % 7, 0, Vector3.ZERO) > 0, "Spawn up to the field capacity")
+	_expect(_field.spawn(Kind.TRAP, 0, Vector3.ZERO) == 0, "Capacity bounds active entities")
+	_field.advance(13.0, [])
+	_expect(_field.presentation_snapshot().is_empty() and _field.spawn(Kind.TRAP, 0, Vector3.ZERO) > 0, "Expiry releases capacity")
+	_expect(_field.spawn(-1, 0, Vector3.ZERO) == 0 and _field.spawn(Kind.STRAIGHT, 0, Vector3.ZERO, Vector3.ZERO) == 0, "Invalid kind and direction are rejected")
+
+
+func _visible_seeker(guest: Node3D) -> Node3D:
+	for visual in guest.get_children():
+		if visual.visible and visual.has_node("Warning"):
+			return visual
+	return null
+
+
+func _kart(point: Vector3, progress: float = 0.0) -> TestKart:
+	var kart := TestKart.new()
+	kart.position = point
+	kart.progress = progress
+	root.add_child(kart)
+	return kart
+
+
+func _reset() -> void:
+	_field.clear()
+	_field.configure_route(PackedVector3Array())
+	_hits.clear()
+
+
+func _record_hit(id: int, kind: int, owner: int, slot: int, point: Vector3) -> void:
+	_hits.append({"id": id, "kind": kind, "owner": owner, "slot": slot, "point": point})
+
+
+func _hit_slots() -> Array:
+	var slots := []
+	for record in _hits:
+		slots.append(record.slot)
+	return slots
+
+
+func _expect(condition: bool, description: String) -> void:
+	if not condition:
+		_failures += 1
+		push_error(description)

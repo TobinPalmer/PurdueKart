@@ -1,6 +1,7 @@
 extends Node3D
 
 const SkidEffects = preload("res://racing/skid_effects.gd")
+const ItemCatalog = preload("res://racing/item_catalog.gd")
 ## Arcade kart. Distances are in meters along a closed route.
 
 const RACE_LAPS := 3
@@ -32,6 +33,19 @@ var progress := 0.0
 var finished := false
 var item_name := ""
 var reserve_item_name := ""
+var item_charges := 0
+var ranked_items := false
+var pickup_place := 1
+var pickup_field_size := 6
+var battle_mode := false
+var item_requested := false
+var item_guard := 0.0
+var item_obscured := 0.0
+var item_stagger := 0.0
+var item_autopilot := 0.0
+var item_hop := 0.0
+var item_cooldown := 0.0
+var medallions := 0
 var pickups_enabled := true
 var boost_time := 0.0
 var lap_time := 0.0
@@ -95,6 +109,15 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool) -> voi
 	finished = false
 	item_name = ""
 	reserve_item_name = ""
+	item_charges = 0
+	item_requested = false
+	item_guard = 0.0
+	item_obscured = 0.0
+	item_stagger = 0.0
+	item_autopilot = 0.0
+	item_hop = 0.0
+	item_cooldown = 0.0
+	medallions = 0
 	pickups_enabled = true
 	boost_time = 0.0
 	lap_time = 0.0
@@ -132,7 +155,10 @@ func sample_route(distance: float) -> Vector3:
 
 
 func give_item() -> bool:
-	if not store_item(ITEM_SEQUENCE[(_item_count + _grid) % ITEM_SEQUENCE.size()]):
+	var item: String = ITEM_SEQUENCE[(_item_count + _grid) % ITEM_SEQUENCE.size()]
+	if ranked_items:
+		item = ItemCatalog.roll(pickup_place, pickup_field_size, _grid, _item_count, battle_mode)
+	if not store_item(item):
 		return false
 	_item_count += 1
 	return true
@@ -143,6 +169,7 @@ func store_item(item: String) -> bool:
 		return false
 	if item_name.is_empty():
 		item_name = item
+		item_charges = ItemCatalog.get_charges(item)
 	else:
 		reserve_item_name = item
 	return true
@@ -151,6 +178,25 @@ func store_item(item: String) -> bool:
 func consume_item() -> void:
 	item_name = reserve_item_name
 	reserve_item_name = ""
+	item_charges = ItemCatalog.get_charges(item_name)
+
+
+func use_item_charge() -> void:
+	if item_charges > 1:
+		item_charges -= 1
+	else:
+		consume_item()
+
+
+func receive_item_hit(duration: float, speed_scale: float) -> bool:
+	if finished or item_guard > 0.0 or item_stagger > 0.0:
+		return false
+	item_stagger = duration
+	speed *= speed_scale
+	boost_time = 0.0
+	drift_charge = 0.0
+	drifting = false
+	return true
 
 
 func animate_remote(dt: float) -> void:
@@ -174,8 +220,9 @@ static func resolve_items(karts: Array) -> void:
 				nearest = gap
 		if target >= 0:
 			var rival = karts[target]
-			rival.speed = maxf(2.0, rival.speed - 4.25)
-			rival._draft_drag_time = SLIPSTREAM_DURATION
+			if rival.item_guard <= 0.0:
+				rival.speed = maxf(2.0, rival.speed - 4.25)
+				rival._draft_drag_time = SLIPSTREAM_DURATION
 			kart.speed = minf(BOOST_SPEED, kart.speed + 4.25)
 			kart.boost_time = maxf(kart.boost_time, 1.25)
 			kart.slipstream_target = target
@@ -230,6 +277,7 @@ static func resolve_contacts(karts: Array, impact_callback: Callable = Callable(
 
 
 func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: bool, reset_pressed: bool) -> void:
+	item_requested = false
 	if _length <= 0.0 or dt <= 0.0:
 		return
 	wall_impact = 0.0
@@ -237,6 +285,12 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	if slipstream_time == 0.0:
 		slipstream_target = -1
 	_draft_drag_time = maxf(0.0, _draft_drag_time - dt)
+	item_guard = maxf(0.0, item_guard - dt)
+	item_obscured = maxf(0.0, item_obscured - dt)
+	item_stagger = maxf(0.0, item_stagger - dt)
+	item_autopilot = maxf(0.0, item_autopilot - dt)
+	item_hop = maxf(0.0, item_hop - dt)
+	item_cooldown = maxf(0.0, item_cooldown - dt)
 	if reset_pressed and not finished:
 		_recover()
 		_advance_clocks(dt)
@@ -253,6 +307,11 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 		throttle = input.y
 		drift = false
 		item_pressed = absf(steer) < 0.27 and speed > 12.0
+	if item_autopilot > 0.0 and not finished:
+		var line := _drive_bot(dt)
+		steer = line.x
+		throttle = line.y
+		drift = false
 	boost_time = maxf(0.0, boost_time - dt)
 	_grip_time = maxf(0.0, _grip_time - dt)
 	if item_pressed and not item_name.is_empty():
@@ -266,6 +325,8 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 			"Turbo":
 				boost_time = maxf(boost_time, 1.9)
 				consume_item()
+			_:
+				item_requested = not finished and item_cooldown <= 0.0
 	var was_drifting := drifting
 	drifting = drift and speed > 10.0 and (absf(steer) > 0.18 or was_drifting) and _grip_time <= 0.0 and on_road
 	if drifting:
@@ -277,16 +338,18 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 			boost_time = maxf(boost_time, 0.55 if drift_charge < FULL_DRIFT_CHARGE else 1.2)
 		drift_charge = 0.0
 
-	var speed_limit := BOOST_SPEED if boost_time > 0.0 else TOP_SPEED
+	var speed_limit := (BOOST_SPEED if boost_time > 0.0 else TOP_SPEED) + medallions * 0.16
 	if _bot or finished:
 		speed_limit *= _bot_pace_scale()
 	if _draft_drag_time > 0.0:
 		speed_limit *= 0.88
+	if item_stagger > 0.0:
+		speed_limit *= 0.61
 	if speed < 0.0 or throttle < 0.0:
 		speed = move_toward(speed, 0.0 if throttle > -0.1 else -6.0, dt * (31.0 if speed > 0.0 else 11.0))
 	elif throttle > 0.05 or boost_time > 0.0:
 		var boost_floor := 0.0
-		if boost_time > 0.0 and (not _bot or finished):
+		if boost_time > 0.0 and (not _bot or finished) and item_autopilot <= 0.0:
 			boost_floor = 1.0
 		speed = move_toward(speed, speed_limit * maxf(throttle, boost_floor),
 			dt * (25.0 if boost_time > 0.0 else 13.0))
@@ -425,6 +488,9 @@ func _drive_bot(dt: float) -> Vector4:
 				use_item = can_draft and absf(turn) < 0.28 and _bot_has_straight(18)
 			"Grip":
 				use_item = _grip_time <= dt and absf(turn) < 0.30 and bend > 0.26
+			_:
+				var role := ItemCatalog.get_role(item_name)
+				use_item = not item_name.is_empty() and (absf(turn) < 0.24 or role == ItemCatalog.Role.TRAP)
 	return Vector4(steer, pace, float(drift), float(use_item))
 
 
@@ -525,7 +591,7 @@ func _follow_surface(dt: float, projection: Vector4, best_distance: float) -> vo
 			if pickups_enabled and previous < pickup and progress >= pickup and best_distance <= pow(road_half_width * 0.8, 2.0) and token > _last_pickup:
 				_last_pickup = token
 				give_item()
-		if progress >= lap * _length:
+		if not battle_mode and progress >= lap * _length:
 			last_lap = lap_time
 			best_lap = last_lap if best_lap <= 0.0 else minf(best_lap, last_lap)
 			lap_time = 0.0
@@ -962,6 +1028,7 @@ func _build_livery(paint: Material, accent: Material, cream: Material, graphite:
 func _animate(dt: float, steer: float) -> void:
 	_visual_heading = heading
 	_visual_age += dt
+	_shell.position.y = sin(item_hop / 0.65 * PI) * 0.85
 	_shell.rotation.z = lerpf(_shell.rotation.z, clampf(steer * speed * 0.004, -0.12, 0.12), minf(dt * 8.0, 1.0))
 	_driver.rotation.z = lerpf(_driver.rotation.z, clampf(steer * speed * 0.007, -0.16, 0.16), minf(dt * 7.0, 1.0))
 	_helmet.rotation.y = lerpf(_helmet.rotation.y, steer * 0.28, minf(dt * 7.0, 1.0))
