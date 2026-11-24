@@ -332,7 +332,8 @@ func refresh_hud():
 			if ranks_ahead(j,i): place += 1
 		var kart = karts[i]
 		ui.update_hud(screen, mini(3, kart.lap), absf(kart.speed) * 3.6, place, kart.item_name,
-			finish_times.get(i, elapsed), kart.boost_time, kart.drifting, kart.drift_charge)
+			finish_times.get(i, elapsed), kart.boost_time, kart.drifting, kart.drift_charge,
+			kart.reserve_item_name)
 
 func _physics_process(dt):
 	var racing := state == "race" and not client_overlay
@@ -388,6 +389,7 @@ func _physics_process(dt):
 			if networked and i == 1: cmd = lan.remote_controls()
 			elif i < players: cmd = controls(i)
 			var held:String = kart.item_name
+			var reserve: String = kart.reserve_item_name
 			var old_lap:int = kart.lap
 			loads[i] = cmd[0] if i<players else clampf(kart.speed/18.0,0.3,1)
 			if cmd[4] and i<players:
@@ -395,7 +397,7 @@ func _physics_process(dt):
 				else: audio.cue(&"recover",0.7)
 			kart.step(dt,cmd[0],cmd[1],cmd[2],cmd[3],cmd[4])
 			if i < players and (not networked or i == local_index):
-				driver_feedback[i] = [old_lap, held]
+				driver_feedback[i] = [old_lap, held, reserve]
 			if kart.wall_impact >= 0.22:
 				_contact_feedback(kart.position, kart.wall_impact)
 			if kart.finished: finish_times[i] = elapsed
@@ -403,7 +405,7 @@ func _physics_process(dt):
 		Kart.resolve_items(karts)
 		Kart.update_item_visuals(karts)
 		for i in driver_feedback:
-			feedback(i, driver_feedback[i][0], driver_feedback[i][1], karts[i])
+			feedback(i, driver_feedback[i][0], driver_feedback[i][1], driver_feedback[i][2], karts[i])
 		for i in range(cameras.size()): update_camera(i,dt)
 		audio.drive(karts,[0,1] if players==2 and not networked else [0],loads)
 		hud_timer -= dt
@@ -506,6 +508,7 @@ func receive_snapshot(next:String, time:float, count:float, go:float, times:Dict
 		var row:Array = rows[i]
 		var old_lap:int = kart.lap
 		var held:String = kart.item_name
+		var reserve: String = kart.reserve_item_name
 		var was_finished:bool = kart.finished
 		kart.speed = row[2]
 		kart.progress = row[3]
@@ -517,7 +520,8 @@ func receive_snapshot(next:String, time:float, count:float, go:float, times:Dict
 		kart.slipstream_target = row[9]
 		kart.slipstream_time = row[10]
 		kart.drift_charge = row[11] if row.size() > 11 else 0.0
-		if i==local_index and not was_finished and state=="race": feedback(0,old_lap,held,kart)
+		kart.reserve_item_name = row[12] if row.size() > 12 else ""
+		if i==local_index and not was_finished and state=="race": feedback(0,old_lap,held,reserve,kart)
 	if state!=old and state!="results":
 		audio.music_scene(&"final_lap" if state=="race" and karts[local_index].lap>=3 else StringName(state))
 		if old=="grid" and state=="race": audio.cue(&"go")
@@ -529,16 +533,18 @@ func receive_snapshot(next:String, time:float, count:float, go:float, times:Dict
 		if state=="paused": audio.engine(0,false)
 		refresh_hud()
 
-func feedback(screen:int, old_lap:int, held:String, kart):
+func feedback(screen:int, old_lap:int, held:String, reserve: String, kart):
 	if kart.finished:
 		ui.notice(screen,"FINISHED")
 	elif old_lap != kart.lap:
 		ui.notice(screen,"FINAL LAP" if kart.lap==3 else "LAP %d" % kart.lap)
 		audio.cue(&"final_lap" if kart.lap==3 else &"lap")
 		if kart.lap==3: audio.music_scene(&"final_lap")
-	elif held != kart.item_name:
-		ui.notice(screen,("%s READY" % kart.item_name if held.is_empty() else held).to_upper())
-		match held:
+	elif held != kart.item_name or reserve != kart.reserve_item_name:
+		var used: bool = not held.is_empty() and (held != kart.item_name or not reserve.is_empty())
+		var acquired: String = kart.reserve_item_name if not kart.reserve_item_name.is_empty() else kart.item_name
+		ui.notice(screen, (held if used else "%s READY" % acquired).to_upper())
+		match held if used else "":
 			"Turbo": audio.cue(&"turbo")
 			"Grip": audio.cue(&"grip")
 			"Slipstream": audio.cue(&"slipstream")

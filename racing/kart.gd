@@ -31,6 +31,7 @@ var lap := 1
 var progress := 0.0
 var finished := false
 var item_name := ""
+var reserve_item_name := ""
 var boost_time := 0.0
 var lap_time := 0.0
 var best_lap := 0.0
@@ -92,6 +93,7 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool) -> voi
 	lap = 1
 	finished = false
 	item_name = ""
+	reserve_item_name = ""
 	boost_time = 0.0
 	lap_time = 0.0
 	best_lap = 0.0
@@ -128,11 +130,25 @@ func sample_route(distance: float) -> Vector3:
 
 
 func give_item() -> bool:
-	if finished or not item_name.is_empty():
+	if not store_item(ITEM_SEQUENCE[(_item_count + _grid) % ITEM_SEQUENCE.size()]):
 		return false
-	item_name = ITEM_SEQUENCE[(_item_count + _grid) % ITEM_SEQUENCE.size()]
 	_item_count += 1
 	return true
+
+
+func store_item(item: String) -> bool:
+	if finished or item.is_empty() or not reserve_item_name.is_empty():
+		return false
+	if item_name.is_empty():
+		item_name = item
+	else:
+		reserve_item_name = item
+	return true
+
+
+func consume_item() -> void:
+	item_name = reserve_item_name
+	reserve_item_name = ""
 
 
 func animate_remote(dt: float) -> void:
@@ -162,7 +178,7 @@ static func resolve_items(karts: Array) -> void:
 			kart.boost_time = maxf(kart.boost_time, 1.25)
 			kart.slipstream_target = target
 			kart.slipstream_time = SLIPSTREAM_DURATION
-			kart.item_name = ""
+			kart.consume_item()
 
 
 static func update_item_visuals(karts: Array) -> void:
@@ -244,10 +260,10 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 			"Grip":
 				_grip_time = 3.0
 				boost_time = maxf(boost_time, 0.55)
-				item_name = ""
+				consume_item()
 			"Turbo":
 				boost_time = maxf(boost_time, 1.9)
-				item_name = ""
+				consume_item()
 	var was_drifting := drifting
 	drifting = drift and speed > 10.0 and (absf(steer) > 0.18 or was_drifting) and _grip_time <= 0.0 and on_road
 	if drifting:
@@ -267,7 +283,11 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	if speed < 0.0 or throttle < 0.0:
 		speed = move_toward(speed, 0.0 if throttle > -0.1 else -6.0, dt * (31.0 if speed > 0.0 else 11.0))
 	elif throttle > 0.05 or boost_time > 0.0:
-		speed = move_toward(speed, speed_limit * maxf(throttle, 1.0 if boost_time > 0.0 else 0.0), dt * (25.0 if boost_time > 0.0 else 13.0))
+		var boost_floor := 0.0
+		if boost_time > 0.0 and (not _bot or finished):
+			boost_floor = 1.0
+		speed = move_toward(speed, speed_limit * maxf(throttle, boost_floor),
+			dt * (25.0 if boost_time > 0.0 else 13.0))
 	else:
 		speed = move_toward(speed, 0.0, dt * 7.0)
 

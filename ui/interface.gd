@@ -645,6 +645,14 @@ func _build_hud(player: int, players: int, effects: RaceEffects) -> void:
 	if split:
 		_rect(item_panel, Rect2(99, 7, 1, 20), FRAME)
 		item_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var reserve_width := 122.0 if split else 150.0
+	var reserve_bounds := Rect2(item_bounds.end.x + 5.0, item_bounds.position.y,
+		reserve_width, item_bounds.size.y)
+	var reserve_panel := _box(_content, reserve_bounds, translucent)
+	_text(reserve_panel, "NEXT", Rect2(10, 1, reserve_width - 20, 15), 11, MUTED, _label_font)
+	var reserve_item := _text(reserve_panel, "—", Rect2(10, 15, reserve_width - 20,
+		18 if split else 31), 14 if split else 17)
+	reserve_item.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 
 	var speed_bounds := Rect2(1150, bottom - 54, 114, 41) if split else Rect2(1102, bottom - 85, 153, 62)
 	var speed_panel := _box(_content, speed_bounds, translucent)
@@ -673,7 +681,7 @@ func _build_hud(player: int, players: int, effects: RaceEffects) -> void:
 	notice_panel.add_child(notice_timer)
 	notice_panel.hide()
 	_hud.append({
-		"place": place, "lap": lap, "time": time, "item": item, "speed": speed,
+		"place": place, "lap": lap, "time": time, "item": item, "reserve_item": reserve_item, "speed": speed,
 		"item_hint": item_hint, "item_hint_format": "%s" if split else "ITEM  /  %s", "empty_item": empty_item,
 		"gauge_width": speed_bounds.size.x,
 		"gauge": gauge, "notice_panel": notice_panel, "notice_label": notice_label,
@@ -725,7 +733,7 @@ func set_item_control(player: int, value: String) -> void:
 
 
 func update_hud(player: int, lap: int, speed: float, place: int, item: String, elapsed: float,
-		boost_time: float = 0.0, drifting := false, drift_charge := 0.0) -> void:
+		boost_time: float = 0.0, drifting := false, drift_charge := 0.0, reserve_item := "") -> void:
 	if player < 0 or player >= _hud.size():
 		return
 	var fields := _hud[player]
@@ -740,6 +748,7 @@ func update_hud(player: int, lap: int, speed: float, place: int, item: String, e
 	var tenths := int(maxf(elapsed, 0.0) * 10.0)
 	fields.time.text = "%d:%02d.%d" % [int(tenths / 600.0), int(tenths / 10.0) % 60, tenths % 10]
 	fields.item.text = item if not item.is_empty() else fields.empty_item
+	fields.reserve_item.text = reserve_item if not reserve_item.is_empty() else "—"
 	fields.speed.text = str(roundi(absf(speed)))
 	var active := not bool(fields.finished)
 	var boosting := active and boost_time > 0.0

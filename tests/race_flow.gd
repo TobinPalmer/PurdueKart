@@ -71,13 +71,18 @@ func check_split_keyboard():
 
 	first.item_name = "Turbo"
 	second.item_name = "Turbo"
+	second.reserve_item_name = "Grip"
+	game.refresh_hud()
+	check(game.ui._hud[0].reserve_item.text == "—" and game.ui._hud[1].reserve_item.text == "Grip",
+		"Split-screen shows each player's reserve independently")
 	key(KEY_ENTER, true)
 	game._physics_process(1.0 / 60.0)
 	game.refresh_hud()
 	check(first.drift_charge == 0.0 and game.ui._hud[0].pace_label.text == "BOOST",
 		"Releasing a charged drift switches the HUD to boost")
-	check(second.boost_time > 0.0 and second.item_name.is_empty() and first.item_name == "Turbo",
-		"Enter uses only the second player's item")
+	check(second.boost_time > 0.0 and second.item_name == "Grip" and first.item_name == "Turbo"
+		and game.ui._hud[1].item.text == "Grip" and game.ui._hud[1].reserve_item.text == "—",
+		"Enter uses only the second player's item and updates their queue")
 	key(KEY_ENTER, false)
 
 func run():

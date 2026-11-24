@@ -38,6 +38,7 @@ func _start() -> void:
 	_kart.progress = 42.0
 	_kart.lap = 2
 	_kart.item_name = "Turbo"
+	_kart.reserve_item_name = "Grip"
 	_kart.slipstream_target = 2
 	_kart.slipstream_time = 0.5
 	_kart.drift_charge = 0.625
@@ -99,7 +100,7 @@ func _start_race(course: int) -> void:
 func _snapshot(state: String, elapsed: float, countdown: float, go_timer: float, finish_times: Dictionary, karts: Array) -> void:
 	if _passed:
 		return
-	if not _race_announced or karts.size() != 1 or karts[0].size() != 12:
+	if not _race_announced or karts.size() != 1 or karts[0].size() != 13:
 		_fail("Expected course announcement before receiving kart snapshots")
 		return
 	if karts[0][0].distance_to(Vector3(2.0, 0.04, 5.0)) > 0.001 or karts[0][6] != "Turbo" or karts[0][9] != 2 or not is_equal_approx(karts[0][10], 0.5):
@@ -107,6 +108,9 @@ func _snapshot(state: String, elapsed: float, countdown: float, go_timer: float,
 		return
 	if not is_equal_approx(karts[0][11], 0.625):
 		_fail("Received wrong drift charge")
+		return
+	if karts[0][12] != "Grip":
+		_fail("Received wrong reserve item")
 		return
 	if not is_equal_approx(elapsed, 83.5) or not is_equal_approx(countdown, 2.0) or not is_equal_approx(go_timer, 0.3):
 		_fail("Received wrong race timing")

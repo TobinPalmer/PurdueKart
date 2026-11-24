@@ -219,8 +219,13 @@ func _run() -> void:
 	passed = _check(is_equal_approx(player.progress, previous_progress), "Reset should return to the last safe progress") and passed
 	passed = _check(is_equal_approx(player.total_time, elapsed_before_reset + STEP) and is_equal_approx(player.lap_time, lap_before_reset + STEP), "Recovery should count toward the race and lap clocks") and passed
 	passed = _check(player.give_item(), "An empty inventory should accept a pickup") and passed
+	passed = _check(player.give_item() and player.reserve_item_name == "Slipstream",
+		"A second pickup should fill the reserve") and passed
+	passed = _check(not player.give_item() and player.item_name == "Turbo"
+		and player.reserve_item_name == "Slipstream", "A full inventory should retain both items") and passed
 	player.step(STEP, 1.0, 0.0, false, true, false)
-	passed = _check(player.boost_time > 0.0 and player.item_name.is_empty(), "Using a Turbo should empty the inventory and activate boost") and passed
+	passed = _check(player.boost_time > 0.0 and player.item_name == "Slipstream"
+		and player.reserve_item_name.is_empty(), "Using Turbo should boost and promote the reserve") and passed
 	var opponent := Kart.new()
 	root.add_child(opponent)
 	opponent.setup(route, 1, Color.BLUE, true)
