@@ -48,6 +48,8 @@ var menu_angle := 0.0
 var records := ConfigFile.new()
 var records_path := "user://course_records.cfg"
 var _previous_frame_limit := -1
+var _time_trial := false
+var _trial_laps := PackedFloat64Array()
 
 func _ready():
 	Input.joy_connection_changed.connect(_on_pad_connection_changed)
@@ -73,6 +75,7 @@ func _ready():
 	add_child(audio)
 	add_child(ui)
 	ui.start_requested.connect(start_race)
+	ui.time_trial_requested.connect(start_time_trial)
 	ui.menu_requested.connect(open_menu)
 	ui.restart_requested.connect(restart)
 	ui.host_requested.connect(host)
@@ -131,6 +134,7 @@ func load_course(index:int):
 
 func open_menu():
 	_restore_frame_limit()
+	_time_trial = false
 	networked = false
 	local_index = 0
 	client_overlay = false
@@ -140,12 +144,23 @@ func open_menu():
 	clear_karts()
 	clear_views()
 	load_course(course)
+	pads.show()
 	add_view()
 	ui.show_menu(campus.titles)
 	audio.engine(0,false)
 	audio.music_scene(&"menu")
 
 func start_race(index:int, human_count:int):
+	_time_trial = false
+	_start_event(index, human_count)
+
+func start_time_trial(index: int) -> void:
+	if networked:
+		return
+	_time_trial = true
+	_start_event(index, 1)
+
+func _start_event(index: int, human_count: int) -> void:
 	course = index
 	players = clampi(human_count,1,2)
 	if players == 2 and not networked:
@@ -158,10 +173,16 @@ func start_race(index:int, human_count:int):
 	clear_karts()
 	clear_views()
 	load_course(course)
-	for i in range(6):
+	pads.visible = not _time_trial
+	_trial_laps.clear()
+	for i in (1 if _time_trial else 6):
 		var kart = Kart.new()
 		world.add_child(kart)
 		kart.setup(campus.route, i, PAINT[i], i >= players)
+		if _time_trial:
+			kart.pickups_enabled = false
+			kart.store_item("Turbo")
+			kart.store_item("Turbo")
 		karts.append(kart)
 		last_buttons.append([false,false])
 	for i in range(1 if networked else players):
@@ -176,7 +197,7 @@ func start_race(index:int, human_count:int):
 	client_overlay = false
 	ui.set_local_index(local_index if networked else -1)
 	ui.set_selected_track(course)
-	ui.show_race(1 if networked else players)
+	ui.show_race(1 if networked else players, _time_trial)
 	for i in cameras.size():
 		_update_item_control(i)
 	ui.set_course(campus.route)
@@ -396,6 +417,8 @@ func _physics_process(dt):
 				if networked and i != local_index: lan.queue_recovery(elapsed)
 				else: audio.cue(&"recover",0.7)
 			kart.step(dt,cmd[0],cmd[1],cmd[2],cmd[3],cmd[4])
+			if _time_trial and (kart.lap != old_lap or kart.finished):
+				_trial_laps.append(kart.last_lap)
 			if i < players and (not networked or i == local_index):
 				driver_feedback[i] = [old_lap, held, reserve]
 			if kart.wall_impact >= 0.22:
@@ -430,6 +453,9 @@ func end_race():
 	audio.engine(0,false)
 	audio.cue(&"finish")
 	audio.music_scene(&"results")
+	if _time_trial:
+		_show_trial_results()
+		return
 	var order := range(karts.size())
 	order.sort_custom(ranks_ahead)
 	var lines := []
@@ -451,7 +477,29 @@ func end_race():
 		lines.append("%d.   %s     %s" % [lines.size()+1,who,score])
 	ui.show_results(lines)
 
+func _show_trial_results() -> void:
+	var time: float = finish_times[0]
+	var key := str(course)
+	var previous: Variant = records.get_value("time_trial", key, INF)
+	var best := INF
+	if (previous is float or previous is int) and is_finite(previous) and previous > 0:
+		best = float(previous)
+	var lines := ["TIME   %.2f s" % time]
+	if time < best:
+		records.set_value("time_trial", key, time)
+		if not records_path.is_empty():
+			records.save(records_path)
+		lines.append("PERSONAL BEST")
+	else:
+		lines.append("PERSONAL BEST   %.2f s" % best)
+	for index in _trial_laps.size():
+		lines.append("LAP %d   %.2f s" % [index + 1, _trial_laps[index]])
+	ui.show_trial_results(lines)
+
 func restart():
+	if _time_trial:
+		start_time_trial(course)
+		return
 	if networked:
 		if lan.is_client: return
 		lan.start_race(course)

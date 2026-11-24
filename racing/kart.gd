@@ -32,6 +32,7 @@ var progress := 0.0
 var finished := false
 var item_name := ""
 var reserve_item_name := ""
+var pickups_enabled := true
 var boost_time := 0.0
 var lap_time := 0.0
 var best_lap := 0.0
@@ -94,6 +95,7 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool) -> voi
 	finished = false
 	item_name = ""
 	reserve_item_name = ""
+	pickups_enabled = true
 	boost_time = 0.0
 	lap_time = 0.0
 	best_lap = 0.0
@@ -520,7 +522,7 @@ func _follow_surface(dt: float, projection: Vector4, best_distance: float) -> vo
 		for pickup_index in PICKUP_FRACTIONS.size():
 			var pickup: float = current_lap * _length + _length * PICKUP_FRACTIONS[pickup_index]
 			var token := current_lap * PICKUP_FRACTIONS.size() + pickup_index
-			if previous < pickup and progress >= pickup and best_distance <= pow(road_half_width * 0.8, 2.0) and token > _last_pickup:
+			if pickups_enabled and previous < pickup and progress >= pickup and best_distance <= pow(road_half_width * 0.8, 2.0) and token > _last_pickup:
 				_last_pickup = token
 				give_item()
 		if progress >= lap * _length:

@@ -1,6 +1,7 @@
 extends CanvasLayer
 
 signal start_requested(track: int, players: int)
+signal time_trial_requested(track: int)
 signal menu_requested
 signal restart_requested
 signal resume_requested
@@ -481,6 +482,10 @@ func _render_menu(focus_name := "") -> void:
 	if _players == 0:
 		launch = _button(_content, "HOST RACE   →", Rect2(54, 548, 282, 63), _host, true)
 		_button(_content, "JOIN BY ADDRESS", Rect2(342, 548, 282, 63), _join_dialog)
+	elif _players == 1:
+		launch = _button(_content, "START RACE   →", Rect2(54, 548, 282, 63), _start, true)
+		var trial := _button(_content, "TIME TRIAL", Rect2(342, 548, 282, 63), _start_trial)
+		trial.disabled = _titles.is_empty()
 	else:
 		launch = _button(_content, "START RACE   →", Rect2(54, 548, 570, 63), _start, true)
 	launch.disabled = _titles.is_empty()
@@ -526,6 +531,9 @@ func _choose_players(players: int) -> void:
 
 func _start() -> void:
 	start_requested.emit(_track, _players)
+
+func _start_trial() -> void:
+	time_trial_requested.emit(_track)
 
 
 func _host() -> void:
@@ -588,14 +596,14 @@ func set_local_index(index: int) -> void:
 		_minimaps[view].set_view(view, _minimaps.size(), index)
 
 
-func show_race(players: int) -> void:
+func show_race(players: int, time_trial := false) -> void:
 	_clear("race")
 	if players == 2:
 		_rect(_content, Rect2(_backdrop.position.x, 359, _backdrop.size.x, 2), Color("#141815")).name = "Divider"
 	for player in players:
 		var viewport_height := SIZE.y / players
 		var effects := _effects(_content, Rect2(0, player * viewport_height, SIZE.x, viewport_height))
-		_build_hud(player, players, effects)
+		_build_hud(player, players, effects, time_trial)
 		var banner_y := (player + 0.44) * viewport_height - 53
 		var message := _text(_content, "", Rect2(190, banner_y, 900, 106), 80 if players == 1 else 62, GOLD, _heading_font)
 		message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -605,7 +613,7 @@ func show_race(players: int) -> void:
 		_banners.append(message)
 
 
-func _build_hud(player: int, players: int, effects: RaceEffects) -> void:
+func _build_hud(player: int, players: int, effects: RaceEffects, time_trial: bool) -> void:
 	var split := players == 2
 	var viewport_height := SIZE.y / players
 	var top := viewport_height * player
@@ -617,10 +625,13 @@ func _build_hud(player: int, players: int, effects: RaceEffects) -> void:
 	var place_panel := _box(_content, place_bounds, translucent)
 	_rect(place_panel, Rect2(0, 0, 4, place_bounds.size.y), tint)
 	var position_title := "P%d / POSITION" if split else "P%d  /  POSITION"
-	_text(place_panel, position_title % (identity + 1),
+	_text(place_panel, "TIME TRIAL" if time_trial else position_title % (identity + 1),
 		Rect2(13, 5, 104, 18) if split else Rect2(15, 7, 124, 20), 13, tint, _label_font)
 	var place := _text(place_panel, "1ST", Rect2(15, 21 if split else 25, 105, 31 if split else 48),
 		28 if split else 41, PAPER, _heading_font)
+	place.visible = not time_trial
+	if time_trial:
+		_text(place_panel, "SOLO", Rect2(15, 26, 115, 42), 30, PAPER, _heading_font)
 
 	var stats_bounds := Rect2(1094, top + 12, 170, 44) if split else Rect2(1032, top + 20, 223, 65)
 	var stats := _box(_content, stats_bounds, translucent)
@@ -877,6 +888,12 @@ func _menu() -> void:
 
 
 func show_results(lines: Array) -> void:
+	_show_results(lines, "RACE RESULTS")
+
+func show_trial_results(lines: Array) -> void:
+	_show_results(lines, "TIME TRIAL")
+
+func _show_results(lines: Array, title: String) -> void:
 	_clear("results")
 	_effects(_content, Rect2(Vector2.ZERO, SIZE)).celebrate()
 	_logo(_content, 53, 37)
@@ -886,7 +903,7 @@ func show_results(lines: Array) -> void:
 	stripes.position = Vector2(968, 129)
 	stripes.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_content.add_child(stripes)
-	_text(_content, "RACE RESULTS", Rect2(53, 99, 1174, 100), 82, GOLD, _heading_font)
+	_text(_content, title, Rect2(53, 99, 1174, 100), 82, GOLD, _heading_font)
 	var course_name := str(_titles[_track]) if not _titles.is_empty() else ""
 	_text(_content, course_name, Rect2(61, 201, 1160, 40), 26, PAPER)
 	var results := ScrollContainer.new()

@@ -37,6 +37,10 @@ godot4 --path .
 
 Hold drift through a turn until **Boost Ready** appears, then release for a boost. Release at **Full Charge** for a longer boost. Collect bell medallions to hold up to two items. Use Item spends the active item and moves the **Next** item into its place. Press **M** to toggle the soundtrack. Each course saves its best race time locally.
 
+## Time Trial
+
+Choose **Solo**, select a course, then choose **Time Trial**. Complete three laps with two starting boosts and no rivals or item pickups. The results show each lap time and save a separate course best.
+
 ## Local multiplayer
 
 For split-screen play, choose two players. Both players can use the keyboard, or use separate controllers; a single connected controller drives Player 2.

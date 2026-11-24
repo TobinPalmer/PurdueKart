@@ -170,6 +170,23 @@ func run():
 	check(game.controls(0)[0] == 0.75, "Single pad drives the solo kart")
 	trigger(9, 0.0)
 	game.open_menu()
+	game.ui.time_trial_requested.emit(1)
+	check(game.karts.size() == 1 and game.cameras.size() == 1 and not game.pads.visible,
+		"Time Trial starts a single-driver course without pickup stations")
+	check(not game.karts[0].pickups_enabled and game.karts[0].item_name == "Turbo"
+		and game.karts[0].reserve_item_name == "Turbo", "Time Trial starts with a fixed boost allowance")
+	game.karts[0]._bot = true
+	for frame in 14400:
+		game._physics_process(1.0 / 60.0)
+		if game.state == "results":
+			break
+	check(game.state == "results" and game._trial_laps.size() == 3
+		and game.records.has_section_key("time_trial", "1"), "Time Trial records all three splits and a separate best")
+	game.ui.restart_requested.emit()
+	check(game._time_trial and game.karts.size() == 1 and game._trial_laps.is_empty(),
+		"Time Trial replay resets the timer and splits while retaining the mode")
+	game.open_menu()
+	check(not game._time_trial and game.pads.visible, "Leaving Time Trial restores race pickups")
 	game.queue_free()
 	await create_timer(0.4).timeout
 	game = load("res://main.tscn").instantiate()
