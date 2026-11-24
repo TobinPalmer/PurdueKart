@@ -58,15 +58,19 @@ void sky() {
 var _sun: DirectionalLight3D
 var _environment: Environment
 var _sky_material: ShaderMaterial
+var _forward_plus: bool
 
 
 func setup(world: Node3D, sun: DirectionalLight3D, environment: Environment) -> void:
 	_sun = sun
 	_environment = environment
 	var renderer := RenderingServer.get_current_rendering_method()
+	_forward_plus = renderer == &"forward_plus"
 	sun.light_energy = 0.77
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 115.0
+	sun.shadow_bias = 0.075
+	sun.shadow_normal_bias = 1.35
+	sun.directional_shadow_fade_start = 0.72
 	sun.directional_shadow_blend_splits = true
 	var shader := Shader.new()
 	shader.code = SKY_SHADER
@@ -90,7 +94,7 @@ func setup(world: Node3D, sun: DirectionalLight3D, environment: Environment) -> 
 	environment.fog_enabled = true
 	environment.fog_light_energy = 0.75
 	environment.fog_sky_affect = 0.0
-	if renderer == &"forward_plus":
+	if _forward_plus:
 		_tune_forward_plus(sun, environment)
 	world.get_world_3d().environment = environment
 
@@ -98,10 +102,12 @@ func setup(world: Node3D, sun: DirectionalLight3D, environment: Environment) -> 
 func set_course_lighting(course_index: int) -> void:
 	var union := course_index == 1
 	_sun.rotation_degrees = Vector3(-48 if union else -28, -48, 0)
-	_sun.light_color = Color("#fff3e5") if union else Color("#ffdfb8")
-	_environment.ambient_light_color = Color("#ccd9e8") if union else Color("#e0d8cd")
-	_environment.fog_light_color = Color("#afc4d8") if union else Color("#c7b5a5")
-	_environment.fog_density = 0.0012 if union else 0.0021
+	_sun.light_color = Color("#fff4e7") if union else Color("#ffe2c5")
+	_environment.ambient_light_color = Color("#d6e2ef") if union else Color("#d4dce8")
+	if _forward_plus:
+		_environment.ambient_light_energy = 0.65 if union else 0.58
+	_environment.fog_light_color = Color("#b4c6d7") if union else Color("#c5bcb4")
+	_environment.fog_density = 0.0011 if union else 0.0018
 
 	# The shader converts these sRGB values after blending on linear renderers.
 	_sky_material.set_shader_parameter("zenith_color",
@@ -121,46 +127,45 @@ func _update_cloud_time() -> void:
 
 
 func _tune_forward_plus(sun: DirectionalLight3D, environment: Environment) -> void:
-	sun.light_energy = 1.56
-	sun.light_angular_distance = 0.83
+	sun.light_energy = 1.66
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	environment.ambient_light_sky_contribution = 0.28
-	environment.ambient_light_energy = 0.57
-	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	environment.tonemap_exposure = 1.09
-	environment.tonemap_white = 1.34
+	environment.ambient_light_sky_contribution = 0.42
+	environment.tonemap_exposure = 1.12
+	environment.tonemap_white = 1.75
 	environment.ssao_enabled = true
-	environment.ssao_radius = 1.55
-	environment.ssao_intensity = 1.02
-	environment.ssao_detail = 0.65
-	environment.ssao_light_affect = 0.22
-	environment.ssil_enabled = true
-	environment.ssil_radius = 4.1
-	environment.ssil_intensity = 0.65
+	environment.ssao_radius = 0.88
+	environment.ssao_intensity = 1.25
+	environment.ssao_detail = 0.55
+	environment.ssao_light_affect = 0.09
+	environment.ssao_ao_channel_affect = 0.25
+	environment.ssil_radius = 2.3
+	environment.ssil_intensity = 0.43
 	environment.ssil_sharpness = 0.88
 	environment.glow_enabled = true
 	environment.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
-	environment.glow_intensity = 0.23
-	environment.glow_hdr_threshold = 1.22
-	environment.adjustment_enabled = true
-	environment.adjustment_brightness = 1.045
-	environment.adjustment_contrast = 1.037
-	environment.adjustment_saturation = 1.11
+	environment.glow_intensity = 0.13
+	environment.glow_hdr_threshold = 1.45
 
 
 func configure_view(view: SubViewport) -> void:
 	view.msaa_3d = Viewport.MSAA_2X
 	# Count the view containers after the race has added all of them.
-	view.ready.connect(_configure_shadows.bind(view), CONNECT_DEFERRED | CONNECT_ONE_SHOT)
+	view.ready.connect(_configure_view_quality.bind(view), CONNECT_DEFERRED | CONNECT_ONE_SHOT)
 
 
-func _configure_shadows(view: SubViewport) -> void:
+func _configure_view_quality(view: SubViewport) -> void:
 	if not view.is_inside_tree():
 		return
 	var split := view.get_parent().get_parent().get_child_count() > 1
 	_sun.directional_shadow_mode = (DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if split
 		else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS)
-	_sun.directional_shadow_split_1 = 0.2 if split else 0.1
+	_sun.directional_shadow_max_distance = 95.0 if split else 115.0
+	_sun.directional_shadow_split_1 = 0.135 if split else 0.09
+	if _forward_plus:
+		# Each viewport renders its own shadows and screen-space lighting.
+		# Keep near-field occlusion in split-screen and reserve PCSS and SSIL for one view.
+		_sun.light_angular_distance = 0.0 if split else 0.53
+		_environment.ssil_enabled = not split
 
 
 func follow(camera: Camera3D, kart_position: Vector3, heading: float, speed: float,
