@@ -70,6 +70,9 @@ func _host() -> void:
 	if _game.elapsed != 0 or _game.karts[1].speed != 0:
 		_fail("Holding the accelerator moved the client before the start")
 		return
+	# Isolate input routing from momentum transferred by the AI field.
+	for i in range(2, _game.karts.size()):
+		_game.karts[i]._bot = false
 	if not await _wait_until(func(): return _game.state == "race"):
 		_fail("The host never reached the race after joining")
 		return

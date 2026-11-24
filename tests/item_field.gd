@@ -21,14 +21,29 @@ func _run() -> void:
 	root.add_child(_field)
 	_field.hit.connect(_record_hit)
 	_straight()
+	_graded_projectile()
 	_ricochet()
 	_seekers()
 	_areas()
 	_return_disc()
 	_snapshots()
+	_impact_cues()
 	if _failures == 0:
 		print("Item field checks passed")
 	quit(0 if _failures == 0 else 1)
+
+
+func _graded_projectile() -> void:
+	_field.configure_route(PackedVector3Array([
+		Vector3.ZERO, Vector3(0.0, 12.0, 36.0), Vector3(30.0, 12.0, 36.0), Vector3(30.0, 0.0, 0.0)
+	]))
+	_field.spawn(Kind.STRAIGHT, 0, Vector3(0.0, 1.0, 3.0), Vector3.BACK)
+	_field.advance(0.25, [])
+	var rows: PackedVector4Array = _field.presentation_snapshot()
+	_expect(rows.size() == 2 and is_equal_approx(rows[0].y, 4.0),
+		"A straight shot follows the road grade")
+	_field.clear()
+	_field.configure_route(PackedVector3Array())
 
 
 func _straight() -> void:
@@ -220,6 +235,14 @@ func _snapshots() -> void:
 	_expect(not ItemField.validate_presentation_snapshot(malformed), "Duplicate IDs are rejected")
 	_expect(not ItemField.validate_presentation_snapshot([]) and not ItemField.validate_presentation_snapshot(rows.slice(0, 1)), "Wrong snapshot type and partial rows are rejected")
 
+	var moved := rows.duplicate()
+	moved[0].x += 2.0
+	var old_x := visual.global_position.x
+	_expect(guest.apply_presentation_snapshot(moved), "Guest accepts a moved item")
+	guest._process(1.0 / 60.0)
+	_expect(visual.global_position.x > old_x and visual.global_position.x < moved[0].x,
+		"Visual motion interpolates between snapshots without altering the hit state")
+
 	_expect(guest.apply_presentation_snapshot(PackedVector4Array()) and not visual.visible, "Empty snapshot hides prior visuals")
 	_field.clear()
 	_expect(_field.spawn(Kind.TRAP, 0, Vector3(1, 0, 0)) > id, "IDs stay unique after clear")
@@ -245,6 +268,24 @@ func _snapshots() -> void:
 	_field.advance(13.0, [])
 	_expect(_field.presentation_snapshot().is_empty() and _field.spawn(Kind.TRAP, 0, Vector3.ZERO) > 0, "Expiry releases capacity")
 	_expect(_field.spawn(-1, 0, Vector3.ZERO) == 0 and _field.spawn(Kind.STRAIGHT, 0, Vector3.ZERO, Vector3.ZERO) == 0, "Invalid kind and direction are rejected")
+
+
+func _impact_cues() -> void:
+	_reset()
+	_field.show_impact(Vector3.INF)
+	_expect(not _field.has_node("ImpactSparks"), "Invalid impact cannot allocate a visual")
+	for index in ItemField.MAX_IMPACTS + 2:
+		_field.show_impact(Vector3(index, 0.0, 2.0), Kind.RICOCHET, index % 2 == 0)
+	var batch := _field.get_node("ImpactSparks") as MultiMeshInstance3D
+	var max_darts := ItemField.MAX_IMPACTS * ItemField.IMPACT_DARTS
+	_expect(batch.multimesh.instance_count == max_darts and batch.multimesh.visible_instance_count == max_darts,
+		"Multiple impacts share one capped render batch")
+	_field._process(ItemField.IMPACT_LIFETIME + 0.01)
+	_expect(batch.multimesh.visible_instance_count == 0 and _field.presentation_snapshot().is_empty(),
+		"Impact expiry leaves the authoritative item field untouched")
+	_field.show_impact(Vector3.ZERO)
+	_field.clear()
+	_expect(batch.multimesh.visible_instance_count == 0, "Course reset also clears cosmetic impacts")
 
 
 func _visible_seeker(guest: Node3D) -> Node3D:

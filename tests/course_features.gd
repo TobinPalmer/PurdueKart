@@ -1,0 +1,114 @@
+extends SceneTree
+
+const Kart := preload("res://racing/kart.gd")
+const STEP := 1.0 / 60.0
+
+var failures := 0
+
+
+func _initialize() -> void:
+	run.call_deferred()
+
+
+func run() -> void:
+	var game = load("res://main.tscn").instantiate()
+	game.records_path = ""
+	game.graphics_path = ""
+	root.add_child(game)
+	game.set_physics_process(false)
+	for course in 2:
+		game.start_race(course, 1)
+		check_course(game.karts[0], game.campus.route, game.campus.route_widths, game.campus.course_devices)
+		await process_frame
+	game.start_battle(0, 1)
+	check_course(game.karts[0], game.battle.arena.route, game.battle.arena.route_widths, game.battle.arena.course_devices)
+	check_wall_impact(game.karts[0])
+	game.queue_free()
+	await create_timer(0.35).timeout
+	print("Course feature check failures: ", failures)
+	quit(int(failures > 0))
+
+
+func check_course(kart: Node3D, route: PackedVector3Array, widths: PackedFloat32Array, devices: Array[Vector2i]) -> void:
+	var lowest := INF
+	var highest := -INF
+	for point in route:
+		lowest = minf(lowest, point.y)
+		highest = maxf(highest, point.y)
+	check(lowest < -3.0 and highest > 1.0, "Course descends below campus and climbs")
+	var ordered_widths := widths.duplicate()
+	ordered_widths.sort()
+	check(widths.size() == route.size() and ordered_widths[-1] - ordered_widths[0] > 0.6, "Rail widths vary with the course")
+	if widths.size() == route.size():
+		var narrow := widths.find(ordered_widths[0])
+		var wide := widths.find(ordered_widths[-1])
+		check(kart._corridor_radius(kart._distances[wide]) > kart._corridor_radius(kart._distances[narrow]),
+			"Driving corridor follows the visible width")
+	var types := []
+	for device in devices:
+		if device.y in types:
+			continue
+		types.append(device.y)
+		var trigger: float = kart._device_distance(device.x)
+		stage(kart, trigger - 0.08, 0.0, 14.0)
+		kart.step(STEP, 1.0, 0.0, false, false, false)
+		if device.y == Kart.CourseDevice.BOOST:
+			check(kart.speed >= 25.0 and kart.boost_time > 0.0, "Boost pad accelerates the kart")
+			continue
+		check(kart._airborne(), "Bounce, hill and glide trigger a takeoff")
+		check(kart._gliding == (device.y == Kart.CourseDevice.GLIDER), "Only a glider pad deploys a glider")
+		kart.step(STEP, 1.0, 0.0, false, false, false, true)
+		check(kart._trick_pose > 0.0 and kart.boost_time == 0.0, "A trick animates before awarding any boost")
+		for frame in 210:
+			var steer := 0.0
+			if not kart._gliding:
+				var heading: float = kart._route_heading(kart.progress + 3.0)
+				steer = clampf(angle_difference(kart.heading, heading) * 3.0, -1.0, 1.0)
+			kart.step(STEP, 1.0, steer, false, false, false)
+			if not kart._airborne():
+				break
+		check(not kart._airborne() and kart.boost_time > 0.0, "A clean trick landing grants a boost")
+		if device.y == Kart.CourseDevice.GLIDER:
+			check(kart.progress >= trigger + kart._glide_span, "Glider flies all the way to the landing")
+			stage(kart, trigger - 0.08, 0.0, 14.0)
+			kart.step(STEP, 1.0, 0.0, false, false, false)
+			kart.step(STEP, 1.0, 0.0, false, false, true)
+			check(not kart._airborne() and kart.progress < trigger, "Air recovery returns to the launch side")
+			kart.speed = 14.0
+			kart.step(STEP, 1.0, 0.0, false, false, false)
+			check(kart._gliding, "Recovered kart can take the glider again")
+	types.sort()
+	check(types == [0, 1, 2, 3], "All four course devices are usable")
+
+
+func check_wall_impact(kart: Node3D) -> void:
+	const DISTANCE := 10.0
+	stage(kart, DISTANCE, kart._corridor_radius(DISTANCE) - 0.03, 24.0)
+	kart.heading += PI * 0.5
+	kart._travel_heading = kart.heading
+	kart.boost_time = 1.0
+	kart.step(STEP, 1.0, 0.0, false, false, false)
+	check(kart.wall_impact > 0.55 and kart.speed < 6.0 and kart.boost_time == 0.0,
+		"A head-on wall hit knocks out the boost and most of the kart's speed")
+	stage(kart, DISTANCE, kart._corridor_radius(DISTANCE) - 0.03, 23.0)
+	kart.heading += 0.16
+	kart._travel_heading = kart.heading
+	kart.step(STEP, 1.0, 0.0, false, false, false)
+	check(kart.wall_impact > 0.0 and kart.speed > 20.0,
+		"A light scrape preserves most of the kart's speed")
+
+
+func stage(kart: Node3D, distance: float, lateral: float, speed: float) -> void:
+	kart._clear_flight()
+	kart._last_device = -1
+	kart.progress = distance
+	kart._recovery_progress = distance
+	kart._place_on_route(distance, lateral)
+	kart.speed = speed
+	kart.boost_time = 0.0
+
+
+func check(ok: bool, message: String) -> void:
+	if not ok:
+		failures += 1
+		push_error(message)

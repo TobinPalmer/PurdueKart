@@ -1,10 +1,17 @@
 extends RefCounted
 
+enum Quality { PERFORMANCE, BALANCED, HIGH, ULTRA }
+
+const DAYLIGHT_PANORAMA := "res://art/lighting/kloofendal-daylight.hdr"
+const PANORAMA_SUN_AZIMUTH := TAU * 0.594727
+const PANORAMA_SUN_ELEVATION := -90.0 + 180.0 * 0.233398
+
 # Use a sky shader so the same cloud layer stays continuous across all race cameras.
 const SKY_SHADER := """
 shader_type sky;
 
 uniform bool linear_sky = false;
+uniform bool reflect_clouds = false;
 uniform vec3 zenith_color;
 uniform vec3 horizon_color;
 uniform vec3 sunward_color;
@@ -38,9 +45,10 @@ void sky() {
 	vec3 gradient = mix(horizon_color, zenith_color, pow(elevation, 0.52));
 	float sunward = max(0.0, dot(EYEDIR, LIGHT0_DIRECTION));
 	gradient = mix(gradient, sunward_color, pow(sunward, 6.0) * 0.48);
-	if (!AT_CUBEMAP_PASS && EYEDIR.y > 0.005) {
+	if ((!AT_CUBEMAP_PASS || reflect_clouds) && EYEDIR.y > 0.005) {
 		vec2 p = EYEDIR.xz / (0.18 + elevation) * 4.1;
-		p = p * vec2(1.0, 1.65) + vec2(cloud_time * 0.025, -cloud_time * 0.003);
+		vec2 drift = AT_CUBEMAP_PASS ? vec2(0.0) : vec2(cloud_time * 0.025, -cloud_time * 0.003);
+		p = p * vec2(1.0, 1.65) + drift;
 		float cloud = cloud_field(p);
 		float cover = smoothstep(0.50, 0.64, cloud) * smoothstep(0.014, 0.22, elevation);
 		float lit = smoothstep(0.46, 0.71, cloud_field(p - vec2(0.15, 0.22)));
@@ -55,28 +63,37 @@ void sky() {
 }
 """
 
+var _world: Node3D
 var _sun: DirectionalLight3D
 var _environment: Environment
 var _sky_material: ShaderMaterial
+var _panorama_material: PanoramaSkyMaterial
 var _forward_plus: bool
+var _compatibility: bool
+var _quality: int = Quality.BALANCED
+var _features: Dictionary = {}
+var _world_quality := -1
+var _world_split := false
+var _union := false
+var _registered_views: Array[WeakRef] = []
+var _view_refresh_pending := false
 
 
 func setup(world: Node3D, sun: DirectionalLight3D, environment: Environment) -> void:
+	_world = world
 	_sun = sun
 	_environment = environment
 	var renderer := RenderingServer.get_current_rendering_method()
 	_forward_plus = renderer == &"forward_plus"
-	sun.light_energy = 0.77
-	sun.shadow_enabled = true
-	sun.shadow_bias = 0.075
-	sun.shadow_normal_bias = 1.35
+	_compatibility = renderer == &"gl_compatibility"
+	_features = get_feature_defaults(_quality)
 	sun.directional_shadow_fade_start = 0.72
 	sun.directional_shadow_blend_splits = true
 	var shader := Shader.new()
 	shader.code = SKY_SHADER
 	_sky_material = ShaderMaterial.new()
 	_sky_material.shader = shader
-	_sky_material.set_shader_parameter("linear_sky", renderer != &"gl_compatibility")
+	_sky_material.set_shader_parameter("linear_sky", not _compatibility)
 	var sky := Sky.new()
 	sky.process_mode = Sky.PROCESS_MODE_QUALITY
 	sky.radiance_size = Sky.RADIANCE_SIZE_64
@@ -86,28 +103,38 @@ func setup(world: Node3D, sun: DirectionalLight3D, environment: Environment) -> 
 	RenderingServer.frame_pre_draw.connect(_update_cloud_time)
 	environment.background_mode = Environment.BG_SKY
 	environment.sky = sky
-	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_energy = 0.46
-	environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	environment.tonemap_exposure = 0.89
-	environment.fog_enabled = true
 	environment.fog_light_energy = 0.75
 	environment.fog_sky_affect = 0.0
+	environment.sdfgi_cascades = 4
+	environment.sdfgi_min_cell_size = 0.28
+	environment.sdfgi_use_occlusion = true
+	environment.sdfgi_bounce_feedback = 0.36
+	environment.sdfgi_read_sky_light = true
+	environment.sdfgi_energy = 0.78
+	environment.sdfgi_normal_bias = 1.0
+	environment.volumetric_fog_length = 90.0
+	environment.volumetric_fog_detail_spread = 2.3
+	environment.volumetric_fog_anisotropy = 0.46
+	environment.volumetric_fog_ambient_inject = 0.14
+	environment.volumetric_fog_gi_inject = 0.28
+	environment.volumetric_fog_temporal_reprojection_amount = 0.75
+	environment.volumetric_fog_sky_affect = 0.0
 	if _forward_plus:
-		_tune_forward_plus(sun, environment)
+		RenderingServer.environment_set_sdfgi_ray_count(RenderingServer.ENV_SDFGI_RAY_COUNT_64)
+		RenderingServer.environment_set_sdfgi_frames_to_update_light(RenderingServer.ENV_SDFGI_UPDATE_LIGHT_IN_16_FRAMES)
 	world.get_world_3d().environment = environment
+	set_course_lighting(0)
+	_apply_world_quality(false)
 
 
 func set_course_lighting(course_index: int) -> void:
 	var union := course_index == 1
-	_sun.rotation_degrees = Vector3(-48 if union else -28, -48, 0)
-	_sun.light_color = Color("#fff4e7") if union else Color("#ffe2c5")
+	_union = union
 	_environment.ambient_light_color = Color("#d6e2ef") if union else Color("#d4dce8")
-	if _forward_plus:
-		_environment.ambient_light_energy = 0.65 if union else 0.58
 	_environment.fog_light_color = Color("#b4c6d7") if union else Color("#c5bcb4")
 	_environment.fog_density = 0.0011 if union else 0.0018
+	_environment.volumetric_fog_albedo = Color("#e3edf7") if union else Color("#f6ebdf")
+	_environment.volumetric_fog_density = 0.0008 if union else 0.0012
 
 	# The shader converts these sRGB values after blending on linear renderers.
 	_sky_material.set_shader_parameter("zenith_color",
@@ -120,52 +147,236 @@ func set_course_lighting(course_index: int) -> void:
 		Vector3(0.99, 0.99, 0.96) if union else Vector3(1.02, 0.89, 0.73))
 	_sky_material.set_shader_parameter("sun_glow_color",
 		Vector3(0.75, 0.72, 0.67) if union else Vector3(0.91, 0.63, 0.36))
+	_apply_daylight()
+
+
+func _apply_daylight() -> void:
+	if _features.photographic_sky and _panorama_material == null and ResourceLoader.exists(DAYLIGHT_PANORAMA):
+		var panorama := load(DAYLIGHT_PANORAMA) as Texture2D
+		if panorama != null:
+			_panorama_material = PanoramaSkyMaterial.new()
+			_panorama_material.panorama = panorama
+	var photographic: bool = _features.photographic_sky and _panorama_material != null
+	_sun.rotation_degrees = Vector3(PANORAMA_SUN_ELEVATION if photographic else (-48.0 if _union else -28.0), -48.0, 0.0)
+	_sun.light_color = Color("#fff4e7") if _union else (Color("#ffead7") if photographic else Color("#ffe2c5"))
+	_sun.light_energy = (1.78 if photographic else 1.66) if _forward_plus else (0.89 if photographic else 0.77)
+	if photographic:
+		_panorama_material.energy_multiplier = 0.80 if _union else 0.67
+		_environment.sky.sky_material = _panorama_material
+		# The sky texture uses atan2(x, -z) for azimuth. Match its sun to the shadow direction.
+		var sun_direction := _sun.basis.z
+		var azimuth := fposmod(atan2(sun_direction.x, -sun_direction.z), TAU)
+		_environment.sky_rotation = Vector3(0.0, PANORAMA_SUN_AZIMUTH - azimuth, 0.0)
+	else:
+		_environment.sky.sky_material = _sky_material
+		_environment.sky_rotation = Vector3.ZERO
+	_environment.ambient_light_sky_contribution = 0.7 if photographic else (0.5 if _quality == Quality.ULTRA else 0.42)
+	if not _forward_plus:
+		_environment.ambient_light_energy = 0.46
+	elif photographic:
+		_environment.ambient_light_energy = 0.52 if _union else 0.46
+	elif _quality == Quality.ULTRA:
+		_environment.ambient_light_energy = 0.60 if _union else 0.54
+	else:
+		_environment.ambient_light_energy = 0.65 if _union else 0.58
 
 
 func _update_cloud_time() -> void:
 	RenderingServer.global_shader_parameter_set(&"cloud_time", Time.get_ticks_usec() * 0.000001)
 
 
-func _tune_forward_plus(sun: DirectionalLight3D, environment: Environment) -> void:
-	sun.light_energy = 1.66
-	environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	environment.ambient_light_sky_contribution = 0.42
-	environment.tonemap_exposure = 1.12
-	environment.tonemap_white = 1.75
-	environment.ssao_enabled = true
-	environment.ssao_radius = 0.88
-	environment.ssao_intensity = 1.25
-	environment.ssao_detail = 0.55
-	environment.ssao_light_affect = 0.09
-	environment.ssao_ao_channel_affect = 0.25
-	environment.ssil_radius = 2.3
-	environment.ssil_intensity = 0.43
-	environment.ssil_sharpness = 0.88
-	environment.glow_enabled = true
-	environment.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
-	environment.glow_intensity = 0.13
-	environment.glow_hdr_threshold = 1.45
+func get_feature_defaults(quality: int) -> Dictionary:
+	var performance := quality == Quality.PERFORMANCE
+	var ultra := quality == Quality.ULTRA
+	return {
+		"shadows": true,
+		"local_shadows": ultra,
+		"soft_shadows": not performance,
+		"global_illumination": ultra,
+		"screen_indirect": not performance,
+		"reflections": ultra,
+		"ambient_occlusion": not performance,
+		"volumetric_fog": ultra,
+		"distance_haze": true,
+		"glow": not performance,
+		"photographic_sky": ultra,
+		"photo_materials": quality >= Quality.HIGH,
+		"temporal_aa": ultra,
+		"spatial_aa": true,
+		"film_tonemap": true,
+		"anisotropy": true,
+		"full_resolution": not performance,
+		"high_geometry": not performance,
+	}
+
+
+func supports_feature(key: String) -> bool:
+	match key:
+		"soft_shadows", "global_illumination", "screen_indirect", "volumetric_fog", "temporal_aa":
+			return _forward_plus
+		"ambient_occlusion":
+			return _forward_plus or _compatibility
+		"photographic_sky":
+			return ResourceLoader.exists(DAYLIGHT_PANORAMA)
+		_:
+			return _features.has(key)
+
+
+func set_quality(value: int, views: Array[Camera3D], overrides: Dictionary = {}) -> void:
+	_quality = clampi(value, Quality.PERFORMANCE, Quality.ULTRA)
+	var features := get_feature_defaults(_quality)
+	for key in features:
+		if overrides.get(key) is bool:
+			features[key] = overrides[key]
+	if _features != features:
+		_features = features
+		_world_quality = -1
+	var active: Array[SubViewport] = []
+	for camera in views:
+		if is_instance_valid(camera) and camera.is_inside_tree():
+			var view := camera.get_viewport() as SubViewport
+			if view != null:
+				active.append(view)
+	_apply_quality(active)
 
 
 func configure_view(view: SubViewport) -> void:
-	view.msaa_3d = Viewport.MSAA_2X
-	# Count the view containers after the race has added all of them.
-	view.ready.connect(_configure_view_quality.bind(view), CONNECT_DEFERRED | CONNECT_ONE_SHOT)
+	_registered_views.append(weakref(view))
+	if view.is_node_ready():
+		_queue_view_refresh()
+	else:
+		view.ready.connect(_queue_view_refresh, CONNECT_ONE_SHOT)
 
 
-func _configure_view_quality(view: SubViewport) -> void:
-	if not view.is_inside_tree():
-		return
-	var split := view.get_parent().get_parent().get_child_count() > 1
-	_sun.directional_shadow_mode = (DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if split
-		else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS)
-	_sun.directional_shadow_max_distance = 95.0 if split else 115.0
-	_sun.directional_shadow_split_1 = 0.135 if split else 0.09
+func _queue_view_refresh() -> void:
+	if not _view_refresh_pending:
+		_view_refresh_pending = true
+		_refresh_views.call_deferred()
+
+
+func _refresh_views() -> void:
+	_view_refresh_pending = false
+	var active: Array[SubViewport] = []
+	for index in range(_registered_views.size() - 1, -1, -1):
+		var view := _registered_views[index].get_ref() as SubViewport
+		if view == null or view.is_queued_for_deletion():
+			_registered_views.remove_at(index)
+		elif view.is_inside_tree():
+			active.append(view)
+	# Both split-screen views share the environment. Apply it once, after the
+	# race has mounted every view.
+	_apply_quality(active)
+
+
+func _apply_quality(views: Array[SubViewport]) -> void:
+	var split := views.size() > 1
+	if _world_quality != _quality or _world_split != split:
+		_apply_world_quality(split)
+	for node in _world.find_children("*", "OmniLight3D", true, false):
+		var light := node as OmniLight3D
+		light.shadow_enabled = _features.local_shadows
+		light.light_size = 0.20 if _forward_plus and _features.soft_shadows else 0.0
+		# Retain fixtures at a distance while reserving shadow maps for nearby lights.
+		light.distance_fade_enabled = _features.local_shadows
+		light.distance_fade_begin = 85.0
+		light.distance_fade_shadow = 28.0
+		light.distance_fade_length = 12.0
+	for view in views:
+		_apply_view_quality(view, split)
+
+
+func _apply_view_quality(view: SubViewport, split: bool) -> void:
+	var performance := _quality == Quality.PERFORMANCE
+	var scaled: bool = not _features.full_resolution
+	view.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if scaled and _forward_plus else Viewport.SCALING_3D_MODE_BILINEAR
+	view.scaling_3d_scale = 0.8 if scaled else 1.0
+	view.positional_shadow_atlas_size = (2048 if split else 4096) if _features.local_shadows else 0
+	view.fsr_sharpness = 0.7
+	view.use_taa = _features.temporal_aa and _forward_plus
+	view.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+	view.msaa_3d = Viewport.MSAA_DISABLED
+	if _features.spatial_aa:
+		if performance and _forward_plus:
+			view.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+		elif _quality >= Quality.HIGH and not split and not view.use_taa:
+			view.msaa_3d = Viewport.MSAA_4X
+		else:
+			view.msaa_3d = Viewport.MSAA_2X
+	view.anisotropic_filtering_level = [
+		Viewport.ANISOTROPY_2X, Viewport.ANISOTROPY_4X, Viewport.ANISOTROPY_8X, Viewport.ANISOTROPY_16X,
+	][_quality] if _features.anisotropy else Viewport.ANISOTROPY_DISABLED
+	view.mesh_lod_threshold = [1.0, 1.0, 0.78, 0.0][_quality] if _features.high_geometry else 1.55
+
+
+func _apply_world_quality(split: bool) -> void:
+	_world_quality = _quality
+	_world_split = split
+	var performance := _quality == Quality.PERFORMANCE
+	var high := _quality >= Quality.HIGH
+	var ultra := _quality == Quality.ULTRA
+	var photo_detail := (1.0 if ultra else 0.65) if _features.photo_materials else 0.0
+	RenderingServer.global_shader_parameter_set(&"campus_photo_quality", photo_detail)
+	_sky_material.set_shader_parameter("reflect_clouds", high and _features.reflections)
+	_environment.sky.radiance_size = Sky.RADIANCE_SIZE_256 if ultra else (Sky.RADIANCE_SIZE_128 if high else Sky.RADIANCE_SIZE_64)
+	_apply_daylight()
+
+	var near_shadows := (split and not ultra) or performance
+	_sun.shadow_enabled = _features.shadows
+	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if near_shadows else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	var shadow_ranges := [62.0, 95.0, 110.0, 130.0] if split else [78.0, 115.0, 140.0, 170.0]
+	_sun.directional_shadow_max_distance = shadow_ranges[_quality]
+	_sun.directional_shadow_split_1 = 0.135 if near_shadows else (0.065 if ultra else 0.09)
+	_sun.shadow_bias = 0.045 if high else 0.075
+	_sun.shadow_normal_bias = 0.85 if ultra else 1.35
+	var soft_shadows: bool = _forward_plus and _features.soft_shadows
+	# The shared low-cost filter still softens shadows without PCSS in split-screen.
+	_sun.light_angular_distance = 0.53 if soft_shadows and (not split or ultra) else 0.0
+	_environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY if _forward_plus else Environment.AMBIENT_SOURCE_COLOR
+	_environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY if _features.reflections else Environment.REFLECTION_SOURCE_DISABLED
+	_environment.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	_environment.tonemap_exposure = 1.0
+	if _features.film_tonemap:
+		_environment.tonemap_mode = Environment.TONE_MAPPER_AGX if ultra else Environment.TONE_MAPPER_FILMIC
+		_environment.tonemap_exposure = (1.16 if ultra else 1.12) if _forward_plus else 0.89
+	_environment.tonemap_white = 1.75 if _forward_plus else 1.0
+	_environment.tonemap_agx_white = 8.0
+	_environment.tonemap_agx_contrast = 1.08
+
+	_environment.fog_enabled = _features.distance_haze
+	_environment.fog_sun_scatter = 0.12 if ultra else 0.0
+	_environment.volumetric_fog_enabled = _forward_plus and _features.volumetric_fog
+	_environment.sdfgi_enabled = _forward_plus and _features.global_illumination
+	_environment.ssao_enabled = supports_feature("ambient_occlusion") and _features.ambient_occlusion
+	_environment.ssao_radius = 1.10 if ultra else 0.88
+	_environment.ssao_intensity = 1.48 if ultra else 1.25
+	_environment.ssao_detail = 0.72 if ultra else 0.55
+	_environment.ssao_light_affect = 0.0 if ultra else 0.09
+	_environment.ssao_ao_channel_affect = 0.25
+	_environment.ssil_enabled = _forward_plus and _features.screen_indirect
+	_environment.ssil_radius = 2.85 if ultra else 2.3
+	_environment.ssil_intensity = 0.57 if ultra else 0.43
+	_environment.ssil_sharpness = 0.88
+	_environment.ssr_enabled = _forward_plus and _features.reflections
+	_environment.ssr_max_steps = 96 if ultra else 48
+	_environment.ssr_depth_tolerance = 0.22
+	_environment.glow_enabled = _features.glow
+	_environment.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
+	_environment.glow_intensity = 0.10 if ultra else 0.13
+	_environment.glow_hdr_threshold = 1.45
 	if _forward_plus:
-		# Each viewport renders its own shadows and screen-space lighting.
-		# Keep near-field occlusion in split-screen and reserve PCSS and SSIL for one view.
-		_sun.light_angular_distance = 0.0 if split else 0.53
-		_environment.ssil_enabled = not split
+		var atlas_size := 2048 if performance else (8192 if ultra else 4096)
+		RenderingServer.directional_shadow_atlas_set_size(atlas_size if _features.shadows else 0, not high)
+		var shadow_filter := RenderingServer.SHADOW_QUALITY_HARD
+		if soft_shadows:
+			shadow_filter = RenderingServer.SHADOW_QUALITY_SOFT_HIGH if ultra else RenderingServer.SHADOW_QUALITY_SOFT_LOW
+		RenderingServer.directional_soft_shadow_filter_set_quality(shadow_filter)
+		RenderingServer.positional_soft_shadow_filter_set_quality(shadow_filter)
+		RenderingServer.environment_set_ssao_quality(
+			RenderingServer.ENV_SSAO_QUALITY_HIGH if high else RenderingServer.ENV_SSAO_QUALITY_MEDIUM,
+			not ultra, 0.5, 2, 45.0 if ultra else 50.0, 200.0 if ultra else 300.0)
+		RenderingServer.environment_set_ssil_quality(
+			RenderingServer.ENV_SSIL_QUALITY_HIGH if ultra else RenderingServer.ENV_SSIL_QUALITY_MEDIUM,
+			not ultra, 0.5, 4, 40.0 if ultra else 50.0, 160.0 if ultra else 300.0)
 
 
 func follow(camera: Camera3D, kart_position: Vector3, heading: float, speed: float,

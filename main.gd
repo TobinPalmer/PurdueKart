@@ -19,10 +19,11 @@ const DRIVER_KEYS = [
 	[KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_SHIFT, KEY_ENTER, KEY_BACKSPACE],
 ]
 const ITEM_BUTTON := JOY_BUTTON_X
+const TRICK_KEYS := [KEY_Q, KEY_CTRL]
+const STEER_DEAD_ZONE := 0.12
 const SPLIT_SCREEN_FPS := 60
 const PRIX_RACE_LIMIT := 240.0
 const PRIX_FIRST_FINISH_WINDOW := 45.0
-const PRIX_FINAL_FINISH_WINDOW := 15.0
 
 const Session = preload("res://net/session.gd")
 var lan = Session.new()
@@ -57,6 +58,9 @@ var hud_timer := 0.0
 var menu_angle := 0.0
 var records := ConfigFile.new()
 var records_path := "user://course_records.cfg"
+var graphics_path := "user://graphics.cfg"
+var graphics_quality := 3
+var graphics_overrides := {}
 var _previous_frame_limit := -1
 var _time_trial := false
 var _championship := Championship.new()
@@ -83,6 +87,7 @@ func _ready():
 	world.add_child(sun)
 	var env := Environment.new()
 	presentation.setup(world,sun,env)
+	_load_graphics_quality()
 	lan.name = "LanSession"
 	add_child(lan)
 	lan.connection_changed.connect(connection_changed)
@@ -93,6 +98,9 @@ func _ready():
 	lan.feedback_received.connect(_play_lan_feedback)
 	add_child(audio)
 	add_child(ui)
+	_update_graphics_menu()
+	ui.graphics_quality_requested.connect(set_graphics_quality)
+	ui.graphics_feature_requested.connect(set_graphics_feature)
 	ui.start_requested.connect(start_race)
 	ui.time_trial_requested.connect(start_time_trial)
 	ui.championship_requested.connect(start_championship)
@@ -107,6 +115,55 @@ func _ready():
 	ui.cancel_network_requested.connect(open_menu)
 	ui.resume_requested.connect(resume_race)
 	open_menu()
+
+func _load_graphics_quality() -> void:
+	var saved := ConfigFile.new()
+	if not graphics_path.is_empty() and saved.load(graphics_path) == OK:
+		var value: Variant = saved.get_value("graphics", "quality", graphics_quality)
+		if value is int and value >= 0 and value <= 3:
+			graphics_quality = value
+		var features: Variant = saved.get_value("graphics", "features", {})
+		if features is Dictionary:
+			for key: String in presentation.get_feature_defaults(graphics_quality):
+				if features.get(key) is bool:
+					graphics_overrides[key] = features[key]
+	presentation.set_quality(graphics_quality, cameras, graphics_overrides)
+
+func set_graphics_quality(value: int) -> void:
+	if value < 0 or value > 3 or (value == graphics_quality and graphics_overrides.is_empty()):
+		return
+	graphics_quality = value
+	graphics_overrides.clear()
+	_apply_graphics_settings()
+
+func set_graphics_feature(key: String, enabled: bool) -> void:
+	var defaults: Dictionary = presentation.get_feature_defaults(graphics_quality)
+	if not defaults.has(key) or not presentation.supports_feature(key):
+		return
+	if enabled == defaults[key]:
+		graphics_overrides.erase(key)
+	else:
+		graphics_overrides[key] = enabled
+	_apply_graphics_settings()
+
+func _update_graphics_menu() -> void:
+	var features: Dictionary = presentation.get_feature_defaults(graphics_quality)
+	features.merge(graphics_overrides, true)
+	var supported: Dictionary = {}
+	for key: String in features:
+		supported[key] = presentation.supports_feature(key)
+	ui.set_graphics_quality(graphics_quality, features, supported, not graphics_overrides.is_empty())
+
+func _apply_graphics_settings() -> void:
+	presentation.set_quality(graphics_quality, cameras, graphics_overrides)
+	_update_graphics_menu()
+	if not graphics_path.is_empty():
+		var saved := ConfigFile.new()
+		saved.set_value("graphics", "quality", graphics_quality)
+		saved.set_value("graphics", "features", graphics_overrides)
+		var error := saved.save(graphics_path)
+		if error != OK:
+			push_warning("Could not save graphics quality: " + error_string(error))
 
 func clear_views():
 	cameras.clear()
@@ -260,7 +317,9 @@ func _start_event(index: int, human_count: int) -> void:
 	pads.visible = not _time_trial and not in_battle
 	var route: PackedVector3Array = battle.arena.route if in_battle else campus.route
 	var width: float = BattleRound.Arena.ROAD_HALF_WIDTH if in_battle else 4.75
-	item_field.configure_route(route, width)
+	var widths: PackedFloat32Array = battle.arena.route_widths if in_battle else campus.route_widths
+	var devices: Array[Vector2i] = battle.arena.course_devices if in_battle else campus.course_devices
+	item_field.configure_route(route, width, widths)
 	var pickup_seed := maxi(1, randi())
 	var previous_grid: Array = []
 	if _championship.get_race_index() >= 0:
@@ -274,6 +333,9 @@ func _start_event(index: int, human_count: int) -> void:
 		world.add_child(kart)
 		kart.road_half_width = width
 		kart.setup(route, i, PAINT[i], i >= players)
+		var landing: int = -1 if in_battle else Campus.CourseFeatures.FLIGHTS[course].y
+		var glide_span: float = battle.arena.glide_span if in_battle else 40.0
+		kart.configure_course(widths, devices, landing, glide_span)
 		if not previous_grid.is_empty():
 			var grid_position := previous_grid.find(i)
 			var distance := -1.5 - floorf(grid_position * 0.5) * 3.6
@@ -289,7 +351,7 @@ func _start_event(index: int, human_count: int) -> void:
 			kart.store_item("Turbo")
 			kart.store_item("Turbo")
 		karts.append(kart)
-		last_buttons.append([false,false])
+		last_buttons.append([false,false,false])
 	for i in range(1 if networked else players):
 		add_view()
 		update_camera(i,1.0)
@@ -381,12 +443,12 @@ func _assign_pads(devices:Array[int]) -> void:
 func _track_driver_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		for i in cameras.size():
-			if event.keycode in DRIVER_KEYS[i] and _using_pad[i]:
+			if (event.keycode in DRIVER_KEYS[i] or event.keycode == TRICK_KEYS[i]) and _using_pad[i]:
 				_using_pad[i] = false
 				_update_item_control(i)
 		return
 	if event is InputEventJoypadButton:
-		if not event.pressed or event.button_index not in [JOY_BUTTON_A, ITEM_BUTTON, JOY_BUTTON_Y]:
+		if not event.pressed or event.button_index not in [JOY_BUTTON_A, ITEM_BUTTON, JOY_BUTTON_Y, JOY_BUTTON_RIGHT_SHOULDER]:
 			return
 	elif event is InputEventJoypadMotion:
 		if event.axis not in [JOY_AXIS_LEFT_X, JOY_AXIS_TRIGGER_LEFT, JOY_AXIS_TRIGGER_RIGHT] or absf(event.axis_value) < 0.2:
@@ -415,23 +477,36 @@ func _pad_item_label(device_name: String) -> String:
 
 func controls(i:int, allow_actions := true) -> Array:
 	var keys: Array = DRIVER_KEYS[i]
-	var thrust := float(Input.is_key_pressed(keys[0])) - float(Input.is_key_pressed(keys[1]))
-	var steer := float(Input.is_key_pressed(keys[3])) - float(Input.is_key_pressed(keys[2]))
+	var arrows := i == 0 and (players == 1 or networked)
+	var accelerate := float(Input.is_key_pressed(keys[0]) or (arrows and Input.is_key_pressed(KEY_UP)))
+	var brake := float(Input.is_key_pressed(keys[1]) or (arrows and Input.is_key_pressed(KEY_DOWN)))
+	var left := Input.is_key_pressed(keys[2]) or (arrows and Input.is_key_pressed(KEY_LEFT))
+	var right := Input.is_key_pressed(keys[3]) or (arrows and Input.is_key_pressed(KEY_RIGHT))
+	var steer := float(right) - float(left)
 	var drift := Input.is_key_pressed(keys[4])
 	var item := Input.is_key_pressed(keys[5])
 	var reset := Input.is_key_pressed(keys[6])
+	var trick := Input.is_key_pressed(TRICK_KEYS[i])
 	var id := driver_pads[i]
 	if id >= 0:
 		var x := Input.get_joy_axis(id,JOY_AXIS_LEFT_X)
-		if absf(x)>0.15: steer=x
-		thrust = clampf(thrust + Input.get_joy_axis(id,JOY_AXIS_TRIGGER_RIGHT) - Input.get_joy_axis(id,JOY_AXIS_TRIGGER_LEFT),-1,1)
+		if is_zero_approx(steer) and absf(x) > STEER_DEAD_ZONE:
+			steer = signf(x) * inverse_lerp(STEER_DEAD_ZONE, 1.0, absf(x))
+		accelerate = maxf(accelerate, Input.get_joy_axis(id,JOY_AXIS_TRIGGER_RIGHT))
+		brake = maxf(brake, Input.get_joy_axis(id,JOY_AXIS_TRIGGER_LEFT))
 		drift = drift or Input.is_joy_button_pressed(id,JOY_BUTTON_A)
 		item = item or Input.is_joy_button_pressed(id,ITEM_BUTTON)
 		reset = reset or Input.is_joy_button_pressed(id,JOY_BUTTON_Y)
+		trick = trick or Input.is_joy_button_pressed(id, JOY_BUTTON_RIGHT_SHOULDER)
+	var brake_slide := accelerate > 0.2 and brake > 0.2
+	drift = drift or brake_slide
+	var thrust := clampf(accelerate - brake * (0.75 if brake_slide else 1.0), -1.0, 1.0)
+	if brake_slide:
+		thrust = maxf(0.0, thrust)
 	if not allow_actions:
-		return [thrust, -steer, drift, false, false]
-	var result := [thrust, -steer, drift, item and not last_buttons[i][0], reset and not last_buttons[i][1]]
-	last_buttons[i] = [item,reset]
+		return [thrust, -steer, drift, false, false, false]
+	var result := [thrust, -steer, drift, item and not last_buttons[i][0], reset and not last_buttons[i][1], trick and not last_buttons[i][2]]
+	last_buttons[i] = [item, reset, trick]
 	return result
 
 func update_camera(i:int,dt:float):
@@ -467,16 +542,15 @@ func refresh_hud():
 	for screen in range(cameras.size()):
 		var i := local_index if networked else screen
 		var kart = karts[i]
-		var display_item: String = kart.item_name
-		if kart.item_charges > 1:
-			display_item += " ×%d" % kart.item_charges
-		ui.update_hud(screen, mini(3, kart.lap), absf(kart.speed) * 3.6, race_place(i), display_item,
+		ui.update_hud(screen, mini(3, kart.lap), absf(kart.speed) * 3.6, race_place(i), kart.item_name,
 			finish_times.get(i, elapsed), kart.boost_time, kart.drifting, kart.drift_charge,
-			kart.reserve_item_name)
+			kart.reserve_item_name, kart.item_charges)
+		if kart._airborne():
+			ui.show_flight(screen, kart._gliding)
 		if _championship.get_race_index() >= 0:
 			var remaining := ceili(_grand_prix_deadline() - elapsed)
 			if remaining <= 45 or finish_times.has(i):
-				ui.show_grand_prix_clock(screen, maxi(0, remaining), finish_times.has(i), karts.size() - finish_times.size())
+				ui.show_grand_prix_clock(screen, maxi(0, remaining), finish_times.has(i))
 		var field := guest_item_field if networked and lan.is_client else item_field
 		ui.show_item_status(screen, kart.item_guard, kart.item_obscured, kart.item_stagger, field.is_warned(i))
 		for entry in battle_standings:
@@ -556,7 +630,10 @@ func _physics_process(dt):
 			if cmd[4] and i<players:
 				if networked and i != local_index: lan.queue_recovery(elapsed)
 				else: audio.cue(&"recover",0.7)
-			kart.step(dt,cmd[0],cmd[1],cmd[2],cmd[3],cmd[4])
+			var was_tricking: bool = kart._trick_pose > 0.0
+			kart.step(dt,cmd[0],cmd[1],cmd[2],cmd[3],cmd[4],cmd.size() > 5 and cmd[5])
+			if i < players and (not networked or i == local_index) and not was_tricking and kart._trick_pose > 0.0:
+				ui.notice(0 if networked else i, "TRICK")
 			if cmd[4]:
 				previous_positions[i] = kart.global_position
 			if _time_trial and (kart.lap != old_lap or kart.finished):
@@ -603,32 +680,26 @@ func _grand_prix_finish_time(kart, before: float, dt: float) -> float:
 	return elapsed - dt + dt * clampf((line - before) / traveled, 0.0, 1.0)
 
 func _grand_prix_finished() -> bool:
-	return finish_times.size() == karts.size() or elapsed >= _grand_prix_deadline()
+	var players_finished := finish_times.has(0) and (players == 1 or finish_times.has(1))
+	return players_finished or elapsed >= _grand_prix_deadline()
 
 func _grand_prix_deadline() -> float:
-	var deadline := PRIX_RACE_LIMIT
-	var first := INF
-	var last := 0.0
-	var humans_finished := 0
-	for driver in players:
-		if finish_times.has(driver):
-			var stamp: float = finish_times[driver]
-			first = minf(first, stamp)
-			last = maxf(last, stamp)
-			humans_finished += 1
-	if humans_finished > 0:
-		deadline = minf(deadline, first + PRIX_FIRST_FINISH_WINDOW)
-	if humans_finished == players:
-		deadline = minf(deadline, last + PRIX_FINAL_FINISH_WINDOW)
-	return deadline
+	var first: float = finish_times.get(0, INF)
+	if players == 2:
+		first = minf(first, finish_times.get(1, INF))
+	return minf(PRIX_RACE_LIMIT, first + PRIX_FIRST_FINISH_WINDOW)
 
-func _on_item_field_hit(_id: int, kind: int, owner: int, target: int, _at: Vector3) -> void:
+func _on_item_field_hit(_id: int, kind: int, owner: int, target: int, at: Vector3) -> void:
 	var heavy := kind in [ItemField.Kind.TIMED_BLAST, ItemField.Kind.LEADER_SEEKER]
-	_apply_item_hit(owner, target, 1.45 if heavy else 0.95, 0.32 if heavy else 0.49)
+	_apply_item_hit(owner, target, 1.45 if heavy else 0.95, 0.32 if heavy else 0.49, kind, at)
 
-func _apply_item_hit(owner: int, target: int, duration: float, speed_scale: float) -> void:
+func _apply_item_hit(owner: int, target: int, duration: float, speed_scale: float,
+		kind := -1, point := Vector3.INF) -> void:
 	var kart = karts[target]
-	if kart.receive_item_hit(duration, speed_scale) and battle.register_hit(owner, target):
+	var hit: bool = kart.receive_item_hit(duration, speed_scale)
+	if hit or kart.item_guard > 0.0:
+		item_field.show_impact(point if point.is_finite() else kart.global_position, kind, not hit)
+	if hit and battle.register_hit(owner, target):
 		kart.finished = true
 		kart.speed = 0.0
 		kart.hide()
@@ -699,7 +770,7 @@ func _show_championship_results() -> void:
 		var driver: int = entry.driver_id
 		var prefix := "P%d · " % (driver + 1) if driver < players else ""
 		var award: Dictionary = awards[driver]
-		var finish := "%.2f s" % float(finish_times[driver]) if finish_times.has(driver) else "TIME LIMIT"
+		var finish := "%.2f s" % float(finish_times[driver]) if finish_times.has(driver) else "BY PROGRESS"
 		entries.append({"rank": entry.rank, "driver": prefix + NAMES[driver], "finish": finish,
 			"round_place": award.rank, "round_points": award.points, "points": entry.points})
 	var round_number := _championship.get_race_index() + 1
@@ -834,10 +905,19 @@ func receive_snapshot(next:String, time:float, count:float, go:float, times:Dict
 		if row.size() > 14:
 			kart.item_charges = row[13]
 			var status: Vector4 = row[14]
+			if state == "race" and status.z > 0.0 and kart.item_stagger <= 0.0:
+				guest_item_field.show_impact(row[0])
 			kart.item_guard = status.x
 			kart.item_obscured = status.y
 			kart.item_stagger = status.z
 			kart.item_hop = status.w
+		if row.size() > 15:
+			kart.apply_contact_snapshot(row[15])
+		if row.size() > 16:
+			var airborne: Vector3 = row[16]
+			if i == local_index and state == "race" and kart._trick_pose <= 0.0 and airborne.z > 0.0:
+				ui.notice(0, "TRICK")
+			kart.apply_airborne_snapshot(airborne)
 		if i==local_index and not was_finished and state=="race": feedback(0,old_lap,held,reserve,kart)
 	if state!=old and state!="results":
 		audio.music_scene(&"final_lap" if state=="race" and karts[local_index].lap>=3 else StringName(state))
@@ -860,7 +940,8 @@ func feedback(screen:int, old_lap:int, held:String, reserve: String, kart):
 	elif held != kart.item_name or reserve != kart.reserve_item_name:
 		var used: bool = not held.is_empty() and (held != kart.item_name or not reserve.is_empty())
 		var acquired: String = kart.reserve_item_name if not kart.reserve_item_name.is_empty() else kart.item_name
-		ui.notice(screen, (held if used else "%s READY" % acquired).to_upper())
+		var display := Kart.ItemCatalog.get_display_name(held if used else acquired)
+		ui.notice(screen, (display if used else "%s READY" % display).to_upper())
 		match held if used else "":
 			"Turbo": audio.cue(&"turbo")
 			"Grip": audio.cue(&"grip")

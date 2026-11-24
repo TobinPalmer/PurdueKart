@@ -15,6 +15,10 @@ rendering_device/fallback_to_opengl3=true
 anti_aliasing/quality/msaa_3d=1
 
 [shader_globals]
+campus_photo_quality={
+"type": "float",
+"value": 0.0
+}
 cloud_time={
 "type": "float",
 "value": 0.0

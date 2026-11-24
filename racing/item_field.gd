@@ -23,6 +23,14 @@ const SHOT_RADIUS := 0.38
 const AIM_EPSILON := 0.0001
 const WALL_NUDGE := 0.012
 const SNAPSHOT_STRIDE := 2
+const VISUAL_FOLLOW_RATE := 44.0
+const MAX_IMPACTS := 8
+const IMPACT_DARTS := 9
+const IMPACT_LIFETIME := 0.36
+const IMPACT_TINTS := [
+	Color("#ffd27d"), Color("#ffab63"), Color("#72e4ff"), Color("#ff7465"),
+	Color("#b5f38a"), Color("#ffd27d"), Color("#8af3e2"), Color("#c5a8ff"),
+]
 
 class Driver:
 	var slot: int
@@ -38,6 +46,7 @@ class Effect:
 	var direction: Vector3
 	var age := 0.0
 	var bounces := 2
+	var surface_offset := 0.0
 	var target_slot := -1
 	var target_point := Vector3.ZERO
 	var victims: Dictionary[int, bool] = {}
@@ -48,29 +57,56 @@ class Strike:
 	var time: float
 	var point: Vector3
 
+class EffectVisual extends Node3D:
+	var kind: int
+	var body: Node3D
+	var warning: Node3D
+	var footprint: Node3D
+	var trim: Node3D
+	var target_position: Vector3
+	var target_yaw: float
+	var target_age: float
+	var age: float
+	var warning_active := false
+
+class ImpactFlash:
+	var point: Vector3
+	var tint: Color
+	var age := 0.0
+	var phase: float
+	var reach: float
+
 var _presentation_only: bool
 var _next_id := 1
 var _effects: Array[Effect] = []
 var _route := PackedVector3Array()
+var _has_grade := false
 var _walls: Array[PackedVector2Array] = []
 var _warned_slots := {}
-var _visuals: Dictionary[int, Node3D] = {}
-var _visual_kinds: Dictionary[int, int] = {}
+var _visuals: Dictionary[int, EffectVisual] = {}
 var _visual_pool: Dictionary[int, Array] = {}
+var _impacts: Array[ImpactFlash] = []
+var _impact_mesh: MultiMesh
 
 
 func _init(presentation_only: bool = false) -> void:
 	_presentation_only = presentation_only
 
 
-## Supply the closed, world-space course samples and distance to the rail
-## (4.75 on both campus courses). Call between races. An empty route enables
+func _ready() -> void:
+	set_process(false)
+
+
+## Supply the closed, world-space course samples and rail widths. Call
+## between races. An empty route enables
 ## open-field use, where a ricochet shot flies straight.
-func configure_route(route: PackedVector3Array, rail_half_width: float = 4.75) -> void:
+func configure_route(route: PackedVector3Array, rail_half_width: float = 4.75,
+		widths := PackedFloat32Array()) -> void:
 	if _presentation_only:
 		return
 	_route = route.duplicate()
 	_walls.clear()
+	_has_grade = false
 	if _route.size() > 2 and _route[0].is_equal_approx(_route[-1]):
 		_route.resize(_route.size() - 1)
 	if _route.size() < 3 or not is_finite(rail_half_width) or rail_half_width <= 0.0 or rail_half_width > MAX_COORDINATE:
@@ -83,11 +119,13 @@ func configure_route(route: PackedVector3Array, rail_half_width: float = 4.75) -
 		if not _valid_point(point):
 			_route.clear()
 			return
-		var incoming := (point - _route[posmod(i - 1, _route.size())]).normalized()
-		var outgoing := (_route[(i + 1) % _route.size()] - point).normalized()
+		_has_grade = _has_grade or absf(point.y - _route[0].y) > 0.01
+		var incoming := _planar(point - _route[posmod(i - 1, _route.size())]).normalized()
+		var outgoing := _planar(_route[(i + 1) % _route.size()] - point).normalized()
 		# Match the miter used for the visible course rail.
 		var side := (incoming + outgoing).normalized().cross(Vector3.UP)
-		var offset := side * rail_half_width / maxf(side.dot(outgoing.cross(Vector3.UP)), 0.72)
+		var width := widths[i] if widths.size() >= _route.size() else rail_half_width
+		var offset := side * width / maxf(side.dot(outgoing.cross(Vector3.UP)), 0.72)
 		left.append(_xz(point + offset))
 		right.append(_xz(point - offset))
 	_walls.assign([left, right])
@@ -110,6 +148,8 @@ func spawn(kind: int, owner_slot: int, at: Vector3, forward: Vector3 = Vector3.F
 	effect.kind = kind
 	effect.owner_slot = owner_slot
 	effect.at = at
+	if moving and _has_grade:
+		effect.surface_offset = at.y - _course_height(at)
 	effect.direction = direction.normalized() if moving else Vector3.FORWARD
 	_next_id += 1
 	_effects.append(effect)
@@ -171,7 +211,31 @@ func advance(dt: float, slots: Array, previous_positions: PackedVector3Array = P
 ## Remove live effects and hide their visuals on race reset or course change.
 func clear() -> void:
 	_effects.clear()
+	_impacts.clear()
+	if _impact_mesh != null:
+		_impact_mesh.visible_instance_count = 0
 	_sync_visuals(PackedVector4Array())
+	set_process(false)
+
+
+## Cosmetic only. Call after the race authority resolves the hit or block.
+func show_impact(point: Vector3, kind: int = -1, blocked: bool = false) -> void:
+	if not _valid_point(point) or not is_inside_tree():
+		return
+	if _impacts.size() >= MAX_IMPACTS:
+		_impacts.pop_front()
+	var flash := ImpactFlash.new()
+	flash.point = point + Vector3.UP * 0.62
+	flash.tint = IMPACT_TINTS[kind] if _valid_kind(kind) else Color("#ffd27d")
+	if blocked:
+		flash.tint = Color("#a6f6e9")
+	flash.phase = fposmod(point.x * 1.73 + point.z * 0.81, TAU)
+	flash.reach = 1.35 if blocked else 2.25
+	_impacts.append(flash)
+	if _impact_mesh == null:
+		_build_impact_mesh()
+	_update_impacts(0.0)
+	set_process(true)
 
 
 func clear_hazards(at: Vector3, radius: float, sweep_id: int) -> void:
@@ -281,6 +345,8 @@ func _advance_shot(effect: Effect, drivers: Array[Driver], limit: float, dt: flo
 		var wall := _wall_crossing(effect.at, end)
 		var leg_end := lerpf(start, limit, wall.z)
 		end = effect.at.lerp(end, wall.z)
+		if _has_grade:
+			end.y = _course_height(end) + effect.surface_offset
 		var first: Strike
 		for driver in drivers:
 			if target != null and effect.kind == Kind.LEADER_SEEKER and driver != target:
@@ -360,6 +426,8 @@ func _advance_disc(effect: Effect, drivers: Array[Driver], limit: float, dt: flo
 	var end := from + effect.direction * FLIGHT_SPEED * limit
 	var fraction := _wall_crossing(from, end).z if not returning else 1.0
 	end = from.lerp(end, fraction)
+	if _has_grade:
+		end.y = _course_height(end) + effect.surface_offset
 	var caught := false
 	if returning:
 		var intercept := _contact(effect, owner, from, end, Vector2(0.0, limit), dt, Vector2(0.52, 0.52))
@@ -378,6 +446,23 @@ func _advance_disc(effect: Effect, drivers: Array[Driver], limit: float, dt: flo
 	if not returning and fraction < 1.0:
 		effect.age = OUTBOUND_TIME
 	return not caught
+
+
+func _course_height(point: Vector3) -> float:
+	var at := _xz(point)
+	var best := INF
+	var height := point.y
+	for i in _route.size():
+		var a := _route[i]
+		var b := _route[(i + 1) % _route.size()]
+		var along := _xz(b - a)
+		var relative := at - _xz(a)
+		var ratio := clampf(relative.dot(along) / maxf(0.001, along.length_squared()), 0.0, 1.0)
+		var distance := (relative - along * ratio).length_squared()
+		if distance < best:
+			best = distance
+			height = lerpf(a.y, b.y, ratio)
+	return height
 
 
 static func _contact(effect: Effect, driver: Driver, from: Vector3, to: Vector3, window: Vector2, dt: float, radii: Vector2) -> Strike:
@@ -509,123 +594,230 @@ func is_warned(slot: int) -> bool:
 
 
 func _sync_visuals(rows: PackedVector4Array) -> void:
+	if rows.is_empty() and _visuals.is_empty():
+		return
 	_warned_slots.clear()
 	var incoming: Dictionary[int, int] = {}
 	for i in range(0, rows.size(), SNAPSHOT_STRIDE):
 		incoming[int(rows[i].w)] = int(rows[i + 1].x)
 	for id in _visuals.keys():
-		if not incoming.has(id) or incoming[id] != _visual_kinds[id]:
-			var visual := _visuals[id]
-			var kind := _visual_kinds[id]
-			var pool: Array = _visual_pool.get(kind, [])
+		var visual := _visuals[id]
+		if not incoming.has(id) or incoming[id] != visual.kind:
+			var pool: Array = _visual_pool.get(visual.kind, [])
 			visual.hide()
 			if pool.size() < 2:
 				pool.append(visual)
-				_visual_pool[kind] = pool
+				_visual_pool[visual.kind] = pool
 			else:
 				remove_child(visual)
 				visual.queue_free()
 			_visuals.erase(id)
-			_visual_kinds.erase(id)
 
 	for i in range(0, rows.size(), SNAPSHOT_STRIDE):
 		var point := rows[i]
 		var state := rows[i + 1]
 		var id := int(point.w)
 		var kind := int(state.x)
-		var visual: Node3D = _visuals.get(id)
+		var visual: EffectVisual = _visuals.get(id)
 		if visual == null:
 			var pool: Array = _visual_pool.get(kind, [])
 			visual = _build_visual(kind) if pool.is_empty() else pool.pop_back()
 			if visual.get_parent() == null:
 				add_child(visual)
 			_visuals[id] = visual
-			_visual_kinds[id] = kind
-		visual.global_position = Vector3(point.x, point.y, point.z)
-		visual.global_rotation = Vector3(0.0, state.y, 0.0)
-		var body := visual.get_node("Body") as Node3D
-		var age: float = state.z * LIFETIMES[kind]
-		if kind == Kind.LEADER_SEEKER:
-			var warning := visual.get_node("Warning") as Node3D
-			warning.visible = state.w >= 0.0
-			if warning.visible:
-				_warned_slots[int(state.w)] = true
-			body.visible = not warning.visible
-			warning.scale = Vector3(1.0, 1.0, 1.0) * (1.0 + 0.12 * sin(age * TAU * 4.0))
+		var warning_active := state.w >= 0.0
+		if warning_active:
+			_warned_slots[int(state.w)] = true
+		visual.target_position = Vector3(point.x, point.y, point.z)
+		visual.target_yaw = state.y
+		visual.target_age = state.z * LIFETIMES[kind]
+		# A leader's warning is drawn at the target. Snap when its projectile
+		# appears at the launcher so the reticle never zips across the course.
+		var snap := not visual.visible or warning_active != visual.warning_active
+		if snap or visual.global_position.distance_squared_to(visual.target_position) > 100.0:
+			visual.global_position = visual.target_position
+			visual.rotation.y = visual.target_yaw
+			visual.age = visual.target_age
+		visual.warning_active = warning_active
+		if visual.warning != null:
+			visual.warning.visible = warning_active
+			visual.body.visible = not warning_active
 		elif kind == Kind.TIMED_BLAST:
-			var footprint := visual.get_node("Footprint") as Node3D
-			var armed := age >= BLAST_FUSE
-			body.visible = not armed
-			var pulse := 0.9 + sin(age * TAU * 4.0) * 0.08
-			var radius := BLAST_RADIUS if armed else BLAST_RADIUS * pulse
-			footprint.scale = Vector3(radius, 1.0 if armed else 0.35, radius)
-		elif kind == Kind.RADIUS_SWEEP:
+			visual.body.visible = visual.target_age < BLAST_FUSE
+		_animate_visual(visual)
+		visual.show()
+	set_process(not _visuals.is_empty() or not _impacts.is_empty())
+
+
+func _process(delta: float) -> void:
+	var blend := 1.0 - exp(-VISUAL_FOLLOW_RATE * delta)
+	for id in _visuals:
+		var visual := _visuals[id]
+		visual.global_position = visual.global_position.lerp(visual.target_position, blend)
+		visual.rotation.y = lerp_angle(visual.rotation.y, visual.target_yaw, blend)
+		visual.age = move_toward(visual.age, visual.target_age, delta * 1.4)
+		_animate_visual(visual)
+	_update_impacts(delta)
+	if _visuals.is_empty() and _impacts.is_empty():
+		set_process(false)
+
+
+func _animate_visual(visual: EffectVisual) -> void:
+	var age := visual.age
+	var body := visual.body
+	match visual.kind:
+		Kind.STRAIGHT:
+			body.rotation.z = sin(age * TAU * 7.0) * 0.09
+		Kind.RICOCHET:
+			body.rotation.y = age * TAU * 7.0
+			body.position.y = sin(age * TAU * 5.0) * 0.055
+		Kind.FORWARD_SEEKER:
+			body.rotation.z = sin(age * TAU * 4.5) * 0.24
+			body.position.y = 0.07 + sin(age * TAU * 4.0) * 0.08
+		Kind.LEADER_SEEKER:
+			if visual.warning_active:
+				var tension := clampf(age / LEADER_WARNING, 0.0, 1.0)
+				visual.warning.rotation.y = age * 2.4
+				visual.warning.scale = Vector3.ONE * (1.0 + 0.1 * sin(tension * tension * TAU * 4.0))
+			else:
+				body.rotation.z = sin(age * TAU * 3.0) * 0.23
+		Kind.TRAP:
+			visual.trim.rotation.y = age * 3.3
+			visual.trim.position.y = 0.03 + sin(age * TAU * 2.1) * 0.035
+			body.scale = Vector3.ONE * (1.0 + 0.15 * sin(PI * clampf(age / TRAP_ARM_TIME, 0.0, 1.0)))
+		Kind.TIMED_BLAST:
+			visual.footprint.scale = Vector3(BLAST_RADIUS, 0.38, BLAST_RADIUS)
+			if visual.body.visible:
+				var tension := clampf(age / BLAST_FUSE, 0.0, 1.0)
+				var flash := 0.5 + 0.5 * sin(tension * tension * TAU * 7.0)
+				body.scale = Vector3.ONE * (1.0 + flash * tension * 0.13)
+				visual.trim.scale = Vector3(0.62 + 0.32 * tension, 1.0, 0.62 + 0.32 * tension)
+			else:
+				var discharge := clampf((age - BLAST_FUSE) / (LIFETIMES[Kind.TIMED_BLAST] - BLAST_FUSE), 0.0, 1.0)
+				visual.trim.scale = Vector3(0.95 + 0.12 * discharge, 1.0 + 6.0 * sin(PI * discharge), 0.95 + 0.12 * discharge)
+		Kind.RADIUS_SWEEP:
 			var radius := _sweep_radius(age)
 			body.scale = Vector3(radius, 0.7, radius)
-		elif kind == Kind.RETURN_DISC:
+			visual.trim.rotation.y = age * TAU * 0.65
+		Kind.RETURN_DISC:
 			body.rotation.y = age * TAU * 5.0
-		visual.show()
+			body.rotation.z = sin(age * TAU * 3.0) * 0.17
 
 
-func _build_visual(kind: int) -> Node3D:
-	var visual := Node3D.new()
+func _build_impact_mesh() -> void:
+	var dart := BoxMesh.new()
+	dart.size = Vector3(0.105, 0.105, 0.40)
+	var material := StandardMaterial3D.new()
+	material.vertex_color_use_as_albedo = true
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dart.material = material
+	_impact_mesh = MultiMesh.new()
+	_impact_mesh.transform_format = MultiMesh.TRANSFORM_3D
+	_impact_mesh.use_colors = true
+	_impact_mesh.mesh = dart
+	_impact_mesh.instance_count = MAX_IMPACTS * IMPACT_DARTS
+	_impact_mesh.visible_instance_count = 0
+	var sparks := MultiMeshInstance3D.new()
+	sparks.name = "ImpactSparks"
+	sparks.multimesh = _impact_mesh
+	sparks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(sparks)
+
+
+func _update_impacts(delta: float) -> void:
+	if _impacts.is_empty():
+		return
+	var instance := 0
+	for i in range(_impacts.size() - 1, -1, -1):
+		var flash := _impacts[i]
+		flash.age += delta
+		if flash.age >= IMPACT_LIFETIME:
+			_impacts.remove_at(i)
+			continue
+		var step := flash.age / IMPACT_LIFETIME
+		var radius := lerpf(0.34, flash.reach, 1.0 - pow(1.0 - step, 2.0))
+		var tint := flash.tint.lerp(Color("#fff8dd"), (1.0 - step) * 0.45)
+		tint.a = 1.0 - smoothstep(0.08, 1.0, step)
+		var origin := to_local(flash.point)
+		for dart in IMPACT_DARTS:
+			var angle := flash.phase + dart * TAU / IMPACT_DARTS
+			var ray := Vector3(cos(angle), 0.14 + float(dart % 3) * 0.16, sin(angle))
+			var scale := (1.0 - step * 0.65) * (0.83 + float(dart % 3) * 0.19)
+			var basis := Basis.looking_at(ray).scaled(Vector3(scale, scale, scale))
+			_impact_mesh.set_instance_transform(instance, Transform3D(basis, origin + ray * radius))
+			_impact_mesh.set_instance_color(instance, tint)
+			instance += 1
+	_impact_mesh.visible_instance_count = instance
+
+
+func _build_visual(kind: int) -> EffectVisual:
+	var visual := EffectVisual.new()
+	visual.kind = kind
+	visual.hide()
 	var body := Node3D.new()
 	body.name = "Body"
 	visual.add_child(body)
+	visual.body = body
 	var brass := _material(Color("#efb857"), 0.35)
 	var enamel := _material(Color("#182633"), 0.0)
 	match kind:
 		Kind.STRAIGHT:
-			# Steam-gantry piston with a glowing forward tip.
 			_cylinder(body, Vector3(0, 0.46, 0), 0.16, 0.27, 0.93, brass).rotation.x = PI * 0.5
-			_cylinder(body, Vector3(0, 0.46, 0.43), 0.04, 0.17, 0.23, _material(Color("#fff0bd"), 0.9)).rotation.x = PI * 0.5
+			var gold := _signal_material(Color("#fff0bd"))
+			_cylinder(body, Vector3(0, 0.46, 0.43), 0.04, 0.17, 0.23, gold).rotation.x = PI * 0.5
+			_box(body, Vector3(0, 0.46, -0.73), Vector3(0.11, 0.11, 0.64), gold)
 		Kind.RICOCHET:
-			# Rail buffer with beveled, striped enamel bands.
 			_cylinder(body, Vector3(0, 0.40, 0), 0.40, 0.40, 0.22, enamel)
-			_ring(body, Vector3(0, 0.45, 0), 0.30, 0.46, _material(Color("#ff8d4c"), 0.7))
+			_ring(body, Vector3(0, 0.45, 0), 0.30, 0.46, _signal_material(Color("#ff8d4c")))
 			_box(body, Vector3(0, 0.53, 0), Vector3(0.53, 0.06, 0.13), brass)
 		Kind.FORWARD_SEEKER:
-			# Flight hall glider, with a swept pair of wings.
-			var cyan := _material(Color("#65eaff"), 0.65)
+			var cyan := _signal_material(Color("#65eaff"))
 			_box(body, Vector3(0, 0.55, 0), Vector3(0.22, 0.16, 0.98), enamel)
 			for side: float in [-1.0, 1.0]:
 				_box(body, Vector3(0.36 * side, 0.55, -0.05), Vector3(0.73, 0.08, 0.32), cyan).rotation.y = side * 0.48
 			_box(body, Vector3(0, 0.55, 0.45), Vector3(0.13, 0.09, 0.22), cyan)
 		Kind.LEADER_SEEKER:
-			# Tower bell and a ground reticle during the warning.
-			var red := _material(Color("#ff594a"), 0.95)
+			var red := _signal_material(Color("#ff594a"))
 			_cylinder(body, Vector3(0, 0.62, 0), 0.23, 0.42, 0.59, brass)
 			_ring(body, Vector3(0, 0.35, 0), 0.31, 0.46, red)
 			var warning := Node3D.new()
 			warning.name = "Warning"
 			visual.add_child(warning)
+			visual.warning = warning
 			_ring(warning, Vector3(0, 0.12, 0), 1.54, 1.78, red).scale.y = 0.45
-			for side: float in [-1.0, 1.0]:
-				_box(warning, Vector3(side * 1.81, 0.38, 0), Vector3(0.16, 0.59, 0.36), red)
+			for quadrant in 4:
+				var angle := PI * 0.5 * quadrant
+				var stripe := _box(warning, Vector3(1.81, 0.22, 0).rotated(Vector3.UP, angle),
+					Vector3(0.41, 0.15, 0.21), red)
+				stripe.rotation.y = angle
 		Kind.TRAP:
-			# Low Union bollard base with illuminated corner studs.
-			var green := _material(Color("#a8ec67"), 0.65)
+			var green := _signal_material(Color("#a8ec67"))
 			_box(body, Vector3(0, 0.11, 0), Vector3(1.06, 0.19, 1.06), enamel).rotation.y = PI * 0.25
-			_cylinder(body, Vector3(0, 0.26, 0), 0.21, 0.35, 0.20, brass)
-			for angle in range(0, 360, 90):
-				var offset := Vector3.FORWARD.rotated(Vector3.UP, deg_to_rad(angle)) * 0.52
-				_cylinder(body, offset + Vector3.UP * 0.23, 0.10, 0.12, 0.12, green)
+			_cylinder(body, Vector3(0, 0.29, 0), 0.19, 0.36, 0.29, brass)
+			_ring(body, Vector3(0, 0.14, 0), 0.60, 0.69, green).scale.y = 0.30
+			visual.trim = _box(body, Vector3(0, 0.44, 0), Vector3(0.49, 0.11, 0.16), green)
 		Kind.TIMED_BLAST:
-			# Steam pressure gauge and its marked discharge zone.
-			var amber := _material(Color("#ff9f69"), 0.9)
+			var amber := _signal_material(Color("#ffb06c"))
 			_cylinder(body, Vector3(0, 0.34, 0), 0.28, 0.50, 0.58, enamel)
 			_ring(body, Vector3(0, 0.54, 0), 0.29, 0.41, amber)
 			var footprint := Node3D.new()
 			footprint.name = "Footprint"
 			visual.add_child(footprint)
-			_ring(footprint, Vector3(0, 0.12, 0), 0.95, 1.0, amber)
+			visual.footprint = footprint
+			_ring(footprint, Vector3(0, 0.20, 0), 0.98, 1.0, amber)
+			visual.trim = _ring(footprint, Vector3(0, 0.30, 0), 0.93, 0.96, amber)
 		Kind.RADIUS_SWEEP:
-			# Fountain ripple with two concentric bands.
-			_ring(body, Vector3(0, 0.1, 0), 0.95, 1.0, _material(Color("#81f4e6"), 0.9))
-			_ring(body, Vector3(0, 0.08, 0), 0.78, 0.84, _material(Color("#5787ed"), 0.5))
+			var turquoise := _signal_material(Color("#81f4e6"))
+			_ring(body, Vector3(0, 0.1, 0), 0.97, 1.0, turquoise)
+			_ring(body, Vector3(0, 0.08, 0), 0.78, 0.81, _signal_material(Color("#5787ed")))
+			visual.trim = Node3D.new()
+			body.add_child(visual.trim)
+			for side: float in [-1.0, 1.0]:
+				_box(visual.trim, Vector3(side * 0.94, 0.15, 0), Vector3(0.12, 0.16, 0.17), turquoise)
 		Kind.RETURN_DISC:
 			_cylinder(body, Vector3(0, 0.6, 0), 0.36, 0.36, 0.13, enamel)
-			_ring(body, Vector3(0, 0.63, 0), 0.31, 0.45, _material(Color("#b099ff"), 0.75))
+			_ring(body, Vector3(0, 0.63, 0), 0.31, 0.45, _signal_material(Color("#b099ff")))
 			_box(body, Vector3(0, 0.68, 0), Vector3(0.12, 0.05, 0.62), brass)
 	return visual
 
@@ -638,6 +830,13 @@ static func _material(color: Color, emission: float) -> StandardMaterial3D:
 	material.emission_enabled = emission > 0.0
 	material.emission = color
 	material.emission_energy_multiplier = emission
+	return material
+
+
+static func _signal_material(color: Color) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	return material
 
 

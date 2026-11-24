@@ -3,6 +3,7 @@ extends SceneTree
 const Session = preload("res://net/session.gd")
 const Kart = preload("res://racing/kart.gd")
 const EXPECTED_STATES := ["grid", "race", "paused", "race", "results"]
+const CONTACT_POSE := Vector4(0.6, 0.8, 0.65, 0.14)
 var _effects := PackedVector4Array([Vector4(3.0, 0.0, 7.0, 1.0), Vector4(4.0, 0.0, 0.25, -1.0)])
 var _received_effects := PackedVector4Array()
 
@@ -16,6 +17,7 @@ var _state_age := 0.0
 var _axes_received := false
 var _item_count := 0
 var _reset_count := 0
+var _trick_count := 0
 var _previous_state := ""
 var _sent_actions := false
 var _passed := false
@@ -46,6 +48,8 @@ func _start() -> void:
 	_kart.slipstream_target = 2
 	_kart.slipstream_time = 0.5
 	_kart.drift_charge = 0.625
+	_kart.apply_contact_snapshot(CONTACT_POSE)
+	_kart.apply_airborne_snapshot(Vector3(1.0, 2.5, 0.4))
 	_lan.connection_changed.connect(_connection_changed)
 	_lan.race_started.connect(_start_race)
 	_lan.snapshot_received.connect(_snapshot)
@@ -73,8 +77,9 @@ func _physics_process(delta: float) -> bool:
 		_axes_received = _axes_received or (is_equal_approx(input[0], 0.75) and is_equal_approx(input[1], -0.25) and input[2])
 		_item_count += int(input[3])
 		_reset_count += int(input[4])
+		_trick_count += int(input[5])
 	if _state_age >= 0.17 and _state_index < EXPECTED_STATES.size() - 1:
-		if _state_index != 1 or (_axes_received and _item_count > 0 and _reset_count > 0):
+		if _state_index != 1 or (_axes_received and _item_count > 0 and _reset_count > 0 and _trick_count > 0):
 			_state_index += 1
 			_state_age = 0.0
 			state = EXPECTED_STATES[_state_index]
@@ -88,7 +93,7 @@ func _connection_changed(success: bool, message: String) -> void:
 		_lan.start_race(1)
 		_race_announced = true
 	elif _server and not success and _state_index == EXPECTED_STATES.size() - 1:
-		if not _axes_received or _item_count != 1 or _reset_count != 1:
+		if not _axes_received or _item_count != 1 or _reset_count != 1 or _trick_count != 1:
 			_fail("Expected continuous input and exactly one action edge for each button")
 			return
 		_pass()
@@ -105,7 +110,7 @@ func _start_race(course: int) -> void:
 func _snapshot(state: String, elapsed: float, countdown: float, go_timer: float, finish_times: Dictionary, karts: Array) -> void:
 	if _passed:
 		return
-	if not _race_announced or karts.size() != 1 or karts[0].size() != 15:
+	if not _race_announced or karts.size() != 1 or karts[0].size() != 17:
 		_fail("Expected course announcement before receiving kart snapshots")
 		return
 	if karts[0][0].distance_to(Vector3(2.0, 0.04, 5.0)) > 0.001 or karts[0][6] != "Turbo" or karts[0][9] != 2 or not is_equal_approx(karts[0][10], 0.5):
@@ -116,6 +121,12 @@ func _snapshot(state: String, elapsed: float, countdown: float, go_timer: float,
 		return
 	if karts[0][12] != "Grip" or karts[0][13] != 3 or karts[0][14] != Vector4(1.25, 0.0, 0.0, 0.0):
 		_fail("Received wrong reserve item, charge count or item status")
+		return
+	if not karts[0][15].is_equal_approx(CONTACT_POSE):
+		_fail("Received wrong kart contact pose")
+		return
+	if not karts[0][16].is_equal_approx(Vector3(1.0, 2.5, 0.4)):
+		_fail("Received wrong glider and trick pose")
 		return
 	if _received_effects != _effects:
 		_fail("Received wrong item field presentation")
@@ -130,7 +141,7 @@ func _snapshot(state: String, elapsed: float, countdown: float, go_timer: float,
 		_state_index += 1
 		_previous_state = state
 	if state == "race":
-		_lan.send_controls([0.75, -0.25, true, not _sent_actions, not _sent_actions])
+		_lan.send_controls([0.75, -0.25, true, not _sent_actions, not _sent_actions, not _sent_actions])
 		_sent_actions = true
 	if state == "results":
 		if not is_equal_approx(finish_times.get(0, -1.0), 83.5):

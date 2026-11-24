@@ -83,6 +83,31 @@ const KIT_ITEMS := [
 	"Chalk Cloud", "Safety Flag",
 ]
 
+# The roles supply the same palette and cue for stacked versions of an item.
+const EMPTY_PRESENTATION := ["", Color("#d4cbbd"), ""]
+const PRESENTATION := {
+	Role.BOOST: ["Burst of speed", Color("#79e8ff"), ">>"],
+	Role.BOOST_RELAY: ["Chain short boosts", Color("#79e8ff"), ">>"],
+	Role.SLIPSTREAM: ["Draft a rival ahead", Color("#79e8ff"), ">>"],
+	Role.GRIP: ["Tighter cornering", Color("#aeea86"), "+"],
+	Role.TRAP: ["Drop a trap behind you", Color("#aeea86"), "!"],
+	Role.RICOCHET: ["Bounce a shot off the rails", Color("#ffae68"), "~"],
+	Role.SEEKER: ["Send a glider after a rival", Color("#79e8ff"), ">"],
+	Role.LEADER_SEEKER: ["Seek the race leader", Color("#ff786c"), "!"],
+	Role.BLAST: ["Drop a timed blast", Color("#ffae68"), "*"],
+	Role.AUTOPILOT: ["Auto-steer with a boost", Color("#79e8ff"), ">>"],
+	Role.OBSCURE: ["Obscure rivals' view with dark smoke", Color("#c2bfce"), "..."],
+	Role.GLOBAL_SLOW: ["Slow every rival", Color("#ffae68"), "*"],
+	Role.IMMUNITY: ["Shield your kart", Color("#aeea86"), "+"],
+	Role.RAPID_FIRE: ["Fire a straight shot", Color("#ffae68"), ">>"],
+	Role.RETURN_THROW: ["Throw a returning disc", Color("#c3a9ff"), "~"],
+	Role.BITE: ["Strike a nearby rival ahead", Color("#ff786c"), ">"],
+	Role.SWEEP: ["Clear nearby hazards", Color("#81f4e6"), "O"],
+	Role.KIT: ["Use a mixed kit of items", Color("#f3dbaf"), "+"],
+	Role.TOKEN: ["Raise your top speed", Color("#f3dbaf"), "+"],
+	Role.STEAL: ["Steal a nearby rival's item", Color("#c3a9ff"), "<"],
+	Role.HOP: ["Hop over attacks", Color("#aeea86"), "^"],
+}
 
 static func get_role(item: String) -> Role:
 	if not ITEMS.has(item):
@@ -94,6 +119,27 @@ static func get_charges(item: String) -> int:
 	if not ITEMS.has(item):
 		return 0
 	return ITEMS[item][1]
+
+
+static func get_display_name(item: String) -> String:
+	match item:
+		"Chalk Cloud":
+			return "Soot Cloud"
+		"Decoy Pennant":
+			return "Decoy Flag"
+	return item
+
+
+static func get_description(item: String) -> String:
+	return PRESENTATION.get(get_role(item), EMPTY_PRESENTATION)[0]
+
+
+static func get_tint(item: String) -> Color:
+	return PRESENTATION.get(get_role(item), EMPTY_PRESENTATION)[1]
+
+
+static func get_symbol(item: String) -> String:
+	return PRESENTATION.get(get_role(item), EMPTY_PRESENTATION)[2]
 
 
 ## Return the effect for the next use of a Pit Kit, starting at index zero.

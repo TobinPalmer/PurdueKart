@@ -30,6 +30,7 @@ var _remote_axes := Vector2.ZERO
 var _remote_drift := false
 var _remote_item := false
 var _remote_reset := false
+var _remote_trick := false
 
 
 func _ready() -> void:
@@ -89,9 +90,10 @@ func remote_controls() -> Array:
 	if not connected or Time.get_ticks_msec() - _last_input_ticks > CONTROL_TIMEOUT_MS:
 		_remote_axes = Vector2.ZERO
 		_remote_drift = false
-	var controls := [_remote_axes.x, _remote_axes.y, _remote_drift, _remote_item, _remote_reset]
+	var controls := [_remote_axes.x, _remote_axes.y, _remote_drift, _remote_item, _remote_reset, _remote_trick]
 	_remote_item = false
 	_remote_reset = false
+	_remote_trick = false
 	return controls
 
 
@@ -99,8 +101,9 @@ func send_controls(controls: Array) -> void:
 	if not is_client or not connected or _race_id == 0:
 		return
 	_receive_controls.rpc_id(1, _race_id, Vector2(controls[0], controls[1]), bool(controls[2]))
-	if controls[3] or controls[4]:
-		_receive_actions.rpc_id(1, _race_id, bool(controls[3]), bool(controls[4]))
+	var trick := controls.size() > 5 and bool(controls[5])
+	if controls[3] or controls[4] or trick:
+		_receive_actions.rpc_id(1, _race_id, bool(controls[3]), bool(controls[4]), trick)
 
 
 func queue_contact(point: Vector3, strength: float) -> void:
@@ -131,7 +134,8 @@ func publish(dt: float, state: String, elapsed: float, countdown: float, go_time
 		rows.append([kart.position, kart.heading, kart.speed, kart.progress, kart.lap, kart.finished,
 			kart.item_name, kart.boost_time, kart.drifting, kart.slipstream_target, kart.slipstream_time,
 			kart.drift_charge, kart.reserve_item_name, kart.item_charges,
-			Vector4(kart.item_guard, kart.item_obscured, kart.item_stagger, kart.item_hop)])
+			Vector4(kart.item_guard, kart.item_obscured, kart.item_stagger, kart.item_hop),
+			kart.get_contact_snapshot(), kart.airborne_snapshot()])
 	if transition:
 		clear_feedback()
 		_receive_transition.rpc_id(_remote_peer, _race_id, _snapshot_sequence, state, elapsed, countdown, go_timer, finish_times, rows, effects)
@@ -164,11 +168,12 @@ func _receive_controls(race_id: int, axes: Vector2, drift: bool) -> void:
 
 
 @rpc("any_peer", "call_remote", "reliable", 0)
-func _receive_actions(race_id: int, item: bool, reset: bool) -> void:
+func _receive_actions(race_id: int, item: bool, reset: bool, trick: bool) -> void:
 	if not _accept_driver(race_id):
 		return
 	_remote_item = _remote_item or item
 	_remote_reset = _remote_reset or reset
+	_remote_trick = _remote_trick or trick
 
 
 @rpc("authority", "call_remote", "reliable", 0)
@@ -211,6 +216,7 @@ func _reset_race_streams() -> void:
 	_remote_drift = false
 	_remote_item = false
 	_remote_reset = false
+	_remote_trick = false
 
 
 func _on_peer_connected(peer_id: int) -> void:

@@ -52,6 +52,151 @@ func _stage_kart(kart: Kart, distance: float, offset: float, speed: float) -> vo
 	kart.speed = speed
 
 
+func _check_player_steering_and_contacts() -> bool:
+	var route := PackedVector3Array([Vector3(0, 0, 0), Vector3(0, 0, 150),
+		Vector3(130, 0, 150), Vector3(130, 0, 0)])
+	var player := Kart.new()
+	var rival := Kart.new()
+	root.add_child(player)
+	root.add_child(rival)
+	player.setup(route, 0, Color.ORANGE, false)
+	rival.setup(route, 1, Color.BLUE, false)
+
+	_stage_kart(player, 20.0, 0.0, 18.0)
+	var start_heading := player.heading
+	player.step(STEP, 1.0, 1.0, false, false, false)
+	var tap := absf(angle_difference(start_heading, player.heading))
+	for frame in 7:
+		player.step(STEP, 1.0, 1.0, false, false, false)
+	var held := absf(player._steer_response)
+	var passed := _check(tap > 0.002 and tap < 0.009 and held > 0.95,
+		"Keyboard taps should trim the line and a held key should quickly reach full lock")
+	var release_heading := player.heading
+	for frame in 6:
+		player.step(STEP, 1.0, 0.0, false, false, false)
+	passed = _check(is_zero_approx(player._steer_response)
+		and absf(angle_difference(release_heading, player.heading)) < 0.07,
+		"Releasing the steering should return to neutral without a long yaw tail") and passed
+	_stage_kart(player, 30.0, 0.0, 15.0)
+	player.step(STEP, 1.0, 0.25, false, false, false)
+	passed = _check(player._steer_response > 0.12 and player._steer_response < 0.16,
+		"Small stick inputs should stay proportional with extra precision near center") and passed
+	player.step(STEP, 1.0, -1.0, true, false, false)
+	passed = _check(player._steer_response < 0.0 and player.drifting and player._drift_sign < 0.0,
+		"Countersteer should respond quickly and drift should follow the current input") and passed
+
+	_stage_kart(player, 40.0, 0.0, 14.0)
+	player._steer_response = 1.0
+	player.step(STEP, 1.0, 1.0, false, false, false)
+	var slow_yaw := absf(player.heading)
+	_stage_kart(player, 40.0, 0.0, 30.0)
+	player.boost_time = 1.0
+	player.step(STEP, 1.0, 1.0, false, false, false)
+	passed = _check(absf(player.heading) < slow_yaw * 0.85,
+		"High-speed steering should land smaller adjustments than mid-speed steering") and passed
+
+	_stage_kart(player, 50.0, 0.0, 18.0)
+	_stage_kart(rival, 50.0, 1.9, 0.0)
+	player.animate_remote(0.0)
+	passed = _check(Kart._contact_displacement(player, rival).is_zero_approx(),
+		"Parallel karts spaced beyond their wheel tracks should not overlap") and passed
+	rival.heading += PI * 0.5
+	passed = _check(not Kart._contact_displacement(player, rival).is_zero_approx(),
+		"A rotated kart nose should enter an adjacent kart's contact footprint") and passed
+
+	_stage_kart(rival, 52.0, 0.0, 0.0)
+	var impacts: Array[float] = []
+	var on_contact := func(_point: Vector3, strength: float) -> void: impacts.append(strength)
+	player.item_hop = 0.325
+	player.animate_remote(0.0)
+	Kart.resolve_contacts([player, rival], on_contact)
+	passed = _check(impacts.is_empty() and is_zero_approx(rival.speed),
+		"A fully airborne kart should clear grounded body contact") and passed
+	player.item_hop = 0.0
+	player.animate_remote(0.0)
+	Kart.resolve_contacts([player, rival], on_contact)
+	passed = _check(impacts.size() == 1 and player.speed < 18.0 and rival.speed > 2.0,
+		"Rear contact should brake the closing kart and transfer momentum to the leading kart") and passed
+	var reaction := rival.get_contact_snapshot()
+	player.apply_contact_snapshot(reaction)
+	player.animate_remote(STEP)
+	passed = _check(reaction.w > 0.0 and absf(player._shell.rotation.x) > 0.025
+		and player._shell.position.z > 0.02,
+		"Replicated contact should shove and pitch the chassis on the guest") and passed
+	player.animate_remote(Kart.CONTACT_DURATION)
+	passed = _check(is_zero_approx(player.get_contact_snapshot().w) and is_zero_approx(player._shell.position.z),
+		"The visual reaction should settle after the spring animation") and passed
+
+	_stage_kart(player, 60.0, -1.85, 17.0)
+	_stage_kart(rival, 60.0, 0.0, 0.0)
+	player.heading = PI * 0.5
+	player._travel_heading = player.heading
+	rival.apply_contact_snapshot(Vector4.ZERO)
+	rival.animate_remote(Kart.CONTACT_DURATION)
+	Kart.resolve_contacts([player, rival], on_contact)
+	rival.animate_remote(STEP)
+	passed = _check(impacts.size() == 2 and rival._contact_velocity.x > 2.0 and rival._shell.rotation.z < -0.02,
+		"T-boning a kart should move it sideways and roll its chassis about the contact axis") and passed
+	player.free()
+	rival.free()
+	return passed
+
+
+func _check_committed_drifts() -> bool:
+	var straight := PackedVector3Array([Vector3.ZERO, Vector3(0, 0, 150),
+		Vector3(110, 0, 150), Vector3(110, 0, 0)])
+	var kart := Kart.new()
+	root.add_child(kart)
+	kart.setup(straight, 0, Color.ORANGE, false)
+	_stage_kart(kart, 35.0, 0.0, 17.0)
+	var entry_heading := kart._travel_heading
+	kart.step(STEP, 1.0, 0.35, true, false, false)
+	var passed := _check(kart.drifting and is_equal_approx(kart._travel_heading, entry_heading)
+		and not is_equal_approx(kart.heading, entry_heading) and kart.speed < 17.0,
+		"Drift entry should yaw the chassis while carrying the previous direction and speed")
+	var stayed_clean := true
+	for frame in 65:
+		var aim := entry_heading + Kart.DRIFT_SLIP_ANGLE + sin(frame * 0.2) * 0.04
+		var aim_error := angle_difference(kart.heading, aim)
+		var correction := clampf((aim_error * 2.0 - Kart.DRIFT_STEER_BIAS) / Kart.DRIFT_STEER_SCALE, -1.0, 1.0)
+		kart.step(STEP, 1.0, correction, true, false, false)
+		stayed_clean = stayed_clean and kart.drifting and kart.wall_impact == 0.0
+	passed = _check(stayed_clean and kart.drift_charge == 0.0,
+		"A sustained drift on a straight should never build charge even when the driver avoids the rails") and passed
+	kart.step(STEP, 1.0, 0.0, false, false, false)
+	passed = _check(kart.boost_time == 0.0,
+		"Alternating steering on a straight should not earn a drift boost") and passed
+
+	var curve := PackedVector3Array()
+	for sample in 128:
+		var angle := TAU * float(sample) / 128.0
+		curve.append(Vector3(22.0 * (1.0 - cos(angle)), 0.0, 22.0 * sin(angle)))
+	kart.setup(curve, 0, Color.ORANGE, false)
+	_stage_kart(kart, 12.0, 0.0, 16.5)
+	for frame in 68:
+		var target := kart._route_heading(kart.progress + 1.4) + Kart.DRIFT_SLIP_ANGLE
+		var steer := clampf(angle_difference(kart.heading, target) * 2.0, -0.45, 0.45)
+		kart.step(STEP, 1.0, steer, true, false, false)
+	var clean_charge := kart.drift_charge
+	kart.step(STEP, 1.0, 0.0, false, false, false)
+	passed = _check(clean_charge >= Kart.MIN_DRIFT_CHARGE and kart.boost_time > 0.0,
+		"A clean slide through a genuine corner should still reward release (charge %.2f)" % clean_charge) and passed
+	kart._apply_contact_impulse(Vector3.RIGHT, 2.0, 0.5)
+	passed = _check(kart.boost_time == 0.0, "A kart impact on the release tick should revoke the drift reward") and passed
+
+	kart.setup(straight, 0, Color.ORANGE, false)
+	_stage_kart(kart, 35.0, kart._corridor_radius() - 0.02, 17.0)
+	kart.heading = PI / 3.0
+	kart._travel_heading = kart.heading
+	kart.drifting = true
+	kart.drift_charge = Kart.FULL_DRIFT_CHARGE
+	kart.step(STEP, 1.0, 0.0, false, false, false)
+	passed = _check(kart.wall_impact > 0.0 and kart.boost_time == 0.0 and kart.drift_charge == 0.0,
+		"Hitting the rail on the release tick should wipe a fully charged drift") and passed
+	kart.free()
+	return passed
+
+
 func _check_bot_tactics() -> bool:
 	# Two long straights connected by constant-radius turns.
 	const STRAIGHT := 72.0
@@ -148,7 +293,9 @@ func _check_bot_tactics() -> bool:
 
 
 func _run() -> void:
-	var passed := _check_bot_tactics()
+	var passed := _check_player_steering_and_contacts()
+	passed = _check_committed_drifts() and passed
+	passed = _check_bot_tactics() and passed
 	var campus: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://map/campus_layout.json"))
 	for course in campus["routes"].size():
 		var course_route := PackedVector3Array()

@@ -2,6 +2,7 @@ extends Node3D
 
 const SkidEffects = preload("res://racing/skid_effects.gd")
 const ItemCatalog = preload("res://racing/item_catalog.gd")
+const AirborneVisual = preload("res://racing/airborne_visual.gd")
 ## Arcade kart. Distances are in meters along a closed route.
 
 const RACE_LAPS := 3
@@ -11,6 +12,11 @@ const PICKUP_FRACTIONS := [0.28, 0.65]
 const KART_RADIUS := 1.42
 const RAIL_MARKER_DEPTH := 0.11
 const MAX_SWEEP_STEP := 0.55
+const CONTACT_HALF_WIDTH := 0.86
+const CONTACT_HALF_LENGTH := 1.18
+const CONTACT_DURATION := 0.48
+const STEER_RISE_RATE := 8.5
+const STEER_RETURN_RATE := 13.5
 const SLIPSTREAM_RANGE := 20.0
 const SLIPSTREAM_DURATION := 0.92
 const ITEM_SEQUENCE := ["Turbo", "Slipstream", "Grip"]
@@ -18,6 +24,12 @@ const DRIFT_TURN_SCALE := 1.16
 const DRIFT_STEER_SCALE := 0.72
 const DRIFT_STEER_BIAS := 0.34
 const DRIFT_SLIP_ANGLE := 0.19
+const DRIFT_MIN_SPEED := 10.0
+const DRIFT_MIN_INPUT := 0.18
+const DRIFT_VELOCITY_TURN_RATE := 1.14
+enum CourseDevice { BOOST, BOUNCE, GLIDER, HILL }
+const AIR_GRAVITY := 19.0
+const TRICK_DURATION := 0.55
 const MIN_DRIFT_CHARGE := 0.42
 const FULL_DRIFT_CHARGE := 0.95
 const DRIFT_TINT := Color("#ffb45f")
@@ -65,12 +77,29 @@ var slipstream_time := 0.0
 var _route: PackedVector3Array
 var _distances := PackedFloat32Array()
 var _length := 0.0
+var _course_widths := PackedFloat32Array()
+var _course_devices: Array[Vector2i] = []
+var _glide_span := 40.0
+var _glide_start := 0.0
+var _air_height := 0.0
+var _air_velocity := 0.0
+var _gliding := false
+var _tricked := false
+var _trick_failed := false
+var _trick_pose := 0.0
+var _last_device := -1
+var _air_visual: Node3D
+var _grade_pitch := 0.0
 var _bot := false
 var _grid := 0
 var _bot_lane := 0
 var _bot_offset := 0.0
 var _drift_sign := 0.0
+var _boost_before_drift_release := -1.0
 var _travel_heading := 0.0
+var _steer_response := 0.0
+var _contact_velocity := Vector3.ZERO
+var _contact_hit := Vector4.ZERO
 var _grip_time := 0.0
 var _draft_drag_time := 0.0
 var _slipstream_requested := false
@@ -88,9 +117,11 @@ var _steering: Array[Node3D] = []
 var _boost_flames: Array[MeshInstance3D] = []
 var _skids: Node3D
 var _draft_streaks: Array[MeshInstance3D] = []
+var _body_model := 0
+var _wheel_model := 0
 
 
-func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool) -> void:
+func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_model := 0, wheel_model := 0) -> void:
 	_route = route.duplicate()
 	if _route.size() > 2 and _route[0].distance_to(_route[-1]) < 0.01:
 		_route.resize(_route.size() - 1)
@@ -102,8 +133,15 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool) -> voi
 		var b := _route[(i + 1) % _route.size()]
 		_distances.append(_distances[-1] + Vector2(b.x - a.x, b.z - a.z).length())
 	_length = _distances[-1]
+	_course_widths.clear()
+	_course_devices.clear()
+	_last_device = -1
+	_grade_pitch = 0.0
+	_clear_flight()
 	_grid = grid
 	_bot = bot
+	_body_model = clampi(body_model, 0, 2)
+	_wheel_model = clampi(wheel_model, 0, 2)
 	_bot_lane = _preferred_bot_lane()
 	_bot_offset = _bot_lane * 1.5
 	speed = 0.0
@@ -138,6 +176,10 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool) -> voi
 	_item_count = 0
 	drift_charge = 0.0
 	_drift_sign = 0.0
+	_boost_before_drift_release = -1.0
+	_steer_response = 0.0
+	_contact_velocity = Vector3.ZERO
+	_contact_hit = Vector4.ZERO
 	_recovery_progress = -1.5 - floorf(grid * 0.5) * 3.6
 	progress = _recovery_progress
 	_place_on_route(progress, _bot_offset)
@@ -146,6 +188,29 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool) -> voi
 
 func get_route_length() -> float:
 	return _length
+
+
+func configure_course(widths: PackedFloat32Array, devices: Array[Vector2i], landing_sample := -1,
+		fallback_glide_span := 40.0) -> void:
+	if widths.size() >= _route.size():
+		_course_widths = widths.duplicate()
+	_course_devices = devices.duplicate()
+	_glide_span = maxf(1.0, fallback_glide_span)
+	if landing_sample > 0 and landing_sample < _route.size():
+		for device in _course_devices:
+			if device.y == CourseDevice.GLIDER and device.x < landing_sample:
+				_glide_span = maxf(1.0, _distances[landing_sample] - _device_distance(device.x))
+				break
+
+
+func airborne_snapshot() -> Vector3:
+	return Vector3(float(_gliding), _air_height, _trick_pose)
+
+
+func apply_airborne_snapshot(snapshot: Vector3) -> void:
+	_gliding = snapshot.x > 0.5
+	_air_height = maxf(0.0, snapshot.y)
+	_trick_pose = clampf(snapshot.z, 0.0, TRICK_DURATION)
 
 
 func sample_route(distance: float) -> Vector3:
@@ -198,11 +263,26 @@ func receive_item_hit(duration: float, speed_scale: float) -> bool:
 	boost_time = 0.0
 	drift_charge = 0.0
 	drifting = false
+	_trick_failed = _airborne()
+	_trick_pose = 0.0
+	_begin_contact_reaction(Vector2(0.35 if _grid % 2 == 0 else -0.35, -0.9), 0.82)
 	return true
+
+
+func get_contact_snapshot() -> Vector4:
+	return _contact_hit
+
+
+func apply_contact_snapshot(hit: Vector4) -> void:
+	if hit.is_finite():
+		var axis := Vector2(hit.x, hit.y).limit_length()
+		_contact_hit = Vector4(axis.x, axis.y, clampf(hit.z, 0.0, 1.0), clampf(hit.w, 0.0, CONTACT_DURATION))
 
 
 func animate_remote(dt: float) -> void:
 	var turn := angle_difference(_visual_heading, heading) / maxf(dt * 1.8, 0.001)
+	_advance_contact_reaction(dt)
+	_trick_pose = maxf(0.0, _trick_pose - dt)
 	_animate(dt, clampf(turn, -1.0, 1.0))
 
 
@@ -244,45 +324,119 @@ static func update_item_visuals(karts: Array) -> void:
 
 static func resolve_contacts(karts: Array, impact_callback: Callable = Callable()) -> void:
 	for first in karts.size():
-		var a = karts[first]
+		var a: Node3D = karts[first]
 		if a.finished:
 			continue
 		for second in range(first + 1, karts.size()):
-			var b = karts[second]
-			if b.finished:
+			var b: Node3D = karts[second]
+			if b.finished or a.position.distance_squared_to(b.position) > 10.24:
 				continue
-			var offset: Vector3 = b.position - a.position
-			offset.y = 0.0
-			var distance := offset.length()
-			if distance >= 2.3:
+			if absf(a.position.y + a._shell.position.y - b.position.y - b._shell.position.y) >= 0.64:
 				continue
-			var forward_a := Vector3(sin(a.heading), 0.0, cos(a.heading))
-			var forward_b := Vector3(sin(b.heading), 0.0, cos(b.heading))
-			var normal := offset / distance if distance > 0.001 else Vector3(forward_a.z, 0.0, -forward_a.x)
-			var extent_a := lerpf(0.83, 1.15, absf(normal.dot(forward_a)))
-			var extent_b := lerpf(0.83, 1.15, absf(normal.dot(forward_b)))
-			var overlap := extent_a + extent_b - distance
-			if overlap <= 0.0:
+			var displacement := _contact_displacement(a, b)
+			if displacement.is_zero_approx():
 				continue
-			var separation := normal * minf(overlap * 0.42, 0.24)
+			var planar_normal := displacement.normalized()
+			var normal := Vector3(planar_normal.x, 0.0, planar_normal.y)
+			var separation := normal * minf(displacement.length() * 0.44, 0.25)
 			a._constrain_contact(-separation)
 			b._constrain_contact(separation)
-			var closing_a := normal.dot(forward_a) * float(a.speed)
-			var closing_b := -normal.dot(forward_b) * float(b.speed)
-			var impact := clampf((closing_a + closing_b) * 0.12, 0.0, 2.6)
-			if closing_a > 0.0:
-				a.speed = move_toward(a.speed, 0.0, impact)
-			if closing_b > 0.0:
-				b.speed = move_toward(b.speed, 0.0, impact)
-			if impact_callback.is_valid() and impact >= 0.42:
-				impact_callback.call(a.global_position.lerp(b.global_position, 0.5), impact / 2.6)
+			var relative_velocity: Vector3 = a._planar_velocity() - b._planar_velocity()
+			var closing := relative_velocity.dot(normal)
+			if closing < 1.8:
+				continue
+			var impulse := minf(closing * 0.24, 4.2)
+			var strength := clampf(closing * 0.052, 0.0, 1.0)
+			a._apply_contact_impulse(-normal, impulse, strength)
+			b._apply_contact_impulse(normal, impulse, strength)
+			if impact_callback.is_valid() and closing >= 3.5:
+				impact_callback.call(a.global_position.lerp(b.global_position, 0.5), strength)
 
 
-func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: bool, reset_pressed: bool) -> void:
+## The chassis poses define the centers and axes. The separating axis test
+## approximates the visible bumpers and wheel track in the horizontal plane.
+static func _contact_displacement(a: Node3D, b: Node3D) -> Vector2:
+	var a_pose: Vector3 = a._contact_pose()
+	var b_pose: Vector3 = b._contact_pose()
+	var center_delta := Vector2(b_pose.x - a_pose.x, b_pose.y - a_pose.y)
+	var forward_a := Vector2(sin(a_pose.z), cos(a_pose.z))
+	var forward_b := Vector2(sin(b_pose.z), cos(b_pose.z))
+	var right_a := Vector2(forward_a.y, -forward_a.x)
+	var right_b := Vector2(forward_b.y, -forward_b.x)
+	var minimum := INF
+	var normal := Vector2.ZERO
+	for axis: Vector2 in [right_a, forward_a, right_b, forward_b]:
+		var support := CONTACT_HALF_WIDTH * (absf(axis.dot(right_a)) + absf(axis.dot(right_b)))
+		support += CONTACT_HALF_LENGTH * (absf(axis.dot(forward_a)) + absf(axis.dot(forward_b)))
+		var along := center_delta.dot(axis)
+		var penetration := support - absf(along)
+		if penetration <= 0.0:
+			return Vector2.ZERO
+		if penetration < minimum:
+			minimum = penetration
+			normal = -axis if along < 0.0 else axis
+	return normal * minimum
+
+
+func _contact_pose() -> Vector3:
+	var chassis := _shell.transform * Vector3(0.0, 0.38, 0.0)
+	var center := position + Basis(Vector3.UP, heading) * chassis
+	return Vector3(center.x, center.z, heading + _shell.rotation.y)
+
+
+func _planar_velocity() -> Vector3:
+	return Vector3(sin(_travel_heading), 0.0, cos(_travel_heading)) * speed + _contact_velocity
+
+
+func _apply_contact_impulse(normal: Vector3, magnitude: float, strength: float) -> void:
+	var forward := Vector3(sin(heading), 0.0, cos(heading))
+	var longitudinal := normal.dot(forward)
+	if speed >= 0.0:
+		speed = clampf(speed + longitudinal * magnitude, 0.0, maxf(speed, BOOST_SPEED))
+	else:
+		speed = clampf(speed + longitudinal * magnitude, -6.0, 0.0)
+	_contact_velocity = (_contact_velocity + (normal - forward * longitudinal) * magnitude).limit_length(4.4)
+	var lateral := normal.dot(Vector3(forward.z, 0.0, -forward.x))
+	_begin_contact_reaction(Vector2(lateral, longitudinal), strength)
+	if strength >= 0.2:
+		drifting = false
+		drift_charge = 0.0
+		_trick_failed = _airborne()
+		_trick_pose = 0.0
+		if _boost_before_drift_release >= 0.0:
+			boost_time = _boost_before_drift_release
+			_boost_before_drift_release = -1.0
+
+
+func _begin_contact_reaction(axis: Vector2, strength: float) -> void:
+	if _contact_hit.w > CONTACT_DURATION - 0.13 and strength <= _contact_hit.z * 1.25:
+		return
+	_contact_hit = Vector4(axis.x, axis.y, strength, CONTACT_DURATION)
+
+
+func _advance_contact_reaction(dt: float) -> void:
+	_contact_hit.w = maxf(0.0, _contact_hit.w - dt)
+
+
+func _progressive_steer(input: float, dt: float) -> float:
+	var input_size := clampf(absf(input), 0.0, 1.0)
+	var target := signf(input) * input_size * lerpf(0.48, 1.0, input_size)
+	var returning := absf(target) < absf(_steer_response)
+	var reversing := target * _steer_response < 0.0
+	var rate := STEER_RETURN_RATE if returning or reversing else STEER_RISE_RATE
+	_steer_response = move_toward(_steer_response, target, dt * rate)
+	return _steer_response
+
+
+func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: bool, reset_pressed: bool,
+		trick_pressed := false) -> void:
 	item_requested = false
+	_boost_before_drift_release = -1.0
 	if _length <= 0.0 or dt <= 0.0:
 		return
 	wall_impact = 0.0
+	_advance_contact_reaction(dt)
+	_contact_velocity *= exp(-dt * 7.0)
 	slipstream_time = maxf(0.0, slipstream_time - dt)
 	if slipstream_time == 0.0:
 		slipstream_target = -1
@@ -330,14 +484,12 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 			_:
 				item_requested = not finished and item_cooldown <= 0.0
 	var was_drifting := drifting
-	drifting = drift and speed > 10.0 and (absf(steer) > 0.18 or was_drifting) and _grip_time <= 0.0 and on_road
-	if drifting:
-		if not was_drifting:
-			_drift_sign = signf(steer)
-		drift_charge += dt * (0.55 + 0.45 * absf(steer))
-	elif was_drifting:
-		if drift_charge >= MIN_DRIFT_CHARGE and on_road:
-			boost_time = maxf(boost_time, 0.55 if drift_charge < FULL_DRIFT_CHARGE else 1.2)
+	var can_slide := speed > DRIFT_MIN_SPEED and throttle >= 0.0 and _grip_time <= 0.0 and not finished and on_road and not _airborne()
+	drifting = drift and can_slide and (was_drifting or absf(steer) > DRIFT_MIN_INPUT)
+	var release_charge := drift_charge if was_drifting and not drift and can_slide else 0.0
+	if drifting and not was_drifting:
+		_drift_sign = signf(steer)
+	elif not drifting:
 		drift_charge = 0.0
 
 	var speed_limit := (BOOST_SPEED if boost_time > 0.0 else TOP_SPEED) + medallions * 0.16
@@ -347,7 +499,12 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 		speed_limit *= 0.88
 	if item_stagger > 0.0:
 		speed_limit *= 0.61
-	if speed < 0.0 or throttle < 0.0:
+	if _gliding:
+		speed = move_toward(speed, lerpf(19.0, 28.0, clampf(throttle, 0.0, 1.0)), dt * 7.0)
+	elif drifting:
+		# A slide spends entry speed. Throttle can only drive the kart again once it grips.
+		speed = move_toward(speed, 0.0, dt * lerpf(2.8, 0.85, clampf(throttle, 0.0, 1.0)))
+	elif speed < 0.0 or throttle < 0.0:
 		speed = move_toward(speed, 0.0 if throttle > -0.1 else -6.0, dt * (31.0 if speed > 0.0 else 11.0))
 	elif throttle > 0.05 or boost_time > 0.0:
 		var boost_floor := 0.0
@@ -359,19 +516,55 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 		speed = move_toward(speed, 0.0, dt * 7.0)
 
 	var turn_rate := lerpf(0.6, 1.85, clampf(absf(speed) / 12.0, 0.0, 1.0))
-	var turn_input := steer
+	var player_steering := not _bot and not finished and item_autopilot <= 0.0
+	var turn_input := _progressive_steer(steer, dt) if player_steering else steer
+	var wheel_input := turn_input
+	if player_steering:
+		var high_speed := smoothstep(15.0, BOOST_SPEED, absf(speed))
+		turn_rate *= lerpf(1.0, 0.73 if not drifting else 0.88, high_speed)
 	if drifting:
 		turn_rate *= DRIFT_TURN_SCALE
-		turn_input = clampf(steer * DRIFT_STEER_SCALE + _drift_sign * DRIFT_STEER_BIAS, -1.0, 1.0)
+		turn_input = clampf(turn_input * DRIFT_STEER_SCALE + _drift_sign * DRIFT_STEER_BIAS, -1.0, 1.0)
 	if _grip_time > 0.0:
 		turn_rate *= 1.21
+	if _airborne():
+		turn_rate *= 0.37
 	if absf(speed) > 0.2:
 		heading = wrapf(heading + turn_input * turn_rate * signf(speed) * dt, -PI, PI)
-	var slip_heading := heading - _drift_sign * DRIFT_SLIP_ANGLE if drifting else heading
-	_travel_heading = lerp_angle(_travel_heading, slip_heading, 1.0 - exp(-dt * (7.0 if drifting else 17.0)))
-	_move_in_corridor(dt)
+	if _gliding:
+		var glide_line := _route_heading(progress + 6.0) + turn_input * 0.26
+		heading = rotate_toward(heading, glide_line, dt * 2.4)
+	var entry_heading := _travel_heading
+	var entry_progress := progress
+	if drifting:
+		if was_drifting:
+			var slip_heading := heading - _drift_sign * DRIFT_SLIP_ANGLE
+			var traction := lerpf(DRIFT_VELOCITY_TURN_RATE, 0.86, smoothstep(16.0, BOOST_SPEED, speed))
+			_travel_heading = rotate_toward(_travel_heading, slip_heading, dt * traction)
+	else:
+		_travel_heading = lerp_angle(_travel_heading, heading, 1.0 - exp(-dt * 22.0))
+	var touched_rail := _move_in_corridor(dt)
+	if drifting:
+		_charge_corner(entry_progress, entry_heading)
+	elif release_charge >= MIN_DRIFT_CHARGE and not touched_rail:
+		# Kart-to-kart contacts resolve after this step. Let a crash on this
+		# tick revoke the drift reward while preserving any existing boost.
+		_boost_before_drift_release = boost_time
+		boost_time = maxf(boost_time, 0.55 if release_charge < FULL_DRIFT_CHARGE else 1.2)
+	_update_airborne(dt, entry_progress, trick_pressed, steer)
 	rotation.y = heading
-	_animate(dt, steer)
+	_animate(dt, wheel_input)
+
+
+func _charge_corner(entry_progress: float, entry_heading: float) -> void:
+	if progress <= entry_progress:
+		return
+	var track_before := _route_heading(entry_progress)
+	var track_after := _route_heading(progress)
+	var corner_turn := _drift_sign * angle_difference(track_before, track_after)
+	var slide_turn := _drift_sign * angle_difference(entry_heading, _travel_heading)
+	if absf(angle_difference(_travel_heading, track_after)) <= 0.7:
+		drift_charge = minf(FULL_DRIFT_CHARGE, drift_charge + maxf(0.0, minf(corner_turn, slide_turn * 1.3)))
 
 
 func _drive_finished() -> Vector2:
@@ -501,7 +694,7 @@ func _preferred_bot_lane() -> int:
 
 
 func _bot_pace_scale() -> float:
-	return 0.89 + (_grid % 5) * 0.017
+	return 0.94 + (_grid % 5) * 0.015
 
 
 func _bot_has_straight(distance: int) -> bool:
@@ -535,8 +728,14 @@ func _track_projection(point: Vector3, distance_hint: float, search_radius: floa
 	return nearest
 
 
-func _corridor_radius() -> float:
-	return maxf(0.25, road_half_width - RAIL_MARKER_DEPTH - KART_RADIUS)
+func _corridor_radius(distance := INF) -> float:
+	var width := road_half_width
+	if not _course_widths.is_empty():
+		var wrapped := fposmod(progress if not is_finite(distance) else distance, _length)
+		var index := _segment_at(wrapped)
+		var ratio := inverse_lerp(_distances[index], _distances[index + 1], wrapped)
+		width = lerpf(_course_widths[index], _course_widths[(index + 1) % _route.size()], ratio)
+	return maxf(0.25, width - RAIL_MARKER_DEPTH - KART_RADIUS)
 
 
 func _constrain_contact(offset: Vector3) -> void:
@@ -544,32 +743,45 @@ func _constrain_contact(offset: Vector3) -> void:
 	var projection := _track_projection(candidate, progress)
 	var center := Vector3(projection.x, projection.y, projection.z)
 	var lateral := Vector3(candidate.x - center.x, 0.0, candidate.z - center.z)
-	position = center + lateral.limit_length(_corridor_radius())
+	position = center + lateral.limit_length(_corridor_radius(projection.w)) + Vector3.UP * _air_height
 
 
-func _move_in_corridor(dt: float) -> void:
+func _move_in_corridor(dt: float) -> bool:
 	var passes := maxi(1, ceili(absf(speed) * dt / MAX_SWEEP_STEP))
 	var substep := dt / passes
 	var projection := Vector4(0.0, 0.0, 0.0, progress)
+	var touched_rail := false
 	for i in passes:
 		var motion := Vector3(sin(_travel_heading), 0.0, cos(_travel_heading)) * signf(speed)
-		var candidate := position + motion * absf(speed) * substep
+		var candidate := position + (motion * absf(speed) + _contact_velocity) * substep
 		projection = _track_projection(candidate, projection.w)
 		var center := Vector3(projection.x, projection.y, projection.z)
 		var lateral := Vector3(candidate.x - center.x, 0.0, candidate.z - center.z)
-		var edge := _corridor_radius()
+		var edge := _corridor_radius(projection.w)
 		if lateral.length_squared() > edge * edge:
+			touched_rail = true
 			var normal := lateral.normalized()
 			var into_wall := maxf(0.0, motion.dot(normal))
-			wall_impact = maxf(wall_impact, clampf(absf(speed) * into_wall / TOP_SPEED, 0.0, 1.0))
 			position = center + normal * edge
-			if into_wall > 0.0:
-				speed *= 1.0 - minf(0.42, into_wall * 5.7 * substep)
-				drifting = false
-				drift_charge = 0.0
+			_contact_velocity = _contact_velocity.slide(normal)
+			drifting = false
+			drift_charge = 0.0
+			if into_wall > 0.0 and _air_height < 0.7:
+				wall_impact = maxf(wall_impact, clampf(absf(speed) * into_wall / TOP_SPEED, 0.0, 1.0))
+				_trick_failed = _airborne()
+				_trick_pose = 0.0
+				var crash := smoothstep(4.0, 17.0, absf(speed) * into_wall)
+				speed *= (1.0 - minf(0.42, into_wall * 5.7 * substep)) * lerpf(1.0, 0.14, crash)
+				if crash >= 0.55:
+					boost_time = 0.0
 		else:
 			position = center + lateral
+	if wall_impact > 0.27 and _contact_hit.w < CONTACT_DURATION - 0.18:
+		var reaction := Vector3(projection.x, projection.y, projection.z) - position
+		var local := Basis(Vector3.UP, -heading) * reaction.normalized()
+		_begin_contact_reaction(Vector2(local.x, local.z), wall_impact * 0.64)
 	_follow_surface(dt, projection, position.distance_squared_to(Vector3(projection.x, projection.y, projection.z)))
+	return touched_rail
 
 
 func _follow_surface(dt: float, projection: Vector4, best_distance: float) -> void:
@@ -579,7 +791,7 @@ func _follow_surface(dt: float, projection: Vector4, best_distance: float) -> vo
 	var limit := absf(speed) * dt * 2.5 + 0.15
 	progress += clampf(delta, -limit, limit)
 	on_road = true
-	if progress > _recovery_progress:
+	if progress > _recovery_progress and not _airborne():
 		_recovery_progress = progress
 
 	if finished:
@@ -590,7 +802,7 @@ func _follow_surface(dt: float, projection: Vector4, best_distance: float) -> vo
 		for pickup_index in PICKUP_FRACTIONS.size():
 			var pickup: float = current_lap * _length + _length * PICKUP_FRACTIONS[pickup_index]
 			var token := current_lap * PICKUP_FRACTIONS.size() + pickup_index
-			if pickups_enabled and previous < pickup and progress >= pickup and best_distance <= pow(road_half_width * 0.8, 2.0) and token > _last_pickup:
+			if pickups_enabled and not _airborne() and previous < pickup and progress >= pickup and best_distance <= pow(road_half_width * 0.8, 2.0) and token > _last_pickup:
 				_last_pickup = token
 				give_item()
 		if not battle_mode and progress >= lap * _length:
@@ -599,6 +811,7 @@ func _follow_surface(dt: float, projection: Vector4, best_distance: float) -> vo
 			lap_time = 0.0
 			if lap == RACE_LAPS:
 				finished = true
+				_contact_hit = Vector4.ZERO
 			else:
 				lap += 1
 
@@ -632,6 +845,9 @@ func _place_on_route(distance: float, lateral: float) -> void:
 
 
 func _recover() -> void:
+	if _gliding:
+		_last_device -= 1
+	_clear_flight()
 	progress = _recovery_progress
 	_place_on_route(progress, 0.0)
 	speed = 0.0
@@ -644,8 +860,80 @@ func _recover() -> void:
 	drift_charge = 0.0
 	_bot_lane = _preferred_bot_lane()
 	_bot_offset = 0.0
+	_steer_response = 0.0
+	_contact_velocity = Vector3.ZERO
+	_contact_hit = Vector4.ZERO
 	drifting = false
 	on_road = true
+
+
+func _airborne() -> bool:
+	return _gliding or _air_height > 0.0 or _air_velocity > 0.0
+
+
+func _clear_flight() -> void:
+	_gliding = false
+	_air_height = 0.0
+	_air_velocity = 0.0
+	_tricked = false
+	_trick_failed = false
+	_trick_pose = 0.0
+	if is_instance_valid(_air_visual):
+		_air_visual.update_glider(false, 1.0)
+
+
+func _device_distance(segment: int) -> float:
+	return (_distances[segment] + _distances[segment + 1]) * 0.5
+
+
+func _update_airborne(dt: float, before: float, trick_pressed: bool, steer: float) -> void:
+	_trick_pose = maxf(0.0, _trick_pose - dt)
+	var was_airborne := _airborne()
+	if _gliding:
+		var glide := clampf((progress - _glide_start) / _glide_span, 0.0, 1.0)
+		_air_height = sin(glide * PI) * 3.25
+		if glide >= 1.0:
+			_gliding = false
+			_air_height = 0.0
+	elif was_airborne:
+		_air_height = maxf(0.0, _air_height + _air_velocity * dt)
+		_air_velocity -= AIR_GRAVITY * dt
+		if _air_height <= 0.0:
+			_air_velocity = 0.0
+	if was_airborne and not _airborne():
+		if _tricked and not _trick_failed:
+			boost_time = maxf(boost_time, 1.0)
+		_tricked = false
+		_trick_failed = false
+		_trick_pose = 0.0
+	if not _airborne() and progress > before and progress >= 0.0:
+		var lap_index := floori(progress / _length)
+		for index in _course_devices.size():
+			var device := _course_devices[index]
+			var trigger := lap_index * _length + _device_distance(device.x)
+			var token := lap_index * _course_devices.size() + index
+			if before >= trigger or progress < trigger or token <= _last_device:
+				continue
+			_last_device = token
+			if device.y == CourseDevice.BOOST:
+				speed = maxf(speed, 25.0)
+				boost_time = maxf(boost_time, 1.35)
+			else:
+				drifting = false
+				drift_charge = 0.0
+				if device.y == CourseDevice.GLIDER:
+					_gliding = true
+					_glide_start = trigger
+					_recovery_progress = before
+					speed = maxf(speed, 21.0)
+				else:
+					_air_velocity = 7.4 if device.y == CourseDevice.BOUNCE else 4.8
+			break
+	if _airborne() and not _tricked and not _trick_failed and (trick_pressed or (_bot and _air_height > 0.85 and absf(steer) < 0.2)):
+		_tricked = true
+		_trick_pose = TRICK_DURATION
+	position.y += _air_height
+	on_road = not _airborne()
 
 
 func _material(color: Color, metallic: float = 0.0, roughness: float = 0.55) -> StandardMaterial3D:
@@ -729,6 +1017,9 @@ func _build_body(color: Color) -> void:
 	if is_instance_valid(_shell):
 		remove_child(_shell)
 		_shell.queue_free()
+	if is_instance_valid(_air_visual):
+		remove_child(_air_visual)
+		_air_visual.queue_free()
 	_tires.clear()
 	_steering.clear()
 	_boost_flames.clear()
@@ -737,6 +1028,8 @@ func _build_body(color: Color) -> void:
 	_visual_heading = heading
 	_shell = Node3D.new()
 	add_child(_shell)
+	_air_visual = AirborneVisual.new()
+	add_child(_air_visual)
 	_skids = SkidEffects.new()
 	_shell.add_child(_skids)
 
@@ -806,12 +1099,34 @@ func _build_body(color: Color) -> void:
 		_build_wheel(side, 0.82, rubber, metal, graphite, pearl)
 
 	_build_driver(paint, pearl, cream, visor, graphite, lamp)
+	_build_custom_body(paint, pearl, graphite)
 	_build_livery(paint, pearl, cream, graphite)
 	for i in 8:
 		var streak := _oval(_shell, Vector3.ZERO, Vector3(0.027, 0.024, 0.31), flame if i % 3 != 0 else core)
 		streak.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		streak.hide()
 		_draft_streaks.append(streak)
+
+
+func _build_custom_body(paint: Material, trim: Material, graphite: Material) -> void:
+	match _body_model:
+		1:
+			_panel(_shell, Vector3(0.0, 0.48, 0.0), [
+				Vector4(0.33, 0.18, 0.04, 0.12), Vector4(0.58, 0.49, 0.14, 0.10),
+				Vector4(1.04, 0.46, 0.09, 0.04), Vector4(1.33, 0.33, 0.05, -0.04),
+				Vector4(1.43, 0.07, 0.02, -0.06),
+			], paint, 0.55)
+			for side: float in [-1.0, 1.0]:
+				_oval(_shell, Vector3(side * 0.77, 0.62, 0.83), Vector3(0.24, 0.105, 0.43), paint)
+		2:
+			for side: float in [-1.0, 1.0]:
+				_round_tube(_shell, Vector3(side * 0.38, 0.61, -0.90), Vector3(side * 0.53, 1.04, -1.15),
+					0.035, graphite)
+				_oval(_shell, Vector3(side * 0.76, 1.07, -1.18), Vector3(0.035, 0.088, 0.23), paint)
+			_panel(_shell, Vector3(0.0, 1.07, -1.17), [
+				Vector4(-0.22, 0.69, 0.019, -0.02), Vector4(-0.10, 0.75, 0.036, 0.01),
+				Vector4(0.14, 0.75, 0.027, 0.03), Vector4(0.24, 0.69, 0.012, 0.01),
+			], trim, 0.54)
 
 
 func _draw_draft(rival: Node3D) -> void:
@@ -850,13 +1165,17 @@ func _build_wheel(side: float, axle: float, rubber: Material, metal: Material, g
 	var face_offset := side * (0.158 if axle < 0.0 else 0.13)
 	var sidewall := _oval(wheel, Vector3(face_offset * 0.85, 0.0, 0.0), Vector3(0.031, 0.264, 0.264), rubber)
 	sidewall.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_ring(wheel, Vector3(face_offset, 0.0, 0.0), 0.168, 0.202, metal).rotation.z = PI * 0.5
+	var rim_scale := 1.0 + _wheel_model * 0.08
+	_ring(wheel, Vector3(face_offset, 0.0, 0.0), 0.168 * rim_scale, 0.202 * rim_scale, metal).rotation.z = PI * 0.5
 	_oval(wheel, Vector3(face_offset, 0.0, 0.0), Vector3(0.016, 0.168, 0.168), graphite)
-	for spoke in 6:
-		var angle := TAU * spoke / 6.0
+	var spokes := 6 if _wheel_model == 0 else (5 if _wheel_model == 1 else 9)
+	var sweep := 0.21 if _wheel_model == 0 else (-0.03 if _wheel_model == 1 else 0.42)
+	for spoke in spokes:
+		var angle := TAU * spoke / spokes
 		var root := Vector3(face_offset + side * 0.013, cos(angle), sin(angle))
-		var end := Vector3(root.x, cos(angle + 0.21), sin(angle + 0.21))
-		_round_tube(wheel, Vector3(root.x, root.y * 0.036, root.z * 0.036), Vector3(end.x, end.y * 0.178, end.z * 0.178), 0.017, metal)
+		var end := Vector3(root.x, cos(angle + sweep), sin(angle + sweep))
+		_round_tube(wheel, Vector3(root.x, root.y * 0.036, root.z * 0.036),
+			Vector3(end.x, end.y * 0.178 * rim_scale, end.z * 0.178 * rim_scale), 0.021 if _wheel_model == 1 else 0.017, metal)
 	_oval(wheel, Vector3(face_offset + side * 0.027, 0.0, 0.0), Vector3(0.023, 0.066, 0.066), accent)
 
 
@@ -1030,9 +1349,28 @@ func _build_livery(paint: Material, accent: Material, cream: Material, graphite:
 func _animate(dt: float, steer: float) -> void:
 	_visual_heading = heading
 	_visual_age += dt
-	_shell.position.y = sin(item_hop / 0.65 * PI) * 0.85
-	_shell.rotation.z = lerpf(_shell.rotation.z, clampf(steer * speed * 0.004, -0.12, 0.12), minf(dt * 8.0, 1.0))
-	_driver.rotation.z = lerpf(_driver.rotation.z, clampf(steer * speed * 0.007, -0.16, 0.16), minf(dt * 7.0, 1.0))
+	var age := CONTACT_DURATION - _contact_hit.w
+	var recoil := sin(age * 26.0 + 0.54) * exp(-age * 8.5) * _contact_hit.z if _contact_hit.w > 0.0 else 0.0
+	var suspension := sin(age * 20.0) * exp(-age * 11.0) * _contact_hit.z if _contact_hit.w > 0.0 else 0.0
+	_shell.position = Vector3(_contact_hit.x * recoil * 0.25, sin(item_hop / 0.65 * PI) * 0.85 + suspension * 0.13,
+		_contact_hit.y * recoil * 0.16)
+	var pitch := 0.0
+	if not _course_widths.is_empty() and not _airborne():
+		var grade := sample_route(progress + 1.1) - sample_route(progress - 1.1)
+		var forward := Vector3(sin(heading), 0.0, cos(heading))
+		var horizontal := Vector3(grade.x, 0.0, grade.z)
+		pitch = -atan2(grade.y, horizontal.length()) * forward.dot(horizontal.normalized())
+	_grade_pitch = lerpf(_grade_pitch, pitch, 1.0 - exp(-dt * 13.0))
+	_shell.rotation.x = _grade_pitch + _contact_hit.y * recoil * 0.25
+	if _trick_pose > 0.0:
+		var phase := 1.0 - _trick_pose / TRICK_DURATION
+		_shell.rotation.x += sin(phase * PI) * 0.45 if _gliding else smoothstep(0.0, 1.0, phase) * TAU
+	_air_visual.update_glider(_gliding, dt)
+	_shell.rotation.y = -_contact_hit.x * recoil * 0.16
+	var roll := clampf(steer * speed * 0.004, -0.12, 0.12) - _contact_hit.x * recoil * 0.3
+	_shell.rotation.z = lerpf(_shell.rotation.z, roll, minf(dt * 13.0, 1.0))
+	var driver_roll := clampf(steer * speed * 0.007, -0.16, 0.16) - _contact_hit.x * recoil * 0.38
+	_driver.rotation.z = lerpf(_driver.rotation.z, driver_roll, minf(dt * 10.0, 1.0))
 	_helmet.rotation.y = lerpf(_helmet.rotation.y, steer * 0.28, minf(dt * 7.0, 1.0))
 	_helmet.position.y = 0.545 + 0.014 * sin(_visual_age * (3.5 + absf(speed) * 0.09))
 	_steering_wheel.rotation.y = lerpf(_steering_wheel.rotation.y, steer * -0.62, minf(dt * 12.0, 1.0))
@@ -1049,4 +1387,4 @@ func _animate(dt: float, steer: float) -> void:
 	elif drift_charge >= MIN_DRIFT_CHARGE:
 		spark_tint = READY_DRIFT_TINT
 	_skids.drive(dt, global_position, Vector3(sin(heading), 0.0, cos(heading)),
-		drifting and absf(speed) > 6.0, drift_charge, spark_tint)
+		not _airborne() and drifting and absf(speed) > 6.0, drift_charge, spark_tint)

@@ -2,6 +2,7 @@ extends Node3D
 ## A closed proving loop with a wide deck for battle modes.
 
 const SURFACE := preload("res://map/campus_surface.gdshader")
+const CAMPUS_DETAIL := preload("res://art/surface/campus-detail.png")
 const FOLIAGE := preload("res://map/foliage_cards.gdshader")
 const TITLE := "Foundry Proving Loop"
 const ROAD_HALF_WIDTH := 9.0
@@ -9,8 +10,18 @@ const _TURN_RADIUS := 27.0
 const _STRAIGHT_HALF_LENGTH := 20.0
 const _TURN_STEPS := 18
 const _STRAIGHT_STEPS := 10
+const _GAP_START := 2
+const _GAP_END := 8
+const _TRENCH_START := 25
+const _TRENCH_END := 42
+const _TRENCH_LEFT := -38.0
+const _TRENCH_RIGHT := -15.0
+const _GRADE := -0.09
 
 var route := PackedVector3Array()
+var route_widths := PackedFloat32Array()
+var course_devices: Array[Vector2i] = [Vector2i(1, 2), Vector2i(18, 1), Vector2i(39, 0), Vector2i(47, 3)]
+var glide_span := 30.0
 var checkpoint_positions := PackedVector3Array()
 var checkpoint_directions := PackedVector3Array()
 var collection_positions := PackedVector3Array()
@@ -27,6 +38,7 @@ func build(show_checkpoints: bool = false, show_collection: bool = false) -> voi
 		_build_layout()
 		_build_deck()
 		_build_facilities()
+		_build_track_features()
 		_build_markers()
 	_checkpoint_markers.visible = show_checkpoints
 	_collection_markers.visible = show_collection
@@ -41,23 +53,47 @@ func _build_layout() -> void:
 			var angle := PI * float(i) / _TURN_STEPS
 			route.append(Vector3(cos(angle) * _TURN_RADIUS * side, 0.0,
 				(_STRAIGHT_HALF_LENGTH + sin(angle) * _TURN_RADIUS) * side))
-	for index: int in [5, 14, 23, 33, 42, 51]:
+	route_widths.resize(route.size())
+	route_widths.fill(ROAD_HALF_WIDTH)
+	_set_profile(0, [0.7, 1.7, 2.65, 2.45, 2.18, 1.86, 1.52, 1.10, 0.52, 0.22, 0.0],
+		[8.65, 8.75, 8.85, 8.90, 8.95, 9.0, 9.0, 9.0, 9.0, 9.0, 9.0])
+	_set_profile(25, [0.0, -0.09, -0.74, -1.72, -2.69, -3.54, -4.04, -4.16, -4.16,
+		-4.16, -4.08, -3.76, -2.91, -1.89, -0.93, -0.22, 0.0, 0.0],
+		[8.85, 8.65, 8.45, 8.18, 7.83, 7.60, 7.40, 7.40, 7.40, 7.40, 7.48, 7.63, 7.81,
+			8.02, 8.22, 8.49, 8.76, 9.0])
+	_set_profile(45, [0.0, 0.46, 1.54, 1.45, 0.93, 0.28, 0.0],
+		[9.0, 9.0, 8.94, 8.90, 8.92, 8.98, 9.0])
+	# Match the approaching grid ramp across the wrap seam.
+	_set_profile(54, [0.0, 0.22], [8.95, 8.78])
+	for index: int in [10, 14, 23, 33, 42, 51]:
 		checkpoint_positions.append(route[index])
 		checkpoint_directions.append(Vector3.UP.cross(_edge_at(index)).normalized())
-	for index: int in [8, 17, 25, 36, 45, 53]:
+	for index: int in [11, 17, 25, 36, 45, 53]:
 		var edge := _edge_at(index)
 		collection_positions.append(route[index] - edge * 4.5)
 		collection_positions.append(route[index] + edge * 4.5)
-	for index: int in [2, 12, 21, 30, 40, 49]:
+	for index: int in [12, 13, 22, 30, 40, 52]:
 		var edge := _edge_at(index)
 		for lane: float in [-3.0, 0.0, 3.0]:
 			item_positions.append(route[index] + edge * lane)
 
 
+func _set_profile(start: int, heights: Array, widths: Array) -> void:
+	for i in heights.size():
+		var point := route[start + i]
+		point.y = heights[i]
+		route[start + i] = point
+		route_widths[start + i] = widths[i]
+
+
 func _edge_at(index: int) -> Vector3:
 	var current := route[index]
-	var incoming := route[posmod(index - 1, route.size())].direction_to(current)
-	var outgoing := current.direction_to(route[(index + 1) % route.size()])
+	var incoming := current - route[posmod(index - 1, route.size())]
+	var outgoing := route[(index + 1) % route.size()] - current
+	incoming.y = 0.0
+	outgoing.y = 0.0
+	incoming = incoming.normalized()
+	outgoing = outgoing.normalized()
 	var bisector := (incoming + outgoing).normalized().cross(Vector3.UP)
 	return bisector / maxf(bisector.dot(outgoing.cross(Vector3.UP)), 0.72)
 
@@ -70,27 +106,35 @@ func _build_deck() -> void:
 	var paint := _surface()
 	var grate := _surface()
 	var posts := _surface()
+	var retaining := _surface()
+	var ground := _surface()
 	for i in route.size():
+		if i >= _GAP_START and i < _GAP_END:
+			continue
 		var j := (i + 1) % route.size()
 		var a := route[i]
 		var b := route[j]
 		var edge_a := _edge_at(i)
 		var edge_b := _edge_at(j)
-		_strip(asphalt, a, b, edge_a, edge_b, -ROAD_HALF_WIDTH, ROAD_HALF_WIDTH, 0.0)
+		var width_a := route_widths[i]
+		var width_b := route_widths[j]
+		_strip(asphalt, a, b, edge_a, edge_b, -width_a, width_a, 0.0, Vector2(-width_b, width_b))
 		for side: float in [-1.0, 1.0]:
-			var outside := ROAD_HALF_WIDTH * side
-			_strip(curb, a, b, edge_a, edge_b, outside - side * 0.33, outside + side * 0.22, 0.012)
-			_strip(paint, a, b, edge_a, edge_b, outside - side * 0.70, outside - side * 0.55, 0.014)
-			_wall(footing, a + edge_a * outside, b + edge_b * outside, 0.0, 0.21, side)
-			_strip(footing, a, b, edge_a, edge_b, outside, outside + side * 0.34, 0.21)
-			_wall(rail, a + edge_a * outside, b + edge_b * outside, 0.44, 0.70, side)
-			_wall(rail, a + edge_a * (outside - side * 0.037), b + edge_b * (outside - side * 0.037),
-				0.52, 0.61, side)
-			_strip(rail, a, b, edge_a, edge_b, outside - side * 0.015, outside + side * 0.12, 0.70)
-			_box(posts, a + edge_a * (outside + side * 0.12) + Vector3.UP * 0.45, Vector3(0.12, 0.53, 0.12))
+			var edge_start := a + edge_a * width_a * side
+			var edge_end := b + edge_b * width_b * side
+			_strip(curb, edge_start, edge_end, edge_a, edge_b, -side * 0.33, side * 0.22, 0.012)
+			_strip(paint, edge_start, edge_end, edge_a, edge_b, -side * 0.70, -side * 0.55, 0.014)
+			_wall(footing, edge_start, edge_end, 0.0, 0.21, side)
+			_strip(footing, edge_start, edge_end, edge_a, edge_b, 0.0, side * 0.34, 0.21)
+			_wall(rail, edge_start, edge_end, 0.44, 0.70, side)
+			_wall(rail, edge_start - edge_a * side * 0.037, edge_end - edge_b * side * 0.037, 0.52, 0.61, side)
+			_strip(rail, edge_start, edge_end, edge_a, edge_b, -side * 0.015, side * 0.12, 0.70)
+			_box(posts, edge_start + edge_a * side * 0.12 + Vector3.UP * 0.45, Vector3(0.12, 0.53, 0.12))
 			if i % 3 == 0:
-				_strip(grate, a.lerp(b, 0.35), a.lerp(b, 0.5), edge_a, edge_b,
-					outside - side * 0.42, outside - side * 0.12, 0.019)
+				_strip(grate, edge_start.lerp(edge_end, 0.35), edge_start.lerp(edge_end, 0.5),
+					edge_a, edge_b, -side * 0.42, -side * 0.12, 0.019)
+			if i >= _TRENCH_START and i < _TRENCH_END:
+				_trench_side(retaining, ground, edge_start, edge_end, side)
 		if i % 2 == 0:
 			_strip(paint, a.lerp(b, 0.17), a.lerp(b, 0.64), edge_a, edge_b, -0.068, 0.068, 0.016)
 	_mesh(self, asphalt, _campus_finish("Weathered proving ground asphalt", Color("#535961"), 1))
@@ -100,9 +144,134 @@ func _build_deck() -> void:
 	_mesh(self, paint, _material("Worn lane paint", Color("#d8d2be"), 0.0, 0.86))
 	_mesh(self, grate, _material("Storm drains", Color("#323b3e"), 0.5, 0.72))
 	_mesh(self, posts, _material("Steel guardrail posts", Color("#555f63"), 0.48, 0.63))
-	var ground := _surface()
-	_box(ground, Vector3(0.0, -0.19, 0.0), Vector3(1200.0, 0.20, 1200.0))
+	_mesh(self, retaining, _campus_finish("Foundry retaining walls", Color("#9e9589"), 4))
+	var trench_near := route[_TRENCH_START].z
+	var trench_far := route[_TRENCH_END].z
+	_grade_tile(ground, -600.0, _TRENCH_LEFT, -600.0, 600.0)
+	_grade_tile(ground, _TRENCH_RIGHT, 600.0, -600.0, 600.0)
+	_grade_tile(ground, _TRENCH_LEFT, _TRENCH_RIGHT, -600.0, trench_far)
+	_grade_tile(ground, _TRENCH_LEFT, _TRENCH_RIGHT, trench_near, 600.0)
 	_mesh(self, ground, _campus_finish("Foundry verge", Color("#616743"), 0))
+
+
+func _grade_tile(surface: SurfaceTool, left: float, right: float, near: float, far: float) -> void:
+	_box(surface, Vector3((left + right) * 0.5, _GRADE - 0.1, (near + far) * 0.5),
+		Vector3(right - left, 0.20, far - near))
+
+
+func _trench_side(walls: SurfaceTool, ground: SurfaceTool, a: Vector3, b: Vector3, side: float) -> void:
+	var top_a := Vector3(a.x, _GRADE, a.z)
+	var top_b := Vector3(b.x, _GRADE, b.z)
+	if minf(a.y, b.y) < _GRADE:
+		var wall_a := Vector3(a.x, minf(a.y, _GRADE), a.z)
+		var wall_b := Vector3(b.x, minf(b.y, _GRADE), b.z)
+		if side < 0.0:
+			_quad(walls, wall_b, wall_a, top_a, top_b)
+		else:
+			_quad(walls, wall_a, wall_b, top_b, top_a)
+	var outer := _TRENCH_RIGHT if side > 0.0 else _TRENCH_LEFT
+	var outer_a := Vector3(outer, _GRADE, a.z)
+	var outer_b := Vector3(outer, _GRADE, b.z)
+	if side < 0.0:
+		_quad(ground, top_a, outer_a, outer_b, top_b)
+	else:
+		_quad(ground, outer_a, top_a, top_b, outer_b)
+
+
+func _build_track_features() -> void:
+	var plates := _surface()
+	var frames := _surface()
+	var concrete := _surface()
+	var pipes := _surface()
+	var lamps := _surface()
+	var water := _surface()
+	var panels: Array[SurfaceTool] = [_surface(), _surface(), _surface(), _surface()]
+	var colors := [Color("#92ef71"), Color("#ffbd56"), Color("#68d9fa"), Color("#f7e4ac")]
+	var captions := ["BOOST", "BOUNCE", "GLIDE", "CREST"]
+	for device in course_devices:
+		var a := route[device.x]
+		var b := route[device.x + 1]
+		var right := _edge_at(device.x).lerp(_edge_at(device.x + 1), 0.5).normalized()
+		var up_track := a.direction_to(b)
+		var at := a.lerp(b, 0.5)
+		var half_width := minf(route_widths[device.x], route_widths[device.x + 1]) - 0.62
+		var half_length := minf(1.45, a.distance_to(b) * 0.43)
+		_strip(plates, at - up_track * half_length, at + up_track * half_length, right, right,
+			-half_width, half_width, 0.031)
+		var paint_at := at + Vector3.UP * 0.046
+		for lane in range(-3, 4):
+			var center := paint_at + right * (float(lane) * half_width / 3.6)
+			_arrow(panels[device.y], center, right, up_track, 0.64, 0.74)
+			if device.y == 2:
+				_arrow(panels[device.y], center - up_track * 0.69, right, up_track, 0.46, 0.40)
+		var yaw := atan2(up_track.x, up_track.z)
+		for side: float in [-1.0, 1.0]:
+			var post := at + right * side * (half_width + 0.79)
+			_box(frames, post + Vector3.UP * 1.06, Vector3(0.13, 2.12, 0.13))
+			_box(panels[device.y], post + Vector3.UP * 0.65, Vector3(0.17, 0.65, 0.17))
+			_sign(self, captions[device.y], post - up_track * 0.16 + Vector3.UP * 1.86, yaw + PI, 0.26, colors[device.y])
+	# A visible launch lip and a catch deck bracket the water gap.
+	for index: int in [_GAP_START, _GAP_END]:
+		var point := route[index]
+		var side := _edge_at(index)
+		var deck_width := route_widths[index]
+		_beam(frames, point - side * deck_width + Vector3.DOWN * 0.14,
+			point + side * deck_width + Vector3.DOWN * 0.14, 0.28)
+		for signum: float in [-1.0, 1.0]:
+			var anchor := point + side * signum * (deck_width - 0.47)
+			_beam(frames, Vector3(anchor.x, _GRADE, anchor.z + (1.2 if index == _GAP_END else -1.2)),
+				anchor + Vector3.DOWN * 0.14, 0.22)
+	var pool_center := Vector3(27.0, -0.05, 0.0)
+	_box(water, pool_center, Vector3(17.8, 0.03, 24.5))
+	for edge: float in [-1.0, 1.0]:
+		_box(concrete, pool_center + Vector3(edge * 9.07, 0.09, 0), Vector3(0.38, 0.29, 25.1))
+		for span in 5:
+			_box(lamps, pool_center + Vector3(edge * 8.9, 0.19, -9.0 + float(span) * 4.5), Vector3(0.24, 0.07, 0.63))
+	# The covered part of the trench is a ribbed service gallery under the verge.
+	_box(concrete, Vector3(-27.0, 0.10, 0.0), Vector3(16.2, 0.38, 13.2))
+	for z: float in [-6.5, -3.25, 0.0, 3.25, 6.5]:
+		_box(frames, Vector3(-27.0, -0.28, z), Vector3(16.1, 0.28, 0.19))
+		for edge: float in [-1.0, 1.0]:
+			var x := -27.0 + edge * 7.54
+			_box(frames, Vector3(x, -2.07, z), Vector3(0.19, 3.65, 0.19))
+			_box(lamps, Vector3(x - edge * 0.18, -1.26, z), Vector3(0.22, 0.13, 1.10))
+	for edge: float in [-1.0, 1.0]:
+		var x := -27.0 + edge * 7.43
+		_beam(pipes, Vector3(x, -0.71, -6.6), Vector3(x, -0.71, 6.6), 0.21)
+		_beam(pipes, Vector3(x, -0.99, -6.6), Vector3(x, -0.99, 6.6), 0.11)
+		_box(frames, Vector3(-27.0 + edge * 5.1, 0.60, 0), Vector3(0.89, 0.77, 1.8))
+		_box(concrete, Vector3(-27.0 + edge * 5.1, 1.03, 0), Vector3(1.09, 0.19, 2.0))
+	for z: float in [-3.4, 3.4]:
+		var light := OmniLight3D.new()
+		light.position = Vector3(-27.0, -0.76, z)
+		light.light_color = Color("#ffdcb0")
+		light.light_energy = 1.65
+		light.omni_range = 8.8
+		add_child(light)
+	_sign(self, "UTILITY GALLERY", Vector3(-27.0, -0.75, 6.65), 0.0, 0.31, Color("#ffe5b0"))
+	_mesh(self, plates, _material("Traction device grille", Color("#243335"), 0.46, 0.63))
+	_mesh(self, frames, _material("Track feature structural steel", Color("#454948"), 0.53, 0.48), true)
+	_mesh(self, concrete, _campus_finish("Utility gallery cast concrete", Color("#8e887c"), 4), true)
+	_mesh(self, pipes, _material("Gallery service conduits", Color("#936343"), 0.54, 0.56))
+	_mesh(self, water, _material("Foundry cooling pool", Color("#285b63"), 0.65, 0.20))
+	_mesh(self, lamps, _emissive_material("Approach and utility lamps", Color("#ffe0aa")))
+	for index in panels.size():
+		_mesh(self, panels[index], _emissive_material("Track device " + captions[index], colors[index]))
+
+
+func _arrow(surface: SurfaceTool, at: Vector3, across: Vector3, forward: Vector3, width: float, length: float) -> void:
+	var nose := at + forward * length
+	var base := at - forward * length * 0.71
+	_tri(surface, nose, base - across * width, at + forward * 0.11)
+	_tri(surface, nose, at + forward * 0.11, base + across * width)
+
+
+func _emissive_material(title: String, color: Color) -> StandardMaterial3D:
+	var material := _material(title, color, 0.17, 0.43)
+	material.emission_enabled = true
+	material.emission = color
+	material.emission_energy_multiplier = 0.4
+	return material
 
 
 func _build_facilities() -> void:
@@ -339,9 +508,11 @@ func _build_markers() -> void:
 		var index := route.find(point)
 		var right := _edge_at(index).normalized()
 		var forward := checkpoint_directions[i]
-		_strip(sectors, point - forward * 0.38, point + forward * 0.38, right, right, -8.6, 8.6, 0.021)
+		var width := route_widths[index]
+		_strip(sectors, point - forward * 0.38, point + forward * 0.38, right, right,
+			-width + 0.40, width - 0.40, 0.021)
 		for side: float in [-1.0, 1.0]:
-			var edge := point + right * side * (ROAD_HALF_WIDTH + 0.42)
+			var edge := point + right * side * (width + 0.42)
 			_box(supports, edge + Vector3.UP * 1.53, Vector3(0.12, 3.10, 0.12))
 			var a := edge + right * 0.41
 			var b := edge - right * 0.41
@@ -383,12 +554,13 @@ func _sign(parent: Node3D, title: String, at: Vector3, heading: float, height: f
 
 
 func _strip(surface: SurfaceTool, a: Vector3, b: Vector3, edge_a: Vector3, edge_b: Vector3,
-	left: float, right: float, height: float) -> void:
+	left: float, right: float, height: float, far_offsets := Vector2.INF) -> void:
 	var lift := Vector3.UP * height
 	var p := a + edge_a * left + lift
 	var q := a + edge_a * right + lift
-	var r := b + edge_b * right + lift
-	var s := b + edge_b * left + lift
+	var far := far_offsets if far_offsets.is_finite() else Vector2(left, right)
+	var r := b + edge_b * far.y + lift
+	var s := b + edge_b * far.x + lift
 	if left <= right:
 		_quad(surface, q, p, s, r)
 	else:
@@ -476,6 +648,7 @@ func _campus_finish(title: String, ink: Color, finish: int) -> ShaderMaterial:
 	material.shader = SURFACE
 	material.set_shader_parameter("ink", ink)
 	material.set_shader_parameter("finish", finish)
+	material.set_shader_parameter("campus_detail", CAMPUS_DETAIL)
 	return material
 
 

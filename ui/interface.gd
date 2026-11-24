@@ -13,6 +13,8 @@ signal resume_requested
 signal host_requested(track: int)
 signal join_requested(address: String)
 signal cancel_network_requested
+signal graphics_quality_requested(value: int)
+signal graphics_feature_requested(key: String, enabled: bool)
 
 const SIZE := Vector2(1280, 720)
 const INK := Color("#12110f")
@@ -25,6 +27,34 @@ const GLASS := Color("#191611c9")
 const BLUE := Color("#9bd5eb")
 const BOOST := Color("#7df3e5")
 const Kart := preload("res://racing/kart.gd")
+const ItemCatalog := preload("res://racing/item_catalog.gd")
+const GRAPHICS_NAMES := ["Performance", "Balanced", "High", "Ultra"]
+const GRAPHICS_DESCRIPTIONS := [
+	"Lower 3D resolution and lighter shadows for slower GPUs.",
+	"Native 3D resolution with moderate shadows and shading.",
+	"Photographic surfaces and stronger shadow detail.",
+	"Full photographic materials and the highest supported lighting detail.",
+]
+const GRAPHICS_FEATURES := [
+	["shadows", "Shadows", "Directional shadows cast by the sun"],
+	["soft_shadows", "Soft shadows", "Softens shadows from the sun and overhead fixtures"],
+	["local_shadows", "Fixture shadows", "Shadows under overhead lights in tunnels and interiors"],
+	["global_illumination", "Global illumination", "Ray-marched bounced light using SDFGI"],
+	["screen_indirect", "Screen-space lighting", "Adds indirect light from visible surfaces"],
+	["reflections", "Reflections", "Sky reflections and screen-space reflections where supported"],
+	["ambient_occlusion", "Ambient occlusion", "Contact shading in corners and under objects"],
+	["volumetric_fog", "Volumetric atmosphere", "Light scattering through air"],
+	["distance_haze", "Distance haze", "Softens distant scenery"],
+	["photographic_sky", "Photographic HDR sky", "Real daylight panorama and sky reflections"],
+	["photo_materials", "Photographic materials", "Detailed road, wall, grass and paving textures"],
+	["glow", "Bloom", "Soft glow around bright lights"],
+	["temporal_aa", "Temporal antialiasing", "Reduces flicker along fine edges"],
+	["spatial_aa", "Spatial antialiasing", "Smooths jagged edges within each frame"],
+	["film_tonemap", "Film tone mapping", "AgX balances highlights and color"],
+	["anisotropy", "High texture filtering", "Keeps road textures sharp at shallow angles"],
+	["full_resolution", "Native 3D resolution", "Turns off reduced-resolution rendering"],
+	["high_geometry", "High geometry detail", "Holds detail farther from the camera"],
+]
 const BACKDROP_SHADER := """
 shader_type canvas_item;
 
@@ -54,6 +84,11 @@ var _track := 0
 var _players := 1
 var _local_index := -1
 var _address := ""
+var _graphics_quality := 1
+var _graphics_features := {}
+var _graphics_supported := {}
+var _graphics_custom := false
+var _graphics_returns_to_pause := false
 var _titles: Array = []
 var _routes: Array = []
 var _minimaps: Array[Minimap] = []
@@ -67,11 +102,15 @@ var _backdrop_material := ShaderMaterial.new()
 
 class RaceEffects extends Control:
 	const COLORS = [Color("#f7d57e"), Color("#fcf2d8"), Color("#7df3e5"), Color("#fc946e")]
+	const SOOT_SHADER := preload("res://ui/soot_cloud.gdshader")
 	var boost := 0.0
 	var obscured := 0.0
 	var _strength := 0.0
 	var _clock := 0.0
 	var _burst := -1.0
+	var _soot: ColorRect
+	var _soot_material: ShaderMaterial
+	var _soot_opacity := 0.0
 
 	func celebrate() -> void:
 		_burst = 0.0
@@ -83,9 +122,19 @@ class RaceEffects extends Control:
 			set_process(true)
 
 	func show_obscured(value: float) -> void:
-		if not is_equal_approx(obscured, value):
-			obscured = value
-			queue_redraw()
+		if is_equal_approx(obscured, value):
+			return
+		obscured = maxf(0.0, value)
+		if obscured > 0.0 and _soot == null:
+			_soot_material = ShaderMaterial.new()
+			_soot_material.shader = SOOT_SHADER
+			_soot = ColorRect.new()
+			_soot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			_soot.material = _soot_material
+			add_child(_soot)
+			_soot.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			_soot.hide()
+		set_process(true)
 
 	func _process(delta: float) -> void:
 		_clock += delta
@@ -94,18 +143,16 @@ class RaceEffects extends Control:
 			_burst += delta
 			if _burst > 2.6:
 				_burst = -1.0
+		var soot_target := smoothstep(0.0, 0.95, obscured)
+		if _soot != null and _soot_opacity != soot_target:
+			_soot_opacity = move_toward(_soot_opacity, soot_target, delta * 7.0)
+			_soot_material.set_shader_parameter("opacity", _soot_opacity)
+			_soot.visible = _soot_opacity > 0.0
 		queue_redraw()
-		set_process(_strength > 0.0 or _burst >= 0.0)
+		set_process(_strength > 0.0 or _burst >= 0.0 or _soot_opacity != soot_target)
 
 	func _draw() -> void:
 		var center := size * Vector2(0.5, 0.45)
-		if obscured > 0.0:
-			var fade := minf(obscured * 2.0, 1.0)
-			for grain in 18:
-				var x := fposmod(grain * 0.618034, 1.0)
-				var y := fposmod(grain * 0.414214 + 0.12, 1.0)
-				var radius := minf(size.x, size.y) * (0.11 + 0.025 * (grain % 4))
-				draw_circle(size * Vector2(x, y), radius, Color(0.8, 0.78, 0.69, 0.26 * fade), true, -1, true)
 		if _strength > 0.0:
 			for index in 20:
 				var angle := index * TAU / 20.0 + sin(index * 27.7) * 0.17
@@ -492,8 +539,9 @@ func _render_menu(focus_name := "") -> void:
 	_clear("menu")
 	_logo(_content, 53, 37)
 	_text(_content, "PURDUE  /  WEST LAFAYETTE", Rect2(92, 29, 420, 32), 17, GOLD, _label_font)
-	var menu_type := _text(_content, "M  /  TOGGLE MUSIC", Rect2(901, 29, 326, 32), 17, MUTED, _label_font)
+	var menu_type := _text(_content, "M  /  TOGGLE MUSIC", Rect2(805, 29, 230, 32), 17, MUTED, _label_font)
 	menu_type.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_button(_content, "GRAPHICS", Rect2(1060, 23, 168, 42), _show_graphics.bind(false))
 	_rect(_content, Rect2(52, 76, 1176, 1), FRAME)
 
 	_text(_content, "CAMPUS", Rect2(47, 87, 625, 87), 89, PAPER, _heading_font)
@@ -562,9 +610,11 @@ func _render_menu(focus_name := "") -> void:
 	_content.add_child(artwork)
 
 	_box(_content, Rect2(52, 639, 1176, 49), GLASS)
-	_text(_content, "P1   WASD drive  ·  SPACE drift  ·  E item  ·  R recover", Rect2(69, 647, 570, 34), 16, MUTED, _label_font)
+	var controls := "P1   WASD" if _players == 2 else "ARROWS / WASD"
+	var driving_keys := controls + " drive · SPACE drift · Q trick · E item · R recover"
+	_text(_content, driving_keys, Rect2(69, 647, 570, 34), 16, MUTED, _label_font)
 	if _players == 2:
-		_text(_content, "P2  ARROWS drive · SHIFT drift · ENTER item · BACKSPACE recover", Rect2(665, 647, 550, 34), 15, MUTED, _label_font)
+		_text(_content, "P2  ARROWS drive · SHIFT drift · CTRL trick · ENTER item · BACKSPACE recover", Rect2(665, 647, 550, 34), 14, MUTED, _label_font)
 	elif _players == 0:
 		var lan_hint := _text(_content, "SAME NETWORK   /   UDP 24680", Rect2(675, 647, 535, 34), 16, GOLD, _label_font)
 		lan_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -748,8 +798,11 @@ func _build_hud(player: int, players: int, effects: RaceEffects, time_trial: boo
 
 	var item_bounds := Rect2(16, bottom - 47, 213, 34) if split else Rect2(25, bottom - 76, 209, 53)
 	var item_panel := _box(_content, item_bounds, translucent)
+	item_panel.mouse_filter = Control.MOUSE_FILTER_PASS
 	var empty_item := "ITEM" if split else "—"
-	var item := _text(item_panel, empty_item, Rect2(10, 0, 137, 34) if split else Rect2(13, 25, 184, 22), 16 if split else 18)
+	var item_symbol := _text(item_panel, "", Rect2(9, 0, 27, 34) if split else Rect2(12, 24, 30, 25), 15, GOLD, _label_font)
+	item_symbol.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var item := _text(item_panel, empty_item, Rect2(38, 0, 109, 34) if split else Rect2(43, 25, 154, 22), 15 if split else 18)
 	item.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	var item_hint := _text(item_panel, "", Rect2(150, 5, 54, 24) if split else Rect2(13, 5, 190, 18),
 		14 if split else 13, tint, _label_font)
@@ -760,6 +813,7 @@ func _build_hud(player: int, players: int, effects: RaceEffects, time_trial: boo
 	var reserve_bounds := Rect2(item_bounds.end.x + 5.0, item_bounds.position.y,
 		reserve_width, item_bounds.size.y)
 	var reserve_panel := _box(_content, reserve_bounds, translucent)
+	reserve_panel.mouse_filter = Control.MOUSE_FILTER_PASS
 	_text(reserve_panel, "NEXT", Rect2(10, 1, reserve_width - 20, 15), 11, MUTED, _label_font)
 	var reserve_item := _text(reserve_panel, "—", Rect2(10, 15, reserve_width - 20,
 		18 if split else 31), 14 if split else 17)
@@ -797,6 +851,7 @@ func _build_hud(player: int, players: int, effects: RaceEffects, time_trial: boo
 	notice_panel.hide()
 	_hud.append({
 		"place": place, "lap": lap, "time": time, "item": item, "reserve_item": reserve_item, "speed": speed,
+		"item_symbol": item_symbol, "item_panel": item_panel, "reserve_panel": reserve_panel,
 		"place_heading": place_heading,
 		"time_heading": time_heading,
 		"item_status": item_status,
@@ -862,9 +917,15 @@ func show_item_status(player: int, guard: float, obscured: float, stagger: float
 	if stagger > 0.0:
 		indicators.append("SLOWED")
 	if obscured > 0.0:
-		indicators.append("CHALK CLOUD")
+		indicators.append(ItemCatalog.get_display_name("Chalk Cloud").to_upper())
 	fields.item_status.text = "  ·  ".join(indicators)
 	fields.effects.show_obscured(obscured)
+
+
+func show_flight(player: int, gliding: bool) -> void:
+	var label: Label = _hud[player].pace_label
+	label.text = "GLIDING" if gliding else "AIRBORNE"
+	label.add_theme_color_override("font_color", BOOST)
 
 
 func show_battle_stats(player: int, mode: int, points: int, shields: int, remaining: float, rank: int) -> void:
@@ -876,7 +937,7 @@ func show_battle_stats(player: int, mode: int, points: int, shields: int, remain
 
 
 func update_hud(player: int, lap: int, speed: float, place: int, item: String, elapsed: float,
-		boost_time: float = 0.0, drifting := false, drift_charge := 0.0, reserve_item := "") -> void:
+		boost_time: float = 0.0, drifting := false, drift_charge := 0.0, reserve_item := "", charges := 0) -> void:
 	if player < 0 or player >= _hud.size():
 		return
 	var fields := _hud[player]
@@ -890,8 +951,14 @@ func update_hud(player: int, lap: int, speed: float, place: int, item: String, e
 	fields.lap.text = "%d / 3" % clampi(lap, 1, 3)
 	var tenths := int(maxf(elapsed, 0.0) * 10.0)
 	fields.time.text = "%d:%02d.%d" % [int(tenths / 600.0), int(tenths / 10.0) % 60, tenths % 10]
-	fields.item.text = item if not item.is_empty() else fields.empty_item
-	fields.reserve_item.text = reserve_item if not reserve_item.is_empty() else "—"
+	var item_label := ItemCatalog.get_display_name(item)
+	fields.item.text = fields.empty_item if item_label.is_empty() else item_label + (" ×%d" % charges if charges > 1 else "")
+	fields.item_symbol.text = ItemCatalog.get_symbol(item)
+	fields.item_symbol.add_theme_color_override("font_color", ItemCatalog.get_tint(item))
+	fields.item_panel.tooltip_text = ItemCatalog.get_description(item)
+	var next_item := ItemCatalog.get_display_name(reserve_item)
+	fields.reserve_item.text = "—" if next_item.is_empty() else next_item
+	fields.reserve_panel.tooltip_text = ItemCatalog.get_description(reserve_item)
 	fields.speed.text = str(roundi(absf(speed)))
 	var active := not bool(fields.finished)
 	var boosting := active and boost_time > 0.0
@@ -960,7 +1027,7 @@ func _input(event: InputEvent) -> void:
 		_cancel_dialog.call()
 
 
-func _modal(title: String, cancel := Callable()) -> void:
+func _modal(title: String, cancel := Callable(), bounds := Rect2(384, 156, 512, 408)) -> void:
 	hide_pause()
 	_cancel_dialog = cancel
 	_previous_focus = get_viewport().gui_get_focus_owner()
@@ -975,9 +1042,9 @@ func _modal(title: String, cancel := Callable()) -> void:
 	var shade := _rect(_overlay, _backdrop, Color("#0c0907a6"))
 	shade.name = "Shade"
 	shade.mouse_filter = Control.MOUSE_FILTER_STOP
-	_box(_overlay, Rect2(384, 156, 512, 408), Color("#15120fe9"), Color("#cfb991a0"))
-	_track_band(_overlay, Rect2(385, 157, 291, 12))
-	_text(_overlay, title, Rect2(419, 188, 442, 66), 37, GOLD, _heading_font)
+	_box(_overlay, bounds, Color("#15120fe9"), Color("#cfb991a0"))
+	_track_band(_overlay, Rect2(bounds.position + Vector2.ONE, Vector2(291, 12)))
+	_text(_overlay, title, Rect2(bounds.position + Vector2(35, 22), Vector2(bounds.size.x - 70, 66)), 37, GOLD, _heading_font)
 
 
 func show_pause() -> void:
@@ -985,11 +1052,67 @@ func show_pause() -> void:
 		return
 	var online := _local_index >= 0
 	_modal("ONLINE RACE" if online else "RACE PAUSED")
-	var resume := _button(_overlay, "RESUME RACE", Rect2(419, 278, 442, 56), _resume, true)
+	var resume := _button(_overlay, "RESUME RACE", Rect2(419, 262, 442, 49), _resume, true)
 	if not online:
-		_button(_overlay, "RESTART RACE", Rect2(419, 351, 442, 56), _restart)
-	_button(_overlay, "LEAVE RACE" if online else "MAIN MENU", Rect2(419, 424 if not online else 351, 442, 56), _menu)
+		_button(_overlay, "RESTART RACE", Rect2(419, 321, 442, 49), _restart)
+	_button(_overlay, "GRAPHICS", Rect2(419, 321 if online else 380, 442, 49), _show_graphics.bind(true))
+	_button(_overlay, "LEAVE RACE" if online else "MAIN MENU", Rect2(419, 380 if online else 439, 442, 49), _menu)
 	resume.grab_focus()
+
+
+func set_graphics_quality(value: int, features: Dictionary, supported: Dictionary, custom: bool) -> void:
+	_graphics_quality = value
+	_graphics_features = features
+	_graphics_supported = supported
+	_graphics_custom = custom
+
+
+func _show_graphics(from_pause: bool, focus_key := "") -> void:
+	_graphics_returns_to_pause = from_pause
+	_modal("GRAPHICS", _close_graphics, Rect2(202, 72, 876, 576))
+	for quality in GRAPHICS_NAMES.size():
+		var selected := quality == _graphics_quality
+		var caption: String = GRAPHICS_NAMES[quality]
+		if selected and _graphics_custom:
+			caption += " · CUSTOM"
+		var row := _button(_overlay, caption, Rect2(237 + quality * 203, 161, 197, 40),
+			_choose_graphics.bind(quality), selected)
+		row.tooltip_text = GRAPHICS_DESCRIPTIONS[quality]
+		if selected and focus_key.is_empty():
+			row.grab_focus()
+	for index in GRAPHICS_FEATURES.size():
+		var feature: Array = GRAPHICS_FEATURES[index]
+		var key: String = feature[0]
+		var supported: bool = _graphics_supported.get(key, false)
+		var enabled: bool = _graphics_features.get(key, false)
+		var state := ("ON" if enabled else "OFF") if supported else "UNAVAILABLE"
+		var column := index / 9
+		var row := _button(_overlay, "%s  ·  %s" % [feature[1], state],
+			Rect2(237 + column * 409, 216 + (index % 9) * 39, 397, 35),
+			_choose_graphics_feature.bind(key, not enabled), supported and enabled)
+		row.add_theme_font_size_override("font_size", 16)
+		row.tooltip_text = feature[2] if supported else "%s. Requires a supported renderer." % feature[2]
+		row.disabled = not supported
+		if focus_key == key and supported:
+			row.grab_focus()
+	_text(_overlay, "Hardware ray tracing unavailable in Godot 4.7.2", Rect2(237, 582, 595, 39), 16, MUTED)
+	_button(_overlay, "BACK", Rect2(873, 582, 170, 40), _close_graphics)
+
+
+func _choose_graphics(value: int) -> void:
+	graphics_quality_requested.emit(value)
+	_show_graphics(_graphics_returns_to_pause)
+
+
+func _choose_graphics_feature(key: String, enabled: bool) -> void:
+	graphics_feature_requested.emit(key, enabled)
+	_show_graphics(_graphics_returns_to_pause, key)
+
+
+func _close_graphics() -> void:
+	hide_pause()
+	if _graphics_returns_to_pause:
+		show_pause()
 
 
 func hide_pause() -> void:
@@ -1034,12 +1157,12 @@ func set_grand_prix_round(round_number: int, round_count: int) -> void:
 		fields.place_heading.text = "GP  ·  RACE %d/%d" % [round_number, round_count]
 
 
-func show_grand_prix_clock(player: int, remaining: int, finished: bool, drivers_left: int) -> void:
+func show_grand_prix_clock(player: int, remaining: int, finished: bool) -> void:
 	var fields := _hud[player]
 	fields.time_heading.text = "TIME LEFT"
 	fields.time.text = "%d:%02d" % [remaining / 60, remaining % 60]
 	if finished:
-		fields.notice_label.text = "FINISHED  ·  %d RACING" % drivers_left
+		fields.notice_label.text = "FINISHED  ·  WAITING"
 
 
 func show_championship_results(entries: Array[Dictionary], round_number: int, round_count: int,

@@ -32,10 +32,21 @@ godot4 --path .
 | Steer | A / D | Left / Right | Left stick |
 | Drift | Space | Shift | A |
 | Use item | E | Enter | X |
+| Air trick | Q | Ctrl | RB / R1 |
 | Recover to track | R | Backspace | Y |
 | Pause | Escape | Escape | Start |
 
-Hold drift through a turn until **Boost Ready** appears, then release for a boost. Release at **Full Charge** for a longer boost. Collect track pickups to hold up to two items. Use Item spends one charge from the active slot. When its charges run out, the **Next** item moves into its place. The pickup pool changes with race position. Use Safety Flag to block hits or Bell Burst to clear nearby hazards. Press **M** to toggle the soundtrack. Each course saves its best race time locally.
+The arrow keys also drive in Solo and LAN. To slide, turn while holding accelerate and brake. The dedicated drift button is also available. A slide carries your entry momentum, so slow down or set your line before the corner. Only clean cornering builds charge. Release drift when **Boost Ready** appears, or hold for **Full Charge** and a longer boost. A rail hit or a hard kart impact wipes the charge.
+
+Drive over track pads to boost, bounce, or deploy your glider. Press the trick button while airborne for a boost on landing. Hard wall impacts shed much more speed than light scrapes.
+
+Collect track pickups to hold up to two items. Use Item spends one charge from the active slot. When its charges run out, the **Next** item moves into its place. The pickup pool changes with race position. Use Safety Flag to block hits or Bell Burst to clear nearby hazards. Press **M** to toggle the soundtrack. Each course saves its best race time locally.
+
+## Graphics
+
+Open **Graphics** from the main menu or pause screen. **Ultra** is the default on a fresh install and enables the supported lighting and image-quality options. **Performance** lowers 3D resolution and shadow quality. The panel has individual switches for lighting, atmospheric effects, photographic materials and sky, antialiasing, texture filtering, resolution, and geometry detail. Changes apply live and are saved on this device. Select a preset to restore its defaults.
+
+Forward+ supports ray-marched global illumination (SDFGI), screen-space reflections and indirect lighting, contact shading, and volumetric atmosphere. Godot 4.7.2 has no hardware ray-traced rendering mode. The graphics panel marks unavailable effects for the active renderer.
 
 ## Time Trial
 
@@ -45,7 +56,7 @@ Choose **Solo**, select a course, then choose **Time Trial**. Complete three lap
 
 Choose **Grand Prix** in Solo or Split Screen, or **Host Grand Prix** in LAN. The series starts on the selected course and runs three laps on each course. First place earns six points and sixth place earns one. Ties go to the driver with more wins, then more second places and so on. If those counts match, the latest result decides.
 
-Round results show race times, points earned, and cumulative standings. Drivers still on course when time expires are placed by distance traveled. **Next Race** carries the standings forward and sets the grid by the previous finish order. **Replay Round** rolls back that round’s points and keeps the original item deck. **New Grand Prix** starts the series over. In LAN, the host controls advancement and replay. A disconnect ends the current series, and the host starts a fresh series when a driver joins again.
+Round results appear as soon as all human drivers finish or the race time limit expires. Drivers still on course are placed by race progress. **Next Race** carries the standings forward and sets the grid by the previous round’s order. **Replay Round** rolls back that round’s points and keeps the original item deck. **New Grand Prix** starts the series over. In LAN, the host controls advancement and replay. A disconnect ends the current series, and the host starts a fresh series when a driver joins again.
 
 ## Local multiplayer
 

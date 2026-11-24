@@ -43,6 +43,11 @@ func _run() -> void:
 	_steal_and_hop()
 	for item in Catalog.ITEMS:
 		_expect(_used.has(item), "Roster entry exercised: " + item)
+		_expect(not Catalog.get_display_name(item).is_empty() and not Catalog.get_description(item).is_empty()
+			and not Catalog.get_symbol(item).is_empty() and Catalog.get_tint(item).a == 1.0,
+			"Roster entry has readable HUD metadata: " + item)
+	_expect(Catalog.get_display_name("").is_empty() and Catalog.get_description("unknown").is_empty()
+		and Catalog.get_symbol("unknown").is_empty(), "Empty and unknown items have safe HUD metadata")
 	if _failures == 0:
 		print("Item roster checks passed for %d items" % _used.size())
 	quit(0 if _failures == 0 else 1)

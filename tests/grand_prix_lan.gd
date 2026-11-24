@@ -49,17 +49,26 @@ func _host() -> bool:
 	if not _check(_game.state == "network" and _game.lan.is_host, "Host Grand Prix menu opens the server"):
 		return false
 	print("LAN Grand Prix host listening")
+	if not await _wait_for(func(): return _game.state == "grid", "Host receives the starting grid"):
+		return false
+	for i in range(2, _game.karts.size()):
+		_game.karts[i]._bot = false
 	if not await _wait_for(func(): return _game.karts.size() == 6 and _game.karts[1].speed > 5.0,
 			"Guest acceleration moves its own kart on the host"):
 		return false
 	if not _check(_game.state == "race" and _game.karts[0].speed == 0.0, "Guest input does not move the host kart"):
 		return false
-	_stage_finish(FIRST_ORDER, 2)
+	_stage_finish(FIRST_ORDER, 1)
 	await create_timer(0.2).timeout
-	if not _check(_game.state == "race" and _game.finish_times.size() == 2, "Classification waits for the rest of the field"):
+	if not _check(_game.state == "race" and _game.finish_times.size() == 1, "Classification waits for the other human"):
 		return false
-	_stage_finish(FIRST_ORDER, FIRST_ORDER.size())
-	if not await _host_results([FIRST_ORDER], false, [1, 0, 2, 3, 4, 5], [6, 5, 4, 3, 2, 1]):
+	for place in range(2, FIRST_ORDER.size()):
+		var kart = _game.karts[FIRST_ORDER[place]]
+		var progress := 40.0 - float(place) * 6.0
+		kart._place_on_route(progress, 0.0)
+		kart.progress = progress
+	_stage_finish(FIRST_ORDER, 2)
+	if not await _host_results([FIRST_ORDER], false, [1, 0, 2, 3, 4, 5], [6, 5, 4, 3, 2, 1], 2):
 		return false
 	_game.ui.championship_advance_requested.emit()
 	if not _check_round(0, 1, [FIRST_ORDER]):
@@ -81,7 +90,6 @@ func _host() -> bool:
 	_game.karts[4].progress = 30.0
 	_game.karts[5]._place_on_route(12.0, 0.0)
 	_game.karts[5].progress = 12.0
-	_game.elapsed = _game._grand_prix_deadline()
 	if not await _host_results([FIRST_ORDER, REPLAY_ORDER], true, [1, 2, 0, 3, 4, 5], [12, 9, 9, 6, 4, 2], 4):
 		return false
 	_game.ui.championship_restart_requested.emit()
@@ -111,7 +119,7 @@ func _guest(address: String) -> bool:
 	if not moved:
 		return false
 
-	if not await _guest_results([FIRST_ORDER], false, [1, 0, 2, 3, 4, 5], [6, 5, 4, 3, 2, 1]):
+	if not await _guest_results([FIRST_ORDER], false, [1, 0, 2, 3, 4, 5], [6, 5, 4, 3, 2, 1], 2):
 		return false
 	if not await _guest_round(0, 1, [FIRST_ORDER]):
 		return false

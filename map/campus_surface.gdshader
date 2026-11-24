@@ -9,6 +9,9 @@ uniform bool tint_vertices = false;
 uniform sampler2D verge_finish : filter_linear_mipmap, repeat_enable;
 uniform bool baked_verge = false;
 uniform int barrier_profile = 0;
+uniform sampler2D campus_detail : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float photo_weight : hint_range(0.0, 1.0) = 1.0;
+global uniform float campus_photo_quality;
 
 varying vec3 position_world;
 varying vec3 normal_world;
@@ -34,6 +37,26 @@ float detail_visibility(vec2 footprint) {
 
 float filtered_noise(vec2 point, vec2 footprint) {
 	return (noise_field(point) - 0.5) * detail_visibility(footprint);
+}
+
+// Packed photographic diffuse and displacement detail. All channels are data,
+// including sandstone in alpha, so this sampler stays in linear space.
+vec4 ground_photo(vec2 uv, float variation, float quality) {
+	vec4 grain = texture(campus_detail, uv);
+	if (quality > 0.75) {
+		// Break up repeated details without stretching the photographed aggregate.
+		vec2 alternate = vec2(-uv.y, uv.x) + vec2(0.37, 0.73);
+		grain = mix(grain, texture(campus_detail, alternate), 0.16 + variation * 0.29);
+	}
+	return grain - 0.5;
+}
+
+float brick_photo(vec2 tiles, vec2 tile_dx, vec2 tile_dy) {
+	float selection = floor(hash_cell(floor(tiles) + 37.0) * 4.0);
+	vec2 quadrant = vec2(mod(selection, 2.0), floor(selection * 0.5));
+	vec2 uv = (quadrant + mix(vec2(0.025), vec2(0.975), fract(tiles))) * 0.5;
+	// Use the unwrapped coordinates to choose a mip at brick boundaries.
+	return textureGrad(campus_detail, uv, tile_dx * 0.475, tile_dy * 0.475).b - 0.5;
 }
 
 float joint(vec2 tiles, vec2 footprint) {
@@ -67,6 +90,7 @@ void fragment() {
 	}
 	vec2 ground = position_world.xz;
 	vec2 ground_footprint = fwidth(ground);
+	float photo = campus_photo_quality * photo_weight;
 	float relief = 0.0;
 	float occlusion = 1.0;
 	ROUGHNESS = 0.87;
@@ -81,6 +105,16 @@ void fragment() {
 		ROUGHNESS = 0.89 + patch * 0.08 + tips * 0.06;
 		SPECULAR = 0.26;
 		relief = clumps * 0.007 + tips * 0.004;
+		if (photo > 0.0) {
+			float grass = ground_photo(ground * 0.5, patch, photo).g * photo;
+			float dry = smoothstep(0.37, 0.75, noise_field(ground * 0.062) * 0.66 + patch * 0.34);
+			vec3 turf_mix = mix(vec3(0.90, 1.02, 0.99), vec3(1.66, 1.12, 0.63), dry);
+			base *= mix(vec3(1.0), turf_mix, photo);
+			base *= 1.0 + grass * vec3(1.64, 1.31, 0.94);
+			ROUGHNESS = mix(ROUGHNESS - grass * 0.14, 0.93, dry * photo);
+			relief += grass * 0.028;
+			occlusion = 1.0 + min(0.0, grass) * 0.44;
+		}
 	} else if (finish == 1) {
 		float grain = filtered_noise(ground * 23.0, ground_footprint * 23.0);
 		float aggregate = filtered_noise(ground * 6.0, ground_footprint * 6.0);
@@ -92,6 +126,13 @@ void fragment() {
 		SPECULAR = 0.29;
 		relief = (grain * 0.0017 + aggregate * 0.0025) * (1.0 - tire * 0.24);
 		occlusion = 1.0 - edge * 0.13;
+		if (photo > 0.0) {
+			float pavement = ground_photo(ground * 0.5, wear, photo).r * photo;
+			base *= 1.0 + pavement * (1.88 - tire * 0.31);
+			ROUGHNESS -= pavement * 0.19;
+			relief += pavement * (0.012 - tire * 0.004);
+			occlusion *= 1.0 + min(0.0, pavement) * 0.28;
+		}
 		if (abs(ground.x - 160.55) < 5.5 && ground.y > 144.5 && ground.y < 212.5) {
 			float lobby = smoothstep(144.5, 151.0, ground.y) * (1.0 - smoothstep(205.0, 212.5, ground.y));
 			float slab = joint(ground / 1.75, ground_footprint / 1.75);
@@ -112,6 +153,12 @@ void fragment() {
 		SPECULAR = 0.35;
 		relief = (slab - 0.87) * 0.003 + sand * 0.0014;
 		occlusion = mix(0.86, 1.0, slab);
+		if (photo > 0.0) {
+			float stone = ground_photo(ground / vec2(1.31, 0.44), shade + 0.5, photo).a * photo * slab;
+			base *= 1.0 + stone * 1.52;
+			ROUGHNESS -= stone * 0.17;
+			relief += stone * 0.008;
+		}
 	} else if (finish == 3 || finish == 4 || finish == 7) {
 		float horizontal = abs(normal_world.x) > abs(normal_world.z) ? position_world.z : position_world.x;
 		vec2 p = vec2(horizontal, position_world.y);
@@ -119,12 +166,16 @@ void fragment() {
 			p = ground;
 		}
 		vec2 scale = vec2(0.53, 0.21);
-		if (finish == 4) {
+		if (finish == 3 && photo > 0.0) {
+			scale = vec2(0.24, 0.080);
+		} else if (finish == 4) {
 			scale = vec2(1.14, 0.55);
 		} else if (finish == 7) {
 			scale = vec2(0.80, 0.16);
 		}
 		vec2 tiles = p / scale;
+		vec2 tile_dx = dFdx(tiles);
+		vec2 tile_dy = dFdy(tiles);
 		vec2 footprint = fwidth(tiles);
 		tiles.x += mod(floor(tiles.y), 2.0) * 0.5;
 		float face = joint(tiles, footprint);
@@ -148,29 +199,32 @@ void fragment() {
 				base = mix(mortar, base, face);
 				ROUGHNESS = mix(0.96, 0.77 + patina * 0.13 + pores * 0.09, face);
 				relief = (face - 0.87) * 0.0035 + pores * face * 0.0021;
+				if (photo > 0.0) {
+					float brick = brick_photo(tiles, tile_dx, tile_dy) * photo * face * detail_visibility(footprint);
+					base *= 1.0 + brick * 1.35;
+					ROUGHNESS -= brick * 0.17;
+					relief += brick * 0.004;
+				}
 			} else {
 				base *= 0.92 + shade * 0.13 + patina * 0.14 + pores * 0.15 * face;
 				base *= mix(0.75, 1.0, face);
 				ROUGHNESS = mix(0.94, 0.67 + patina * 0.17 + pores * 0.12, face);
 				relief = (face - 0.87) * 0.0036 + pores * face * 0.0016;
+				if (photo > 0.0) {
+					float stone = ground_photo(p / vec2(1.31, 0.44), patina, photo).a * photo * face;
+					base *= 1.0 + stone * 1.40;
+					ROUGHNESS -= stone * 0.13;
+					relief += stone * 0.006;
+				}
 			}
 			SPECULAR = 0.35;
 			occlusion = mix(0.75, 1.0, face);
 		}
 	} else if (finish == 5) {
-		vec3 look = normalize(CAMERA_POSITION_WORLD - position_world);
-		float reflection = 1.0 - abs(dot(normal_world, look));
-		vec3 reflected = reflect(-look, normal_world);
-		float sky = smoothstep(-0.28, 0.28, reflected.y);
 		float panel = noise_field(position_world.xz * 0.84 + position_world.y * 0.41);
-		vec2 clouds = reflected.xz * 3.9 + reflected.y * vec2(2.1, 9.7) + position_world.xz * 0.021;
-		float cloud_form = noise_field(clouds) * 0.69 + noise_field(clouds * 2.5) * 0.31;
-		float cloud = smoothstep(0.51, 0.76, cloud_form) * sky;
-		base = mix(base * 0.42, base * vec3(1.00, 1.19, 1.29), sky) * (0.83 + panel * 0.28);
-		base += reflection * vec3(0.042, 0.074, 0.095) + cloud * vec3(0.135, 0.153, 0.169);
-		EMISSION = base * (0.045 + sky * 0.07);
-		ROUGHNESS = 0.22;
-		SPECULAR = 0.52;
+		base *= mix(0.58, 0.74, panel);
+		ROUGHNESS = mix(0.12, 0.22, panel);
+		SPECULAR = 0.50;
 	} else if (finish == 6) {
 		float leaf = noise_field(position_world.xz * 8.5 + position_world.y * 3.6);
 		base *= 0.73 + leaf * 0.38 + max(normal_world.y, 0.0) * 0.22;
@@ -215,6 +269,7 @@ void fragment() {
 	if (finish != 5 && finish != 6 && finish != 8) {
 		NORMAL = relief_normal(normalize(NORMAL), VERTEX, relief);
 	}
+	ROUGHNESS = clamp(ROUGHNESS, 0.0, 1.0);
 	AO = occlusion;
 	ALBEDO = base;
 }

@@ -11,11 +11,11 @@ var _time := 0.0
 
 
 func build(route: PackedVector3Array) -> void:
-	var curve := Curve3D.new()
-	for point in route:
-		curve.add_point(point)
-	curve.add_point(route[0])
-	var length := curve.get_baked_length()
+	var distances := PackedFloat32Array([0.0])
+	for i in route.size():
+		var edge := route[(i + 1) % route.size()] - route[i]
+		distances.append(distances[-1] + Vector2(edge.x, edge.z).length())
+	var length := distances[-1]
 	var brass := _material(Color("#d6a448"), 0.52, 0.27)
 	var trim := _material(Color("#fff1a8"), 0.26, 0.23)
 	var obsidian := _material(Color("#293343"), 0.38, 0.42)
@@ -26,13 +26,18 @@ func build(route: PackedVector3Array) -> void:
 
 	for fraction in Kart.PICKUP_FRACTIONS:
 		var at: float = fraction * length
-		var center := curve.sample_baked(at)
-		var tangent := curve.sample_baked(at - 0.8).direction_to(curve.sample_baked(at + 0.8))
-		var right := Vector3(tangent.z, 0.0, -tangent.x)
+		var segment := 0
+		while distances[segment + 1] < at:
+			segment += 1
+		var start := route[segment]
+		var end := route[(segment + 1) % route.size()]
+		var center := start.lerp(end, inverse_lerp(distances[segment], distances[segment + 1], at))
+		var tangent := start.direction_to(end)
+		var right := Vector3(tangent.z, 0.0, -tangent.x).normalized()
 		for lane in [-1, 0, 1]:
 			var stand := Node3D.new()
 			stand.position = center + right * (lane * ROW_SPACING)
-			stand.rotation.y = atan2(tangent.x, tangent.z)
+			stand.basis = Basis.looking_at(-tangent)
 			add_child(stand)
 			_disc(stand, Vector3.UP * 0.024, 0.83, 0.92, 0.036, obsidian)
 			_ring(stand, Vector3.UP * 0.048, 0.67, 0.75, glow).scale.y = 0.33

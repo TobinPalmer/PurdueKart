@@ -46,6 +46,9 @@ func key(code: Key, pressed: bool):
 func check_split_keyboard():
 	var first = game.karts[0]
 	var second = game.karts[1]
+	# Test control routing without a bot transferring momentum to a parked player.
+	for index in range(2, game.karts.size()):
+		game.karts[index]._bot = false
 	var first_progress: float = first.progress
 	key(KEY_W, true)
 	for frame in 60:
@@ -84,20 +87,58 @@ func check_split_keyboard():
 		and game.ui._hud[1].item.text == "Grip" and game.ui._hud[1].reserve_item.text == "—",
 		"Enter uses only the second player's item and updates their queue")
 	key(KEY_ENTER, false)
+	for index in range(2, game.karts.size()):
+		game.karts[index]._bot = true
+
+func check_brake_drift_controls() -> void:
+	game.start_race(0, 1)
+	key(KEY_UP, true)
+	key(KEY_RIGHT, true)
+	var grip: Array = game.controls(0)
+	check(grip[0] == 1.0 and grip[1] == -1.0 and not grip[2],
+		"Solo arrows accelerate and steer under grip")
+	key(KEY_DOWN, true)
+	var slide: Array = game.controls(0)
+	check(slide[0] > 0.0 and slide[0] < 1.0 and slide[2],
+		"Braking while accelerating and steering requests a slide")
+	key(KEY_RIGHT, false)
+	check(game.controls(0)[2], "Holding the brake keeps the slide requested through neutral steer")
+	key(KEY_UP, false)
+	var brake: Array = game.controls(0)
+	check(brake[0] == -1.0 and not brake[2], "Brake alone slows the kart without requesting a slide")
+	key(KEY_DOWN, false)
+	game.open_menu()
 
 func run():
 	var original_frame_limit := Engine.max_fps
 	Engine.max_fps = 0
 	game = load("res://main.tscn").instantiate()
 	var record_path := "user://race_flow_%d_%d.cfg" % [OS.get_process_id(), Time.get_ticks_usec()]
+	var graphics_path := record_path.get_basename() + "_graphics.cfg"
 	var saved := ConfigFile.new()
 	saved.set_value("best_time", "0", "invalid")
 	saved.set_value("best_time", "1", 1.0)
 	check(saved.save(record_path) == OK, "Create isolated course records")
 	game.records_path = record_path
+	game.graphics_path = graphics_path
 	root.add_child(game)
 	await process_frame
 	check(game.state == "menu","Initial menu")
+	check(game.graphics_quality == 3, "Fresh graphics settings default to Ultra")
+	game.ui._show_graphics(false)
+	game.ui._choose_graphics(1)
+	game.ui._choose_graphics(3)
+	check(game.graphics_quality == 3 and game.ui._graphics_quality == 3, "Ultra applies live from the graphics dialog")
+	game.ui._choose_graphics_feature("distance_haze", false)
+	check(not game.race_world.environment.fog_enabled and game.ui._graphics_custom,
+		"Turning off distance haze updates the active environment and marks the preset custom")
+	var graphics := ConfigFile.new()
+	check(graphics.load(graphics_path) == OK and graphics.get_value("graphics", "quality", -1) == 3,
+		"Graphics preset persists independently of race records")
+	check(graphics.get_value("graphics", "features", {}) == {"distance_haze": false},
+		"An individual graphics switch persists as a preset override")
+	game.ui._close_graphics()
+	check_brake_drift_controls()
 	var menu_focus := root.gui_get_focus_owner()
 	game.ui._join_dialog()
 	var escape := InputEventKey.new()
@@ -188,6 +229,17 @@ func run():
 	game.open_menu()
 	check(not game._time_trial and game.pads.visible, "Leaving Time Trial restores race pickups")
 	game.records_path = ""
+	game.start_championship(1, 1)
+	var solo = game.karts[0]
+	solo.lap = 3
+	solo.progress = solo.get_route_length() * 3.0 - 0.05
+	solo._place_on_route(solo.progress, 0.0)
+	solo.speed = 16.0
+	game.state = "race"
+	game._physics_process(1.0 / 60.0)
+	check(game.state == "results" and game.finish_times.size() == 1,
+		"Solo Grand Prix shows standings on the player's finish tick")
+	game.open_menu()
 	game.ui.championship_requested.emit(1, 2)
 	check(game.course == 1 and game.cameras.size() == 2 and game._championship.get_race_index() == 0,
 		"Grand Prix starts on the selected course in split-screen")
@@ -198,12 +250,22 @@ func run():
 	check(game._grand_prix_finish_time(game.karts[1], line - 0.1, 1.0 / 60.0)
 		< game._grand_prix_finish_time(game.karts[0], line - 0.3, 1.0 / 60.0),
 		"Grand Prix orders same-tick crossings by crossing time and not driver ID")
-	game.finish_times = {0: 91.0, 1: 93.0, 4: 94.0, 3: 95.0, 2: 96.0}
+	game.finish_times = {0: 91.0}
 	game.elapsed = 100.0
-	check(not game._grand_prix_finished(), "Grand Prix lets the field race after both players finish")
-	game.elapsed = 108.0
-	check(game._grand_prix_finished(), "Grand Prix classifies the field after the finish window")
-	game.end_race()
+	check(not game._grand_prix_finished(), "Grand Prix waits for the second human driver")
+	game.elapsed = 136.0
+	check(game._grand_prix_finished(), "The finish window prevents a stalled human driver from holding up the round")
+	game.elapsed = 93.0
+	game.finish_times[1] = 93.0
+	game.karts[2].progress = 12.0
+	game.karts[3].progress = 20.0
+	game.karts[4].progress = 30.0
+	game.karts[5].progress = 4.0
+	game.state = "race"
+	game._physics_process(1.0 / 60.0)
+	check(game.state == "results" and game.finish_times.size() == 2
+		and game._championship.get_round_results() == [[0, 1, 4, 3, 2, 5]],
+		"Grand Prix closes on the last human finish and places unfinished AI by progress")
 	check(game._championship.get_standings()[0].points == 6 and game.ui._page == "results",
 		"Grand Prix applies points and shows standings")
 	game.ui.championship_advance_requested.emit()
@@ -231,7 +293,14 @@ func run():
 	await create_timer(0.4).timeout
 	game = load("res://main.tscn").instantiate()
 	game.records_path = record_path
+	game.graphics_path = graphics_path
 	root.add_child(game)
+	check(game.graphics_quality == 3, "Saved graphics quality reloads on startup")
+	check(game.graphics_overrides == {"distance_haze": false} and not game.race_world.environment.fog_enabled,
+		"Saved graphics overrides reapply to the new environment")
+	game.set_graphics_quality(3)
+	check(game.graphics_overrides.is_empty() and game.race_world.environment.fog_enabled,
+		"Reselecting Ultra restores its default effects")
 	check(game.records.get_value("best_time", "0") == saved.get_value("best_time", "0")
 		and game.records.get_value("best_time", "1") == 1.0,
 		"Restart restores both courses and preserves a faster Union Run record")
@@ -247,5 +316,6 @@ func run():
 	check(Engine.max_fps == 120, "Scene teardown restores the previous frame limit")
 	Engine.max_fps = original_frame_limit
 	check(DirAccess.remove_absolute(record_path) == OK, "Clean up isolated course records")
+	check(DirAccess.remove_absolute(graphics_path) == OK, "Clean up isolated graphics settings")
 	print("Race flow verification failures: ",failures)
 	quit(1 if failures else 0)

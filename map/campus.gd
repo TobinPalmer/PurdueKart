@@ -5,10 +5,12 @@ const HALF_WIDTH := 4.4
 const LAYOUT_PATH := "res://map/campus_layout.json"
 const LANDMARKS_PATH := "res://map/campus_buildings.glb"
 const SURFACE_SHADER := preload("res://map/campus_surface.gdshader")
+const CAMPUS_DETAIL := preload("res://art/surface/campus-detail.png")
 const BANNER_SHADER := preload("res://map/course_banner.gdshader")
 const ContextArchitecture := preload("res://map/context_architecture.gd")
 const CampusEvent := preload("res://map/campus_event.gd")
 const CampusStreetscape := preload("res://map/campus_streetscape.gd")
+const CourseFeatures := preload("res://map/course_features.gd")
 const FOLIAGE_SHADER := preload("res://map/foliage_cards.gdshader")
 const STEAM_GANTRY := Vector2(6, 0)
 const FOUNTAIN_GARDEN := Vector2(48, -16.5)
@@ -46,6 +48,8 @@ const STONE_COLORS := [Color("#d9c3a3"), Color("#c8b293"), Color("#bcb6a4")]
 
 var titles: Array[String] = ["Bell Tower Circuit", "Union Run"]
 var route := PackedVector3Array()
+var route_widths := PackedFloat32Array()
+var course_devices: Array[Vector2i] = []
 var _layout: Dictionary
 var _content: Node3D
 var _materials: Dictionary
@@ -75,7 +79,11 @@ func build(index: int) -> void:
 	for point: Array in _layout["routes"][course_index]:
 		route.append(_point(point))
 
+	route_widths = CourseFeatures.apply(course_index, route)
+	course_devices = CourseFeatures.devices(course_index)
+	_build_course_ground(course_index)
 	_build_track(course_index)
+	_build_course_structures(course_index)
 	_build_verges(course_index)
 	var streetscape := CampusStreetscape.new()
 	streetscape.name = "Straightaway streetscape"
@@ -122,7 +130,8 @@ func _material(label: String, color: Color, emit: float = 0.0) -> StandardMateri
 	return material
 
 
-func _surface_material(label: String, color: Color, finish: Finish, tinted: bool = false, baked: bool = false) -> ShaderMaterial:
+func _surface_material(label: String, color: Color, finish: Finish, tinted: bool = false,
+		baked: bool = false, photographic: bool = true) -> ShaderMaterial:
 	if _materials.has(label):
 		return _materials[label]
 	var material := ShaderMaterial.new()
@@ -131,6 +140,10 @@ func _surface_material(label: String, color: Color, finish: Finish, tinted: bool
 	material.set_shader_parameter("ink", color)
 	material.set_shader_parameter("finish", finish)
 	material.set_shader_parameter("tint_vertices", tinted)
+	if photographic:
+		material.set_shader_parameter("campus_detail", CAMPUS_DETAIL)
+	else:
+		material.set_shader_parameter("photo_weight", 0.0)
 	if baked:
 		material.set_shader_parameter("verge_finish", VERGE_FINISHES)
 		material.set_shader_parameter("baked_verge", true)
@@ -154,17 +167,6 @@ func _box(at: Vector3, dimensions: Vector3, material: Material) -> MeshInstance3
 	return node
 
 
-func _collision_box(at: Vector3, dimensions: Vector3) -> void:
-	var body := StaticBody3D.new()
-	body.position = at
-	var shape := BoxShape3D.new()
-	shape.size = dimensions
-	var collision := CollisionShape3D.new()
-	collision.shape = shape
-	body.add_child(collision)
-	_content.add_child(body)
-
-
 func _triangle(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, normal: Vector3) -> void:
 	for vertex: Vector3 in [a, b, c]:
 		surface.set_normal(normal)
@@ -178,14 +180,10 @@ func _quad(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3)
 
 
 func _build_static_context() -> void:
-	# Keep one copy of the shared geometry and ground collider mounted for both courses.
+	# Keep one copy of the shared landmarks mounted for both courses.
 	_content = Node3D.new()
 	_content.name = "CampusContext"
 	add_child(_content)
-	var grass := _surface_material("Mown campus lawn", Color("#3b6334"), Finish.TURF)
-	var ground := _box(Vector3(0, -0.58, 25), Vector3(1040, 1, 940), grass)
-	ground.name = "Campus Ground"
-	_collision_box(ground.position, ground.mesh.size)
 	_build_context(_layout)
 
 
@@ -199,16 +197,91 @@ func _build_context(layout: Dictionary) -> void:
 			_content.add_child(campus)
 			_finish_landmarks(campus)
 
+	_build_context_facades(layout["buildings"])
+
+
+func _build_course_ground(course: int) -> void:
+	var tunnel: Vector4i = CourseFeatures.UNDERPASSES[course]
+	var opening := PackedVector2Array()
+	for i in range(tunnel.x, tunnel.w + 1):
+		for side: float in [-1.0, 1.0]:
+			var point := route[i] + _track_side(i) * (route_widths[i] * side)
+			opening.append(Vector2(point.x, point.z))
+	opening = Geometry2D.convex_hull(opening)
+	opening.resize(opening.size() - 1)
+	var bounds := _point_bounds(opening)
+	var ground := _surface()
+	var terrain := PackedVector2Array([Vector2(-520, -445), Vector2(520, -445), Vector2(520, 495), Vector2(-520, 495)])
+	_flat_outside(ground, terrain, opening, bounds, -0.08)
+	var ground_mesh := ground.commit()
+	var lawn := _mesh_node(ground_mesh, _surface_material("Mown campus lawn", Color("#3b6334"), Finish.TURF))
+	lawn.name = "Campus Ground"
+	_mesh_collision(ground_mesh, "Campus Ground Surface")
+
 	var paths := _surface()
-	for road: Array in layout["roads"]:
+	for road: Array in _layout["roads"]:
 		var half := float(road[0]) * 0.5
 		for i in range(2, road.size()):
-			var a := _point(road[i - 1], -0.068)
-			var b := _point(road[i], -0.068)
-			var side := (b - a).normalized().cross(Vector3.UP) * half
-			_quad(paths, a + side, a - side, b - side, b + side)
+			var a := Vector2(road[i - 1][0], road[i - 1][1])
+			var b := Vector2(road[i][0], road[i][1])
+			var side := (b - a).normalized().orthogonal() * half
+			_flat_outside(paths, PackedVector2Array([a + side, a - side, b - side, b + side]),
+				opening, bounds, -0.068)
 	_mesh_node(paths.commit(), _surface_material("Campus paths and plazas", Color("#918779"), Finish.PAVING))
-	_build_context_facades(layout["buildings"])
+
+
+func _flat_outside(surface: SurfaceTool, polygon: PackedVector2Array,
+		cutout: PackedVector2Array, bounds: Rect2, height: float) -> void:
+	if not _point_bounds(polygon).intersects(bounds, true):
+		_flat_polygon(surface, polygon, height)
+		return
+	# Keep each outside half-plane, then pass the remaining intersection
+	# through the next edge. This leaves a genuine opening without overlaps.
+	var remainder := polygon
+	var inside_point := Vector2.ZERO
+	for point in cutout:
+		inside_point += point
+	inside_point /= float(cutout.size())
+	for index in cutout.size():
+		var a := cutout[index]
+		var b := cutout[(index + 1) % cutout.size()]
+		var normal := (b - a).orthogonal().normalized()
+		if normal.dot(inside_point - a) < 0.0:
+			normal = -normal
+		_flat_polygon(surface, _clip_plane(remainder, a, -normal), height)
+		remainder = _clip_plane(remainder, a, normal)
+		if remainder.size() < 3:
+			break
+
+
+func _clip_plane(points: PackedVector2Array, at: Vector2, normal: Vector2) -> PackedVector2Array:
+	var clipped := PackedVector2Array()
+	var last := points[-1]
+	var prior := normal.dot(last - at)
+	for next in points:
+		var distance := normal.dot(next - at)
+		if (distance >= 0.0) != (prior >= 0.0):
+			clipped.append(last.lerp(next, prior / (prior - distance)))
+		if distance >= 0.0:
+			clipped.append(next)
+		last = next
+		prior = distance
+	return clipped
+
+
+func _flat_polygon(surface: SurfaceTool, polygon: PackedVector2Array, height: float) -> void:
+	if polygon.size() < 3:
+		return
+	var first := Vector3(polygon[0].x, height, polygon[0].y)
+	for index in range(1, polygon.size() - 1):
+		var a := Vector3(polygon[index].x, height, polygon[index].y)
+		var b := Vector3(polygon[index + 1].x, height, polygon[index + 1].y)
+		var area := (b - first).cross(a - first).y
+		if absf(area) > 0.00001:
+			if area > 0.0:
+				_triangle(surface, first, a, b, Vector3.UP)
+			else:
+				_triangle(surface, first, b, a, Vector3.UP)
 
 
 func _finish_landmarks(campus: Node3D) -> void:
@@ -353,6 +426,8 @@ func _verge_frame(placement: Vector2) -> Transform3D:
 	var i := int(placement.x)
 	var a := route[i]
 	var b := route[(i + 1) % route.size()]
+	a.y = 0.0
+	b.y = 0.0
 	var basis := Basis.looking_at(a.direction_to(b))
 	return Transform3D(basis, a.lerp(b, 0.5) + basis.x * placement.y)
 
@@ -808,8 +883,12 @@ func _multimesh(mesh: Mesh, material: Material, count: int, colored: bool = fals
 
 func _track_side(i: int) -> Vector3:
 	var count := route.size()
-	var previous := (route[i] - route[posmod(i - 1, count)]).normalized()
-	var following := (route[(i + 1) % count] - route[i]).normalized()
+	var previous := route[i] - route[posmod(i - 1, count)]
+	var following := route[(i + 1) % count] - route[i]
+	previous.y = 0.0
+	following.y = 0.0
+	previous = previous.normalized()
+	following = following.normalized()
 	var side := (previous + following).normalized().cross(Vector3.UP)
 	return side / maxf(side.dot(following.cross(Vector3.UP)), 0.72)
 
@@ -829,24 +908,29 @@ func _build_track(course_index: int) -> void:
 	var paint := _surface()
 	var accent := _surface()
 	var rail := _surface()
-	var wall_width := HALF_WIDTH + 0.35
 	for i in route.size():
+		if CourseFeatures.gap_at(course_index, i):
+			continue
 		var next := (i + 1) % route.size()
 		var a := route[i]
 		var b := route[next]
 		var side_a := _track_side(i)
 		var side_b := _track_side(next)
-		_track_quad(road, a + side_a * HALF_WIDTH, a - side_a * HALF_WIDTH,
-			b - side_b * HALF_WIDTH, b + side_b * HALF_WIDTH)
+		var wall_a := route_widths[i]
+		var wall_b := route_widths[next]
+		var width_a := wall_a - 0.35
+		var width_b := wall_b - 0.35
+		_track_quad(road, a + side_a * width_a, a - side_a * width_a,
+			b - side_b * width_b, b + side_b * width_b)
 		for edge: float in [-1.0, 1.0]:
-			var outer_a := a + side_a * (edge * wall_width)
-			var outer_b := b + side_b * (edge * wall_width)
+			var outer_a := a + side_a * (edge * wall_a)
+			var outer_b := b + side_b * (edge * wall_b)
 			_quad(wall, outer_a, outer_b, outer_b + Vector3.UP * 0.73, outer_a + Vector3.UP * 0.73)
-			_track_strip(shoulder, a, b, side_a, side_b, edge, HALF_WIDTH - 0.22, wall_width, 0.017)
-			_track_strip(paint, a, b, side_a, side_b, edge, HALF_WIDTH - 0.44, HALF_WIDTH - 0.33, 0.013)
-			_track_strip(rail, a, b, side_a, side_b, edge, wall_width - 0.075, wall_width + 0.075, 0.743)
+			_track_strip(shoulder, outer_a, outer_b, side_a, side_b, edge, -0.57, 0.0, 0.017)
+			_track_strip(paint, outer_a, outer_b, side_a, side_b, edge, -0.79, -0.68, 0.013)
+			_track_strip(rail, outer_a, outer_b, side_a, side_b, edge, -0.075, 0.075, 0.743)
 			if _corner_kerb(course_index, i, edge):
-				_track_strip(accent, a, b, side_a, side_b, edge, HALF_WIDTH - 0.20, wall_width - 0.13, 0.032)
+				_track_strip(accent, outer_a, outer_b, side_a, side_b, edge, -0.55, -0.13, 0.032)
 	var asphalt := road.commit()
 	var barriers := wall.commit()
 	var apron_color := Color("#7a6958") if union else Color("#9b8f75")
@@ -856,8 +940,8 @@ func _build_track(course_index: int) -> void:
 	var asphalt_color := Color("#42444c") if union else Color("#404952")
 	_mesh_node(asphalt, _surface_material("Dressed race asphalt", asphalt_color, Finish.ASPHALT))
 	_mesh_node(shoulder.commit(), _surface_material("Track apron", apron_color, Finish.PAVING, false, true))
-	_mesh_node(paint.commit(), _surface_material("Race edge paint", Color("#e1dace"), Finish.PAVING))
-	_mesh_node(accent.commit(), _surface_material("Inside turn kerbs", kerb_color, Finish.PAVING, false, true))
+	_mesh_node(paint.commit(), _surface_material("Race edge paint", Color("#e1dace"), Finish.PAVING, false, false, false))
+	_mesh_node(accent.commit(), _surface_material("Inside turn kerbs", kerb_color, Finish.PAVING, false, true, false))
 	_mesh_node(rail.commit(), _surface_material("Barrier top cap", cap_color, Finish.PAVING, false, true))
 	var barrier_finish := Finish.ENAMEL if union else Finish.LIMESTONE
 	var facing := _surface_material("Course barrier facing", barrier_color, barrier_finish, false, true)
@@ -867,6 +951,144 @@ func _build_track(course_index: int) -> void:
 	_mesh_collision(barriers, "Track Barrier")
 	_build_turn_markings(course_index)
 	_track_markings(course_index)
+
+
+func _build_course_structures(course: int) -> void:
+	var trench: Vector4i = CourseFeatures.UNDERPASSES[course]
+	var tunnel_edge := _surface()
+	var roof_underside := _surface()
+	var roof_ground := _surface()
+	var foundation := _surface()
+	var masonry := _surface_material("Underpass retaining masonry", Color("#9a745a") if course == 0
+		else Color("#a38f70"), Finish.BRICK if course == 0 else Finish.LIMESTONE)
+	var steel := _material("Course works galvanized steel", Color("#465459"))
+	var amber := _material("Underpass fixture", Color("#ffd897"), 1.05)
+	var turquoise := _material("Flight marker teal", Color("#65eadf"), 0.7)
+	var deep := _material("Underpass underside", Color("#4e4740"))
+	for i in range(trench.x, trench.w):
+		var a := route[i]
+		var b := route[i + 1]
+		var edge_a := _track_side(i) * (route_widths[i] + 0.06)
+		var edge_b := _track_side(i + 1) * (route_widths[i + 1] + 0.06)
+		for sign_value: float in [-1.0, 1.0]:
+			var floor_a := a + edge_a * sign_value - Vector3.UP * 0.12
+			var floor_b := b + edge_b * sign_value - Vector3.UP * 0.12
+			var top_a := Vector3(floor_a.x, 0.10, floor_a.z)
+			var top_b := Vector3(floor_b.x, 0.10, floor_b.z)
+			if sign_value < 0.0:
+				_quad(tunnel_edge, floor_b, floor_a, top_a, top_b)
+			else:
+				_quad(tunnel_edge, floor_a, floor_b, top_b, top_a)
+		if i < trench.y or i >= trench.z:
+			continue
+		var roof_a := Vector3(a.x, -0.36, a.z)
+		var roof_b := Vector3(b.x, -0.36, b.z)
+		_quad(roof_underside, roof_a - edge_a, roof_a + edge_a, roof_b + edge_b, roof_b - edge_b)
+		_quad(roof_ground, roof_a + edge_a + Vector3.UP * 0.28, roof_a - edge_a + Vector3.UP * 0.28,
+			roof_b - edge_b + Vector3.UP * 0.28, roof_b + edge_b + Vector3.UP * 0.28)
+		if i % 2 == trench.y % 2:
+			var forward := a.direction_to(b)
+			var middle := Vector3(a.x, -0.39, a.z).lerp(Vector3(b.x, -0.39, b.z), 0.5)
+			var direction := atan2(forward.x, forward.z)
+			_oriented_box(middle, Vector3(3.25, 0.09, 0.21), amber, direction)
+			var light := OmniLight3D.new()
+			light.light_color = Color("#ffddb5")
+			light.light_energy = 2.6
+			light.omni_range = 13.5
+			_content.add_child(light)
+			light.position = middle - Vector3.UP * 0.32
+	_mesh_node(tunnel_edge.commit(), masonry).name = "Underpass retaining walls"
+	_mesh_node(roof_underside.commit(), deep).name = "Underpass ceiling"
+	_mesh_node(roof_ground.commit(), _surface_material("Underpass lawn above", Color("#3b6334"), Finish.TURF)).name = "Underpass ground cover"
+	var portal := route[trench.y]
+	var portal_forward := route[trench.y].direction_to(route[trench.y + 1])
+	var portal_heading := atan2(portal_forward.x, portal_forward.z)
+	var lintel := Vector3(portal.x, -0.28, portal.z)
+	_oriented_box(lintel, Vector3(route_widths[trench.y] * 2.0 + 0.8, 0.70, 0.38), steel, portal_heading)
+	_label("STEAM SERVICE TUNNEL" if course == 0 else "UNION UNDERPASS",
+		lintel - portal_forward * 0.21, -portal_forward, 0.024)
+
+	var flight: Vector2i = CourseFeatures.FLIGHTS[course]
+	for i in route.size():
+		var next := (i + 1) % route.size()
+		var a := route[i]
+		var b := route[next]
+		if maxf(a.y, b.y) <= 0.12 or CourseFeatures.gap_at(course, i):
+			continue
+		for side: float in [-1.0, 1.0]:
+			var top_a := a + _track_side(i) * route_widths[i] * side + Vector3.UP * 0.02
+			var top_b := b + _track_side(next) * route_widths[next] * side + Vector3.UP * 0.02
+			var bottom_a := Vector3(top_a.x, -0.09, top_a.z)
+			var bottom_b := Vector3(top_b.x, -0.09, top_b.z)
+			if side > 0.0:
+				_quad(foundation, bottom_b, bottom_a, top_a, top_b)
+			else:
+				_quad(foundation, bottom_a, bottom_b, top_b, top_a)
+	_mesh_node(foundation.commit(), masonry).name = "Raised deck foundations"
+	_flight_portal(flight.x + 1, steel, turquoise, false)
+	_flight_portal(flight.y, steel, turquoise, true)
+	var channel := _surface()
+	for i in range(flight.x + 1, flight.y):
+		var a := Vector3(route[i].x, 0.018, route[i].z)
+		var b := Vector3(route[i + 1].x, 0.018, route[i + 1].z)
+		var side_a := _track_side(i) * route_widths[i]
+		var side_b := _track_side(i + 1) * route_widths[i + 1]
+		_quad(channel, a + side_a, a - side_a, b - side_b, b + side_b)
+	_mesh_node(channel.commit(), _surface_material("Glider crossing plaza", Color("#437478"), Finish.PAVING)).name = "Glider crossing plaza"
+	_build_course_pads()
+
+
+func _flight_portal(index: int, steel: Material, light: Material, landing: bool) -> void:
+	var at := route[index]
+	var side := _track_side(index)
+	var direction := route[index].direction_to(route[index + 1])
+	var heading := atan2(direction.x, direction.z)
+	for sign_value: float in [-1.0, 1.0]:
+		var end := at + side * sign_value * route_widths[index]
+		_oriented_box(end + Vector3.UP * 0.94, Vector3(0.29, 1.88, 0.60), steel, heading)
+		_oriented_box(end + Vector3.UP * 1.89, Vector3(0.34, 0.19, 0.65), light, heading)
+	_oriented_box(at - Vector3.UP * 0.15, Vector3(2.0 * route_widths[index], 0.28, 0.31), steel, heading)
+	if landing:
+		return
+	var sign_at := at + side * (route_widths[index] + 0.5) + Vector3.UP * 1.6
+	_oriented_box(sign_at, Vector3(1.20, 0.51, 0.18), steel, heading)
+	_label("GLIDE", sign_at - direction * 0.105, -direction, 0.014)
+
+
+func _build_course_pads() -> void:
+	var markings: Array[SurfaceTool] = [_surface(), _surface(), _surface(), _surface()]
+	var panel := _surface()
+	for device in course_devices:
+		var segment := device.x
+		var a := route[segment]
+		var b := route[segment + 1]
+		var delta := b - a
+		var forward := delta.normalized()
+		var outward := forward.cross(Vector3.UP).normalized()
+		var center := a.lerp(b, 0.5) + Vector3.UP * 0.045
+		var half_width := (route_widths[segment] + route_widths[segment + 1]) * 0.5 - 0.76
+		var depth := minf(1.25, delta.length() * 0.40)
+		_quad(panel, center + outward * half_width - forward * depth,
+			center - outward * half_width - forward * depth,
+			center - outward * half_width + forward * depth,
+			center + outward * half_width + forward * depth)
+		var face := markings[device.y]
+		for lane: float in [-0.69, -0.23, 0.23, 0.69]:
+			var stamp := center + outward * half_width * lane + Vector3.UP * 0.025
+			var tip := stamp + forward * depth * 0.72
+			var tail := stamp - forward * depth * 0.63
+			var inset := forward * depth * 0.38
+			for side: float in [-1.0, 1.0]:
+				var wing := outward * side * half_width * 0.16
+				if side > 0.0:
+					_quad(face, tip, tip - inset, tail + wing, tail + wing + inset)
+				else:
+					_quad(face, tip, tail + wing + inset, tail + wing, tip - inset)
+	_mesh_node(panel.commit(), _material("Course pad graphite", Color("#162329"))).name = "Course pad panels"
+	var labels := ["Speed strip", "Bounce strip", "Glider launch strip", "Trick crest strip"]
+	var colors := [Color("#f7bd45"), Color("#fc826e"), Color("#56dce6"), Color("#bfa3fa")]
+	for index in markings.size():
+		_mesh_node(markings[index].commit(), _material(labels[index], colors[index], 0.80)).name = labels[index]
 
 
 func _build_turn_markings(course_index: int) -> void:
@@ -969,8 +1191,9 @@ func _turn_board(backing: SurfaceTool, arrows: SurfaceTool, approach: Transform3
 
 
 func _track_quad(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
+	var normal := (c - a).cross(b - a).normalized()
 	for vertex: Vector3 in [a, b, c, a, c, d]:
-		surface.set_normal(Vector3.UP)
+		surface.set_normal(normal)
 		surface.set_uv(Vector2(1, 0) if vertex == b or vertex == c else Vector2.ZERO)
 		surface.add_vertex(vertex)
 
