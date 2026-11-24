@@ -871,6 +871,9 @@ func _build_track(course_index: int) -> void:
 
 func _build_turn_markings(course_index: int) -> void:
 	var surface := _surface()
+	var boards := _surface()
+	var arrows := _surface()
+	var has_boards := false
 	var spans: Array = CORNER_SPANS[course_index]
 	var previous: Vector3i = spans.back()
 	for span: Vector3i in spans:
@@ -889,11 +892,26 @@ func _build_turn_markings(course_index: int) -> void:
 				if distance + 1.0 < available:
 					var approach := _approach_frame(span.x, distance)
 					_turn_marking(surface, approach.origin, -approach.basis.z, span.z)
+			if available >= 18.0:
+				var first_board_distance := minf(30.0, available - 3.0)
+				for setback: float in [0.0, 4.0, 8.0]:
+					var approach := _approach_frame(span.x, first_board_distance - setback)
+					if _turn_board(boards, arrows, approach, span.z):
+						has_boards = true
+						break
 		previous = span
 	var color := Color("#f0d494") if course_index == 0 else Color("#98ded9")
 	var marks := _mesh_node(surface.commit(), _material("Turn approach paint", color, 0.08))
 	marks.name = "Turn approach markings"
 	marks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if has_boards:
+		var board_color := Color("#38291c") if course_index == 0 else Color("#133d48")
+		var backings := _mesh_node(boards.commit(), _material("Turn board backing", board_color))
+		backings.name = "Turn board backings"
+		backings.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var faces := _mesh_node(arrows.commit(), _material("Turn board arrow", color, 0.11))
+		faces.name = "Turn board arrows"
+		faces.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 func _approach_frame(turn: int, remaining: float) -> Transform3D:
@@ -919,6 +937,35 @@ func _turn_marking(surface: SurfaceTool, point: Vector3, forward: Vector3, insid
 		var inner := wing + direction * 0.30 - crossbar * (edge * 0.10)
 		_triangle(surface, tip, wing, inner, Vector3.UP)
 		_triangle(surface, tip, inner, notch, Vector3.UP)
+
+
+func _turn_board(backing: SurfaceTool, arrows: SurfaceTool, approach: Transform3D, inside: float) -> bool:
+	var right := approach.basis.x
+	var toward_driver := approach.basis.z
+	var anchor := approach.origin - right * (inside * 6.65)
+	if not _plantable(anchor, 1.05):
+		anchor = approach.origin + right * (inside * 6.65)
+		if not _plantable(anchor, 1.05):
+			return false
+	var center := anchor + Vector3.UP * 1.92
+	var half_width := right * 0.97
+	var half_height := Vector3.UP * 0.48
+	_quad(backing, center - half_width - half_height, center + half_width - half_height,
+		center + half_width + half_height, center - half_width + half_height)
+	var post := right * 0.074
+	_quad(backing, anchor - post, anchor + post, center + post, center - post)
+	var direction := right * inside
+	var face := center + toward_driver * 0.015
+	for offset: float in [-0.36, 0.36]:
+		var mark := face + right * offset
+		var tip := mark + direction * 0.34
+		var notch := mark + direction * 0.10
+		for edge: float in [-1.0, 1.0]:
+			var wing := mark - direction * 0.22 + Vector3.UP * (edge * 0.30)
+			var inner := wing - Vector3.UP * (edge * 0.13)
+			_triangle(arrows, tip, wing, inner, toward_driver)
+			_triangle(arrows, tip, inner, notch, toward_driver)
+	return true
 
 
 func _track_quad(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
