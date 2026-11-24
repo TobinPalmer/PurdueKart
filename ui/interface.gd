@@ -15,12 +15,13 @@ signal join_requested(address: String)
 signal cancel_network_requested
 
 const SIZE := Vector2(1280, 720)
-const INK := Color("#111514")
-const PAPER := Color("#f4efe4")
-const GOLD := Color("#eaca79")
-const MUTED := Color("#adaea1")
-const FRAME := Color("#454941")
-const PANEL := Color("#1b201e")
+const INK := Color("#12110f")
+const PAPER := Color("#fff9ed")
+const GOLD := Color("#e9cf9a")
+const MUTED := Color("#c3bbae")
+const FRAME := Color("#cfb99158")
+const PANEL := Color("#171512e2")
+const GLASS := Color("#191611c9")
 const BLUE := Color("#9bd5eb")
 const BOOST := Color("#7df3e5")
 const Kart := preload("res://racing/kart.gd")
@@ -29,13 +30,13 @@ shader_type canvas_item;
 
 void fragment() {
 	vec2 uv = UV;
-	float matte = 1.0 - smoothstep(0.39, 0.77, uv.x);
-	float top = 1.0 - smoothstep(0.03, 0.23, uv.y);
-	float bottom = smoothstep(0.67, 1.0, uv.y);
-	float dark = max(matte * 0.89, max(top * 0.83, bottom * 0.97));
-	float diagonal = step(0.985, fract((uv.x + uv.y * 0.31) * 32.0));
-	COLOR = vec4(mix(vec3(0.035, 0.053, 0.056), vec3(0.25, 0.22, 0.15), diagonal * matte * 0.15),
-		mix(0.04, 1.0, dark));
+	float matte = 1.0 - smoothstep(0.39, 0.80, uv.x + uv.y * 0.13);
+	float top = 1.0 - smoothstep(0.05, 0.23, uv.y);
+	float bottom = smoothstep(0.78, 0.98, uv.y);
+	float dark = max(matte * 0.95, max(top * 0.74, bottom * 0.91));
+	float diagonal = step(0.967, fract((uv.x + uv.y * 0.53) * 25.0));
+	COLOR = vec4(mix(vec3(0.048, 0.036, 0.024), vec3(0.30, 0.24, 0.15), diagonal * matte * 0.22),
+		mix(0.07, 1.0, dark));
 }
 """
 
@@ -296,6 +297,28 @@ class StripeArtwork extends Control:
 			]), stripe)
 
 
+class TrackBand extends Control:
+	func _draw() -> void:
+		var w := size.x
+		var h := size.y
+		var cut := minf(h * 0.55, 36.0)
+		var shape := PackedVector2Array([Vector2.ZERO, Vector2(w, 0), Vector2(w - cut, h), Vector2(0, h)])
+		draw_colored_polygon(shape, Color("#cfb991"))
+		draw_polyline(PackedVector2Array([Vector2(0, h - 4), Vector2(w - cut + 2, h - 4)]),
+			Color("#886e46"), 2.0, true)
+		for i in 3:
+			var x := w - cut - 23.0 - float(i) * 13.0
+			draw_line(Vector2(x + cut, 4), Vector2(x, h - 5), Color("#fff2d163"), 4.0, true)
+
+
+func _track_band(parent: Control, bounds: Rect2) -> void:
+	var band := TrackBand.new()
+	band.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	band.position = bounds.position
+	band.size = bounds.size
+	parent.add_child(band)
+
+
 func _ready() -> void:
 	layer = 10
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -372,7 +395,9 @@ func _style(color: Color, stroke: Color) -> StyleBoxFlat:
 	style.bg_color = color
 	style.border_color = stroke
 	style.set_border_width_all(1)
-	style.set_corner_radius_all(4)
+	style.set_corner_radius_all(9)
+	style.corner_detail = 6
+	style.anti_aliasing = true
 	return style
 
 
@@ -398,10 +423,15 @@ func _button(parent: Control, value: String, bounds: Rect2, action: Callable, em
 	node.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	node.add_theme_font_override("font", _body_font)
 	node.add_theme_font_size_override("font_size", 19)
-	node.add_theme_stylebox_override("normal", _style(GOLD if emphasized else PANEL, GOLD if emphasized else FRAME))
-	node.add_theme_stylebox_override("hover", _style(Color("#f9dfa2") if emphasized else Color("#2d352e"), GOLD))
-	node.add_theme_stylebox_override("pressed", _style(Color("#c7a957") if emphasized else Color("#414639"), GOLD))
-	var focus := _style(Color.TRANSPARENT, PAPER)
+	var normal := _style(GOLD if emphasized else PANEL, GOLD if emphasized else FRAME)
+	normal.shadow_color = Color("#00000060")
+	normal.shadow_size = 3
+	normal.shadow_offset = Vector2(0, 2)
+	node.add_theme_stylebox_override("normal", normal)
+	node.add_theme_stylebox_override("hover", _style(Color("#fff0c8") if emphasized else Color("#4a3926eb"), GOLD))
+	node.add_theme_stylebox_override("pressed", _style(Color("#c9aa6f") if emphasized else Color("#594329f3"), GOLD))
+	node.add_theme_stylebox_override("disabled", _style(Color("#191611ad"), Color("#cfb99128")))
+	var focus := _style(Color.TRANSPARENT, Color("#fff1cf"))
 	focus.set_border_width_all(2)
 	node.add_theme_stylebox_override("focus", focus)
 	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
@@ -466,9 +496,10 @@ func _render_menu(focus_name := "") -> void:
 	menu_type.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_rect(_content, Rect2(52, 76, 1176, 1), FRAME)
 
-	_text(_content, "CAMPUS", Rect2(47, 90, 625, 87), 89, PAPER, _heading_font)
-	_text(_content, "CIRCUIT", Rect2(47, 172, 625, 91), 89, GOLD, _heading_font)
-	_text(_content, "SELECT COURSE", Rect2(54, 280, 450, 23), 15, MUTED, _label_font)
+	_text(_content, "CAMPUS", Rect2(47, 87, 625, 87), 89, PAPER, _heading_font)
+	_text(_content, "CIRCUIT", Rect2(47, 165, 625, 91), 85, GOLD, _heading_font)
+	_track_band(_content, Rect2(54, 272, 236, 27))
+	_text(_content, "SELECT COURSE", Rect2(67, 271, 186, 26), 15, INK, _label_font)
 
 	if not _titles.is_empty():
 		var course_y := 311.0
@@ -492,7 +523,8 @@ func _render_menu(focus_name := "") -> void:
 			for state in ["normal", "hover", "pressed"]:
 				choice.get_theme_stylebox(state).content_margin_left = 16
 
-	_text(_content, "RACE MODE", Rect2(54, 446, 400, 22), 15, MUTED, _label_font)
+	_track_band(_content, Rect2(54, 437, 216, 31))
+	_text(_content, "PLAY MODE", Rect2(67, 437, 175, 27), 15, INK, _label_font)
 	_button(_content, "SOLO", Rect2(54, 476, 185, 45), _choose_players.bind(1), _players == 1).name = "Players1"
 	_button(_content, "SPLIT SCREEN", Rect2(245, 476, 186, 45), _choose_players.bind(2), _players == 2).name = "Players2"
 	_button(_content, "LAN", Rect2(437, 476, 187, 45), _choose_players.bind(0), _players == 0).name = "Players0"
@@ -513,14 +545,14 @@ func _render_menu(focus_name := "") -> void:
 	if _players > 0:
 		_button(_content, "BATTLE MODES", Rect2(713, 323, 245, 52), _battle_menu)
 
-	_box(_content, Rect2(713, 397, 515, 215), Color("#111919ed"), Color("#929380"))
-	_rect(_content, Rect2(714, 397, 119, 3), GOLD)
-	_text(_content, "COURSE MAP", Rect2(737, 415, 229, 24), 16, GOLD, _label_font)
+	_box(_content, Rect2(713, 394, 515, 217), GLASS, Color("#cfb991aa"))
+	_track_band(_content, Rect2(714, 395, 228, 34))
+	_text(_content, "COURSE MAP", Rect2(737, 396, 155, 29), 16, INK, _label_font)
 	var course_name := str(_titles[_track]) if not _titles.is_empty() else "No circuits available"
 	var course_label := _text(_content, course_name, Rect2(733, 448, 208, 78), 32, PAPER, _heading_font)
 	course_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_rect(_content, Rect2(737, 547, 191, 1), FRAME)
-	_text(_content, "3 LAPS", Rect2(737, 557, 179, 35), 21, PAPER, _label_font)
+	_text(_content, "3 LAPS", Rect2(737, 557, 179, 35), 21, GOLD, _label_font)
 	var artwork := CircuitArtwork.new()
 	artwork.position = Vector2(939, 414)
 	artwork.scale = Vector2(0.57, 0.57)
@@ -529,9 +561,13 @@ func _render_menu(focus_name := "") -> void:
 		artwork.route = _routes[_track]
 	_content.add_child(artwork)
 
-	_rect(_content, Rect2(52, 640, 1176, 1), FRAME)
-	_text(_content, "P1   WASD drive  ·  SPACE drift  ·  E item  ·  R recover", Rect2(54, 647, 570, 34), 16, MUTED, _label_font)
-	_text(_content, "P2  ARROWS drive · SHIFT drift · ENTER item · BACKSPACE recover", Rect2(684, 647, 550, 34), 15, MUTED, _label_font)
+	_box(_content, Rect2(52, 639, 1176, 49), GLASS)
+	_text(_content, "P1   WASD drive  ·  SPACE drift  ·  E item  ·  R recover", Rect2(69, 647, 570, 34), 16, MUTED, _label_font)
+	if _players == 2:
+		_text(_content, "P2  ARROWS drive · SHIFT drift · ENTER item · BACKSPACE recover", Rect2(665, 647, 550, 34), 15, MUTED, _label_font)
+	elif _players == 0:
+		var lan_hint := _text(_content, "SAME NETWORK   /   UDP 24680", Rect2(675, 647, 535, 34), 16, GOLD, _label_font)
+		lan_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
 	var focus_target := _content.find_child(focus_name, true, false) as Button if not focus_name.is_empty() else launch
 	if focus_target and not focus_target.disabled:
@@ -683,7 +719,7 @@ func _build_hud(player: int, players: int, effects: RaceEffects, time_trial: boo
 	var bottom := top + viewport_height
 	var identity := _local_index if _local_index >= 0 else player
 	var tint := GOLD if identity == 0 else BLUE
-	var translucent := Color("#111715ed")
+	var translucent := Color("#171411d6")
 	var place_bounds := Rect2(16, top + 12, 125, 57) if split else Rect2(25, top + 20, 149, 77)
 	var place_panel := _box(_content, place_bounds, translucent)
 	_rect(place_panel, Rect2(0, 0, 4, place_bounds.size.y), tint)
@@ -936,11 +972,11 @@ func _modal(title: String, cancel := Callable()) -> void:
 	_overlay = Control.new()
 	_overlay.size = SIZE
 	_content.add_child(_overlay)
-	var shade := _rect(_overlay, _backdrop, Color("#090b0ada"))
+	var shade := _rect(_overlay, _backdrop, Color("#0c0907a6"))
 	shade.name = "Shade"
 	shade.mouse_filter = Control.MOUSE_FILTER_STOP
-	_box(_overlay, Rect2(384, 156, 512, 408), PANEL)
-	_rect(_overlay, Rect2(384, 156, 512, 3), GOLD)
+	_box(_overlay, Rect2(384, 156, 512, 408), Color("#15120fe9"), Color("#cfb991a0"))
+	_track_band(_overlay, Rect2(385, 157, 291, 12))
 	_text(_overlay, title, Rect2(419, 188, 442, 66), 37, GOLD, _heading_font)
 
 
@@ -1010,11 +1046,14 @@ func show_championship_results(entries: Array[Dictionary], round_number: int, ro
 		next_course: String, tie_note: String) -> void:
 	var final := next_course.is_empty()
 	_clear("results")
+	var backdrop := _content.get_node("Background") as ColorRect
+	backdrop.color = Color("#110d0ad6")
+	_box(_content, Rect2(47, 228, 1186, 329), GLASS, Color("#cfb99177"))
 	if final:
 		_effects(_content, Rect2(Vector2.ZERO, SIZE)).celebrate()
 	_logo(_content, 53, 37)
 	_text(_content, "CAMPUS CIRCUIT", Rect2(92, 29, 420, 32), 17, GOLD, _label_font)
-	_rect(_content, Rect2(52, 76, 1176, 1), FRAME)
+	_track_band(_content, Rect2(53, 74, 416, 8))
 	_text(_content, "GRAND PRIX", Rect2(53, 84, 1174, 102), 79, GOLD, _heading_font)
 	var subtitle := "CHAMPION · %s" % entries[0].driver if final else "RACE %d OF %d · %s" % [round_number, round_count, _titles[_track]]
 	_text(_content, subtitle, Rect2(63, 185, 1154, 41), 27, PAPER, _heading_font)
@@ -1027,7 +1066,7 @@ func show_championship_results(entries: Array[Dictionary], round_number: int, ro
 	for i in entries.size():
 		var entry := entries[i]
 		var y := 273 + i * 46
-		var row := _box(_content, Rect2(61, y, 1158, 41), Color("#2d2b20") if i == 0 else PANEL)
+		var row := _box(_content, Rect2(61, y, 1158, 41), Color("#72582cc9") if i == 0 else Color("#251f18bb"))
 		var tint := GOLD if i == 0 else PAPER
 		_rect(row, Rect2(0, 0, 3, 41), GOLD if i == 0 else FRAME)
 		_text(row, "%d.   %s" % [entry.rank, entry.driver], Rect2(19, 0, 515, 41), 22, tint, _heading_font)

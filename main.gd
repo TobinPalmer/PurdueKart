@@ -689,6 +689,8 @@ func _show_battle_results() -> void:
 	ui.show_battle_results(lines, BattleRound.TITLES[battle.rules.get_mode()])
 
 func _show_championship_results() -> void:
+	if cameras.size() == 2:
+		screens.get_child(1).hide()
 	var entries: Array[Dictionary] = []
 	var awards := {}
 	for entry in _championship.get_round_awards():
