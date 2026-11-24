@@ -41,9 +41,11 @@ Hold drift through a turn until **Boost Ready** appears, then release for a boos
 
 Choose **Solo**, select a course, then choose **Time Trial**. Complete three laps with two starting boosts and no rivals or item pickups. The results show each lap time and save a separate course best.
 
-## Campus Cup
+## Grand Prix
 
-Choose **Campus Cup** in solo or split-screen to race both courses, starting with the course you selected. Earn points from your finishing position. The standings carry forward when you choose **Next Race**.
+Choose **Grand Prix** in Solo or Split Screen, or **Host Grand Prix** in LAN. The series starts on the selected course and runs three laps on each course. First place earns six points and sixth place earns one. Ties go to the driver with more wins, then more second places and so on. If those counts match, the latest result decides.
+
+Round results show race times, points earned, and cumulative standings. Drivers still on course when time expires are placed by distance traveled. **Next Race** carries the standings forward and sets the grid by the previous finish order. **Replay Round** rolls back that round’s points and keeps the original item deck. **New Grand Prix** starts the series over. In LAN, the host controls advancement and replay. A disconnect ends the current series, and the host starts a fresh series when a driver joins again.
 
 ## Local multiplayer
 

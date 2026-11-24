@@ -20,6 +20,9 @@ const DRIVER_KEYS = [
 ]
 const ITEM_BUTTON := JOY_BUTTON_X
 const SPLIT_SCREEN_FPS := 60
+const PRIX_RACE_LIMIT := 240.0
+const PRIX_FIRST_FINISH_WINDOW := 45.0
+const PRIX_FINAL_FINISH_WINDOW := 15.0
 
 const Session = preload("res://net/session.gd")
 var lan = Session.new()
@@ -57,6 +60,8 @@ var records_path := "user://course_records.cfg"
 var _previous_frame_limit := -1
 var _time_trial := false
 var _championship := Championship.new()
+var _host_grand_prix := false
+var _grand_prix_seed := 0
 var _trial_laps := PackedFloat64Array()
 
 func _ready():
@@ -82,6 +87,7 @@ func _ready():
 	add_child(lan)
 	lan.connection_changed.connect(connection_changed)
 	lan.race_started.connect(func(index:int): start_race(index,2))
+	lan.grand_prix_round_started.connect(_join_grand_prix_round)
 	lan.snapshot_received.connect(receive_snapshot)
 	lan.item_field_received.connect(guest_item_field.apply_presentation_snapshot)
 	lan.feedback_received.connect(_play_lan_feedback)
@@ -91,10 +97,12 @@ func _ready():
 	ui.time_trial_requested.connect(start_time_trial)
 	ui.championship_requested.connect(start_championship)
 	ui.championship_advance_requested.connect(advance_championship)
+	ui.championship_restart_requested.connect(restart_championship)
 	ui.battle_requested.connect(start_battle)
 	ui.menu_requested.connect(open_menu)
 	ui.restart_requested.connect(restart)
 	ui.host_requested.connect(host)
+	ui.host_grand_prix_requested.connect(host.bind(true))
 	ui.join_requested.connect(join_lan)
 	ui.cancel_network_requested.connect(open_menu)
 	ui.resume_requested.connect(resume_race)
@@ -153,7 +161,12 @@ func load_course(index:int):
 func open_menu():
 	_restore_frame_limit()
 	_time_trial = false
+	var lineup := _championship.get_lineup()
+	if not lineup.is_empty():
+		course = lineup[0]
+		ui.set_selected_track(course)
 	_championship.reset()
+	_host_grand_prix = false
 	battle.reset()
 	campus.show()
 	spectators.show()
@@ -187,19 +200,38 @@ func start_time_trial(index: int) -> void:
 	_start_event(index, 1)
 
 func start_championship(index: int, human_count: int) -> void:
-	if networked or index < 0 or index >= campus.titles.size():
+	if (networked and not lan.is_host) or index < 0 or index >= campus.titles.size():
 		return
 	var lineup := []
 	for offset in campus.titles.size():
 		lineup.append((index + offset) % campus.titles.size())
 	if _championship.start(lineup, range(PAINT.size()), campus.titles.size()):
+		_grand_prix_seed = maxi(1, randi())
 		_time_trial = false
 		battle.reset()
-		_start_event(_championship.get_course_id(), human_count)
+		_start_grand_prix_round(human_count)
 
 func advance_championship() -> void:
-	if state == "results" and _championship.advance():
-		_start_event(_championship.get_course_id(), players)
+	if state == "results" and not lan.is_client and _championship.advance():
+		_start_grand_prix_round(players)
+
+func restart_championship() -> void:
+	if state == "results" and not lan.is_client and _championship.is_complete():
+		start_championship(_championship.get_lineup()[0], players)
+
+func _start_grand_prix_round(human_count: int) -> void:
+	var index := _championship.get_course_id()
+	if networked:
+		lan.start_race(index, _championship.get_lineup(), _championship.get_round_results())
+	_start_event(index, human_count)
+
+func _join_grand_prix_round(index: int, lineup: Array, prior_results: Array) -> void:
+	if not lan.is_client or prior_results.size() >= lineup.size() or lineup[prior_results.size()] != index:
+		return
+	if _championship.restore_round(lineup, range(PAINT.size()), campus.titles.size(), prior_results):
+		_time_trial = false
+		battle.reset()
+		_start_event(index, 2)
 
 func start_battle(mode: int, human_count: int) -> void:
 	if networked or not battle.start(mode, PAINT.size()):
@@ -230,12 +262,24 @@ func _start_event(index: int, human_count: int) -> void:
 	var width: float = BattleRound.Arena.ROAD_HALF_WIDTH if in_battle else 4.75
 	item_field.configure_route(route, width)
 	var pickup_seed := maxi(1, randi())
+	var previous_grid: Array = []
+	if _championship.get_race_index() >= 0:
+		pickup_seed = maxi(1, absi(hash([_grand_prix_seed, _championship.get_race_index()])))
+		var prior := _championship.get_round_results()
+		if not prior.is_empty():
+			previous_grid = prior.back()
 	_trial_laps.clear()
 	for i in (1 if _time_trial else 6):
 		var kart = Kart.new()
 		world.add_child(kart)
 		kart.road_half_width = width
 		kart.setup(route, i, PAINT[i], i >= players)
+		if not previous_grid.is_empty():
+			var grid_position := previous_grid.find(i)
+			var distance := -1.5 - floorf(grid_position * 0.5) * 3.6
+			kart.progress = distance
+			kart._recovery_progress = distance
+			kart._place_on_route(distance, -1.5 if grid_position % 2 == 0 else 1.5)
 		kart.ranked_items = not _time_trial
 		kart.pickup_seed = pickup_seed
 		kart.battle_mode = in_battle
@@ -259,6 +303,8 @@ func _start_event(index: int, human_count: int) -> void:
 	ui.set_local_index(local_index if networked else -1)
 	ui.set_selected_track(course)
 	ui.show_race(1 if networked else players, _time_trial, battle.rules.get_mode())
+	if _championship.get_race_index() >= 0:
+		ui.set_grand_prix_round(_championship.get_race_index() + 1, _championship.get_lineup().size())
 	for i in cameras.size():
 		_update_item_control(i)
 	ui.set_course(route)
@@ -427,6 +473,10 @@ func refresh_hud():
 		ui.update_hud(screen, mini(3, kart.lap), absf(kart.speed) * 3.6, race_place(i), display_item,
 			finish_times.get(i, elapsed), kart.boost_time, kart.drifting, kart.drift_charge,
 			kart.reserve_item_name)
+		if _championship.get_race_index() >= 0:
+			var remaining := ceili(_grand_prix_deadline() - elapsed)
+			if remaining <= 45 or finish_times.has(i):
+				ui.show_grand_prix_clock(screen, maxi(0, remaining), finish_times.has(i), karts.size() - finish_times.size())
 		var field := guest_item_field if networked and lan.is_client else item_field
 		ui.show_item_status(screen, kart.item_guard, kart.item_obscured, kart.item_stagger, field.is_warned(i))
 		for entry in battle_standings:
@@ -474,6 +524,7 @@ func _physics_process(dt):
 			audio.cue(&"countdown")
 	elif state == "race":
 		var in_battle := battle.rules.get_mode() >= 0
+		var in_prix := _championship.get_race_index() >= 0
 		elapsed += dt
 		if go_timer > 0:
 			go_timer -= dt
@@ -488,13 +539,19 @@ func _physics_process(dt):
 			karts[i].pickup_field_size = karts.size()
 		for i in range(karts.size()):
 			var kart = karts[i]
-			if finish_times.has(i) or (in_battle and kart.finished): continue
+			if finish_times.has(i):
+				if in_prix and kart.finished:
+					kart.step(dt, 0.0, 0.0, false, false, false)
+				continue
+			if in_battle and kart.finished:
+				continue
 			var cmd:Array = [0,0,false,false,false]
 			if networked and i == 1: cmd = lan.remote_controls()
 			elif i < players: cmd = controls(i)
 			var held:String = kart.item_name
 			var reserve: String = kart.reserve_item_name
 			var old_lap:int = kart.lap
+			var old_progress: float = kart.progress
 			loads[i] = cmd[0] if i<players else clampf(kart.speed/18.0,0.3,1)
 			if cmd[4] and i<players:
 				if networked and i != local_index: lan.queue_recovery(elapsed)
@@ -508,7 +565,12 @@ func _physics_process(dt):
 				driver_feedback[i] = [old_lap, held, reserve]
 			if kart.wall_impact >= 0.22:
 				_contact_feedback(kart.position, kart.wall_impact)
-			if kart.finished: finish_times[i] = elapsed
+			if kart.finished:
+				finish_times[i] = _grand_prix_finish_time(kart, old_progress, dt) if in_prix else elapsed
+				if in_prix:
+					kart.item_name = ""
+					kart.reserve_item_name = ""
+					kart.item_charges = 0
 		Kart.resolve_contacts(karts,_contact_feedback)
 		Kart.resolve_items(karts)
 		item_field.advance(dt, karts, previous_positions)
@@ -526,8 +588,39 @@ func _physics_process(dt):
 		if hud_timer <= 0:
 			refresh_hud()
 			hud_timer = 0.08
-		if (in_battle and battle.rules.is_complete()) or (not in_battle and finish_times.has(0) and (players==1 or finish_times.has(1))):
+		if in_battle and battle.rules.is_complete():
 			end_race()
+		elif in_prix and _grand_prix_finished():
+			end_race()
+		elif not in_battle and not in_prix and finish_times.has(0) and (players == 1 or finish_times.has(1)):
+			end_race()
+
+func _grand_prix_finish_time(kart, before: float, dt: float) -> float:
+	var line: float = kart.get_route_length() * Kart.RACE_LAPS
+	var traveled: float = kart.progress - before
+	if traveled <= 0.0 or before >= line:
+		return elapsed
+	return elapsed - dt + dt * clampf((line - before) / traveled, 0.0, 1.0)
+
+func _grand_prix_finished() -> bool:
+	return finish_times.size() == karts.size() or elapsed >= _grand_prix_deadline()
+
+func _grand_prix_deadline() -> float:
+	var deadline := PRIX_RACE_LIMIT
+	var first := INF
+	var last := 0.0
+	var humans_finished := 0
+	for driver in players:
+		if finish_times.has(driver):
+			var stamp: float = finish_times[driver]
+			first = minf(first, stamp)
+			last = maxf(last, stamp)
+			humans_finished += 1
+	if humans_finished > 0:
+		deadline = minf(deadline, first + PRIX_FIRST_FINISH_WINDOW)
+	if humans_finished == players:
+		deadline = minf(deadline, last + PRIX_FINAL_FINISH_WINDOW)
+	return deadline
 
 func _on_item_field_hit(_id: int, kind: int, owner: int, target: int, _at: Vector3) -> void:
 	var heavy := kind in [ItemField.Kind.TIMED_BLAST, ItemField.Kind.LEADER_SEEKER]
@@ -581,9 +674,10 @@ func end_race():
 			else:
 				score += "    Best %.2f s" % best
 		lines.append("%d.   %s     %s" % [lines.size()+1,who,score])
-	if _championship.get_race_index() >= 0 and _championship.record_result(order):
-		_show_championship_results()
-		return
+	if _championship.get_race_index() >= 0:
+		if _championship.has_result() or _championship.record_result(order):
+			_show_championship_results()
+			return
 	ui.show_results(lines)
 
 func _show_battle_results() -> void:
@@ -595,14 +689,35 @@ func _show_battle_results() -> void:
 	ui.show_battle_results(lines, BattleRound.TITLES[battle.rules.get_mode()])
 
 func _show_championship_results() -> void:
-	var lines := []
+	var entries: Array[Dictionary] = []
+	var awards := {}
+	for entry in _championship.get_round_awards():
+		awards[entry.driver_id] = entry
 	for entry in _championship.get_standings():
 		var driver: int = entry.driver_id
 		var prefix := "P%d · " % (driver + 1) if driver < players else ""
-		lines.append("%d.   %s%s     %d PTS" % [entry.rank, prefix, NAMES[driver], entry.points])
+		var award: Dictionary = awards[driver]
+		var finish := "%.2f s" % float(finish_times[driver]) if finish_times.has(driver) else "TIME LIMIT"
+		entries.append({"rank": entry.rank, "driver": prefix + NAMES[driver], "finish": finish,
+			"round_place": award.rank, "round_points": award.points, "points": entry.points})
 	var round_number := _championship.get_race_index() + 1
-	var round_count := _championship.get_lineup().size()
-	ui.show_championship_results(lines, round_number, round_count, _championship.is_complete())
+	var lineup := _championship.get_lineup()
+	var next_course: String = "" if _championship.is_complete() else campus.titles[lineup[round_number]]
+	var tie_note := ""
+	if next_course.is_empty() and entries.size() >= 2 and entries[0].points == entries[1].points:
+		var standings := _championship.get_standings()
+		tie_note = _grand_prix_tie_note(standings[0].driver_id, standings[1].driver_id)
+	ui.show_championship_results(entries, round_number, lineup.size(), next_course, tie_note)
+
+func _grand_prix_tie_note(leader: int, challenger: int) -> String:
+	var finishes := _championship.get_round_results()
+	for place in karts.size():
+		var balance := 0
+		for order in finishes:
+			balance += int(order[place] == leader) - int(order[place] == challenger)
+		if balance > 0:
+			return "TIEBREAK  ·  MOST WINS" if place == 0 else "TIEBREAK  ·  MORE FINISHES IN PLACE %d" % (place + 1)
+	return "TIEBREAK  ·  BETTER FINAL-RACE FINISH"
 
 func _show_trial_results() -> void:
 	var time: float = finish_times[0]
@@ -624,6 +739,8 @@ func _show_trial_results() -> void:
 	ui.show_trial_results(lines)
 
 func restart():
+	if networked and lan.is_client:
+		return
 	if battle.rules.get_mode() >= 0:
 		start_battle(battle.rules.get_mode(), players)
 		return
@@ -631,15 +748,15 @@ func restart():
 		start_time_trial(course)
 		return
 	if _championship.replay():
-		_start_event(_championship.get_course_id(), players)
+		_start_grand_prix_round(players)
 		return
 	if networked:
-		if lan.is_client: return
 		lan.start_race(course)
 	start_race(course,players)
 
-func host(index:int):
+func host(index:int, grand_prix := false):
 	course = index
+	_host_grand_prix = grand_prix
 	networked = true
 	local_index = 0
 	state = "network"
@@ -650,7 +767,8 @@ func host(index:int):
 	var addresses := []
 	for address in IP.get_local_addresses():
 		if "." in address and not address.begins_with("127."): addresses.append(address)
-	ui.show_network_status("Waiting for a driver. Join at " + ", ".join(addresses))
+	var mode := "Grand Prix" if grand_prix else "LAN race"
+	ui.show_network_status("%s · Waiting for a driver. Join at %s" % [mode, ", ".join(addresses)])
 
 func join_lan(address:String):
 	networked = true
@@ -663,10 +781,17 @@ func join_lan(address:String):
 func connection_changed(connected:bool, message:String):
 	if not networked: return
 	if connected and lan.is_host:
-		lan.start_race(course)
-		start_race(course,2)
+		if _host_grand_prix:
+			start_championship(course, 2)
+		else:
+			lan.start_race(course)
+			start_race(course, 2)
 	elif not connected:
 		client_overlay = false
+		var lineup := _championship.get_lineup()
+		if not lineup.is_empty():
+			course = lineup[0]
+		_championship.reset()
 		item_field.clear()
 		guest_item_field.clear()
 		audio.engine(0,false)

@@ -4,6 +4,8 @@ signal start_requested(track: int, players: int)
 signal time_trial_requested(track: int)
 signal championship_requested(track: int, players: int)
 signal championship_advance_requested
+signal championship_restart_requested
+signal host_grand_prix_requested(track: int)
 signal battle_requested(mode: int, players: int)
 signal menu_requested
 signal restart_requested
@@ -496,16 +498,17 @@ func _render_menu(focus_name := "") -> void:
 	_button(_content, "LAN", Rect2(437, 476, 187, 45), _choose_players.bind(0), _players == 0).name = "Players0"
 	var launch: Button
 	if _players == 0:
-		launch = _button(_content, "HOST RACE   →", Rect2(54, 548, 282, 63), _host, true)
-		_button(_content, "JOIN BY ADDRESS", Rect2(342, 548, 282, 63), _join_dialog)
+		launch = _button(_content, "HOST RACE", Rect2(54, 548, 185, 63), _host, true)
+		_button(_content, "HOST GRAND PRIX", Rect2(245, 548, 186, 63), _grand_prix_menu).disabled = _titles.size() < 2
+		_button(_content, "JOIN BY ADDRESS", Rect2(437, 548, 187, 63), _join_dialog)
 	elif _players == 1:
 		launch = _button(_content, "START RACE", Rect2(54, 548, 185, 63), _start, true)
 		var trial := _button(_content, "TIME TRIAL", Rect2(245, 548, 186, 63), _start_trial)
 		trial.disabled = _titles.is_empty()
-		_button(_content, "CAMPUS CUP", Rect2(437, 548, 187, 63), _start_championship).disabled = _titles.size() < 2
+		_button(_content, "GRAND PRIX", Rect2(437, 548, 187, 63), _grand_prix_menu).disabled = _titles.size() < 2
 	else:
 		launch = _button(_content, "START RACE   →", Rect2(54, 548, 282, 63), _start, true)
-		_button(_content, "CAMPUS CUP", Rect2(342, 548, 282, 63), _start_championship).disabled = _titles.size() < 2
+		_button(_content, "GRAND PRIX", Rect2(342, 548, 282, 63), _grand_prix_menu).disabled = _titles.size() < 2
 	launch.disabled = _titles.is_empty()
 	if _players > 0:
 		_button(_content, "BATTLE MODES", Rect2(713, 323, 245, 52), _battle_menu)
@@ -555,8 +558,27 @@ func _start() -> void:
 func _start_trial() -> void:
 	time_trial_requested.emit(_track)
 
+func _grand_prix_menu() -> void:
+	_modal("GRAND PRIX", hide_pause)
+	_text(_overlay, "RACE ORDER", Rect2(420, 257, 440, 22), 15, MUTED, _label_font)
+	var lineup := PackedStringArray()
+	for offset in _titles.size():
+		lineup.append("%d.  %s" % [offset + 1, _titles[(_track + offset) % _titles.size()]])
+	var courses := _text(_overlay, "\n".join(lineup), Rect2(420, 282, 440, 78), 21, PAPER, _heading_font)
+	courses.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	_text(_overlay, "3 laps per race · 6 to 1 points by finish order", Rect2(420, 374, 440, 34), 17, MUTED)
+	var start := _button(_overlay, "HOST GRAND PRIX" if _players == 0 else "START GRAND PRIX",
+		Rect2(419, 453, 270, 52), _start_championship, true)
+	_button(_overlay, "BACK", Rect2(700, 453, 161, 52), hide_pause)
+	start.grab_focus()
+
+
 func _start_championship() -> void:
-	championship_requested.emit(_track, _players)
+	hide_pause()
+	if _players == 0:
+		host_grand_prix_requested.emit(_track)
+	else:
+		championship_requested.emit(_track, _players)
 
 
 func _host() -> void:
@@ -666,7 +688,7 @@ func _build_hud(player: int, players: int, effects: RaceEffects, time_trial: boo
 	var place_panel := _box(_content, place_bounds, translucent)
 	_rect(place_panel, Rect2(0, 0, 4, place_bounds.size.y), tint)
 	var position_title := "P%d / POSITION" if split else "P%d  /  POSITION"
-	_text(place_panel, "TIME TRIAL" if time_trial else position_title % (identity + 1),
+	var place_heading := _text(place_panel, "TIME TRIAL" if time_trial else position_title % (identity + 1),
 		Rect2(13, 5, 104, 18) if split else Rect2(15, 7, 124, 20), 13, tint, _label_font)
 	var place := _text(place_panel, "1ST", Rect2(15, 21 if split else 25, 105, 31 if split else 48),
 		28 if split else 41, PAPER, _heading_font)
@@ -685,7 +707,7 @@ func _build_hud(player: int, players: int, effects: RaceEffects, time_trial: boo
 	var stat_title := "LAP" if battle_mode < 0 else ("SHIELD" if battle_mode == 0 else "SCORE")
 	_text(stats, stat_title, Rect2(inset, 4, 57, 16), 13, tint, _label_font)
 	var lap := _text(stats, "1 / 3", Rect2(inset, value_y, column - inset, value_height), value_font)
-	_text(stats, "TIME", Rect2(column + inset, 4, 65, 16), 13, tint, _label_font)
+	var time_heading := _text(stats, "TIME", Rect2(column + inset, 4, 83, 16), 13, tint, _label_font)
 	var time := _text(stats, "0:00.0", Rect2(column + inset, value_y, stats_bounds.size.x - column - 2 * inset, value_height), value_font)
 
 	var item_bounds := Rect2(16, bottom - 47, 213, 34) if split else Rect2(25, bottom - 76, 209, 53)
@@ -739,6 +761,8 @@ func _build_hud(player: int, players: int, effects: RaceEffects, time_trial: boo
 	notice_panel.hide()
 	_hud.append({
 		"place": place, "lap": lap, "time": time, "item": item, "reserve_item": reserve_item, "speed": speed,
+		"place_heading": place_heading,
+		"time_heading": time_heading,
 		"item_status": item_status,
 		"item_hint": item_hint, "item_hint_format": "%s" if split else "ITEM  /  %s", "empty_item": empty_item,
 		"gauge_width": speed_bounds.size.x,
@@ -967,13 +991,68 @@ func show_trial_results(lines: Array) -> void:
 
 
 func show_battle_results(lines: Array, title: String) -> void:
-	_show_results(lines, title.to_upper(), "FOUNDRY PROVING LOOP", false, "PLAY AGAIN")
+	_show_results(lines, title.to_upper(), "FOUNDRY PROVING LOOP", "PLAY AGAIN")
 
-func show_championship_results(lines: Array, round_number: int, round_count: int, finished: bool) -> void:
-	var subtitle := "FINAL STANDINGS" if finished else "ROUND %d OF %d · STANDINGS" % [round_number, round_count]
-	_show_results(lines, "CAMPUS CUP", subtitle, not finished, "REPLAY FINAL")
+func set_grand_prix_round(round_number: int, round_count: int) -> void:
+	for fields in _hud:
+		fields.place_heading.text = "GP  ·  RACE %d/%d" % [round_number, round_count]
 
-func _show_results(lines: Array, title: String, subtitle := "", next_round := false,
+
+func show_grand_prix_clock(player: int, remaining: int, finished: bool, drivers_left: int) -> void:
+	var fields := _hud[player]
+	fields.time_heading.text = "TIME LEFT"
+	fields.time.text = "%d:%02d" % [remaining / 60, remaining % 60]
+	if finished:
+		fields.notice_label.text = "FINISHED  ·  %d RACING" % drivers_left
+
+
+func show_championship_results(entries: Array[Dictionary], round_number: int, round_count: int,
+		next_course: String, tie_note: String) -> void:
+	var final := next_course.is_empty()
+	_clear("results")
+	if final:
+		_effects(_content, Rect2(Vector2.ZERO, SIZE)).celebrate()
+	_logo(_content, 53, 37)
+	_text(_content, "CAMPUS CIRCUIT", Rect2(92, 29, 420, 32), 17, GOLD, _label_font)
+	_rect(_content, Rect2(52, 76, 1176, 1), FRAME)
+	_text(_content, "GRAND PRIX", Rect2(53, 84, 1174, 102), 79, GOLD, _heading_font)
+	var subtitle := "CHAMPION · %s" % entries[0].driver if final else "RACE %d OF %d · %s" % [round_number, round_count, _titles[_track]]
+	_text(_content, subtitle, Rect2(63, 185, 1154, 41), 27, PAPER, _heading_font)
+	_text(_content, "DRIVER", Rect2(80, 244, 320, 24), 16, MUTED, _label_font)
+	_text(_content, "LAST FINISH" if final else "FINISH", Rect2(546, 244, 200, 24), 16, MUTED, _label_font)
+	if final:
+		_text(_content, "RACE 1 PTS" if round_count == 2 else "EARLIER PTS", Rect2(756, 244, 135, 24), 16, MUTED, _label_font)
+	_text(_content, "RACE %d PTS" % round_number, Rect2(896, 244, 140, 24), 16, MUTED, _label_font)
+	_text(_content, "TOTAL PTS", Rect2(1045, 244, 152, 24), 16, MUTED, _label_font)
+	for i in entries.size():
+		var entry := entries[i]
+		var y := 273 + i * 46
+		var row := _box(_content, Rect2(61, y, 1158, 41), Color("#2d2b20") if i == 0 else PANEL)
+		var tint := GOLD if i == 0 else PAPER
+		_rect(row, Rect2(0, 0, 3, 41), GOLD if i == 0 else FRAME)
+		_text(row, "%d.   %s" % [entry.rank, entry.driver], Rect2(19, 0, 515, 41), 22, tint, _heading_font)
+		_text(row, "#%d   %s" % [entry.round_place, entry.finish], Rect2(485, 0, 200, 41), 18, PAPER, _label_font)
+		if final:
+			_text(row, str(entry.points - entry.round_points), Rect2(695, 0, 119, 41), 19, PAPER, _label_font)
+		_text(row, "+%d" % entry.round_points, Rect2(835, 0, 140, 41), 19, PAPER, _label_font)
+		_text(row, str(entry.points), Rect2(984, 0, 146, 41), 20, tint, _heading_font)
+	if not final:
+		_text(_content, "NEXT  ·  %s" % next_course, Rect2(62, 566, 1157, 30), 19, GOLD, _label_font)
+	elif not tie_note.is_empty():
+		_text(_content, tie_note, Rect2(62, 566, 1157, 30), 19, GOLD, _label_font)
+	var menu := _button(_content, "MAIN MENU", Rect2(734, 610, 244, 58), _menu)
+	if _local_index == 1:
+		var message := "HOST CAN START A NEW GRAND PRIX" if final else "WAITING FOR THE HOST"
+		_text(_content, message, Rect2(62, 610, 654, 58), 19, MUTED, _label_font)
+		menu.grab_focus()
+		return
+	var label := "NEW GRAND PRIX" if final else "NEXT RACE   →"
+	var action := championship_restart_requested.emit if final else championship_advance_requested.emit
+	_button(_content, label, Rect2(61, 610, 338, 58), action, true).grab_focus()
+	_button(_content, "REPLAY ROUND", Rect2(412, 610, 309, 58), _restart)
+
+
+func _show_results(lines: Array, title: String, subtitle := "",
 		retry_label := "RACE AGAIN   →") -> void:
 	_clear("results")
 	_effects(_content, Rect2(Vector2.ZERO, SIZE)).celebrate()
@@ -1006,12 +1085,7 @@ func _show_results(lines: Array, title: String, subtitle := "", next_round := fa
 		if result.size() > 1:
 			var record := _text(row, result[1], Rect2(678, 0, 448, 45), 20, GOLD if "COURSE BEST" in result[1] else PAPER, _label_font)
 			record.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	if next_round:
-		var next := _button(_content, "NEXT RACE   →", Rect2(61, 610, 338, 58), championship_advance_requested.emit, true)
-		next.grab_focus()
-		_button(_content, "REPLAY ROUND", Rect2(412, 610, 266, 58), _restart)
-		_button(_content, "MAIN MENU", Rect2(691, 610, 266, 58), _menu)
-	elif _local_index == 1:
+	if _local_index == 1:
 		var menu := _button(_content, "MAIN MENU", Rect2(61, 610, 338, 58), _menu, true)
 		menu.grab_focus()
 	else:

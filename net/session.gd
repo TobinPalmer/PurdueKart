@@ -3,6 +3,7 @@ extends Node
 
 signal connection_changed(connected: bool, message: String)
 signal race_started(course: int)
+signal grand_prix_round_started(course: int, lineup: Array, prior_results: Array)
 signal snapshot_received(state: String, elapsed: float, countdown: float, go_timer: float, finish_times: Dictionary, karts: Array)
 signal item_field_received(effects: PackedVector4Array)
 signal feedback_received(contacts: PackedVector4Array, recovered: bool)
@@ -76,12 +77,12 @@ func close() -> void:
 		peer.close()
 
 
-func start_race(course: int) -> void:
+func start_race(course: int, lineup: Array = [], prior_results: Array = []) -> void:
 	if not is_host or not connected:
 		return
 	_race_id += 1
 	_reset_race_streams()
-	_receive_race.rpc_id(_remote_peer, _race_id, course)
+	_receive_race.rpc_id(_remote_peer, _race_id, course, lineup, prior_results)
 
 
 func remote_controls() -> Array:
@@ -142,12 +143,15 @@ func publish(dt: float, state: String, elapsed: float, countdown: float, go_time
 
 
 @rpc("authority", "call_remote", "reliable", 0)
-func _receive_race(race_id: int, course: int) -> void:
+func _receive_race(race_id: int, course: int, lineup: Array, prior_results: Array) -> void:
 	if not is_client or race_id <= _race_id:
 		return
 	_race_id = race_id
 	_reset_race_streams()
-	race_started.emit(course)
+	if lineup.is_empty():
+		race_started.emit(course)
+	else:
+		grand_prix_round_started.emit(course, lineup, prior_results)
 
 
 @rpc("any_peer", "call_remote", "unreliable_ordered", 1)

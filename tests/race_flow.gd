@@ -187,25 +187,46 @@ func run():
 		"Time Trial replay resets the timer and splits while retaining the mode")
 	game.open_menu()
 	check(not game._time_trial and game.pads.visible, "Leaving Time Trial restores race pickups")
+	game.records_path = ""
 	game.ui.championship_requested.emit(1, 2)
 	check(game.course == 1 and game.cameras.size() == 2 and game._championship.get_race_index() == 0,
-		"Campus Cup starts on the selected course in split-screen")
-	game.finish_times = {0: 250.0, 1: 251.0}
+		"Grand Prix starts on the selected course in split-screen")
+	var line: float = game.karts[0].get_route_length() * 3.0
+	game.elapsed = 91.0
+	game.karts[0].progress = line + 0.1
+	game.karts[1].progress = line + 0.3
+	check(game._grand_prix_finish_time(game.karts[1], line - 0.1, 1.0 / 60.0)
+		< game._grand_prix_finish_time(game.karts[0], line - 0.3, 1.0 / 60.0),
+		"Grand Prix orders same-tick crossings by crossing time and not driver ID")
+	game.finish_times = {0: 91.0, 1: 93.0, 4: 94.0, 3: 95.0, 2: 96.0}
+	game.elapsed = 100.0
+	check(not game._grand_prix_finished(), "Grand Prix lets the field race after both players finish")
+	game.elapsed = 108.0
+	check(game._grand_prix_finished(), "Grand Prix classifies the field after the finish window")
 	game.end_race()
 	check(game._championship.get_standings()[0].points == 6 and game.ui._page == "results",
-		"Campus Cup applies points and shows standings")
+		"Grand Prix applies points and shows standings")
 	game.ui.championship_advance_requested.emit()
 	check(game.state == "grid" and game.course == 0 and game._championship.get_race_index() == 1,
-		"Campus Cup advances to the next course")
+		"Grand Prix advances to the next course")
+	check(game.karts[4].progress > game.karts[5].progress and game.karts[4].progress > game.karts[2].progress,
+		"Grand Prix uses the previous finish order for the next starting grid")
 	game.finish_times = {0: 250.0, 1: 251.0}
 	game.end_race()
 	check(game._championship.is_complete() and game._championship.get_standings()[0].points == 12,
-		"Campus Cup retains points across races")
+		"Grand Prix retains points across races")
+	var final_seed: int = game.karts[0].pickup_seed
 	game.ui.restart_requested.emit()
+	check(game.karts[0].pickup_seed == final_seed, "Replaying a Grand Prix round preserves its pickup deck")
 	check(game.state == "grid" and game._championship.get_standings()[0].points == 6,
 		"Replaying the final race rolls back only the final race's points")
+	game.finish_times = {0: 90.0, 1: 91.0}
+	game.end_race()
+	game.ui.championship_restart_requested.emit()
+	check(game.course == 1 and game._championship.get_race_index() == 0 and game._championship.get_standings()[0].points == 0,
+		"A new Grand Prix starts on the original course with fresh points")
 	game.open_menu()
-	check(game._championship.get_race_index() == -1, "Leaving Campus Cup clears the series")
+	check(game._championship.get_race_index() == -1 and game.ui._track == 1, "Leaving Grand Prix restores the starting course selection")
 	game.queue_free()
 	await create_timer(0.4).timeout
 	game = load("res://main.tscn").instantiate()
