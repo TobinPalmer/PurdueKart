@@ -187,6 +187,25 @@ func run():
 		"Time Trial replay resets the timer and splits while retaining the mode")
 	game.open_menu()
 	check(not game._time_trial and game.pads.visible, "Leaving Time Trial restores race pickups")
+	game.ui.championship_requested.emit(1, 2)
+	check(game.course == 1 and game.cameras.size() == 2 and game._championship.get_race_index() == 0,
+		"Campus Cup starts on the selected course in split-screen")
+	game.finish_times = {0: 250.0, 1: 251.0}
+	game.end_race()
+	check(game._championship.get_standings()[0].points == 6 and game.ui._page == "results",
+		"Campus Cup applies points and shows standings")
+	game.ui.championship_advance_requested.emit()
+	check(game.state == "grid" and game.course == 0 and game._championship.get_race_index() == 1,
+		"Campus Cup advances to the next course")
+	game.finish_times = {0: 250.0, 1: 251.0}
+	game.end_race()
+	check(game._championship.is_complete() and game._championship.get_standings()[0].points == 12,
+		"Campus Cup retains points across races")
+	game.ui.restart_requested.emit()
+	check(game.state == "grid" and game._championship.get_standings()[0].points == 6,
+		"Replaying the final race rolls back only the final race's points")
+	game.open_menu()
+	check(game._championship.get_race_index() == -1, "Leaving Campus Cup clears the series")
 	game.queue_free()
 	await create_timer(0.4).timeout
 	game = load("res://main.tscn").instantiate()

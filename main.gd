@@ -8,6 +8,7 @@ const Kart = preload("res://racing/kart.gd")
 const Pickups = preload("res://racing/pickups.gd")
 const Interface = preload("res://ui/interface.gd")
 const Soundtrack = preload("res://audio.gd")
+const Championship := preload("res://racing/championship.gd")
 const PAINT = [Color("#ffbd32"), Color("#38d8df"), Color("#fe605c"), Color("#9579ef"), Color("#9bdd6d"), Color("#e8e8e3")]
 const NAMES = ["Gold Rush", "Riptide", "Redline", "Afterglow", "Limewire", "Silver Arrow"]
 const DRIVER_KEYS = [
@@ -49,6 +50,7 @@ var records := ConfigFile.new()
 var records_path := "user://course_records.cfg"
 var _previous_frame_limit := -1
 var _time_trial := false
+var _championship := Championship.new()
 var _trial_laps := PackedFloat64Array()
 
 func _ready():
@@ -76,6 +78,8 @@ func _ready():
 	add_child(ui)
 	ui.start_requested.connect(start_race)
 	ui.time_trial_requested.connect(start_time_trial)
+	ui.championship_requested.connect(start_championship)
+	ui.championship_advance_requested.connect(advance_championship)
 	ui.menu_requested.connect(open_menu)
 	ui.restart_requested.connect(restart)
 	ui.host_requested.connect(host)
@@ -135,6 +139,7 @@ func load_course(index:int):
 func open_menu():
 	_restore_frame_limit()
 	_time_trial = false
+	_championship.reset()
 	networked = false
 	local_index = 0
 	client_overlay = false
@@ -152,13 +157,29 @@ func open_menu():
 
 func start_race(index:int, human_count:int):
 	_time_trial = false
+	_championship.reset()
 	_start_event(index, human_count)
 
 func start_time_trial(index: int) -> void:
 	if networked:
 		return
 	_time_trial = true
+	_championship.reset()
 	_start_event(index, 1)
+
+func start_championship(index: int, human_count: int) -> void:
+	if networked or index < 0 or index >= campus.titles.size():
+		return
+	var lineup := []
+	for offset in campus.titles.size():
+		lineup.append((index + offset) % campus.titles.size())
+	if _championship.start(lineup, range(PAINT.size()), campus.titles.size()):
+		_time_trial = false
+		_start_event(_championship.get_course_id(), human_count)
+
+func advance_championship() -> void:
+	if state == "results" and _championship.advance():
+		_start_event(_championship.get_course_id(), players)
 
 func _start_event(index: int, human_count: int) -> void:
 	course = index
@@ -475,7 +496,20 @@ func end_race():
 			else:
 				score += "    Best %.2f s" % best
 		lines.append("%d.   %s     %s" % [lines.size()+1,who,score])
+	if _championship.get_race_index() >= 0 and _championship.record_result(order):
+		_show_championship_results()
+		return
 	ui.show_results(lines)
+
+func _show_championship_results() -> void:
+	var lines := []
+	for entry in _championship.get_standings():
+		var driver: int = entry.driver_id
+		var prefix := "P%d · " % (driver + 1) if driver < players else ""
+		lines.append("%d.   %s%s     %d PTS" % [entry.rank, prefix, NAMES[driver], entry.points])
+	var round_number := _championship.get_race_index() + 1
+	var round_count := _championship.get_lineup().size()
+	ui.show_championship_results(lines, round_number, round_count, _championship.is_complete())
 
 func _show_trial_results() -> void:
 	var time: float = finish_times[0]
@@ -499,6 +533,9 @@ func _show_trial_results() -> void:
 func restart():
 	if _time_trial:
 		start_time_trial(course)
+		return
+	if _championship.replay():
+		_start_event(_championship.get_course_id(), players)
 		return
 	if networked:
 		if lan.is_client: return

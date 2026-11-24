@@ -41,6 +41,10 @@ Hold drift through a turn until **Boost Ready** appears, then release for a boos
 
 Choose **Solo**, select a course, then choose **Time Trial**. Complete three laps with two starting boosts and no rivals or item pickups. The results show each lap time and save a separate course best.
 
+## Campus Cup
+
+Choose **Campus Cup** in solo or split-screen to race both courses, starting with the course you selected. Earn points from your finishing position. The standings carry forward when you choose **Next Race**.
+
 ## Local multiplayer
 
 For split-screen play, choose two players. Both players can use the keyboard, or use separate controllers; a single connected controller drives Player 2.

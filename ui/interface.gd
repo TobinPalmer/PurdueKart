@@ -2,6 +2,8 @@ extends CanvasLayer
 
 signal start_requested(track: int, players: int)
 signal time_trial_requested(track: int)
+signal championship_requested(track: int, players: int)
+signal championship_advance_requested
 signal menu_requested
 signal restart_requested
 signal resume_requested
@@ -483,11 +485,13 @@ func _render_menu(focus_name := "") -> void:
 		launch = _button(_content, "HOST RACE   →", Rect2(54, 548, 282, 63), _host, true)
 		_button(_content, "JOIN BY ADDRESS", Rect2(342, 548, 282, 63), _join_dialog)
 	elif _players == 1:
-		launch = _button(_content, "START RACE   →", Rect2(54, 548, 282, 63), _start, true)
-		var trial := _button(_content, "TIME TRIAL", Rect2(342, 548, 282, 63), _start_trial)
+		launch = _button(_content, "START RACE", Rect2(54, 548, 185, 63), _start, true)
+		var trial := _button(_content, "TIME TRIAL", Rect2(245, 548, 186, 63), _start_trial)
 		trial.disabled = _titles.is_empty()
+		_button(_content, "CAMPUS CUP", Rect2(437, 548, 187, 63), _start_championship).disabled = _titles.size() < 2
 	else:
-		launch = _button(_content, "START RACE   →", Rect2(54, 548, 570, 63), _start, true)
+		launch = _button(_content, "START RACE   →", Rect2(54, 548, 282, 63), _start, true)
+		_button(_content, "CAMPUS CUP", Rect2(342, 548, 282, 63), _start_championship).disabled = _titles.size() < 2
 	launch.disabled = _titles.is_empty()
 
 	_box(_content, Rect2(713, 397, 515, 215), Color("#111919ed"), Color("#929380"))
@@ -534,6 +538,9 @@ func _start() -> void:
 
 func _start_trial() -> void:
 	time_trial_requested.emit(_track)
+
+func _start_championship() -> void:
+	championship_requested.emit(_track, _players)
 
 
 func _host() -> void:
@@ -893,7 +900,12 @@ func show_results(lines: Array) -> void:
 func show_trial_results(lines: Array) -> void:
 	_show_results(lines, "TIME TRIAL")
 
-func _show_results(lines: Array, title: String) -> void:
+func show_championship_results(lines: Array, round_number: int, round_count: int, finished: bool) -> void:
+	var subtitle := "FINAL STANDINGS" if finished else "ROUND %d OF %d · STANDINGS" % [round_number, round_count]
+	_show_results(lines, "CAMPUS CUP", subtitle, not finished, "REPLAY FINAL")
+
+func _show_results(lines: Array, title: String, subtitle := "", next_round := false,
+		retry_label := "RACE AGAIN   →") -> void:
 	_clear("results")
 	_effects(_content, Rect2(Vector2.ZERO, SIZE)).celebrate()
 	_logo(_content, 53, 37)
@@ -905,7 +917,7 @@ func _show_results(lines: Array, title: String) -> void:
 	_content.add_child(stripes)
 	_text(_content, title, Rect2(53, 99, 1174, 100), 82, GOLD, _heading_font)
 	var course_name := str(_titles[_track]) if not _titles.is_empty() else ""
-	_text(_content, course_name, Rect2(61, 201, 1160, 40), 26, PAPER)
+	_text(_content, course_name if subtitle.is_empty() else subtitle, Rect2(61, 201, 1160, 40), 26, PAPER)
 	var results := ScrollContainer.new()
 	results.position = Vector2(61, 262)
 	results.size = Vector2(1158, 305)
@@ -925,10 +937,15 @@ func _show_results(lines: Array, title: String) -> void:
 		if result.size() > 1:
 			var record := _text(row, result[1], Rect2(678, 0, 448, 45), 20, GOLD if "COURSE BEST" in result[1] else PAPER, _label_font)
 			record.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	if _local_index == 1:
+	if next_round:
+		var next := _button(_content, "NEXT RACE   →", Rect2(61, 610, 338, 58), championship_advance_requested.emit, true)
+		next.grab_focus()
+		_button(_content, "REPLAY ROUND", Rect2(412, 610, 266, 58), _restart)
+		_button(_content, "MAIN MENU", Rect2(691, 610, 266, 58), _menu)
+	elif _local_index == 1:
 		var menu := _button(_content, "MAIN MENU", Rect2(61, 610, 338, 58), _menu, true)
 		menu.grab_focus()
 	else:
-		var retry := _button(_content, "RACE AGAIN   →", Rect2(61, 610, 338, 58), _restart, true)
+		var retry := _button(_content, retry_label, Rect2(61, 610, 338, 58), _restart, true)
 		retry.grab_focus()
 		_button(_content, "MAIN MENU", Rect2(412, 610, 266, 58), _menu)
