@@ -103,13 +103,25 @@ static func kit_item(charge_index: int) -> String:
 	return KIT_ITEMS[charge_index]
 
 
-## Call on the race authority. Use a stable driver ID and increment its draw
-## index only when a pickup actually fills an inventory slot.
-static func roll(place: int, field_size: int, driver_id: int, draw_index: int, battle := false) -> String:
+## Call on the race authority. Use a stable event seed and driver ID, and
+## increment the driver's draw index only when a pickup fills a slot.
+static func roll(place: int, field_size: int, driver_id: int, draw_index: int, battle := false,
+		event_seed := 0) -> String:
 	var pool := BATTLE_POOL if battle else _race_pool(place, field_size)
 	var size := pool.size()
-	var offset := posmod(driver_id, size) * 7
-	return pool[posmod(posmod(draw_index, size) + offset, size)]
+	var draw := posmod(draw_index, size)
+	if event_seed == 0:
+		return pool[posmod(draw + posmod(driver_id, size) * 7, size)]
+
+	var order := range(size)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([event_seed, driver_id, pool])
+	for i in range(size - 1, 0, -1):
+		var other := rng.randi_range(0, i)
+		var entry: int = order[i]
+		order[i] = order[other]
+		order[other] = entry
+	return pool[order[draw]]
 
 
 static func _race_pool(place: int, field_size: int) -> Array:

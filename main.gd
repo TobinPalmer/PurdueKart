@@ -229,6 +229,7 @@ func _start_event(index: int, human_count: int) -> void:
 	var route: PackedVector3Array = battle.arena.route if in_battle else campus.route
 	var width: float = BattleRound.Arena.ROAD_HALF_WIDTH if in_battle else 4.75
 	item_field.configure_route(route, width)
+	var pickup_seed := maxi(1, randi())
 	_trial_laps.clear()
 	for i in (1 if _time_trial else 6):
 		var kart = Kart.new()
@@ -236,6 +237,7 @@ func _start_event(index: int, human_count: int) -> void:
 		kart.road_half_width = width
 		kart.setup(route, i, PAINT[i], i >= players)
 		kart.ranked_items = not _time_trial
+		kart.pickup_seed = pickup_seed
 		kart.battle_mode = in_battle
 		kart.battle_collect_tokens = battle.rules.get_mode() == BattleRound.Match.Mode.COLLECTION
 		kart.pickups_enabled = not _time_trial and not in_battle
@@ -413,7 +415,9 @@ func refresh_hud():
 	for kart in karts: positions.append(kart.position)
 	ui.set_positions(positions)
 	var battle_mode := battle.rules.get_mode()
-	var battle_standings := battle.rules.get_standings() if battle_mode >= 0 else []
+	var battle_standings: Array[Dictionary] = []
+	if battle_mode >= 0:
+		battle_standings = battle.rules.get_standings()
 	for screen in range(cameras.size()):
 		var i := local_index if networked else screen
 		var kart = karts[i]

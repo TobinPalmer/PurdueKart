@@ -9,6 +9,7 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	seed(326847)
 	var game = load("res://main.tscn").instantiate()
 	game.records_path = ""
 	root.add_child(game)

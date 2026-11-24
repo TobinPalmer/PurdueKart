@@ -37,6 +37,7 @@ var item_charges := 0
 var ranked_items := false
 var pickup_place := 1
 var pickup_field_size := 6
+var pickup_seed := 0
 var battle_mode := false
 var battle_collect_tokens := false
 var item_requested := false
@@ -158,7 +159,7 @@ func sample_route(distance: float) -> Vector3:
 func give_item() -> bool:
 	var item: String = ITEM_SEQUENCE[(_item_count + _grid) % ITEM_SEQUENCE.size()]
 	if ranked_items:
-		item = ItemCatalog.roll(pickup_place, pickup_field_size, _grid, _item_count, battle_mode)
+		item = ItemCatalog.roll(pickup_place, pickup_field_size, _grid, _item_count, battle_mode, pickup_seed)
 	if not store_item(item):
 		return false
 	_item_count += 1
