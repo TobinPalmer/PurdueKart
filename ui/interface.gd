@@ -28,6 +28,9 @@ const BLUE := Color("#9bd5eb")
 const BOOST := Color("#7df3e5")
 const Kart := preload("res://racing/kart.gd")
 const ItemCatalog := preload("res://racing/item_catalog.gd")
+const ITEM_ATLAS := preload("res://art/ui/campus-item-icons.png")
+const ITEM_ICON_SIZE := 96
+const ITEM_ICON_COLUMNS := 7
 const GRAPHICS_NAMES := ["Performance", "Balanced", "High", "Ultra"]
 const GRAPHICS_DESCRIPTIONS := [
 	"Lower 3D resolution and lighter shadows for slower GPUs.",
@@ -70,6 +73,7 @@ void fragment() {
 }
 """
 
+var _item_icons: Dictionary = {}
 var _screen: Control
 var _content: Control
 var _backdrop: Rect2
@@ -796,28 +800,11 @@ func _build_hud(player: int, players: int, effects: RaceEffects, time_trial: boo
 	var time_heading := _text(stats, "TIME", Rect2(column + inset, 4, 83, 16), 13, tint, _label_font)
 	var time := _text(stats, "0:00.0", Rect2(column + inset, value_y, stats_bounds.size.x - column - 2 * inset, value_height), value_font)
 
-	var item_bounds := Rect2(16, bottom - 47, 213, 34) if split else Rect2(25, bottom - 76, 209, 53)
-	var item_panel := _box(_content, item_bounds, translucent)
-	item_panel.mouse_filter = Control.MOUSE_FILTER_PASS
-	var empty_item := "ITEM" if split else "—"
-	var item_symbol := _text(item_panel, "", Rect2(9, 0, 27, 34) if split else Rect2(12, 24, 30, 25), 15, GOLD, _label_font)
-	item_symbol.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var item := _text(item_panel, empty_item, Rect2(38, 0, 109, 34) if split else Rect2(43, 25, 154, 22), 15 if split else 18)
-	item.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	var item_hint := _text(item_panel, "", Rect2(150, 5, 54, 24) if split else Rect2(13, 5, 190, 18),
-		14 if split else 13, tint, _label_font)
-	if split:
-		_rect(item_panel, Rect2(148, 7, 1, 20), FRAME)
-		item_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var reserve_width := 122.0 if split else 150.0
-	var reserve_bounds := Rect2(item_bounds.end.x + 5.0, item_bounds.position.y,
-		reserve_width, item_bounds.size.y)
-	var reserve_panel := _box(_content, reserve_bounds, translucent)
-	reserve_panel.mouse_filter = Control.MOUSE_FILTER_PASS
-	_text(reserve_panel, "NEXT", Rect2(10, 1, reserve_width - 20, 15), 11, MUTED, _label_font)
-	var reserve_item := _text(reserve_panel, "—", Rect2(10, 15, reserve_width - 20,
-		18 if split else 31), 14 if split else 17)
-	reserve_item.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	var item_bounds := Rect2(16, bottom - 63, 180, 50) if split else Rect2(25, bottom - 98, 231, 75)
+	var reserve_bounds := Rect2(item_bounds.end.x + 7.0, item_bounds.position.y + 5.0,
+		170 if split else 211, item_bounds.size.y - 5.0)
+	var item := _item_slot(item_bounds, tint, true, split)
+	var reserve := _item_slot(reserve_bounds, tint, false, split)
 	var item_status := _text(_content, "", Rect2(item_bounds.position.x, item_bounds.position.y - 27, 320, 23),
 		15 if split else 18, GOLD, _heading_font)
 	item_status.add_theme_constant_override("outline_size", 6)
@@ -836,11 +823,11 @@ func _build_hud(player: int, players: int, effects: RaceEffects, time_trial: boo
 	pace_label.add_theme_constant_override("outline_size", 6)
 	pace_label.add_theme_color_override("font_outline_color", INK)
 
-	var notice_bounds := Rect2(496, bottom - 47, 288, 34) if split else Rect2(422, bottom - 76, 436, 53)
+	var notice_bounds := Rect2(496, bottom - 47, 288, 34) if split else Rect2(484, bottom - 76, 312, 53)
 	var notice_panel := _box(_content, notice_bounds, translucent)
 	_rect(notice_panel, Rect2(0, 0, notice_bounds.size.x, 3), tint)
 	var notice_label := _text(notice_panel, "", Rect2(10, 3, notice_bounds.size.x - 20, notice_bounds.size.y - 5),
-		19 if split else 26, tint, _heading_font)
+		19 if split else 22, tint, _heading_font)
 	notice_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	notice_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	var notice_timer := Timer.new()
@@ -850,12 +837,10 @@ func _build_hud(player: int, players: int, effects: RaceEffects, time_trial: boo
 	notice_panel.add_child(notice_timer)
 	notice_panel.hide()
 	_hud.append({
-		"place": place, "lap": lap, "time": time, "item": item, "reserve_item": reserve_item, "speed": speed,
-		"item_symbol": item_symbol, "item_panel": item_panel, "reserve_panel": reserve_panel,
+		"place": place, "lap": lap, "time": time, "item": item, "reserve": reserve, "speed": speed,
 		"place_heading": place_heading,
 		"time_heading": time_heading,
 		"item_status": item_status,
-		"item_hint": item_hint, "item_hint_format": "%s" if split else "ITEM  /  %s", "empty_item": empty_item,
 		"gauge_width": speed_bounds.size.x,
 		"gauge": gauge, "notice_panel": notice_panel, "notice_label": notice_label,
 		"notice_timer": notice_timer, "effects": effects, "pace_label": pace_label,
@@ -872,6 +857,72 @@ func _build_hud(player: int, players: int, effects: RaceEffects, time_trial: boo
 	minimap.set_route(_race_route)
 	_content.add_child(minimap)
 	_minimaps.append(minimap)
+
+
+func _item_slot(bounds: Rect2, tint: Color, active: bool, split: bool) -> Dictionary:
+	var edge := Color(tint, 0.72) if active else FRAME
+	var panel := _box(_content, bounds, Color("#211c18db"), edge)
+	panel.mouse_filter = Control.MOUSE_FILTER_PASS
+	var tile := bounds.size.y - 10.0
+	var inset := 5.0
+	var well := _box(panel, Rect2(inset, inset, tile, tile), Color("#0c1016b8"), Color(tint, 0.25))
+	_rect(panel, Rect2(inset + tile + 8.0, 7, 17, 2), edge)
+	var icon := TextureRect.new()
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.position = Vector2.ONE
+	icon.size = Vector2.ONE * (tile - 2.0)
+	icon.pivot_offset = icon.size / 2.0
+	well.add_child(icon)
+	var badge := _box(well, Rect2(tile - 23, tile - 17, 22, 16), INK, edge)
+	var count := _text(badge, "", Rect2(0, 0, 22, 16), 11, PAPER, _heading_font)
+	count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	badge.hide()
+	var text_x := tile + inset + 8.0
+	var text_width := bounds.size.x - text_x - 5.0
+	var caption := _text(panel, "ITEM" if active else "NEXT", Rect2(text_x, 10, text_width, 15),
+		11 if split else 13, tint if active else MUTED, _label_font)
+	var name := _text(panel, "—", Rect2(text_x, 23, text_width, bounds.size.y - 27),
+		15 if split else 18, PAPER, _heading_font)
+	name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	return {"panel": panel, "icon": icon, "badge": badge, "count": count, "caption": caption,
+		"label": name, "id": "", "tween": null}
+
+
+func _update_item_slot(slot: Dictionary, item: String, charges: int) -> void:
+	if slot.id != item:
+		slot.id = item
+		var role := ItemCatalog.get_role(item)
+		var icon: TextureRect = slot.icon
+		if slot.tween != null:
+			slot.tween.kill()
+		icon.texture = _item_texture(role)
+		slot.label.text = "—" if role == ItemCatalog.Role.NONE else ItemCatalog.get_display_name(item)
+		slot.panel.tooltip_text = ItemCatalog.get_description(item)
+		if icon.texture != null:
+			icon.scale = Vector2.ONE * 0.8
+			var tween := icon.create_tween()
+			tween.tween_property(icon, "scale", Vector2.ONE, 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+			slot.tween = tween
+	slot.badge.visible = charges > 1 and slot.icon.texture != null
+	if slot.badge.visible:
+		slot.count.text = "×%d" % charges
+
+
+func _item_texture(role: ItemCatalog.Role) -> AtlasTexture:
+	if role == ItemCatalog.Role.NONE:
+		return null
+	if not _item_icons.has(role):
+		# The atlas follows ItemCatalog.Role order with no tile for NONE.
+		var cell := role - 1
+		var texture := AtlasTexture.new()
+		texture.atlas = ITEM_ATLAS
+		texture.region = Rect2((cell % ITEM_ICON_COLUMNS) * ITEM_ICON_SIZE,
+			(cell / ITEM_ICON_COLUMNS) * ITEM_ICON_SIZE, ITEM_ICON_SIZE, ITEM_ICON_SIZE)
+		texture.filter_clip = true
+		_item_icons[role] = texture
+	return _item_icons[role]
 
 
 func set_course(route: Variant) -> void:
@@ -902,7 +953,7 @@ func _map_points(samples: Variant) -> PackedVector2Array:
 func set_item_control(player: int, value: String) -> void:
 	if player >= 0 and player < _hud.size():
 		var fields := _hud[player]
-		fields.item_hint.text = fields.item_hint_format % value
+		fields.item.caption.text = "ITEM  /  %s" % value
 
 
 func show_item_status(player: int, guard: float, obscured: float, stagger: float, warned: bool) -> void:
@@ -951,14 +1002,8 @@ func update_hud(player: int, lap: int, speed: float, place: int, item: String, e
 	fields.lap.text = "%d / 3" % clampi(lap, 1, 3)
 	var tenths := int(maxf(elapsed, 0.0) * 10.0)
 	fields.time.text = "%d:%02d.%d" % [int(tenths / 600.0), int(tenths / 10.0) % 60, tenths % 10]
-	var item_label := ItemCatalog.get_display_name(item)
-	fields.item.text = fields.empty_item if item_label.is_empty() else item_label + (" ×%d" % charges if charges > 1 else "")
-	fields.item_symbol.text = ItemCatalog.get_symbol(item)
-	fields.item_symbol.add_theme_color_override("font_color", ItemCatalog.get_tint(item))
-	fields.item_panel.tooltip_text = ItemCatalog.get_description(item)
-	var next_item := ItemCatalog.get_display_name(reserve_item)
-	fields.reserve_item.text = "—" if next_item.is_empty() else next_item
-	fields.reserve_panel.tooltip_text = ItemCatalog.get_description(reserve_item)
+	_update_item_slot(fields.item, item, charges)
+	_update_item_slot(fields.reserve, reserve_item, ItemCatalog.get_charges(reserve_item))
 	fields.speed.text = str(roundi(absf(speed)))
 	var active := not bool(fields.finished)
 	var boosting := active and boost_time > 0.0
