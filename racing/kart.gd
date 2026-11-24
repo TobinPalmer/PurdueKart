@@ -30,6 +30,7 @@ const DRIFT_VELOCITY_TURN_RATE := 1.14
 enum CourseDevice { BOOST, BOUNCE, GLIDER, HILL }
 const AIR_GRAVITY := 19.0
 const TRICK_DURATION := 0.55
+const GLIDER_TRICK_BUFFER := 0.24
 const MIN_DRIFT_CHARGE := 0.42
 const FULL_DRIFT_CHARGE := 0.95
 const DRIFT_TINT := Color("#ffb45f")
@@ -87,6 +88,7 @@ var _gliding := false
 var _tricked := false
 var _trick_failed := false
 var _trick_pose := 0.0
+var _glider_trick_buffer := 0.0
 var _last_device := -1
 var _air_visual: Node3D
 var _grade_pitch := 0.0
@@ -265,6 +267,7 @@ func receive_item_hit(duration: float, speed_scale: float) -> bool:
 	drifting = false
 	_trick_failed = _airborne()
 	_trick_pose = 0.0
+	_glider_trick_buffer = 0.0
 	_begin_contact_reaction(Vector2(0.35 if _grid % 2 == 0 else -0.35, -0.9), 0.82)
 	return true
 
@@ -403,6 +406,7 @@ func _apply_contact_impulse(normal: Vector3, magnitude: float, strength: float) 
 		drift_charge = 0.0
 		_trick_failed = _airborne()
 		_trick_pose = 0.0
+		_glider_trick_buffer = 0.0
 		if _boost_before_drift_release >= 0.0:
 			boost_time = _boost_before_drift_release
 			_boost_before_drift_release = -1.0
@@ -770,6 +774,7 @@ func _move_in_corridor(dt: float) -> bool:
 				wall_impact = maxf(wall_impact, clampf(absf(speed) * into_wall / TOP_SPEED, 0.0, 1.0))
 				_trick_failed = _airborne()
 				_trick_pose = 0.0
+				_glider_trick_buffer = 0.0
 				var crash := smoothstep(4.0, 17.0, absf(speed) * into_wall)
 				speed *= (1.0 - minf(0.42, into_wall * 5.7 * substep)) * lerpf(1.0, 0.14, crash)
 				if crash >= 0.55:
@@ -878,6 +883,7 @@ func _clear_flight() -> void:
 	_tricked = false
 	_trick_failed = false
 	_trick_pose = 0.0
+	_glider_trick_buffer = 0.0
 	if is_instance_valid(_air_visual):
 		_air_visual.update_glider(false, 1.0)
 
@@ -889,6 +895,9 @@ func _device_distance(segment: int) -> float:
 func _update_airborne(dt: float, before: float, trick_pressed: bool, steer: float) -> void:
 	_trick_pose = maxf(0.0, _trick_pose - dt)
 	var was_airborne := _airborne()
+	_glider_trick_buffer = maxf(0.0, _glider_trick_buffer - dt)
+	if trick_pressed and not was_airborne and wall_impact == 0.0:
+		_glider_trick_buffer = GLIDER_TRICK_BUFFER
 	if _gliding:
 		var glide := clampf((progress - _glide_start) / _glide_span, 0.0, 1.0)
 		_air_height = sin(glide * PI) * 3.25
@@ -926,8 +935,10 @@ func _update_airborne(dt: float, before: float, trick_pressed: bool, steer: floa
 					_glide_start = trigger
 					_recovery_progress = before
 					speed = maxf(speed, 21.0)
+					trick_pressed = trick_pressed or _glider_trick_buffer > 0.0
 				else:
 					_air_velocity = 7.4 if device.y == CourseDevice.BOUNCE else 4.8
+				_glider_trick_buffer = 0.0
 			break
 	if _airborne() and not _tricked and not _trick_failed and (trick_pressed or (_bot and _air_height > 0.85 and absf(steer) < 0.2)):
 		_tricked = true
@@ -1362,13 +1373,17 @@ func _animate(dt: float, steer: float) -> void:
 		pitch = -atan2(grade.y, horizontal.length()) * forward.dot(horizontal.normalized())
 	_grade_pitch = lerpf(_grade_pitch, pitch, 1.0 - exp(-dt * 13.0))
 	_shell.rotation.x = _grade_pitch + _contact_hit.y * recoil * 0.25
+	var trick_bank := 0.0
 	if _trick_pose > 0.0:
 		var phase := 1.0 - _trick_pose / TRICK_DURATION
 		_shell.rotation.x += sin(phase * PI) * 0.45 if _gliding else smoothstep(0.0, 1.0, phase) * TAU
+		if _gliding:
+			trick_bank = sin(phase * TAU) * 0.55
+	_air_visual.rotation.z = trick_bank
 	_air_visual.update_glider(_gliding, dt)
 	_shell.rotation.y = -_contact_hit.x * recoil * 0.16
 	var roll := clampf(steer * speed * 0.004, -0.12, 0.12) - _contact_hit.x * recoil * 0.3
-	_shell.rotation.z = lerpf(_shell.rotation.z, roll, minf(dt * 13.0, 1.0))
+	_shell.rotation.z = lerpf(_shell.rotation.z, roll + trick_bank, minf(dt * 13.0, 1.0))
 	var driver_roll := clampf(steer * speed * 0.007, -0.16, 0.16) - _contact_hit.x * recoil * 0.38
 	_driver.rotation.z = lerpf(_driver.rotation.z, driver_roll, minf(dt * 10.0, 1.0))
 	_helmet.rotation.y = lerpf(_helmet.rotation.y, steer * 0.28, minf(dt * 7.0, 1.0))

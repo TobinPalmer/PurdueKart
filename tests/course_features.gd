@@ -76,6 +76,7 @@ func check_course(game: Node, route: PackedVector3Array, widths: PackedFloat32Ar
 		check(not kart._airborne() and kart.boost_time > 0.0, "A clean trick landing grants a boost")
 		if device.y == Kart.CourseDevice.GLIDER:
 			check(kart.progress >= trigger + kart._glide_span, "Glider flies all the way to the landing")
+			check_glider_trick(game, kart, trigger)
 			stage(kart, trigger - 0.08, 0.0, 14.0)
 			kart.step(STEP, 1.0, 0.0, false, false, false)
 			kart.step(STEP, 1.0, 0.0, false, false, true)
@@ -85,6 +86,39 @@ func check_course(game: Node, route: PackedVector3Array, widths: PackedFloat32Ar
 			check(kart._gliding, "Recovered kart can take the glider again")
 	types.sort()
 	check(types == [0, 1, 2, 3], "All four course devices are usable")
+
+
+func check_glider_trick(game: Node, kart: Node3D, trigger: float) -> void:
+	stage(kart, trigger - 2.0, 0.0, 14.0)
+	space(true)
+	var command: Array = game.controls(0)
+	kart.step(STEP, 1.0, 0.0, command[2], false, false, command[5])
+	space(false)
+	game.controls(0)
+	check(not kart._airborne() and kart._trick_pose == 0.0, "An early tap queues the trick while on the ramp")
+	for frame in 30:
+		kart.step(STEP, 1.0, 0.0, false, false, false)
+		if kart._gliding:
+			break
+	check(kart._gliding and kart._trick_pose > 0.0 and kart.boost_time == 0.0,
+		"The queued trick starts as the glider deploys")
+	for frame in 8:
+		kart.step(STEP, 1.0, 0.0, false, false, false)
+	check(absf(kart._air_visual.rotation.z) > 0.25, "The trick visibly banks the deployed wing")
+	for frame in 210:
+		kart.step(STEP, 1.0, 0.0, false, false, false)
+		if not kart._airborne():
+			break
+	check(not kart._airborne() and kart.boost_time > 0.0, "The glider trick grants its boost on landing")
+
+	stage(kart, trigger - 0.4, 0.0, 0.0)
+	kart.step(STEP, 0.0, 0.0, false, false, false, true)
+	for frame in 30:
+		kart.step(STEP, 0.0, 0.0, false, false, false)
+	kart.speed = 14.0
+	for frame in 6:
+		kart.step(STEP, 1.0, 0.0, false, false, false)
+	check(kart._gliding and kart._trick_pose == 0.0, "An old trick tap expires before takeoff")
 
 
 func space(pressed: bool) -> void:
