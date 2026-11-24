@@ -8,6 +8,7 @@ const SURFACE_SHADER := preload("res://map/campus_surface.gdshader")
 const BANNER_SHADER := preload("res://map/course_banner.gdshader")
 const ContextArchitecture := preload("res://map/context_architecture.gd")
 const CampusEvent := preload("res://map/campus_event.gd")
+const CampusStreetscape := preload("res://map/campus_streetscape.gd")
 const FOLIAGE_SHADER := preload("res://map/foliage_cards.gdshader")
 const STEAM_GANTRY := Vector2(6, 0)
 const FOUNTAIN_GARDEN := Vector2(48, -16.5)
@@ -76,7 +77,15 @@ func build(index: int) -> void:
 
 	_build_track(course_index)
 	_build_verges(course_index)
-	_build_landscape(_layout, course_index)
+	var streetscape := CampusStreetscape.new()
+	streetscape.name = "Straightaway streetscape"
+	_content.add_child(streetscape)
+	if course_index == 0:
+		streetscape.build_conservatories(_verge_frame(Vector2(103, 0)),
+			_surface_material("Conservatory glazing", Color.WHITE, Finish.GLASS, true))
+	else:
+		streetscape.build_union_shelters(_verge_frame(Vector2(140, 0)))
+	_build_landscape(_layout, course_index, streetscape)
 	_build_lobby(course_index == 1)
 	_build_signs(course_index)
 	var event := CampusEvent.new()
@@ -475,7 +484,7 @@ func _verge_rings(frame: Transform3D, rings: Array[PackedVector3Array], material
 	_mesh_node(surface.commit(), material).transform = frame
 
 
-func _build_landscape(layout: Dictionary, course_index: int) -> void:
+func _build_landscape(layout: Dictionary, course_index: int, streetscape: CampusStreetscape) -> void:
 	var trunks: Array[Transform3D] = []
 	var branches: Array[Transform3D] = []
 	var canopy: Array[Transform3D] = []
@@ -561,6 +570,9 @@ func _build_landscape(layout: Dictionary, course_index: int) -> void:
 					blade_colors.append(greens[(group + j) % greens.size()].lightened(0.08))
 				var tree_at := at + outward * 4.6 + forward * 1.6
 				if decor_index % 4 == 0 and _plantable(tree_at, 2.6):
+					var backdrop := streetscape.shelter_backdrop(tree_at, outward)
+					if backdrop != tree_at and _plantable(backdrop, 2.6):
+						tree_at = backdrop
 					_add_tree(tree_at, greens, trunks, branches, canopy, canopy_colors, leaf_cards, leaf_colors)
 			next_decor += 15.0 if union else 10.5
 			decor_index += 1
