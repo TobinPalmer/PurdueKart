@@ -14,7 +14,7 @@ const FOUNTAIN_GARDEN := Vector2(48, -16.5)
 const UNION_GATEWAY := Vector2(24, 0)
 const FLIGHT_HALL := Vector2(70, -14.5)
 # Approach cues and exhibit sites at the garden bend and exposition turn.
-const BELL_APPROACH := Vector2(156, -6.4)
+const BELL_APPROACH := Vector2(154, 6.4)
 const BELL_BANDSTAND := Vector2(171, -12.0)
 const UNION_APPROACH := Vector2(110, 6.4)
 const UNION_ROCKET_EXHIBIT := Vector2(123, 10.2)
@@ -853,7 +853,60 @@ func _build_track(course_index: int) -> void:
 	_mesh_node(barriers, facing)
 	_mesh_collision(asphalt, "Track Surface")
 	_mesh_collision(barriers, "Track Barrier")
+	_build_turn_markings(course_index)
 	_track_markings(course_index)
+
+
+func _build_turn_markings(course_index: int) -> void:
+	var surface := _surface()
+	var spans: Array = CORNER_SPANS[course_index]
+	var previous: Vector3i = spans.back()
+	for span: Vector3i in spans:
+		var available := 0.0
+		var segment := (previous.y + 1) % route.size()
+		while segment != span.x and available < 26.0:
+			var next := (segment + 1) % route.size()
+			available += route[segment].distance_to(route[next])
+			segment = next
+		# Keep consecutive turns distinct. The second bend in the S uses a
+		# single mark just past turn-in, where no straight approach remains.
+		if available < 8.0:
+			_turn_marking(surface, route[span.x], route[span.x].direction_to(route[span.x + 1]), span.z)
+		else:
+			for distance: float in [6.0, 14.0, 22.0]:
+				if distance + 1.0 < available:
+					var approach := _approach_frame(span.x, distance)
+					_turn_marking(surface, approach.origin, -approach.basis.z, span.z)
+		previous = span
+	var color := Color("#f0d494") if course_index == 0 else Color("#98ded9")
+	var marks := _mesh_node(surface.commit(), _material("Turn approach paint", color, 0.08))
+	marks.name = "Turn approach markings"
+	marks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+func _approach_frame(turn: int, remaining: float) -> Transform3D:
+	var next := turn
+	var segment := posmod(next - 1, route.size())
+	while route[segment].distance_to(route[next]) < remaining:
+		remaining -= route[segment].distance_to(route[next])
+		next = segment
+		segment = posmod(next - 1, route.size())
+	var forward := route[segment].direction_to(route[next])
+	return Transform3D(Basis.looking_at(forward), route[next] - forward * remaining)
+
+
+func _turn_marking(surface: SurfaceTool, point: Vector3, forward: Vector3, inside: float) -> void:
+	var inward := forward.cross(Vector3.UP) * inside
+	var center := point - inward * 2.85 + Vector3.UP * 0.023
+	var direction := (forward * 0.48 + inward).normalized()
+	var crossbar := direction.cross(Vector3.UP)
+	var tip := center + direction * 0.63
+	var notch := center + direction * 0.20
+	for edge: float in [-1.0, 1.0]:
+		var wing := center - direction * 0.58 + crossbar * (edge * 0.62)
+		var inner := wing + direction * 0.30 - crossbar * (edge * 0.10)
+		_triangle(surface, tip, wing, inner, Vector3.UP)
+		_triangle(surface, tip, inner, notch, Vector3.UP)
 
 
 func _track_quad(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:

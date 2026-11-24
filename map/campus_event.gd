@@ -34,7 +34,7 @@ func add_bell_cues(approach_frame: Transform3D, exhibit_frame: Transform3D) -> v
 	var box := BoxMesh.new()
 
 	# The spreading trellis and three broad inlays mark the braking approach.
-	var approach := _cue_frame("Garden trellis approach", approach_frame, 28.0)
+	var approach := _cue_frame("Garden trellis approach", approach_frame, -28.0)
 	_cue_surface(approach, box, stone, [
 		_cue_box(Vector3(0, 0.13, 0), Vector3(1.40, 0.38, 0.87)),
 		_cue_box(Vector3(0, 0.35, 0), Vector3(1.22, 0.14, 0.72)),
@@ -77,10 +77,14 @@ func add_union_cues(approach_frame: Transform3D, exhibit_frame: Transform3D) -> 
 	])
 	_cue_surface(approach, box, blue, [
 		_cue_box(Vector3(0, 2.12, 0.14), Vector3(1.48, 1.30, 0.14)),
+		_cue_box(Vector3(0, 2.12, -0.14), Vector3(1.48, 1.30, 0.14)),
 	])
 	var slashes: Array[Transform3D] = []
 	for x: float in [-0.40, 0.0, 0.40]:
-		slashes.append(_cue_rib(Vector3(x - 0.16, 1.70, 0.22), Vector3(x + 0.16, 2.55, 0.22), 0.16, 0.06))
+		for face: float in [-1.0, 1.0]:
+			var depth := face * 0.22
+			slashes.append(_cue_rib(Vector3(x - face * 0.16, 1.70, depth),
+				Vector3(x + face * 0.16, 2.55, depth), 0.16, 0.06))
 	_cue_surface(approach, box, silver, slashes)
 
 	_build_rocket_exhibit(_cue_frame("Rocketry club exhibit", exhibit_frame, -36.0))
