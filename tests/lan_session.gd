@@ -49,7 +49,7 @@ func _start() -> void:
 	_kart.slipstream_time = 0.5
 	_kart.drift_charge = 0.625
 	_kart.apply_contact_snapshot(CONTACT_POSE)
-	_kart.apply_airborne_snapshot(Vector3(1.0, 2.5, 0.4))
+	_kart.apply_airborne_snapshot(Vector3(1.25, 2.5, 0.4))
 	_lan.connection_changed.connect(_connection_changed)
 	_lan.race_started.connect(_start_race)
 	_lan.snapshot_received.connect(_snapshot)
@@ -125,8 +125,8 @@ func _snapshot(state: String, elapsed: float, countdown: float, go_timer: float,
 	if not karts[0][15].is_equal_approx(CONTACT_POSE):
 		_fail("Received wrong kart contact pose")
 		return
-	if not karts[0][16].is_equal_approx(Vector3(1.0, 2.5, 0.4)):
-		_fail("Received wrong glider and trick pose")
+	if not karts[0][16].is_equal_approx(Vector3(1.25, 2.5, 0.4)):
+		_fail("Received wrong glider, trick style or pose")
 		return
 	if _received_effects != _effects:
 		_fail("Received wrong item field presentation")

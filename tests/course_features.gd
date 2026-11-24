@@ -16,6 +16,7 @@ func run() -> void:
 	game.graphics_path = ""
 	root.add_child(game)
 	game.set_physics_process(false)
+	check_motion_catalog()
 	for course in 2:
 		game.start_race(course, 1)
 		check_course(game, game.campus.route, game.campus.route_widths, game.campus.course_devices)
@@ -88,7 +89,25 @@ func check_course(game: Node, route: PackedVector3Array, widths: PackedFloat32Ar
 	check(types == [0, 1, 2, 3], "All four course devices are usable")
 
 
+func check_motion_catalog() -> void:
+	var motion = Kart.KartMotion
+	var spin_axes := [0, 2, 1]
+	for i in motion.GROUND.size():
+		var clip: String = motion.GROUND[i]
+		var pose: Array = motion.sample(clip, 0.58)
+		check(absf(pose[spin_axes[i]]) > PI, "Each ground trick completes its own axis rotation: " + clip)
+	for clip in motion.GLIDE:
+		var pose: Array = motion.sample(clip, 0.38)
+		check(Vector3(pose[0], pose[1], pose[2]).length() > 0.28 and pose[3] > 0.10,
+			"Each glider trick has an authored pose: " + clip)
+	check(motion.sample("landing", 0.19)[3] < -0.10, "Landing motion compresses the kart")
+	check(motion.sample("launch", 0.25)[0] < -0.14, "Launch motion raises the nose")
+	check(absf(motion.sample("finish", 0.21)[5]) > 0.35, "Finish motion celebrates with the driver")
+
+
 func check_glider_trick(game: Node, kart: Node3D, trigger: float) -> void:
+	var previous_style: int = kart._trick_style
+	var next_style: int = posmod(kart._grid + kart._trick_sequences.y, Kart.KartMotion.GLIDE.size())
 	stage(kart, trigger - 2.0, 0.0, 14.0)
 	space(true)
 	var command: Array = game.controls(0)
@@ -102,14 +121,27 @@ func check_glider_trick(game: Node, kart: Node3D, trigger: float) -> void:
 			break
 	check(kart._gliding and kart._trick_pose > 0.0 and kart.boost_time == 0.0,
 		"The queued trick starts as the glider deploys")
+	check(kart._trick_style == next_style and kart._trick_style != previous_style,
+		"Consecutive tricks choose distinct clips")
 	for frame in 8:
 		kart.step(STEP, 1.0, 0.0, false, false, false)
-	check(absf(kart._air_visual.rotation.z) > 0.25, "The trick visibly banks the deployed wing")
+	var pose: Array = Kart.KartMotion.sample(Kart.KartMotion.GLIDE[next_style], 1.0 - kart._trick_pose / Kart.TRICK_DURATION)
+	var rotation := Basis.from_euler(Vector3(pose[0], pose[1], pose[2]))
+	check(kart._air_visual.transform.is_equal_approx(kart._shell.transform)
+		and kart._shell.basis.is_equal_approx(kart._contact_shell.basis * rotation),
+		"The wing and shell use the selected trick clip while contact uses the base pose")
+	var snapshot: Vector3 = kart.airborne_snapshot()
+	var guest := Kart.new()
+	guest.apply_airborne_snapshot(snapshot)
+	check(guest._gliding and guest._trick_style == next_style and guest._trick_pose == snapshot.z,
+		"The airborne snapshot preserves the host-selected trick style")
+	guest.free()
 	for frame in 210:
 		kart.step(STEP, 1.0, 0.0, false, false, false)
 		if not kart._airborne():
 			break
 	check(not kart._airborne() and kart.boost_time > 0.0, "The glider trick grants its boost on landing")
+	check(is_equal_approx(kart._landing_motion, Kart.LANDING_MOTION), "Glider touchdown starts the landing clip")
 
 	stage(kart, trigger - 0.4, 0.0, 0.0)
 	kart.step(STEP, 0.0, 0.0, false, false, false, true)

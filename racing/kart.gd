@@ -3,6 +3,7 @@ extends Node3D
 const SkidEffects = preload("res://racing/skid_effects.gd")
 const ItemCatalog = preload("res://racing/item_catalog.gd")
 const AirborneVisual = preload("res://racing/airborne_visual.gd")
+const KartMotion = preload("res://racing/kart_motion.gd")
 ## Arcade kart. Distances are in meters along a closed route.
 
 const RACE_LAPS := 3
@@ -31,6 +32,11 @@ enum CourseDevice { BOOST, BOUNCE, GLIDER, HILL }
 const AIR_GRAVITY := 19.0
 const TRICK_DURATION := 0.55
 const GLIDER_TRICK_BUFFER := 0.24
+const LANDING_MOTION := 0.32
+const LAUNCH_MOTION := 0.48
+const FINISH_MOTION := 1.15
+const TRICK_STYLE_SCALE := 0.125
+const MOTION_PIVOT := Vector3(0.0, 0.55, 0.0)
 const MIN_DRIFT_CHARGE := 0.42
 const FULL_DRIFT_CHARGE := 0.95
 const DRIFT_TINT := Color("#ffb45f")
@@ -88,6 +94,8 @@ var _gliding := false
 var _tricked := false
 var _trick_failed := false
 var _trick_pose := 0.0
+var _trick_style := 0
+var _trick_sequences := Vector2i.ZERO
 var _glider_trick_buffer := 0.0
 var _last_device := -1
 var _air_visual: Node3D
@@ -114,6 +122,16 @@ var _helmet: Node3D
 var _steering_wheel: Node3D
 var _visual_heading := 0.0
 var _visual_age := 0.0
+var _visual_airborne := false
+var _visual_started := false
+var _visual_finished := false
+var _landing_motion := 0.0
+var _launch_motion := 0.0
+var _finish_motion := 0.0
+var _contact_shell := Transform3D.IDENTITY
+var _contact_yaw := 0.0
+var _contact_roll := 0.0
+var _driver_steer_roll := 0.0
 var _tires: Array[Node3D] = []
 var _steering: Array[Node3D] = []
 var _boost_flames: Array[MeshInstance3D] = []
@@ -140,6 +158,10 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_m
 	_last_device = -1
 	_grade_pitch = 0.0
 	_clear_flight()
+	_trick_sequences = Vector2i.ZERO
+	_visual_started = false
+	_visual_finished = false
+	_finish_motion = 0.0
 	_grid = grid
 	_bot = bot
 	_body_model = clampi(body_model, 0, 2)
@@ -206,13 +228,16 @@ func configure_course(widths: PackedFloat32Array, devices: Array[Vector2i], land
 
 
 func airborne_snapshot() -> Vector3:
-	return Vector3(float(_gliding), _air_height, _trick_pose)
+	# Keep the gliding bit readable by existing clients and send the style in its fraction.
+	var style := float(_trick_style) * TRICK_STYLE_SCALE if _trick_pose > 0.0 else 0.0
+	return Vector3(float(_gliding) + style, _air_height, _trick_pose)
 
 
 func apply_airborne_snapshot(snapshot: Vector3) -> void:
 	_gliding = snapshot.x > 0.5
 	_air_height = maxf(0.0, snapshot.y)
 	_trick_pose = clampf(snapshot.z, 0.0, TRICK_DURATION)
+	_trick_style = clampi(roundi((snapshot.x - float(_gliding)) / TRICK_STYLE_SCALE), 0, KartMotion.GROUND.size() - 1)
 
 
 func sample_route(distance: float) -> Vector3:
@@ -282,11 +307,17 @@ func apply_contact_snapshot(hit: Vector4) -> void:
 		_contact_hit = Vector4(axis.x, axis.y, clampf(hit.z, 0.0, 1.0), clampf(hit.w, 0.0, CONTACT_DURATION))
 
 
-func animate_remote(dt: float) -> void:
+func animate_remote(dt: float, moving := true) -> void:
 	var turn := angle_difference(_visual_heading, heading) / maxf(dt * 1.8, 0.001)
 	_advance_contact_reaction(dt)
 	_trick_pose = maxf(0.0, _trick_pose - dt)
-	_animate(dt, clampf(turn, -1.0, 1.0))
+	_animate(dt, clampf(turn, -1.0, 1.0), moving)
+
+
+func animate_stopped(dt: float) -> void:
+	_trick_pose = maxf(0.0, _trick_pose - dt)
+	_advance_contact_reaction(dt)
+	_animate(dt, 0.0, false)
 
 
 static func resolve_items(karts: Array) -> void:
@@ -334,7 +365,7 @@ static func resolve_contacts(karts: Array, impact_callback: Callable = Callable(
 			var b: Node3D = karts[second]
 			if b.finished or a.position.distance_squared_to(b.position) > 10.24:
 				continue
-			if absf(a.position.y + a._shell.position.y - b.position.y - b._shell.position.y) >= 0.64:
+			if absf(a.position.y + a._contact_shell.origin.y - b.position.y - b._contact_shell.origin.y) >= 0.64:
 				continue
 			var displacement := _contact_displacement(a, b)
 			if displacement.is_zero_approx():
@@ -382,9 +413,9 @@ static func _contact_displacement(a: Node3D, b: Node3D) -> Vector2:
 
 
 func _contact_pose() -> Vector3:
-	var chassis := _shell.transform * Vector3(0.0, 0.38, 0.0)
+	var chassis := _contact_shell * Vector3(0.0, 0.38, 0.0)
 	var center := position + Basis(Vector3.UP, heading) * chassis
-	return Vector3(center.x, center.z, heading + _shell.rotation.y)
+	return Vector3(center.x, center.z, heading + _contact_yaw)
 
 
 func _planar_velocity() -> Vector3:
@@ -883,7 +914,15 @@ func _clear_flight() -> void:
 	_tricked = false
 	_trick_failed = false
 	_trick_pose = 0.0
+	_trick_style = 0
 	_glider_trick_buffer = 0.0
+	_visual_airborne = false
+	_landing_motion = 0.0
+	_launch_motion = 0.0
+	_contact_shell = Transform3D.IDENTITY
+	_contact_yaw = 0.0
+	_contact_roll = 0.0
+	_driver_steer_roll = 0.0
 	if is_instance_valid(_air_visual):
 		_air_visual.update_glider(false, 1.0)
 
@@ -943,6 +982,9 @@ func _update_airborne(dt: float, before: float, trick_pressed: bool, steer: floa
 	if _airborne() and not _tricked and not _trick_failed and (trick_pressed or (_bot and _air_height > 0.85 and absf(steer) < 0.2)):
 		_tricked = true
 		_trick_pose = TRICK_DURATION
+		var sequence := int(_gliding)
+		_trick_style = posmod(_grid + _trick_sequences[sequence], KartMotion.GROUND.size())
+		_trick_sequences[sequence] += 1
 	position.y += _air_height
 	on_road = not _airborne()
 
@@ -1357,13 +1399,39 @@ func _build_livery(paint: Material, accent: Material, cream: Material, graphite:
 				_oval(_shell, Vector3(side * 0.543, 0.901, -1.205), Vector3(0.071, 0.016, 0.048), accent).rotation.y = side * 0.44
 
 
-func _animate(dt: float, steer: float) -> void:
+func _motion_pose(dt: float, moving: bool) -> Array:
+	var airborne := _airborne()
+	_landing_motion = maxf(0.0, _landing_motion - dt)
+	_launch_motion = maxf(0.0, _launch_motion - dt)
+	_finish_motion = maxf(0.0, _finish_motion - dt)
+	if _visual_airborne and not airborne:
+		_landing_motion = LANDING_MOTION
+	_visual_airborne = airborne
+	if moving and not _visual_started and speed >= 0.65:
+		_visual_started = true
+		_launch_motion = LAUNCH_MOTION
+	if finished and not _visual_finished and not _bot and not battle_mode:
+		_visual_finished = true
+		_finish_motion = FINISH_MOTION
+	if _trick_pose > 0.0:
+		var clips := KartMotion.GLIDE if _gliding else KartMotion.GROUND
+		return KartMotion.sample(clips[_trick_style], 1.0 - _trick_pose / TRICK_DURATION)
+	if _landing_motion > 0.0:
+		return KartMotion.sample("landing", 1.0 - _landing_motion / LANDING_MOTION)
+	if _finish_motion > 0.0:
+		return KartMotion.sample("finish", 1.0 - _finish_motion / FINISH_MOTION)
+	if _launch_motion > 0.0:
+		return KartMotion.sample("launch", 1.0 - _launch_motion / LAUNCH_MOTION)
+	return KartMotion.NEUTRAL
+
+
+func _animate(dt: float, steer: float, moving := true) -> void:
 	_visual_heading = heading
 	_visual_age += dt
 	var age := CONTACT_DURATION - _contact_hit.w
 	var recoil := sin(age * 26.0 + 0.54) * exp(-age * 8.5) * _contact_hit.z if _contact_hit.w > 0.0 else 0.0
 	var suspension := sin(age * 20.0) * exp(-age * 11.0) * _contact_hit.z if _contact_hit.w > 0.0 else 0.0
-	_shell.position = Vector3(_contact_hit.x * recoil * 0.25, sin(item_hop / 0.65 * PI) * 0.85 + suspension * 0.13,
+	var base_origin := Vector3(_contact_hit.x * recoil * 0.25, sin(item_hop / 0.65 * PI) * 0.85 + suspension * 0.13,
 		_contact_hit.y * recoil * 0.16)
 	var pitch := 0.0
 	if not _course_widths.is_empty() and not _airborne():
@@ -1372,29 +1440,31 @@ func _animate(dt: float, steer: float) -> void:
 		var horizontal := Vector3(grade.x, 0.0, grade.z)
 		pitch = -atan2(grade.y, horizontal.length()) * forward.dot(horizontal.normalized())
 	_grade_pitch = lerpf(_grade_pitch, pitch, 1.0 - exp(-dt * 13.0))
-	_shell.rotation.x = _grade_pitch + _contact_hit.y * recoil * 0.25
-	var trick_bank := 0.0
-	if _trick_pose > 0.0:
-		var phase := 1.0 - _trick_pose / TRICK_DURATION
-		_shell.rotation.x += sin(phase * PI) * 0.45 if _gliding else smoothstep(0.0, 1.0, phase) * TAU
-		if _gliding:
-			trick_bank = sin(phase * TAU) * 0.55
-	_air_visual.rotation.z = trick_bank
-	_air_visual.update_glider(_gliding, dt)
-	_shell.rotation.y = -_contact_hit.x * recoil * 0.16
+	var base_pitch := _grade_pitch + _contact_hit.y * recoil * 0.25
+	_contact_yaw = -_contact_hit.x * recoil * 0.16
 	var roll := clampf(steer * speed * 0.004, -0.12, 0.12) - _contact_hit.x * recoil * 0.3
-	_shell.rotation.z = lerpf(_shell.rotation.z, roll + trick_bank, minf(dt * 13.0, 1.0))
+	_contact_roll = lerpf(_contact_roll, roll, minf(dt * 13.0, 1.0))
+	_contact_shell = Transform3D(Basis.from_euler(Vector3(base_pitch, _contact_yaw, _contact_roll)), base_origin)
+	var pose := _motion_pose(dt, moving)
+	var motion_basis := Basis.from_euler(Vector3(pose[0], pose[1], pose[2]))
+	var motion := Transform3D(motion_basis, MOTION_PIVOT - motion_basis * MOTION_PIVOT + Vector3.UP * float(pose[3]))
+	_shell.transform = _contact_shell * motion
+	_air_visual.transform = _shell.transform if _gliding else Transform3D.IDENTITY
+	_air_visual.update_glider(_gliding, dt)
 	var driver_roll := clampf(steer * speed * 0.007, -0.16, 0.16) - _contact_hit.x * recoil * 0.38
-	_driver.rotation.z = lerpf(_driver.rotation.z, driver_roll, minf(dt * 10.0, 1.0))
+	_driver_steer_roll = lerpf(_driver_steer_roll, driver_roll, minf(dt * 10.0, 1.0))
+	_driver.rotation.x = float(pose[4]) + 0.018 * sin(_visual_age * 4.0)
+	_driver.rotation.z = _driver_steer_roll + float(pose[5])
 	_helmet.rotation.y = lerpf(_helmet.rotation.y, steer * 0.28, minf(dt * 7.0, 1.0))
 	_helmet.position.y = 0.545 + 0.014 * sin(_visual_age * (3.5 + absf(speed) * 0.09))
 	_steering_wheel.rotation.y = lerpf(_steering_wheel.rotation.y, steer * -0.62, minf(dt * 12.0, 1.0))
 	for pivot in _steering:
 		pivot.rotation.y = lerpf(pivot.rotation.y, steer * 0.44, minf(dt * 13.0, 1.0))
 	for tire in _tires:
-		tire.rotation.x = wrapf(tire.rotation.x + speed * dt / 0.326, -PI, PI)
+		if moving:
+			tire.rotation.x = wrapf(tire.rotation.x + speed * dt / 0.326, -PI, PI)
 	for flame in _boost_flames:
-		flame.visible = boost_time > 0.0
+		flame.visible = moving and boost_time > 0.0
 		flame.scale.z = 0.87 + 0.22 * sin(_visual_age * 48.0)
 	var spark_tint := DRIFT_TINT
 	if drift_charge >= FULL_DRIFT_CHARGE:
@@ -1402,4 +1472,4 @@ func _animate(dt: float, steer: float) -> void:
 	elif drift_charge >= MIN_DRIFT_CHARGE:
 		spark_tint = READY_DRIFT_TINT
 	_skids.drive(dt, global_position, Vector3(sin(heading), 0.0, cos(heading)),
-		not _airborne() and drifting and absf(speed) > 6.0, drift_charge, spark_tint)
+		moving and not _airborne() and drifting and absf(speed) > 6.0, drift_charge, spark_tint)

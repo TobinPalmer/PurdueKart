@@ -573,7 +573,7 @@ func _physics_process(dt):
 				kart.position = kart.position.lerp(rows[i][0], 1-exp(-25*dt))
 				kart.heading = lerp_angle(kart.heading, rows[i][1], 1-exp(-25*dt))
 				kart.rotation.y = kart.heading
-				kart.animate_remote(dt)
+				kart.animate_remote(dt, state == "race")
 			Kart.update_item_visuals(karts)
 			update_camera(0,dt)
 			return
@@ -584,6 +584,8 @@ func _physics_process(dt):
 		cameras[0].position = center + Vector3(36*cos(menu_angle),29,36*sin(menu_angle))
 		cameras[0].look_at(center)
 	elif state == "grid":
+		for kart in karts:
+			kart.animate_stopped(dt)
 		audio.drive(karts,[0,1] if players==2 and not networked else [0])
 		var prev := ceili(countdown)
 		countdown -= dt
@@ -616,6 +618,8 @@ func _physics_process(dt):
 			if finish_times.has(i):
 				if in_prix and kart.finished:
 					kart.step(dt, 0.0, 0.0, false, false, false)
+				else:
+					kart.animate_stopped(dt)
 				continue
 			if in_battle and kart.finished:
 				continue
@@ -671,6 +675,9 @@ func _physics_process(dt):
 			end_race()
 		elif not in_battle and not in_prix and finish_times.has(0) and (players == 1 or finish_times.has(1)):
 			end_race()
+	elif state == "results":
+		for kart in karts:
+			kart.animate_stopped(dt)
 
 func _grand_prix_finish_time(kart, before: float, dt: float) -> float:
 	var line: float = kart.get_route_length() * Kart.RACE_LAPS
