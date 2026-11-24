@@ -260,8 +260,20 @@ func run():
 	solo.speed = 16.0
 	game.state = "race"
 	game._physics_process(1.0 / 60.0)
-	check(game.state == "results" and game.finish_times.size() == 1,
-		"Solo Grand Prix shows standings on the player's finish tick")
+	game.refresh_hud()
+	check(game.state == "race" and game.finish_times.size() == 1 and game._spectator_targets[0] > 0,
+		"Solo Grand Prix immediately follows another kart after the player's finish")
+	var first_target: int = game._spectator_targets[0]
+	game.ui.spectator_cycle_requested.emit(0, 1)
+	var new_target: int = game._spectator_targets[0]
+	check(new_target != first_target and game.ui._minimaps[0].local_index == new_target
+		and game.cameras[0].is_position_in_frustum(game.karts[new_target].position + Vector3.UP),
+		"Changing the followed kart switches the camera and minimap together")
+	key(KEY_E, true)
+	key(KEY_E, false)
+	check(game.state == "grid" and game._championship.get_round_results().size() == 1
+		and game._spectator_targets[0] == -1,
+		"The solo item key advances from spectating and the next round clears its target")
 	game.open_menu()
 	game.ui.championship_requested.emit(1, 2)
 	check(game.course == 1 and game.cameras.size() == 2 and game._championship.get_race_index() == 0,
@@ -275,9 +287,17 @@ func run():
 		"Grand Prix orders same-tick crossings by crossing time and not driver ID")
 	game.finish_times = {0: 91.0}
 	game.elapsed = 100.0
-	check(not game._grand_prix_finished(), "Grand Prix waits for the second human driver")
+	game.state = "race"
+	game.refresh_hud()
+	check(not game._grand_prix_finished() and game._spectator_targets[0] == 1
+		and game._spectator_targets[1] == -1,
+		"The first finished split-screen driver can follow a human who is still racing")
+	key(KEY_D, true)
+	key(KEY_D, false)
+	check(game._spectator_targets[0] == 2 and game._spectator_targets[1] == -1,
+		"Keyboard spectator selection only affects the finished player's view")
 	game.elapsed = 136.0
-	check(game._grand_prix_finished(), "The finish window prevents a stalled human driver from holding up the round")
+	check(game._grand_prix_finished(), "The finish window prevents an unfinished driver from holding up the round")
 	game.elapsed = 93.0
 	game.finish_times[1] = 93.0
 	game.karts[2].progress = 12.0
@@ -286,14 +306,14 @@ func run():
 	game.karts[5].progress = 4.0
 	game.state = "race"
 	game._physics_process(1.0 / 60.0)
-	check(game.state == "results" and game.finish_times.size() == 2
-		and game._championship.get_round_results() == [[0, 1, 4, 3, 2, 5]],
-		"Grand Prix closes on the last human finish and places unfinished AI by progress")
-	check(game._championship.get_standings()[0].points == 6 and game.ui._page == "results",
-		"Grand Prix applies points and shows standings")
+	game.refresh_hud()
+	check(game.state == "race" and game.finish_times.size() == 2 and game._spectator_targets[1] >= 2,
+		"Both finished players can continue watching independently")
 	game.ui.championship_advance_requested.emit()
-	check(game.state == "grid" and game.course == 0 and game._championship.get_race_index() == 1,
-		"Grand Prix advances to the next course")
+	check(game.state == "grid" and game.course == 0 and game._championship.get_race_index() == 1
+		and game._championship.get_round_results() == [[0, 1, 4, 3, 2, 5]]
+		and game._championship.get_standings()[0].points == 6,
+		"Advancing from the live round scores it once and places unfinished CPU drivers by progress")
 	check(game.karts[4].progress > game.karts[5].progress and game.karts[4].progress > game.karts[2].progress,
 		"Grand Prix uses the previous finish order for the next starting grid")
 	game.finish_times = {0: 250.0, 1: 251.0}

@@ -59,8 +59,9 @@ func _host() -> bool:
 	if not _check(_game.state == "race" and _game.karts[0].speed == 0.0, "Guest input does not move the host kart"):
 		return false
 	_stage_finish(FIRST_ORDER, 1)
-	await create_timer(0.2).timeout
-	if not _check(_game.state == "race" and _game.finish_times.size() == 1, "Classification waits for the other human"):
+	if not await _wait_for(func(): return _game.lan.remote_controls()[3], "Guest confirms spectator selection"):
+		return false
+	if not _check(_game.state == "race" and _game.finish_times.size() == 1, "Host continues racing while the guest watches"):
 		return false
 	for place in range(2, FIRST_ORDER.size()):
 		var kart = _game.karts[FIRST_ORDER[place]]
@@ -68,7 +69,7 @@ func _host() -> bool:
 		kart._place_on_route(progress, 0.0)
 		kart.progress = progress
 	_stage_finish(FIRST_ORDER, 2)
-	if not await _host_results([FIRST_ORDER], false, [1, 0, 2, 3, 4, 5], [6, 5, 4, 3, 2, 1], 2):
+	if not await _wait_for(func(): return _game._spectator_targets[0] >= 2, "Host can watch a CPU before advancing"):
 		return false
 	_game.ui.championship_advance_requested.emit()
 	if not _check_round(0, 1, [FIRST_ORDER]):
@@ -90,6 +91,7 @@ func _host() -> bool:
 	_game.karts[4].progress = 30.0
 	_game.karts[5]._place_on_route(12.0, 0.0)
 	_game.karts[5].progress = 12.0
+	_game.ui.championship_advance_requested.emit()
 	if not await _host_results([FIRST_ORDER, REPLAY_ORDER], true, [1, 2, 0, 3, 4, 5], [12, 9, 9, 6, 4, 2], 4):
 		return false
 	_game.ui.championship_restart_requested.emit()
@@ -119,9 +121,18 @@ func _guest(address: String) -> bool:
 	if not moved:
 		return false
 
-	if not await _guest_results([FIRST_ORDER], false, [1, 0, 2, 3, 4, 5], [6, 5, 4, 3, 2, 1], 2):
+	if not await _wait_for(func(): return _game._spectator_targets[0] == 0, "Guest follows the still-racing host"):
 		return false
+	_game.ui.spectator_cycle_requested.emit(0, 1)
+	_game.ui.championship_advance_requested.emit()
+	if not _check(_game._spectator_targets[0] == 2 and _game.state == "race"
+		and not _game.ui._hud[0].spectator.advance.visible, "Guest can follow a CPU but cannot advance"):
+		return false
+	_acknowledge()
 	if not await _guest_round(0, 1, [FIRST_ORDER]):
+		return false
+	if not _check(_game._spectator_targets[0] == -1 and _game.records.get_value("best_time", "1", INF) == 1.0,
+		"Guest receives the closed round and resets the spectator camera for the new grid"):
 		return false
 	if not await _guest_results([FIRST_ORDER, FINAL_ORDER], true, [0, 1, 3, 2, 4, 5], [11, 11, 7, 7, 4, 2]):
 		return false

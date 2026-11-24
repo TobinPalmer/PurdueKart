@@ -56,7 +56,9 @@ Choose **Solo**, select a course, then choose **Time Trial**. Complete three lap
 
 Choose **Grand Prix** in Solo or Split Screen, or **Host Grand Prix** in LAN. The series starts on the selected course and runs three laps on each course. First place earns six points and sixth place earns one. Ties go to the driver with more wins, then more second places and so on. If those counts match, the latest result decides.
 
-Round results appear as soon as all human drivers finish or the race time limit expires. Drivers still on course are placed by race progress. **Next Race** carries the standings forward and sets the grid by the previous round’s order. **Replay Round** rolls back that round’s points and keeps the original item deck. **New Grand Prix** starts the series over. In LAN, the host controls advancement and replay. A disconnect ends the current series, and the host starts a fresh series when a driver joins again.
+After finishing, each player can follow a CPU kart or another player. Use the on-screen arrows, **A/D** (arrow keys for Player 2), or the controller D-pad to switch drivers. Select **Next Race** whenever you’re ready, or **Final Results** in the last round. You can also use your item button for that action. In LAN, the host controls advancement and replay, and the guest can choose whom to watch.
+
+Standings appear automatically after everyone finishes or the race time limit expires. If you advance early, drivers still racing are placed by race progress. The next grid follows the previous round’s order. **Replay Round** rolls back that round’s points and keeps the original item deck. **New Grand Prix** starts the series over. A LAN disconnect ends the current series.
 
 ## Local multiplayer
 

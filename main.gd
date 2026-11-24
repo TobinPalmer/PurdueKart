@@ -66,6 +66,7 @@ var _time_trial := false
 var _championship := Championship.new()
 var _host_grand_prix := false
 var _grand_prix_seed := 0
+var _spectator_targets := PackedInt32Array([-1, -1])
 var _trial_laps := PackedFloat64Array()
 
 func _ready():
@@ -105,6 +106,7 @@ func _ready():
 	ui.time_trial_requested.connect(start_time_trial)
 	ui.championship_requested.connect(start_championship)
 	ui.championship_advance_requested.connect(advance_championship)
+	ui.spectator_cycle_requested.connect(cycle_spectator)
 	ui.championship_restart_requested.connect(restart_championship)
 	ui.battle_requested.connect(start_battle)
 	ui.menu_requested.connect(open_menu)
@@ -167,6 +169,7 @@ func _apply_graphics_settings() -> void:
 
 func clear_views():
 	cameras.clear()
+	_spectator_targets.fill(-1)
 	for child in screens.get_children():
 		screens.remove_child(child)
 		child.queue_free()
@@ -269,7 +272,17 @@ func start_championship(index: int, human_count: int) -> void:
 		_start_grand_prix_round(human_count)
 
 func advance_championship() -> void:
-	if state == "results" and not lan.is_client and _championship.advance():
+	if lan.is_client or _championship.get_race_index() < 0:
+		return
+	if state == "race" and not client_overlay:
+		var local_finished := finish_times.has(local_index) or (not networked and players == 2 and finish_times.has(1))
+		if not local_finished:
+			return
+		end_race()
+		if networked:
+			# Publish classification reliably before opening the next round.
+			lan.publish(0.0, state, elapsed, countdown, go_timer, finish_times, karts, item_field.presentation_snapshot())
+	if state == "results" and _championship.advance():
 		_start_grand_prix_round(players)
 
 func restart_championship() -> void:
@@ -387,6 +400,9 @@ func _exit_tree() -> void:
 func _input(event):
 	if state in ["grid", "race"] and not client_overlay:
 		_track_driver_input(event)
+		if state == "race" and _spectator_input(event):
+			get_viewport().set_input_as_handled()
+			return
 	if event.is_action_pressed("ui_cancel") or (event is InputEventJoypadButton and event.button_index == JOY_BUTTON_START and event.pressed):
 		if networked and lan.is_client and state in ["grid","race","paused"]:
 			client_overlay = not client_overlay
@@ -510,9 +526,79 @@ func controls(i:int, allow_actions := true) -> Array:
 	return result
 
 func update_camera(i:int,dt:float):
-	var kart = karts[local_index if networked else i]
+	var target := _spectator_targets[i]
+	var kart = karts[target if target >= 0 else (local_index if networked else i)]
 	var camera := cameras[i]
 	presentation.follow(camera,kart.position,kart.heading,kart.speed,kart.boost_time,kart.drifting,dt)
+
+func _can_spectate(screen: int) -> bool:
+	return state == "race" and not client_overlay and _championship.get_race_index() >= 0 \
+		and screen >= 0 and screen < cameras.size() and finish_times.has(local_index if networked else screen)
+
+func cycle_spectator(screen: int, direction: int) -> void:
+	if not _can_spectate(screen) or direction == 0:
+		return
+	var owner := local_index if networked else screen
+	var step := signi(direction)
+	var target := posmod(_spectator_targets[screen] + step, karts.size())
+	if target == owner:
+		target = posmod(target + step, karts.size())
+	_spectator_targets[screen] = target
+	update_camera(screen, 1.0)
+	refresh_hud()
+
+func _spectator_input(event: InputEvent) -> bool:
+	for screen in cameras.size():
+		if not _can_spectate(screen):
+			continue
+		var direction := 0
+		var advance := false
+		if event is InputEventKey and event.pressed and not event.echo:
+			var keys: Array = DRIVER_KEYS[screen]
+			var use_arrows := screen == 0 and cameras.size() == 1
+			if event.keycode == keys[2] or (use_arrows and event.keycode == KEY_LEFT):
+				direction = -1
+			elif event.keycode == keys[3] or (use_arrows and event.keycode == KEY_RIGHT):
+				direction = 1
+			advance = event.keycode == keys[5]
+		elif event is InputEventJoypadButton and event.pressed and event.device == driver_pads[screen]:
+			if event.button_index == JOY_BUTTON_DPAD_LEFT:
+				direction = -1
+			elif event.button_index == JOY_BUTTON_DPAD_RIGHT:
+				direction = 1
+			advance = event.button_index == ITEM_BUTTON
+		if direction != 0:
+			_using_pad[screen] = event is InputEventJoypadButton
+			cycle_spectator(screen, direction)
+			return true
+		if advance and not lan.is_client:
+			advance_championship()
+			return true
+	return false
+
+func _show_spectator(screen: int, owner: int) -> int:
+	var target := _spectator_targets[screen]
+	if target < 0:
+		for i in karts.size():
+			if i != owner and not finish_times.has(i) and (target < 0 or ranks_ahead(i, target)):
+				target = i
+		if target < 0:
+			target = (owner + 1) % karts.size()
+		_spectator_targets[screen] = target
+		update_camera(screen, 1.0)
+	var label := ""
+	var hint := "A / D" if screen == 0 else "← / →"
+	if _using_pad[screen]:
+		hint = "D-PAD"
+	if not lan.is_client:
+		var final := _championship.get_race_index() + 1 == _championship.get_lineup().size()
+		label = "FINAL RESULTS" if final else "NEXT RACE"
+		var keys: Array = DRIVER_KEYS[screen]
+		var action := _pad_item_label(Input.get_joy_name(driver_pads[screen])) if _using_pad[screen] else OS.get_keycode_string(keys[5])
+		hint += "  ·  " + action
+	var driver_name: String = ("P%d  ·  " % (target + 1) if target < players else "CPU  ·  ") + NAMES[target]
+	ui.show_grand_prix_spectator(screen, driver_name, finish_times[owner], label, hint, target)
+	return target
 
 func ranks_ahead(a:int, b:int) -> bool:
 	if finish_times.has(a) != finish_times.has(b):
@@ -540,19 +626,22 @@ func refresh_hud():
 	if battle_mode >= 0:
 		battle_standings = battle.rules.get_standings()
 	for screen in range(cameras.size()):
-		var i := local_index if networked else screen
+		var owner := local_index if networked else screen
+		var watching := _spectator_targets[screen] >= 0 or _can_spectate(screen)
+		var i := _show_spectator(screen, owner) if watching else owner
 		var kart = karts[i]
-		ui.update_hud(screen, mini(3, kart.lap), absf(kart.speed) * 3.6, race_place(i), kart.item_name,
+		ui.update_hud(screen, mini(3, kart.lap), absf(kart.speed) * 3.6, race_place(i), "" if watching else kart.item_name,
 			finish_times.get(i, elapsed), kart.boost_time, kart.drifting, kart.drift_charge,
-			kart.reserve_item_name, kart.item_charges)
+			"" if watching else kart.reserve_item_name, kart.item_charges)
 		if kart._airborne():
 			ui.show_flight(screen, kart._gliding)
 		if _championship.get_race_index() >= 0:
 			var remaining := ceili(_grand_prix_deadline() - elapsed)
-			if remaining <= 45 or finish_times.has(i):
-				ui.show_grand_prix_clock(screen, maxi(0, remaining), finish_times.has(i))
+			if remaining <= 45 or watching:
+				ui.show_grand_prix_clock(screen, maxi(0, remaining))
 		var field := guest_item_field if networked and lan.is_client else item_field
-		ui.show_item_status(screen, kart.item_guard, kart.item_obscured, kart.item_stagger, field.is_warned(i))
+		if not watching:
+			ui.show_item_status(screen, kart.item_guard, kart.item_obscured, kart.item_stagger, field.is_warned(i))
 		for entry in battle_standings:
 			if entry.driver_id == i:
 				ui.show_battle_stats(screen, battle_mode, entry.points, entry.shields, battle.rules.get_time_left(), entry.rank)
@@ -687,8 +776,7 @@ func _grand_prix_finish_time(kart, before: float, dt: float) -> float:
 	return elapsed - dt + dt * clampf((line - before) / traveled, 0.0, 1.0)
 
 func _grand_prix_finished() -> bool:
-	var players_finished := finish_times.has(0) and (players == 1 or finish_times.has(1))
-	return players_finished or elapsed >= _grand_prix_deadline()
+	return finish_times.size() == karts.size() or elapsed >= _grand_prix_deadline()
 
 func _grand_prix_deadline() -> float:
 	var first: float = finish_times.get(0, INF)

@@ -5,6 +5,7 @@ signal time_trial_requested(track: int)
 signal championship_requested(track: int, players: int)
 signal championship_advance_requested
 signal championship_restart_requested
+signal spectator_cycle_requested(screen: int, direction: int)
 signal host_grand_prix_requested(track: int)
 signal battle_requested(mode: int, players: int)
 signal menu_requested
@@ -1211,12 +1212,56 @@ func set_grand_prix_round(round_number: int, round_count: int) -> void:
 		fields.place_heading.text = "GP  ·  RACE %d/%d" % [round_number, round_count]
 
 
-func show_grand_prix_clock(player: int, remaining: int, finished: bool) -> void:
+func show_grand_prix_clock(player: int, remaining: int) -> void:
 	var fields := _hud[player]
 	fields.time_heading.text = "TIME LEFT"
 	fields.time.text = "%d:%02d" % [remaining / 60, remaining % 60]
-	if finished:
-		fields.notice_label.text = "FINISHED  ·  WAITING"
+
+
+func show_grand_prix_spectator(screen: int, driver_name: String, finish_time: float,
+		advance_label: String, controls_hint: String, target: int) -> void:
+	if screen < 0 or screen >= _hud.size():
+		return
+	var fields := _hud[screen]
+	if not fields.has("spectator"):
+		if not fields.finished:
+			notice(screen, "FINISHED")
+		notice(screen, "")
+		fields.item.panel.hide()
+		fields.reserve.panel.hide()
+		fields.item_status.hide()
+		fields.effects.show_obscured(0.0)
+		fields.spectator = _build_grand_prix_spectator(screen, fields.item.panel.position, fields.tint)
+	var view: Dictionary = fields.spectator
+	view.driver.text = driver_name
+	view.finish.text = "YOUR FINISH  ·  %.2f s" % finish_time
+	view.hint.text = controls_hint
+	view.advance.text = advance_label
+	view.advance.visible = not advance_label.is_empty()
+	if _minimaps[screen].local_index != target:
+		_minimaps[screen].local_index = target
+		_minimaps[screen].queue_redraw()
+
+
+func _build_grand_prix_spectator(screen: int, origin: Vector2, tint: Color) -> Dictionary:
+	var panel := _box(_content, Rect2(origin, Vector2(438, 110)), PANEL, Color(tint, 0.52))
+	panel.name = "GrandPrixSpectator"
+	_rect(panel, Rect2(0, 14, 3, 42), tint)
+	_text(panel, "SPECTATING", Rect2(14, 9, 180, 18), 12, tint, _label_font)
+	var driver := _text(panel, "", Rect2(14, 27, 320, 33), 25, PAPER, _heading_font)
+	driver.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	var finish := _text(panel, "", Rect2(14, 63, 235, 18), 12, MUTED, _label_font)
+	var hint := _text(panel, "", Rect2(14, 81, 251, 23), 12, MUTED, _label_font)
+	hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	var prev := _button(panel, "‹", Rect2(345, 20, 35, 35), spectator_cycle_requested.emit.bind(screen, -1))
+	var next := _button(panel, "›", Rect2(389, 20, 35, 35), spectator_cycle_requested.emit.bind(screen, 1))
+	prev.tooltip_text = "Previous driver"
+	next.tooltip_text = "Next driver"
+	var advance := _button(panel, "", Rect2(274, 66, 150, 33), championship_advance_requested.emit, true)
+	advance.add_theme_font_size_override("font_size", 15)
+	for button: Button in [prev, next, advance]:
+		button.focus_mode = Control.FOCUS_NONE
+	return {"driver": driver, "finish": finish, "hint": hint, "advance": advance}
 
 
 func show_championship_results(entries: Array[Dictionary], round_number: int, round_count: int,
