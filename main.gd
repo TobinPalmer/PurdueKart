@@ -11,6 +11,7 @@ const Soundtrack = preload("res://audio.gd")
 const Championship := preload("res://racing/championship.gd")
 const ItemField := preload("res://racing/item_field.gd")
 const ItemRules := preload("res://racing/item_rules.gd")
+const BattleRound := preload("res://racing/battle_round.gd")
 const PAINT = [Color("#ffbd32"), Color("#38d8df"), Color("#fe605c"), Color("#9579ef"), Color("#9bdd6d"), Color("#e8e8e3")]
 const NAMES = ["Gold Rush", "Riptide", "Redline", "Afterglow", "Limewire", "Silver Arrow"]
 const DRIVER_KEYS = [
@@ -28,6 +29,7 @@ var client_overlay := false
 var rows: Array = []
 var item_field := ItemField.new()
 var guest_item_field := ItemField.new(true)
+var battle := BattleRound.new()
 var world := Node3D.new()
 var campus = Campus.new()
 var spectators = Spectators.new()
@@ -70,6 +72,7 @@ func _ready():
 	world.add_child(spectators)
 	world.add_child(item_field)
 	world.add_child(guest_item_field)
+	world.add_child(battle)
 	item_field.hit.connect(_on_item_field_hit)
 	var sun := DirectionalLight3D.new()
 	world.add_child(sun)
@@ -88,6 +91,7 @@ func _ready():
 	ui.time_trial_requested.connect(start_time_trial)
 	ui.championship_requested.connect(start_championship)
 	ui.championship_advance_requested.connect(advance_championship)
+	ui.battle_requested.connect(start_battle)
 	ui.menu_requested.connect(open_menu)
 	ui.restart_requested.connect(restart)
 	ui.host_requested.connect(host)
@@ -150,6 +154,9 @@ func open_menu():
 	_restore_frame_limit()
 	_time_trial = false
 	_championship.reset()
+	battle.reset()
+	campus.show()
+	spectators.show()
 	networked = false
 	local_index = 0
 	client_overlay = false
@@ -168,6 +175,7 @@ func open_menu():
 func start_race(index:int, human_count:int):
 	_time_trial = false
 	_championship.reset()
+	battle.reset()
 	_start_event(index, human_count)
 
 func start_time_trial(index: int) -> void:
@@ -175,6 +183,7 @@ func start_time_trial(index: int) -> void:
 		return
 	_time_trial = true
 	_championship.reset()
+	battle.reset()
 	_start_event(index, 1)
 
 func start_championship(index: int, human_count: int) -> void:
@@ -185,11 +194,19 @@ func start_championship(index: int, human_count: int) -> void:
 		lineup.append((index + offset) % campus.titles.size())
 	if _championship.start(lineup, range(PAINT.size()), campus.titles.size()):
 		_time_trial = false
+		battle.reset()
 		_start_event(_championship.get_course_id(), human_count)
 
 func advance_championship() -> void:
 	if state == "results" and _championship.advance():
 		_start_event(_championship.get_course_id(), players)
+
+func start_battle(mode: int, human_count: int) -> void:
+	if networked or not battle.start(mode, PAINT.size()):
+		return
+	_time_trial = false
+	_championship.reset()
+	_start_event(course, human_count)
 
 func _start_event(index: int, human_count: int) -> void:
 	course = index
@@ -203,17 +220,26 @@ func _start_event(index: int, human_count: int) -> void:
 	_assign_pads(Input.get_connected_joypads())
 	clear_karts()
 	clear_views()
-	load_course(course)
-	item_field.configure_route(campus.route)
-	pads.visible = not _time_trial
+	var in_battle := battle.rules.get_mode() >= 0
+	if not in_battle:
+		load_course(course)
+	campus.visible = not in_battle
+	spectators.visible = not in_battle
+	pads.visible = not _time_trial and not in_battle
+	var route: PackedVector3Array = battle.arena.route if in_battle else campus.route
+	var width: float = BattleRound.Arena.ROAD_HALF_WIDTH if in_battle else 4.75
+	item_field.configure_route(route, width)
 	_trial_laps.clear()
 	for i in (1 if _time_trial else 6):
 		var kart = Kart.new()
 		world.add_child(kart)
-		kart.setup(campus.route, i, PAINT[i], i >= players)
+		kart.road_half_width = width
+		kart.setup(route, i, PAINT[i], i >= players)
 		kart.ranked_items = not _time_trial
+		kart.battle_mode = in_battle
+		kart.battle_collect_tokens = battle.rules.get_mode() == BattleRound.Match.Mode.COLLECTION
+		kart.pickups_enabled = not _time_trial and not in_battle
 		if _time_trial:
-			kart.pickups_enabled = false
 			kart.store_item("Turbo")
 			kart.store_item("Turbo")
 		karts.append(kart)
@@ -230,10 +256,10 @@ func _start_event(index: int, human_count: int) -> void:
 	client_overlay = false
 	ui.set_local_index(local_index if networked else -1)
 	ui.set_selected_track(course)
-	ui.show_race(1 if networked else players, _time_trial)
+	ui.show_race(1 if networked else players, _time_trial, battle.rules.get_mode())
 	for i in cameras.size():
 		_update_item_control(i)
-	ui.set_course(campus.route)
+	ui.set_course(route)
 	audio.music_scene(&"grid")
 	ui.banner("3")
 	audio.cue(&"countdown")
@@ -386,6 +412,8 @@ func refresh_hud():
 	var positions := PackedVector3Array()
 	for kart in karts: positions.append(kart.position)
 	ui.set_positions(positions)
+	var battle_mode := battle.rules.get_mode()
+	var battle_standings := battle.rules.get_standings() if battle_mode >= 0 else []
 	for screen in range(cameras.size()):
 		var i := local_index if networked else screen
 		var kart = karts[i]
@@ -397,6 +425,10 @@ func refresh_hud():
 			kart.reserve_item_name)
 		var field := guest_item_field if networked and lan.is_client else item_field
 		ui.show_item_status(screen, kart.item_guard, kart.item_obscured, kart.item_stagger, field.is_warned(i))
+		for entry in battle_standings:
+			if entry.driver_id == i:
+				ui.show_battle_stats(screen, battle_mode, entry.points, entry.shields, battle.rules.get_time_left(), entry.rank)
+				break
 
 func _physics_process(dt):
 	var racing := state == "race" and not client_overlay
@@ -437,6 +469,7 @@ func _physics_process(dt):
 			ui.banner(str(ceili(countdown)))
 			audio.cue(&"countdown")
 	elif state == "race":
+		var in_battle := battle.rules.get_mode() >= 0
 		elapsed += dt
 		if go_timer > 0:
 			go_timer -= dt
@@ -451,7 +484,7 @@ func _physics_process(dt):
 			karts[i].pickup_field_size = karts.size()
 		for i in range(karts.size()):
 			var kart = karts[i]
-			if finish_times.has(i): continue
+			if finish_times.has(i) or (in_battle and kart.finished): continue
 			var cmd:Array = [0,0,false,false,false]
 			if networked and i == 1: cmd = lan.remote_controls()
 			elif i < players: cmd = controls(i)
@@ -478,6 +511,8 @@ func _physics_process(dt):
 		for i in karts.size():
 			if not karts[i].finished and karts[i].item_requested:
 				ItemRules.release(item_field, karts, i, _apply_item_hit)
+		if in_battle:
+			battle.step(dt, karts, previous_positions)
 		Kart.update_item_visuals(karts)
 		for i in driver_feedback:
 			feedback(i, driver_feedback[i][0], driver_feedback[i][1], driver_feedback[i][2], karts[i])
@@ -487,14 +522,19 @@ func _physics_process(dt):
 		if hud_timer <= 0:
 			refresh_hud()
 			hud_timer = 0.08
-		if finish_times.has(0) and (players==1 or finish_times.has(1)): end_race()
+		if (in_battle and battle.rules.is_complete()) or (not in_battle and finish_times.has(0) and (players==1 or finish_times.has(1))):
+			end_race()
 
 func _on_item_field_hit(_id: int, kind: int, owner: int, target: int, _at: Vector3) -> void:
 	var heavy := kind in [ItemField.Kind.TIMED_BLAST, ItemField.Kind.LEADER_SEEKER]
 	_apply_item_hit(owner, target, 1.45 if heavy else 0.95, 0.32 if heavy else 0.49)
 
-func _apply_item_hit(_owner: int, target: int, duration: float, speed_scale: float) -> void:
-	karts[target].receive_item_hit(duration, speed_scale)
+func _apply_item_hit(owner: int, target: int, duration: float, speed_scale: float) -> void:
+	var kart = karts[target]
+	if kart.receive_item_hit(duration, speed_scale) and battle.register_hit(owner, target):
+		kart.finished = true
+		kart.speed = 0.0
+		kart.hide()
 
 func _contact_feedback(point: Vector3, strength: float) -> void:
 	audio.contact(point, strength)
@@ -512,6 +552,9 @@ func end_race():
 	audio.engine(0,false)
 	audio.cue(&"finish")
 	audio.music_scene(&"results")
+	if battle.rules.get_mode() >= 0:
+		_show_battle_results()
+		return
 	if _time_trial:
 		_show_trial_results()
 		return
@@ -538,6 +581,14 @@ func end_race():
 		_show_championship_results()
 		return
 	ui.show_results(lines)
+
+func _show_battle_results() -> void:
+	var lines := []
+	for entry in battle.rules.get_standings():
+		var driver: int = entry.driver_id
+		var prefix := "P%d · " % (driver + 1) if driver < players else ""
+		lines.append("%d.   %s%s     %d PTS" % [entry.rank, prefix, NAMES[driver], entry.points])
+	ui.show_battle_results(lines, BattleRound.TITLES[battle.rules.get_mode()])
 
 func _show_championship_results() -> void:
 	var lines := []
@@ -569,6 +620,9 @@ func _show_trial_results() -> void:
 	ui.show_trial_results(lines)
 
 func restart():
+	if battle.rules.get_mode() >= 0:
+		start_battle(battle.rules.get_mode(), players)
+		return
 	if _time_trial:
 		start_time_trial(course)
 		return

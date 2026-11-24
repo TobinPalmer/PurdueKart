@@ -4,6 +4,7 @@ signal start_requested(track: int, players: int)
 signal time_trial_requested(track: int)
 signal championship_requested(track: int, players: int)
 signal championship_advance_requested
+signal battle_requested(mode: int, players: int)
 signal menu_requested
 signal restart_requested
 signal resume_requested
@@ -506,6 +507,8 @@ func _render_menu(focus_name := "") -> void:
 		launch = _button(_content, "START RACE   →", Rect2(54, 548, 282, 63), _start, true)
 		_button(_content, "CAMPUS CUP", Rect2(342, 548, 282, 63), _start_championship).disabled = _titles.size() < 2
 	launch.disabled = _titles.is_empty()
+	if _players > 0:
+		_button(_content, "BATTLE MODES", Rect2(713, 323, 245, 52), _battle_menu)
 
 	_box(_content, Rect2(713, 397, 515, 215), Color("#111919ed"), Color("#929380"))
 	_rect(_content, Rect2(714, 397, 119, 3), GOLD)
@@ -558,6 +561,24 @@ func _start_championship() -> void:
 
 func _host() -> void:
 	host_requested.emit(_track)
+
+
+func _battle_menu() -> void:
+	_modal("BATTLE MODES", hide_pause)
+	var titles := ["Pennant Survival", "Checkpoint Sprint", "Token Rally"]
+	var details := ["Land hits and protect your shields", "Cross gates in order to score", "Collect gold tokens before time runs out"]
+	for mode in titles.size():
+		var y := 245 + mode * 70
+		var button := _button(_overlay, titles[mode], Rect2(417, y, 446, 39), _launch_battle.bind(mode), mode == 0)
+		_text(_overlay, details[mode], Rect2(422, y + 38, 435, 22), 15, MUTED)
+		if mode == 0:
+			button.grab_focus()
+	_button(_overlay, "BACK", Rect2(417, 455, 446, 42), hide_pause)
+
+
+func _launch_battle(mode: int) -> void:
+	hide_pause()
+	battle_requested.emit(mode, _players)
 
 
 func _join_dialog() -> void:
@@ -616,14 +637,14 @@ func set_local_index(index: int) -> void:
 		_minimaps[view].set_view(view, _minimaps.size(), index)
 
 
-func show_race(players: int, time_trial := false) -> void:
+func show_race(players: int, time_trial := false, battle_mode := -1) -> void:
 	_clear("race")
 	if players == 2:
 		_rect(_content, Rect2(_backdrop.position.x, 359, _backdrop.size.x, 2), Color("#141815")).name = "Divider"
 	for player in players:
 		var viewport_height := SIZE.y / players
 		var effects := _effects(_content, Rect2(0, player * viewport_height, SIZE.x, viewport_height))
-		_build_hud(player, players, effects, time_trial)
+		_build_hud(player, players, effects, time_trial, battle_mode)
 		var banner_y := (player + 0.44) * viewport_height - 53
 		var message := _text(_content, "", Rect2(190, banner_y, 900, 106), 80 if players == 1 else 62, GOLD, _heading_font)
 		message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -633,7 +654,7 @@ func show_race(players: int, time_trial := false) -> void:
 		_banners.append(message)
 
 
-func _build_hud(player: int, players: int, effects: RaceEffects, time_trial: bool) -> void:
+func _build_hud(player: int, players: int, effects: RaceEffects, time_trial: bool, battle_mode: int) -> void:
 	var split := players == 2
 	var viewport_height := SIZE.y / players
 	var top := viewport_height * player
@@ -661,7 +682,8 @@ func _build_hud(player: int, players: int, effects: RaceEffects, time_trial: boo
 	var value_height := 22 if split else 29
 	var value_font := 17 if split else 23
 	_rect(stats, Rect2(column, 7, 1, stats_bounds.size.y - 14), FRAME)
-	_text(stats, "LAP", Rect2(inset, 4, 50, 16), 13, tint, _label_font)
+	var stat_title := "LAP" if battle_mode < 0 else ("SHIELD" if battle_mode == 0 else "SCORE")
+	_text(stats, stat_title, Rect2(inset, 4, 57, 16), 13, tint, _label_font)
 	var lap := _text(stats, "1 / 3", Rect2(inset, value_y, column - inset, value_height), value_font)
 	_text(stats, "TIME", Rect2(column + inset, 4, 65, 16), 13, tint, _label_font)
 	var time := _text(stats, "0:00.0", Rect2(column + inset, value_y, stats_bounds.size.x - column - 2 * inset, value_height), value_font)
@@ -783,6 +805,14 @@ func show_item_status(player: int, guard: float, obscured: float, stagger: float
 		indicators.append("CHALK CLOUD")
 	fields.item_status.text = "  ·  ".join(indicators)
 	fields.effects.show_obscured(obscured)
+
+
+func show_battle_stats(player: int, mode: int, points: int, shields: int, remaining: float, rank: int) -> void:
+	var fields := _hud[player]
+	fields.place.text = "#%d · %d" % [rank, points] if mode == 0 else "#%d" % rank
+	fields.lap.text = str(shields if mode == 0 else points)
+	var seconds := ceili(remaining)
+	fields.time.text = "%d:%02d" % [seconds / 60, seconds % 60]
 
 
 func update_hud(player: int, lap: int, speed: float, place: int, item: String, elapsed: float,
@@ -934,6 +964,10 @@ func show_results(lines: Array) -> void:
 
 func show_trial_results(lines: Array) -> void:
 	_show_results(lines, "TIME TRIAL")
+
+
+func show_battle_results(lines: Array, title: String) -> void:
+	_show_results(lines, title.to_upper(), "FOUNDRY PROVING LOOP", false, "PLAY AGAIN")
 
 func show_championship_results(lines: Array, round_number: int, round_count: int, finished: bool) -> void:
 	var subtitle := "FINAL STANDINGS" if finished else "ROUND %d OF %d · STANDINGS" % [round_number, round_count]

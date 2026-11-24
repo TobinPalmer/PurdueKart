@@ -38,6 +38,7 @@ var ranked_items := false
 var pickup_place := 1
 var pickup_field_size := 6
 var battle_mode := false
+var battle_collect_tokens := false
 var item_requested := false
 var item_guard := 0.0
 var item_obscured := 0.0
@@ -416,7 +417,7 @@ func _drive_bot(dt: float) -> Vector4:
 	var bend := maxf(absf(near_turn), absf(entry_turn) * 0.85)
 	var offset := _route_offset(position, progress, tangent)
 	var room := _corridor_radius()
-	var lane_width := minf(1.8, room * 0.57)
+	var lane_width := minf(4.5 if battle_collect_tokens else 1.8, room * 0.76)
 	var preferred := _preferred_bot_lane()
 	var lane_costs := Vector3(absf(-1.0 - preferred), 1.0, absf(1.0 - preferred)) * 0.24
 	var following_pace := 1.0

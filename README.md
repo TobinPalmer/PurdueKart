@@ -47,6 +47,10 @@ Choose **Campus Cup** in solo or split-screen to race both courses, starting wit
 
 ## Local multiplayer
 
+### Battles
+
+Choose **Battle Modes** in Solo or Split Screen to play a 75-second match at Foundry Proving Loop. In **Pennant Survival**, score hits and protect your three shields. In **Checkpoint Sprint**, score by crossing the colored gates in order. In **Token Rally**, gather gold tokens as they respawn. Cyan equipment stations supply battle items.
+
 For split-screen play, choose two players. Both players can use the keyboard, or use separate controllers; a single connected controller drives Player 2.
 If Player 2 is already driving with one controller, connecting a second controller gives it to Player 1.
 Local split-screen runs at up to 60 FPS to reduce GPU load during longer sessions.
