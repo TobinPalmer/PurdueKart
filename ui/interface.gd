@@ -615,10 +615,10 @@ func _render_menu(focus_name := "") -> void:
 
 	_box(_content, Rect2(52, 639, 1176, 49), GLASS)
 	var controls := "P1   WASD" if _players == 2 else "ARROWS / WASD"
-	var driving_keys := controls + " drive · SPACE drift · Q trick · E item · R recover"
+	var driving_keys := controls + " drive · SPACE drift/trick · E item · R recover"
 	_text(_content, driving_keys, Rect2(69, 647, 570, 34), 16, MUTED, _label_font)
 	if _players == 2:
-		_text(_content, "P2  ARROWS drive · SHIFT drift · CTRL trick · ENTER item · BACKSPACE recover", Rect2(665, 647, 550, 34), 14, MUTED, _label_font)
+		_text(_content, "P2  ARROWS drive · SHIFT drift/trick · ENTER item · BACKSPACE recover", Rect2(665, 647, 550, 34), 14, MUTED, _label_font)
 	elif _players == 0:
 		var lan_hint := _text(_content, "SAME NETWORK   /   UDP 24680", Rect2(675, 647, 535, 34), 16, GOLD, _label_font)
 		lan_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT

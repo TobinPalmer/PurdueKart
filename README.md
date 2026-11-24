@@ -32,13 +32,13 @@ godot4 --path .
 | Steer | A / D | Left / Right | Left stick |
 | Drift | Space | Shift | A |
 | Use item | E | Enter | X |
-| Air trick | Q | Ctrl | RB / R1 |
+| Air trick | Space (or Q) | Shift (or Ctrl) | RB / R1 |
 | Recover to track | R | Backspace | Y |
 | Pause | Escape | Escape | Start |
 
 The arrow keys also drive in Solo and LAN. To slide, turn while holding accelerate and brake. The dedicated drift button is also available. A slide carries your entry momentum, so slow down or set your line before the corner. Only clean cornering builds charge. Release drift when **Boost Ready** appears, or hold for **Full Charge** and a longer boost. A rail hit or a hard kart impact wipes the charge.
 
-Drive over track pads to boost, bounce, or deploy your glider. Press the trick button while airborne for a boost on landing. Hard wall impacts shed much more speed than light scrapes.
+Drive over track pads to boost, bounce, or deploy your glider. Tap Space (Shift for Player 2, RB / R1 on controller) as you take off or while airborne for a boost on a clean landing. Hard wall impacts shed much more speed than light scrapes.
 
 Collect track pickups to hold up to two items. Use Item spends one charge from the active slot. When its charges run out, the **Next** item moves into its place. The pickup pool changes with race position. Use Safety Flag to block hits or Bell Burst to clear nearby hazards. Press **M** to toggle the soundtrack. Each course saves its best race time locally.
 

@@ -18,10 +18,10 @@ func run() -> void:
 	game.set_physics_process(false)
 	for course in 2:
 		game.start_race(course, 1)
-		check_course(game.karts[0], game.campus.route, game.campus.route_widths, game.campus.course_devices)
+		check_course(game, game.campus.route, game.campus.route_widths, game.campus.course_devices)
 		await process_frame
 	game.start_battle(0, 1)
-	check_course(game.karts[0], game.battle.arena.route, game.battle.arena.route_widths, game.battle.arena.course_devices)
+	check_course(game, game.battle.arena.route, game.battle.arena.route_widths, game.battle.arena.course_devices)
 	check_wall_impact(game.karts[0])
 	game.queue_free()
 	await create_timer(0.35).timeout
@@ -29,7 +29,8 @@ func run() -> void:
 	quit(int(failures > 0))
 
 
-func check_course(kart: Node3D, route: PackedVector3Array, widths: PackedFloat32Array, devices: Array[Vector2i]) -> void:
+func check_course(game: Node, route: PackedVector3Array, widths: PackedFloat32Array, devices: Array[Vector2i]) -> void:
+	var kart: Node3D = game.karts[0]
 	var lowest := INF
 	var highest := -INF
 	for point in route:
@@ -57,7 +58,12 @@ func check_course(kart: Node3D, route: PackedVector3Array, widths: PackedFloat32
 			continue
 		check(kart._airborne(), "Bounce, hill and glide trigger a takeoff")
 		check(kart._gliding == (device.y == Kart.CourseDevice.GLIDER), "Only a glider pad deploys a glider")
-		kart.step(STEP, 1.0, 0.0, false, false, false, true)
+		space(true)
+		var input: Array = game.controls(0)
+		kart.step(STEP, 1.0, 0.0, input[2], false, false, input[5])
+		check(not game.controls(0)[5], "Holding Space sends only one trick input")
+		space(false)
+		game.controls(0)
 		check(kart._trick_pose > 0.0 and kart.boost_time == 0.0, "A trick animates before awarding any boost")
 		for frame in 210:
 			var steer := 0.0
@@ -79,6 +85,14 @@ func check_course(kart: Node3D, route: PackedVector3Array, widths: PackedFloat32
 			check(kart._gliding, "Recovered kart can take the glider again")
 	types.sort()
 	check(types == [0, 1, 2, 3], "All four course devices are usable")
+
+
+func space(pressed: bool) -> void:
+	var event := InputEventKey.new()
+	event.keycode = KEY_SPACE
+	event.pressed = pressed
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
 
 
 func check_wall_impact(kart: Node3D) -> void:
