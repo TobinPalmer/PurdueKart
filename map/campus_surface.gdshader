@@ -2,6 +2,8 @@ shader_type spatial;
 render_mode cull_disabled;
 
 uniform vec4 ink : source_color = vec4(1.0);
+uniform vec4 terrazzo_ink : source_color = vec4(0.60, 0.48, 0.39, 1.0);
+uniform vec4 brick_mortar_ink : source_color = vec4(0.58, 0.52, 0.45, 1.0);
 uniform int finish = 0;
 uniform bool tint_vertices = false;
 uniform sampler2D verge_finish : filter_linear_mipmap, repeat_enable;
@@ -12,7 +14,10 @@ varying vec3 position_world;
 varying vec3 normal_world;
 
 float hash_cell(vec2 cell) {
-	return fract(sin(dot(cell, vec2(27.41, 81.27))) * 43758.54);
+	uvec2 index = uvec2(ivec2(cell));
+	uint value = index.x * 1237011649u + index.y * 1402946737u;
+	value = (value ^ (value >> 16u)) * 2246822519u;
+	return float(value ^ (value >> 13u)) * (1.0 / 4294967296.0);
 }
 
 float noise_field(vec2 point) {
@@ -23,11 +28,31 @@ float noise_field(vec2 point) {
 		mix(hash_cell(cell + vec2(0.0, 1.0)), hash_cell(cell + 1.0), p.x), p.y);
 }
 
-float joint(vec2 tiles) {
+float detail_visibility(vec2 footprint) {
+	return 1.0 - smoothstep(0.23, 0.75, max(footprint.x, footprint.y));
+}
+
+float filtered_noise(vec2 point, vec2 footprint) {
+	return (noise_field(point) - 0.5) * detail_visibility(footprint);
+}
+
+float joint(vec2 tiles, vec2 footprint) {
 	vec2 edge = min(fract(tiles), 1.0 - fract(tiles));
-	vec2 aa = max(fwidth(tiles), vec2(0.008));
-	vec2 coverage = smoothstep(vec2(0.025) - aa, vec2(0.035) + aa, edge);
-	return coverage.x * coverage.y;
+	vec2 aa = min(footprint * 0.5, vec2(0.25));
+	vec2 coverage = smoothstep(vec2(0.022) - aa, vec2(0.045) + aa, edge);
+	return mix(0.87, coverage.x * coverage.y, detail_visibility(footprint));
+}
+
+// Surface gradient in view space. The height is in metres and the projection
+// works on procedural meshes without tangents or UVs.
+vec3 relief_normal(vec3 normal, vec3 position, float height) {
+	vec3 dx = dFdx(position);
+	vec3 dy = dFdy(position);
+	vec3 across = cross(dy, normal);
+	vec3 down = cross(normal, dx);
+	float area = dot(dx, across);
+	vec3 gradient = dFdx(height) * across + dFdy(height) * down;
+	return normalize(normal - sign(area) * gradient / max(abs(area), 0.00001));
 }
 
 void vertex() {
@@ -41,31 +66,52 @@ void fragment() {
 		base *= COLOR.rgb;
 	}
 	vec2 ground = position_world.xz;
+	vec2 ground_footprint = fwidth(ground);
+	float relief = 0.0;
+	float occlusion = 1.0;
 	ROUGHNESS = 0.87;
 	if (finish == 0) {
-		float turf = noise_field(ground * 0.21) * 0.28 + noise_field(ground * 2.8) * 0.12;
-		float stripe = smoothstep(-0.58, 0.58, sin(ground.x * 0.41 + ground.y * 0.22));
-		base *= 0.71 + turf + stripe * 0.09;
-		base += vec3(0.024, 0.015, 0.0) * noise_field(ground * 0.078);
-		float clover = smoothstep(0.53, 0.91, noise_field(ground * 0.58));
-		float grass_tips = noise_field(ground * 10.6) * (1.0 - smoothstep(0.04, 0.26, length(fwidth(ground))));
-		base = mix(base, base * vec3(0.77, 1.06, 0.91), clover * 0.38);
-		base += vec3(0.046, 0.052, 0.022) * grass_tips;
+		float patch = noise_field(ground * 0.20);
+		float clumps = filtered_noise(ground * 2.7, ground_footprint * 2.7);
+		float stripe = sin(ground.x * 0.41 + ground.y * 0.22);
+		vec2 blade_scale = vec2(15.0, 8.0);
+		float tips = filtered_noise(ground * blade_scale, ground_footprint * blade_scale);
+		base *= 0.91 + patch * 0.23 + clumps * 0.15 + stripe * 0.028 + tips * 0.30;
+		base *= mix(vec3(0.86, 1.02, 0.95), vec3(1.12, 1.01, 0.83), patch);
+		ROUGHNESS = 0.89 + patch * 0.08 + tips * 0.06;
+		SPECULAR = 0.26;
+		relief = clumps * 0.007 + tips * 0.004;
 	} else if (finish == 1) {
-		float grain = (noise_field(ground * 22.0) - 0.5) * (1.0 - smoothstep(0.025, 0.10, length(fwidth(ground))));
-		float wear = noise_field(ground * 0.43);
+		float grain = filtered_noise(ground * 23.0, ground_footprint * 23.0);
+		float aggregate = filtered_noise(ground * 6.0, ground_footprint * 6.0);
+		float wear = noise_field(ground * 0.39);
 		float tire = 1.0 - smoothstep(0.023, 0.063, abs(abs(UV.x - 0.5) - 0.207));
 		float edge = smoothstep(0.43, 0.50, abs(UV.x - 0.5));
-		base *= 0.92 + wear * 0.17 + grain * 0.21 - tire * (0.08 + wear * 0.10) - edge * 0.15;
+		base *= 0.96 + wear * 0.13 + grain * 0.29 + aggregate * 0.13 - tire * 0.10 - edge * 0.12;
+		ROUGHNESS = 0.90 - wear * 0.10 - tire * 0.06 + grain * 0.09;
+		SPECULAR = 0.29;
+		relief = (grain * 0.0017 + aggregate * 0.0025) * (1.0 - tire * 0.24);
+		occlusion = 1.0 - edge * 0.13;
 		if (abs(ground.x - 160.55) < 5.5 && ground.y > 144.5 && ground.y < 212.5) {
-			float enter = smoothstep(144.5, 151.0, ground.y) * (1.0 - smoothstep(205.0, 212.5, ground.y));
-			vec3 terrazzo = vec3(0.35, 0.225, 0.15) * (0.79 + grain * 0.65 + joint(ground / 1.75) * 0.20 - tire * 0.10);
-			base = mix(base, terrazzo, enter);
+			float lobby = smoothstep(144.5, 151.0, ground.y) * (1.0 - smoothstep(205.0, 212.5, ground.y));
+			float slab = joint(ground / 1.75, ground_footprint / 1.75);
+			vec3 terrazzo = terrazzo_ink.rgb * (0.82 + grain * 0.52 + slab * 0.17 - tire * 0.08);
+			base = mix(base, terrazzo, lobby);
+			ROUGHNESS = mix(ROUGHNESS, 0.58 + wear * 0.10 + (1.0 - slab) * 0.10, lobby);
+			SPECULAR = mix(SPECULAR, 0.40, lobby);
+			relief *= mix(1.0, 0.35, lobby);
 		}
 	} else if (finish == 2) {
 		vec2 tiles = ground / 1.05;
-		float slab = noise_field(ground * 3.0);
-		base *= 0.79 + slab * 0.08 + joint(tiles) * 0.18 + hash_cell(floor(tiles)) * 0.11;
+		vec2 footprint = ground_footprint / 1.05;
+		float slab = joint(tiles, footprint);
+		float shade = (hash_cell(floor(tiles)) - 0.5) * detail_visibility(footprint);
+		float sand = filtered_noise(ground * 12.0, ground_footprint * 12.0);
+		base *= 0.95 + slab * 0.10 + shade * 0.09 + sand * 0.13;
+		ROUGHNESS = 0.87 - slab * 0.10 + sand * 0.10;
+		SPECULAR = 0.35;
+		relief = (slab - 0.87) * 0.003 + sand * 0.0014;
+		occlusion = mix(0.86, 1.0, slab);
 	} else if (finish == 3 || finish == 4 || finish == 7) {
 		float horizontal = abs(normal_world.x) > abs(normal_world.z) ? position_world.z : position_world.x;
 		vec2 p = vec2(horizontal, position_world.y);
@@ -79,13 +125,38 @@ void fragment() {
 			scale = vec2(0.80, 0.16);
 		}
 		vec2 tiles = p / scale;
+		vec2 footprint = fwidth(tiles);
 		tiles.x += mod(floor(tiles.y), 2.0) * 0.5;
-		float stone = joint(tiles);
-		float shade = hash_cell(floor(tiles));
+		float face = joint(tiles, footprint);
+		float shade = (hash_cell(floor(tiles)) - 0.5) * detail_visibility(footprint);
 		float patina = noise_field(p * 0.64);
-		base *= 0.79 + shade * (finish == 3 ? 0.27 : 0.13) + patina * 0.13;
-		vec3 mortar = finish == 3 ? mix(base, vec3(0.55, 0.43, 0.34), 0.31) : base * 0.64;
-		base = mix(mortar, base, stone);
+		if (finish == 7) {
+			vec2 grain_scale = vec2(4.0, 25.0);
+			float grain = filtered_noise(p * grain_scale, fwidth(p) * grain_scale);
+			base *= 0.88 + patina * 0.20 + face * 0.05 + shade * 0.12 + grain * 0.30;
+			ROUGHNESS = 0.58 + patina * 0.14 + grain * 0.08;
+			SPECULAR = 0.40;
+			relief = grain * 0.0008;
+		} else {
+			float pores = filtered_noise(p * 18.0, fwidth(p) * 18.0);
+			if (finish == 3) {
+				base *= 0.94 + shade * 0.21 + patina * 0.11 + pores * 0.18 * face;
+				vec3 mortar = mix(ink.rgb * 0.80, brick_mortar_ink.rgb, 0.30);
+				if (tint_vertices) {
+					mortar *= COLOR.rgb;
+				}
+				base = mix(mortar, base, face);
+				ROUGHNESS = mix(0.96, 0.77 + patina * 0.13 + pores * 0.09, face);
+				relief = (face - 0.87) * 0.0035 + pores * face * 0.0021;
+			} else {
+				base *= 0.92 + shade * 0.13 + patina * 0.14 + pores * 0.15 * face;
+				base *= mix(0.75, 1.0, face);
+				ROUGHNESS = mix(0.94, 0.67 + patina * 0.17 + pores * 0.12, face);
+				relief = (face - 0.87) * 0.0036 + pores * face * 0.0016;
+			}
+			SPECULAR = 0.35;
+			occlusion = mix(0.75, 1.0, face);
+		}
 	} else if (finish == 5) {
 		vec3 look = normalize(CAMERA_POSITION_WORLD - position_world);
 		float reflection = 1.0 - abs(dot(normal_world, look));
@@ -113,21 +184,37 @@ void fragment() {
 		vec2 finish_sample = texture(verge_finish, position_world.zy * 0.83).rg * weights.x
 			+ texture(verge_finish, ground * 0.83).rg * weights.y
 			+ texture(verge_finish, position_world.xy * 0.83).rg * weights.z;
-		base *= finish == 8 ? 0.66 + finish_sample.g * 0.48 : 0.57 + finish_sample.r * 0.61;
+		if (finish == 8) {
+			base *= 0.78 + finish_sample.g * 0.36;
+			ROUGHNESS = 0.37 + finish_sample.g * 0.14;
+		} else {
+			base *= 0.75 + finish_sample.r * 0.39;
+			ROUGHNESS += (0.5 - finish_sample.r) * 0.12;
+			relief += (finish_sample.r - 0.5) * 0.0019;
+		}
 	}
 	if (finish == 8) {
-		ROUGHNESS = 0.42;
+		if (!baked_verge) {
+			ROUGHNESS = 0.44;
+		}
 		SPECULAR = 0.41;
 	}
 	if (barrier_profile == 1) {
 		float footing = 1.0 - smoothstep(0.08, 0.16, position_world.y);
-		base = mix(base, base * 0.65, footing);
+		base *= 1.0 - footing * 0.22;
+		occlusion *= 1.0 - footing * 0.25;
 	} else if (barrier_profile == 2) {
 		float plinth = 1.0 - smoothstep(0.12, 0.15, position_world.y);
 		float bead = 1.0 - smoothstep(0.012, 0.022, abs(position_world.y - 0.55));
 		float recess = 1.0 - smoothstep(0.027, 0.045, abs(position_world.y - 0.61));
-		base = mix(base, base * 0.51, max(plinth, recess));
+		base *= 1.0 - max(plinth, recess) * 0.41;
 		base = mix(base, vec3(0.38, 0.26, 0.13), bead * 0.83);
+		occlusion *= 1.0 - max(plinth, recess) * 0.30;
+		ROUGHNESS = mix(ROUGHNESS, 0.52, bead);
 	}
+	if (finish != 5 && finish != 6 && finish != 8) {
+		NORMAL = relief_normal(normalize(NORMAL), VERTEX, relief);
+	}
+	AO = occlusion;
 	ALBEDO = base;
 }
