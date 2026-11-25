@@ -14,8 +14,10 @@ signal resume_requested
 signal host_requested(track: int)
 signal join_requested(address: String)
 signal cancel_network_requested
+signal handling_requested(value: Vector3)
 signal graphics_quality_requested(value: int)
 signal graphics_feature_requested(key: String, enabled: bool)
+signal driver_selection_requested(slot: int, driver: int)
 
 const SIZE := Vector2(1280, 720)
 const INK := Color("#12110f")
@@ -28,10 +30,9 @@ const GLASS := Color("#191611c9")
 const BLUE := Color("#9bd5eb")
 const BOOST := Color("#7df3e5")
 const Kart := preload("res://racing/kart.gd")
+const DriverRoster := preload("res://racing/driver_roster.gd")
 const ItemCatalog := preload("res://racing/item_catalog.gd")
-const ITEM_ATLAS := preload("res://art/ui/campus-item-icons.png")
-const ITEM_ICON_SIZE := 96
-const ITEM_ICON_COLUMNS := 7
+const HeldItem := preload("res://racing/held_item.gd")
 const GRAPHICS_NAMES := ["Performance", "Balanced", "High", "Ultra"]
 const GRAPHICS_DESCRIPTIONS := [
 	"Lower 3D resolution and lighter shadows for slower GPUs.",
@@ -74,7 +75,6 @@ void fragment() {
 }
 """
 
-var _item_icons: Dictionary = {}
 var _screen: Control
 var _content: Control
 var _backdrop: Rect2
@@ -87,8 +87,12 @@ var _banners: Array[Label] = []
 var _hud: Array[Dictionary] = []
 var _track := 0
 var _players := 1
+var _selected_drivers := PackedInt32Array([DriverRoster.BUILTIN_COUNT, DriverRoster.BUILTIN_COUNT + 1])
 var _local_index := -1
 var _address := ""
+var _handling := Vector3.ONE
+var _handling_readouts: Array[Label] = []
+var _handling_returns_to_pause := false
 var _graphics_quality := 1
 var _graphics_features := {}
 var _graphics_supported := {}
@@ -544,8 +548,9 @@ func _render_menu(focus_name := "") -> void:
 	_clear("menu")
 	_logo(_content, 53, 37)
 	_text(_content, "PURDUE  /  WEST LAFAYETTE", Rect2(92, 29, 420, 32), 17, GOLD, _label_font)
-	var menu_type := _text(_content, "M  /  TOGGLE MUSIC", Rect2(805, 29, 230, 32), 17, MUTED, _label_font)
+	var menu_type := _text(_content, "M  /  TOGGLE MUSIC", Rect2(636, 29, 204, 32), 17, MUTED, _label_font)
 	menu_type.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_button(_content, "HANDLING", Rect2(867, 23, 168, 42), _show_handling.bind(false))
 	_button(_content, "GRAPHICS", Rect2(1060, 23, 168, 42), _show_graphics.bind(false))
 	_rect(_content, Rect2(52, 76, 1176, 1), FRAME)
 
@@ -598,6 +603,8 @@ func _render_menu(focus_name := "") -> void:
 	if _players > 0:
 		_button(_content, "BATTLE MODES", Rect2(713, 323, 245, 52), _battle_menu)
 
+	_button(_content, "CHOOSE DRIVER", Rect2(983, 323, 245, 52), _show_drivers.bind(0))
+
 	_box(_content, Rect2(713, 394, 515, 217), GLASS, Color("#cfb991aa"))
 	_track_band(_content, Rect2(714, 395, 228, 34))
 	_text(_content, "COURSE MAP", Rect2(737, 396, 155, 29), 16, INK, _label_font)
@@ -616,10 +623,10 @@ func _render_menu(focus_name := "") -> void:
 
 	_box(_content, Rect2(52, 639, 1176, 49), GLASS)
 	var controls := "P1   WASD" if _players == 2 else "ARROWS / WASD"
-	var driving_keys := controls + " drive · SPACE drift/trick · E item · R recover · C look back"
+	var driving_keys := controls + " drive · SPACE drift/trick · E item · C look back"
 	_text(_content, driving_keys, Rect2(69, 647, 590, 34), 14 if _players == 2 else 16, MUTED, _label_font)
 	if _players == 2:
-		_text(_content, "P2  ARROWS drive · SHIFT drift/trick · ENTER item · BKSP recover · / look back", Rect2(665, 647, 550, 34), 14, MUTED, _label_font)
+		_text(_content, "P2  ARROWS drive · SHIFT drift/trick · ENTER item · / look back", Rect2(665, 647, 550, 34), 14, MUTED, _label_font)
 	elif _players == 0:
 		var lan_hint := _text(_content, "SAME NETWORK   /   UDP 24680", Rect2(675, 647, 535, 34), 16, GOLD, _label_font)
 		lan_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -641,6 +648,77 @@ func _choose_track(course: int) -> void:
 func _choose_players(players: int) -> void:
 	_players = players
 	_render_menu("Players%d" % players)
+
+
+func set_driver_selection(selected: PackedInt32Array) -> void:
+	_selected_drivers = selected.duplicate()
+
+
+func _show_drivers(slot: int) -> void:
+	_modal("CHOOSE DRIVER", hide_pause, Rect2(179, 62, 922, 596))
+	if _players == 2:
+		for player in 2:
+			_button(_overlay, "PLAYER %d" % (player + 1), Rect2(216 + 155 * player, 158, 144, 42),
+				_show_drivers.bind(player), player == slot)
+	var driver := _selected_drivers[slot]
+	for i in DriverRoster.TOTAL:
+		var column := i % 3
+		var row := floori(float(i) / 3.0)
+		var choice := _button(_overlay, DriverRoster.name_for(i), Rect2(216 + 180 * column, 219 + 52 * row, 170, 43),
+			_choose_driver.bind(slot, i), i == driver)
+		choice.add_theme_font_size_override("font_size", 17)
+		if i == driver:
+			choice.grab_focus()
+	_box(_overlay, Rect2(770, 218, 294, 304), Color("#27221be8"), FRAME)
+	_render_driver_preview(driver)
+	_text(_overlay, DriverRoster.name_for(driver), Rect2(786, 434, 262, 36), 24, PAPER, _heading_font)
+	_text(_overlay, DriverRoster.club_for(driver), Rect2(787, 475, 258, 30), 17, GOLD, _label_font)
+	_button(_overlay, "BACK", Rect2(894, 568, 170, 44), hide_pause)
+
+
+func _choose_driver(slot: int, driver: int) -> void:
+	if _selected_drivers[slot] == driver:
+		return
+	driver_selection_requested.emit(slot, driver)
+	_show_drivers(slot)
+
+
+func _render_driver_preview(driver: int) -> void:
+	var container := SubViewportContainer.new()
+	container.position = Vector2(771, 219)
+	container.size = Vector2(292, 211)
+	container.stretch = true
+	container.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_overlay.add_child(container)
+	var viewport := SubViewport.new()
+	viewport.own_world_3d = true
+	viewport.transparent_bg = true
+	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	viewport.msaa_3d = Viewport.MSAA_2X
+	container.add_child(viewport)
+	var stage := Node3D.new()
+	viewport.add_child(stage)
+	var light := DirectionalLight3D.new()
+	light.rotation_degrees = Vector3(-42.0, 154.0, 0.0)
+	light.light_energy = 1.25
+	stage.add_child(light)
+	var fill := DirectionalLight3D.new()
+	fill.rotation_degrees = Vector3(-34.0, -54.0, 0.0)
+	fill.light_energy = 0.58
+	fill.light_color = Color("#a9c8ff")
+	stage.add_child(fill)
+	var racer := Kart.new()
+	stage.add_child(racer)
+	racer.setup(PackedVector3Array([Vector3.ZERO, Vector3(0, 0, 20), Vector3(20, 0, 20),
+		Vector3(20, 0, 0)]), posmod(driver, 6), Color("#cfb991"), false, 0, 0, driver)
+	racer.position = Vector3.ZERO
+	racer.rotation.y = -0.33
+	var camera := Camera3D.new()
+	camera.position = Vector3(1.6, 1.26, 3.6)
+	camera.fov = 40.0
+	stage.add_child(camera)
+	camera.look_at(Vector3(0.0, 0.72, 0.0))
+	camera.make_current()
 
 
 func _start() -> void:
@@ -907,7 +985,7 @@ func _update_item_slot(slot: Dictionary, item: String, charges: int) -> void:
 		var icon: TextureRect = slot.icon
 		if slot.tween != null:
 			slot.tween.kill()
-		icon.texture = _item_texture(role)
+		icon.texture = HeldItem.icon_for(role)
 		slot.panel.tooltip_text = "" if role == ItemCatalog.Role.NONE else (
 			ItemCatalog.get_display_name(item) + "\n" + ItemCatalog.get_description(item))
 		if icon.texture != null:
@@ -918,21 +996,6 @@ func _update_item_slot(slot: Dictionary, item: String, charges: int) -> void:
 	slot.badge.visible = charges > 1 and slot.icon.texture != null
 	if slot.badge.visible:
 		slot.count.text = "×%d" % charges
-
-
-func _item_texture(role: ItemCatalog.Role) -> AtlasTexture:
-	if role == ItemCatalog.Role.NONE:
-		return null
-	if not _item_icons.has(role):
-		# The atlas follows ItemCatalog.Role order with no tile for NONE.
-		var cell := role - 1
-		var texture := AtlasTexture.new()
-		texture.atlas = ITEM_ATLAS
-		texture.region = Rect2((cell % ITEM_ICON_COLUMNS) * ITEM_ICON_SIZE,
-			(cell / ITEM_ICON_COLUMNS) * ITEM_ICON_SIZE, ITEM_ICON_SIZE, ITEM_ICON_SIZE)
-		texture.filter_clip = true
-		_item_icons[role] = texture
-	return _item_icons[role]
 
 
 func set_course(route: Variant) -> void:
@@ -1107,12 +1170,57 @@ func show_pause() -> void:
 		return
 	var online := _local_index >= 0
 	_modal("ONLINE RACE" if online else "RACE PAUSED")
-	var resume := _button(_overlay, "RESUME RACE", Rect2(419, 262, 442, 49), _resume, true)
+	var resume := _button(_overlay, "RESUME RACE", Rect2(419, 245, 442, 49), _resume, true)
 	if not online:
-		_button(_overlay, "RESTART RACE", Rect2(419, 321, 442, 49), _restart)
-	_button(_overlay, "GRAPHICS", Rect2(419, 321 if online else 380, 442, 49), _show_graphics.bind(true))
-	_button(_overlay, "LEAVE RACE" if online else "MAIN MENU", Rect2(419, 380 if online else 439, 442, 49), _menu)
+		_button(_overlay, "RESTART RACE", Rect2(419, 303, 442, 49), _restart)
+	_button(_overlay, "GRAPHICS", Rect2(419, 303 if online else 361, 442, 49), _show_graphics.bind(true))
+	_button(_overlay, "HANDLING", Rect2(419, 361 if online else 419, 442, 49), _show_handling.bind(true))
+	_button(_overlay, "LEAVE RACE" if online else "MAIN MENU", Rect2(419, 419 if online else 477, 442, 49), _menu)
 	resume.grab_focus()
+
+
+func set_handling(value: Vector3) -> void:
+	_handling = value
+	for i in _handling_readouts.size():
+		if is_instance_valid(_handling_readouts[i]):
+			_handling_readouts[i].text = "%d%%" % roundi(value[i] * 100.0)
+
+
+func _show_handling(from_pause: bool) -> void:
+	_handling_returns_to_pause = from_pause
+	_modal("HANDLING", _close_handling, Rect2(310, 146, 660, 428))
+	_handling_readouts.clear()
+	var labels := ["Steering speed", "Drift turn speed", "Drift speed retention"]
+	var descriptions := ["How quickly the kart turns under normal steering",
+		"How quickly the drift arc tightens or widens", "How much speed you carry through a slide"]
+	var first: Button
+	for i in labels.size():
+		var y := 236 + i * 73
+		_text(_overlay, labels[i], Rect2(344, y, 330, 27), 21, PAPER)
+		_text(_overlay, descriptions[i], Rect2(344, y + 25, 345, 21), 14, MUTED)
+		var decrease := _button(_overlay, "−", Rect2(703, y + 4, 50, 39), _adjust_handling.bind(i, -0.1))
+		if i == 0:
+			first = decrease
+		var readout := _text(_overlay, "", Rect2(757, y + 4, 97, 39), 22, GOLD, _label_font)
+		readout.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_handling_readouts.append(readout)
+		_button(_overlay, "+", Rect2(858, y + 4, 50, 39), _adjust_handling.bind(i, 0.1))
+	_button(_overlay, "DEFAULTS", Rect2(344, 509, 155, 40), handling_requested.emit.bind(Vector3.ONE))
+	_button(_overlay, "BACK", Rect2(768, 509, 140, 40), _close_handling)
+	set_handling(_handling)
+	first.grab_focus()
+
+
+func _adjust_handling(axis: int, amount: float) -> void:
+	var adjusted := _handling
+	adjusted[axis] = clampf(snappedf(adjusted[axis] + amount, 0.1), Kart.MIN_HANDLING_SCALE, Kart.MAX_HANDLING_SCALE)
+	handling_requested.emit(adjusted)
+
+
+func _close_handling() -> void:
+	hide_pause()
+	if _handling_returns_to_pause:
+		show_pause()
 
 
 func set_graphics_quality(value: int, features: Dictionary, supported: Dictionary, custom: bool) -> void:

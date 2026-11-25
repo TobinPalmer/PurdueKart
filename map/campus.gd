@@ -968,6 +968,8 @@ func _build_course_structures(course: int) -> void:
 	var roof_underside := _surface()
 	var roof_ground := _surface()
 	var foundation := _surface()
+	var earthworks := _surface()
+	var bank_foot := _surface()
 	var masonry := _surface_material("Underpass retaining masonry", Color("#9a745a") if course == 0
 		else Color("#a38f70"), Finish.BRICK if course == 0 else Finish.LIMESTONE)
 	var steel := _material("Course works galvanized steel", Color("#465459"))
@@ -1026,16 +1028,36 @@ func _build_course_structures(course: int) -> void:
 		var b := route[next]
 		if maxf(a.y, b.y) <= 0.12 or CourseFeatures.gap_at(course, i):
 			continue
+		var landscaped := false
+		for span: Vector2i in CourseFeatures.ROLLING_GRADES[course]:
+			if i >= span.x and i < span.y:
+				landscaped = true
+				break
 		for side: float in [-1.0, 1.0]:
-			var top_a := a + _track_side(i) * route_widths[i] * side + Vector3.UP * 0.02
-			var top_b := b + _track_side(next) * route_widths[next] * side + Vector3.UP * 0.02
+			var outward_a := _track_side(i) * side
+			var outward_b := _track_side(next) * side
+			var top_a := a + outward_a * route_widths[i] + Vector3.UP * 0.02
+			var top_b := b + outward_b * route_widths[next] + Vector3.UP * 0.02
 			var bottom_a := Vector3(top_a.x, -0.09, top_a.z)
 			var bottom_b := Vector3(top_b.x, -0.09, top_b.z)
+			if landscaped:
+				# The gravel toe and grass slope taper away with the road grade.
+				var ledge_a := top_a + outward_a * (0.18 + a.y * 0.44) + Vector3.DOWN * (a.y * 0.40)
+				var ledge_b := top_b + outward_b * (0.18 + b.y * 0.44) + Vector3.DOWN * (b.y * 0.40)
+				var foot_a := bottom_a + outward_a * (0.40 + a.y * 0.86)
+				var foot_b := bottom_b + outward_b * (0.40 + b.y * 0.86)
+				_course_bank_quad(earthworks, top_a, top_b, ledge_a, ledge_b, side)
+				_course_bank_quad(bank_foot, ledge_a, ledge_b, foot_a, foot_b, side)
+				continue
 			if side > 0.0:
 				_quad(foundation, bottom_b, bottom_a, top_a, top_b)
 			else:
 				_quad(foundation, bottom_a, bottom_b, top_b, top_a)
 	_mesh_node(foundation.commit(), masonry).name = "Raised deck foundations"
+	var bank_color := Color("#486139") if course == 0 else Color("#546843")
+	_mesh_node(earthworks.commit(), _surface_material("Crest bank grass", bank_color, Finish.TURF)).name = "Crest embankments"
+	var gravel_color := Color("#75715c") if course == 0 else Color("#8d8370")
+	_mesh_node(bank_foot.commit(), _surface_material("Crest bank gravel", gravel_color, Finish.LIMESTONE)).name = "Embankment rock toes"
 	_flight_portal(flight.x + 1, steel, turquoise, false)
 	_flight_portal(flight.y, steel, turquoise, true)
 	var channel := _surface()
@@ -1047,6 +1069,14 @@ func _build_course_structures(course: int) -> void:
 		_quad(channel, a + side_a, a - side_a, b - side_b, b + side_b)
 	_mesh_node(channel.commit(), _surface_material("Glider crossing plaza", Color("#437478"), Finish.PAVING)).name = "Glider crossing plaza"
 	_build_course_pads()
+
+
+func _course_bank_quad(surface: SurfaceTool, inner_a: Vector3, inner_b: Vector3,
+		outer_a: Vector3, outer_b: Vector3, side: float) -> void:
+	if side > 0.0:
+		_quad(surface, outer_a, inner_a, inner_b, outer_b)
+	else:
+		_quad(surface, inner_a, outer_a, outer_b, inner_b)
 
 
 func _flight_portal(index: int, steel: Material, light: Material, landing: bool) -> void:

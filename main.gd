@@ -13,10 +13,10 @@ const ItemField := preload("res://racing/item_field.gd")
 const ItemRules := preload("res://racing/item_rules.gd")
 const BattleRound := preload("res://racing/battle_round.gd")
 const PAINT = [Color("#ffbd32"), Color("#38d8df"), Color("#fe605c"), Color("#9579ef"), Color("#9bdd6d"), Color("#e8e8e3")]
-const NAMES = ["Gold Rush", "Riptide", "Redline", "Afterglow", "Limewire", "Silver Arrow"]
+const DriverRoster := preload("res://racing/driver_roster.gd")
 const DRIVER_KEYS = [
-	[KEY_W, KEY_S, KEY_A, KEY_D, KEY_SPACE, KEY_E, KEY_R],
-	[KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_SHIFT, KEY_ENTER, KEY_BACKSPACE],
+	[KEY_W, KEY_S, KEY_A, KEY_D, KEY_SPACE, KEY_E],
+	[KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_SHIFT, KEY_ENTER],
 ]
 const ITEM_BUTTON := JOY_BUTTON_X
 const TRICK_KEYS := [KEY_Q, KEY_CTRL]
@@ -60,6 +60,10 @@ var hud_timer := 0.0
 var menu_angle := 0.0
 var records := ConfigFile.new()
 var records_path := "user://course_records.cfg"
+var drivers_path := "user://drivers.cfg"
+var _selected_drivers := PackedInt32Array([DriverRoster.BUILTIN_COUNT, DriverRoster.BUILTIN_COUNT + 1])
+var handling_path := "user://handling.cfg"
+var handling := Vector3.ONE
 var graphics_path := "user://graphics.cfg"
 var graphics_quality := 3
 var graphics_overrides := {}
@@ -91,9 +95,13 @@ func _ready():
 	var env := Environment.new()
 	presentation.setup(world,sun,env)
 	_load_graphics_quality()
+	_load_driver_selection()
+	_load_handling()
 	lan.name = "LanSession"
 	add_child(lan)
 	lan.connection_changed.connect(connection_changed)
+	lan.remote_driver_selected.connect(_refresh_lan_driver_grid)
+	lan.driver_grid_received.connect(_apply_driver_grid)
 	lan.race_started.connect(func(index:int): start_race(index,2))
 	lan.grand_prix_round_started.connect(_join_grand_prix_round)
 	lan.snapshot_received.connect(receive_snapshot)
@@ -101,7 +109,11 @@ func _ready():
 	lan.feedback_received.connect(_play_lan_feedback)
 	add_child(audio)
 	add_child(ui)
+	ui.set_driver_selection(_selected_drivers)
+	ui.driver_selection_requested.connect(set_driver_selection)
 	_update_graphics_menu()
+	ui.set_handling(handling)
+	ui.handling_requested.connect(set_handling)
 	ui.graphics_quality_requested.connect(set_graphics_quality)
 	ui.graphics_feature_requested.connect(set_graphics_feature)
 	ui.start_requested.connect(start_race)
@@ -119,6 +131,87 @@ func _ready():
 	ui.cancel_network_requested.connect(open_menu)
 	ui.resume_requested.connect(resume_race)
 	open_menu()
+
+func _load_handling() -> void:
+	var saved := ConfigFile.new()
+	if not handling_path.is_empty() and saved.load(handling_path) == OK:
+		var value: Variant = saved.get_value("handling", "scales", Vector3.ONE)
+		if value is Vector3 and value.is_finite():
+			handling = value.clampf(Kart.MIN_HANDLING_SCALE, Kart.MAX_HANDLING_SCALE)
+
+
+func set_handling(value: Vector3) -> void:
+	if not value.is_finite():
+		return
+	handling = value.clampf(Kart.MIN_HANDLING_SCALE, Kart.MAX_HANDLING_SCALE)
+	ui.set_handling(handling)
+	for i in mini(players, karts.size()):
+		if not networked or i == local_index:
+			karts[i].handling = handling
+	if not handling_path.is_empty():
+		var saved := ConfigFile.new()
+		saved.set_value("handling", "scales", handling)
+		var error := saved.save(handling_path)
+		if error != OK:
+			push_warning("Could not save driving settings: " + error_string(error))
+
+
+func _load_driver_selection() -> void:
+	var saved := ConfigFile.new()
+	if drivers_path.is_empty() or saved.load(drivers_path) != OK:
+		return
+	for slot in _selected_drivers.size():
+		var driver: Variant = saved.get_value("drivers", "player_%d" % (slot + 1), _selected_drivers[slot])
+		if driver is int and driver >= 0 and driver < DriverRoster.TOTAL:
+			_selected_drivers[slot] = driver
+
+
+func set_driver_selection(slot: int, driver: int) -> void:
+	if state != "menu" or slot < 0 or slot >= _selected_drivers.size() or driver < 0 or driver >= DriverRoster.TOTAL:
+		return
+	_selected_drivers[slot] = driver
+	ui.set_driver_selection(_selected_drivers)
+	if drivers_path.is_empty():
+		return
+	var saved := ConfigFile.new()
+	for index in _selected_drivers.size():
+		saved.set_value("drivers", "player_%d" % (index + 1), _selected_drivers[index])
+	if saved.save(drivers_path) != OK:
+		push_warning("Could not save the driver selection")
+
+
+func _race_driver_models() -> PackedInt32Array:
+	var driver_ids := PackedInt32Array()
+	if networked:
+		var remote: int = lan.remote_driver if lan.is_host else _selected_drivers[0]
+		var second := remote if remote >= 0 else DriverRoster.BUILTIN_COUNT + 1
+		driver_ids = PackedInt32Array([_selected_drivers[0], second])
+	else:
+		driver_ids.append(_selected_drivers[0])
+		if players == 2:
+			driver_ids.append(_selected_drivers[1])
+	var next := DriverRoster.BUILTIN_COUNT + 2
+	while driver_ids.size() < PAINT.size():
+		if next not in driver_ids:
+			driver_ids.append(next)
+		next = (next + 1) % DriverRoster.TOTAL
+	return driver_ids
+
+
+func _refresh_lan_driver_grid(_identity: int) -> void:
+	var driver_ids := _race_driver_models()
+	_apply_driver_grid(driver_ids)
+	lan.send_driver_grid(driver_ids)
+
+
+func _apply_driver_grid(driver_ids: PackedInt32Array) -> void:
+	for i in mini(karts.size(), driver_ids.size()):
+		karts[i].set_driver_model(driver_ids[i])
+
+
+func _driver_name(index: int) -> String:
+	return DriverRoster.name_for(karts[index].get_driver_model())
+
 
 func _load_graphics_quality() -> void:
 	var saved := ConfigFile.new()
@@ -219,7 +312,7 @@ func load_course(index:int):
 		pads.queue_free()
 	pads = Pickups.new()
 	world.add_child(pads)
-	pads.build(campus.route)
+	pads.build(campus.route, Campus.CourseFeatures.PICKUP_FRACTIONS[posmod(index, campus.titles.size())])
 	spectators.build(campus.route,index)
 
 func open_menu():
@@ -345,14 +438,19 @@ func _start_event(index: int, human_count: int) -> void:
 		if not prior.is_empty():
 			previous_grid = prior.back()
 	_trial_laps.clear()
+	var driver_ids := _race_driver_models()
 	for i in (1 if _time_trial else 6):
 		var kart = Kart.new()
 		world.add_child(kart)
 		kart.road_half_width = width
-		kart.setup(route, i, PAINT[i], i >= players)
+		kart.setup(route, i, PAINT[i], i >= players, 0, 0, driver_ids[i])
 		var landing: int = -1 if in_battle else Campus.CourseFeatures.FLIGHTS[course].y
 		var glide_span: float = battle.arena.glide_span if in_battle else 40.0
 		kart.configure_course(widths, devices, landing, glide_span)
+		if not in_battle:
+			kart.pickup_fractions = Campus.CourseFeatures.PICKUP_FRACTIONS[course]
+		if i < players and (not networked or i == local_index):
+			kart.handling = handling
 		if not previous_grid.is_empty():
 			var grid_position := previous_grid.find(i)
 			var distance := -1.5 - floorf(grid_position * 0.5) * 3.6
@@ -368,7 +466,9 @@ func _start_event(index: int, human_count: int) -> void:
 			kart.store_item("Turbo")
 			kart.store_item("Turbo")
 		karts.append(kart)
-		last_buttons.append([false,false,false])
+		last_buttons.append([false, false])
+	if networked and lan.is_host:
+		lan.send_driver_grid(driver_ids)
 	for i in range(1 if networked else players):
 		add_view()
 		update_camera(i,1.0)
@@ -505,7 +605,6 @@ func controls(i:int, allow_actions := true) -> Array:
 	var steer := float(right) - float(left)
 	var drift := Input.is_key_pressed(keys[4])
 	var item := Input.is_key_pressed(keys[5])
-	var reset := Input.is_key_pressed(keys[6])
 	var trick := drift or Input.is_key_pressed(TRICK_KEYS[i])
 	var id := driver_pads[i]
 	if id >= 0:
@@ -516,7 +615,6 @@ func controls(i:int, allow_actions := true) -> Array:
 		brake = maxf(brake, Input.get_joy_axis(id,JOY_AXIS_TRIGGER_LEFT))
 		drift = drift or Input.is_joy_button_pressed(id,JOY_BUTTON_A)
 		item = item or Input.is_joy_button_pressed(id,ITEM_BUTTON)
-		reset = reset or Input.is_joy_button_pressed(id,JOY_BUTTON_Y)
 		trick = trick or Input.is_joy_button_pressed(id, JOY_BUTTON_RIGHT_SHOULDER)
 	var brake_slide := accelerate > 0.2 and brake > 0.2
 	drift = drift or brake_slide
@@ -525,8 +623,8 @@ func controls(i:int, allow_actions := true) -> Array:
 		thrust = maxf(0.0, thrust)
 	if not allow_actions:
 		return [thrust, -steer, drift, false, false, false]
-	var result := [thrust, -steer, drift, item and not last_buttons[i][0], reset and not last_buttons[i][1], trick and not last_buttons[i][2]]
-	last_buttons[i] = [item, reset, trick]
+	var result := [thrust, -steer, drift, item and not last_buttons[i][0], false, trick and not last_buttons[i][1]]
+	last_buttons[i] = [item, trick]
 	return result
 
 func update_camera(i:int,dt:float):
@@ -609,7 +707,7 @@ func _show_spectator(screen: int, owner: int) -> int:
 		var keys: Array = DRIVER_KEYS[screen]
 		var action := _pad_item_label(Input.get_joy_name(driver_pads[screen])) if _using_pad[screen] else OS.get_keycode_string(keys[5])
 		hint += "  ·  " + action
-	var driver_name: String = ("P%d  ·  " % (target + 1) if target < players else "CPU  ·  ") + NAMES[target]
+	var driver_name: String = ("P%d  ·  " % (target + 1) if target < players else "CPU  ·  ") + _driver_name(target)
 	ui.show_grand_prix_spectator(screen, driver_name, finish_times[owner], label, hint, target)
 	return target
 
@@ -666,7 +764,7 @@ func _physics_process(dt):
 	if networked and lan.connected and state in ["grid","race","paused","results"]:
 		if lan.is_client:
 			if state in ["grid","race"]:
-				lan.send_controls([0,0,false,false,false] if client_overlay else controls(0, state == "race"))
+				lan.send_controls([0,0,false,false,false] if client_overlay else controls(0, state == "race"), handling)
 			if state == "race":
 				if client_overlay: audio.engine(0,false)
 				else: audio.drive(karts,[local_index])
@@ -726,22 +824,19 @@ func _physics_process(dt):
 			if in_battle and kart.finished:
 				continue
 			var cmd:Array = [0,0,false,false,false]
-			if networked and i == 1: cmd = lan.remote_controls()
+			if networked and i == 1:
+				cmd = lan.remote_controls()
+				kart.handling = lan.remote_handling
 			elif i < players: cmd = controls(i)
 			var held:String = kart.item_name
 			var reserve: String = kart.reserve_item_name
 			var old_lap:int = kart.lap
 			var old_progress: float = kart.progress
 			loads[i] = cmd[0] if i<players else clampf(kart.speed/18.0,0.3,1)
-			if cmd[4] and i<players:
-				if networked and i != local_index: lan.queue_recovery(elapsed)
-				else: audio.cue(&"recover",0.7)
 			var was_tricking: bool = kart._trick_pose > 0.0
-			kart.step(dt,cmd[0],cmd[1],cmd[2],cmd[3],cmd[4],cmd.size() > 5 and cmd[5])
+			kart.step(dt,cmd[0],cmd[1],cmd[2],cmd[3],false,cmd.size() > 5 and cmd[5])
 			if i < players and (not networked or i == local_index) and not was_tricking and kart._trick_pose > 0.0:
 				ui.notice(0 if networked else i, "TRICK")
-			if cmd[4]:
-				previous_positions[i] = kart.global_position
 			if _time_trial and (kart.lap != old_lap or kart.finished):
 				_trial_laps.append(kart.last_lap)
 			if i < players and (not networked or i == local_index):
@@ -838,7 +933,7 @@ func end_race():
 	order.sort_custom(ranks_ahead)
 	var lines := []
 	for i in order:
-		var who:String = ("P%d · " % (i+1) if i<players else "") + NAMES[i]
+		var who:String = ("P%d · " % (i+1) if i<players else "") + _driver_name(i)
 		var score := "%.2f s" % float(finish_times[i]) if finish_times.has(i) else "Racing · Lap %d" % karts[i].lap
 		if finish_times.has(i) and i < players and (not networked or i == local_index):
 			var record_key := str(course)
@@ -864,7 +959,7 @@ func _show_battle_results() -> void:
 	for entry in battle.rules.get_standings():
 		var driver: int = entry.driver_id
 		var prefix := "P%d · " % (driver + 1) if driver < players else ""
-		lines.append("%d.   %s%s     %d PTS" % [entry.rank, prefix, NAMES[driver], entry.points])
+		lines.append("%d.   %s%s     %d PTS" % [entry.rank, prefix, _driver_name(driver), entry.points])
 	ui.show_battle_results(lines, BattleRound.TITLES[battle.rules.get_mode()])
 
 func _show_championship_results() -> void:
@@ -879,7 +974,7 @@ func _show_championship_results() -> void:
 		var prefix := "P%d · " % (driver + 1) if driver < players else ""
 		var award: Dictionary = awards[driver]
 		var finish := "%.2f s" % float(finish_times[driver]) if finish_times.has(driver) else "BY PROGRESS"
-		entries.append({"rank": entry.rank, "driver": prefix + NAMES[driver], "finish": finish,
+		entries.append({"rank": entry.rank, "driver": prefix + _driver_name(driver), "finish": finish,
 			"round_place": award.rank, "round_points": award.points, "points": entry.points})
 	var round_number := _championship.get_race_index() + 1
 	var lineup := _championship.get_lineup()
@@ -956,6 +1051,7 @@ func join_lan(address:String):
 	local_index = 1
 	state = "network"
 	ui.show_network_status("Connecting to " + address)
+	lan.local_driver = _selected_drivers[0]
 	var err:Error = lan.join_game(address)
 	if err != OK: ui.show_network_error("Could not join: " + error_string(err))
 

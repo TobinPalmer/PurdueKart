@@ -34,14 +34,17 @@ godot4 --path .
 | Look behind (hold) | C | / | LB / L1 |
 | Use item | E | Enter | X |
 | Air trick | Space (or Q) | Shift (or Ctrl) | RB / R1 |
-| Recover to track | R | Backspace | Y |
 | Pause | Escape | Escape | Start |
 
 The arrow keys also drive in Solo and LAN. To slide, turn while holding the drift button or while pressing accelerate and brake together. Steer into the drift to tighten the arc or countersteer to widen it. Holding a drift always curves your travel in the chosen direction, even under full countersteer; release it to drive straight. Release the drift before starting one in the opposite direction. Only clean cornering builds charge. Release drift when **Boost Ready** appears, or hold for **Full Charge** and a longer boost. A rail hit or a hard kart impact wipes the charge.
 
-Drive over track pads to boost, bounce, or deploy your glider. Tap Space (Shift for Player 2, RB / R1 on controller) as you take off or while airborne for a boost on a clean landing. Glider ramps also accept a tap just before takeoff. Hard wall impacts shed much more speed than light scrapes.
+Drive over track pads to boost, bounce, or deploy your glider. Tap Space (Shift for Player 2, RB / R1 on controller) as you take off or while airborne for a boost on a clean landing. On a glider ramp, a tap just before takeoff starts the trick animation and gives a speed burst as the glider opens. Hard wall impacts shed much more speed than light scrapes.
 
-Collect track pickups to hold up to two items. Use Item spends one charge from the active slot. When its charges run out, the **Next** item moves into its place. The pickup pool changes with race position. Use Safety Flag to block hits or Bell Burst to clear nearby hazards. Press **M** to toggle the soundtrack. Each course saves its best race time locally.
+Collect track pickups to hold up to two items. Use Item spends one charge from the active slot. The driver holds the active item in their right hand. When its charges run out, the **Next** item moves into its place. The pickup pool changes with race position. Use Safety Flag to block hits or Bell Burst to clear nearby hazards. Press **M** to toggle the soundtrack. Each course saves its best race time locally.
+
+Open **Handling** from the main menu or pause screen to adjust steering speed, drift turn speed, and how much speed you retain in a slide. Each setting runs from 60% to 140% and saves on your device. In LAN play, the host applies each driver’s settings to their own kart.
+
+**Choose Driver** opens the 18-racer roster. Split screen saves a separate choice for Player 2. A LAN guest chooses their driver on their own main menu before joining.
 
 ## Graphics
 

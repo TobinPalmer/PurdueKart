@@ -2,8 +2,10 @@ extends Node3D
 
 const SkidEffects = preload("res://racing/skid_effects.gd")
 const ItemCatalog = preload("res://racing/item_catalog.gd")
+const HeldItem := preload("res://racing/held_item.gd")
 const AirborneVisual = preload("res://racing/airborne_visual.gd")
 const KartMotion = preload("res://racing/kart_motion.gd")
+const DriverRoster = preload("res://racing/driver_roster.gd")
 const BODYWORK := [
 	preload("res://art/karts/gold-rush.glb"),
 	preload("res://art/karts/riptide.glb"),
@@ -24,6 +26,8 @@ const MAX_SWEEP_STEP := 0.55
 const CONTACT_HALF_WIDTH := 0.86
 const CONTACT_HALF_LENGTH := 1.18
 const CONTACT_DURATION := 0.48
+const MIN_HANDLING_SCALE := 0.6
+const MAX_HANDLING_SCALE := 1.4
 const STEER_RISE_RATE := 8.5
 const STEER_RETURN_RATE := 13.5
 const SLIPSTREAM_RANGE := 20.0
@@ -41,6 +45,8 @@ enum CourseDevice { BOOST, BOUNCE, GLIDER, HILL }
 const AIR_GRAVITY := 19.0
 const TRICK_DURATION := 0.55
 const GLIDER_TRICK_BUFFER := 0.24
+const GLIDER_TRICK_SPEED := 32.0
+const GLIDER_TRICK_BOOST := 0.8
 const LANDING_MOTION := 0.32
 const LAUNCH_MOTION := 0.48
 const FINISH_MOTION := 1.15
@@ -54,6 +60,8 @@ const FULL_DRIFT_TINT := Color("#e7a8ff")
 
 static var _unit_sphere: SphereMesh
 
+var _held_item: Node3D
+var handling := Vector3.ONE  # Steering turns, drift turns, and drift speed retention.
 var road_half_width := 4.75
 var speed := 0.0
 var lap := 1
@@ -77,6 +85,7 @@ var item_hop := 0.0
 var item_cooldown := 0.0
 var medallions := 0
 var pickups_enabled := true
+var pickup_fractions := PICKUP_FRACTIONS
 var boost_time := 0.0
 var lap_time := 0.0
 var best_lap := 0.0
@@ -127,6 +136,11 @@ var _item_count := 0
 var _recovery_progress := 0.0
 var _shell: Node3D
 var _driver: Node3D
+var _wheel_arm: Node3D
+var _carry_arm: Node3D
+var _carry_socket: Node3D
+var _driver_model := 0
+var _driver_materials: Array[Material] = []
 var _helmet: Node3D
 var _steering_wheel: Node3D
 var _visual_heading := 0.0
@@ -150,7 +164,7 @@ var _body_model := 0
 var _wheel_model := 0
 
 
-func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_model := 0, wheel_model := 0) -> void:
+func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_model := 0, wheel_model := 0, driver_model := -1) -> void:
 	_route = route.duplicate()
 	if _route.size() > 2 and _route[0].distance_to(_route[-1]) < 0.01:
 		_route.resize(_route.size() - 1)
@@ -173,6 +187,7 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_m
 	_finish_motion = 0.0
 	_grid = grid
 	_bot = bot
+	_driver_model = driver_model if driver_model >= 0 and driver_model < DriverRoster.TOTAL else posmod(grid, DriverRoster.BUILTIN_COUNT)
 	_body_model = clampi(body_model, 0, 2)
 	_wheel_model = clampi(wheel_model, 0, 2)
 	_bot_lane = _preferred_bot_lane()
@@ -192,6 +207,7 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_m
 	item_cooldown = 0.0
 	medallions = 0
 	pickups_enabled = true
+	pickup_fractions = PICKUP_FRACTIONS
 	boost_time = 0.0
 	lap_time = 0.0
 	best_lap = 0.0
@@ -357,12 +373,27 @@ static func resolve_items(karts: Array) -> void:
 
 static func update_item_visuals(karts: Array) -> void:
 	for kart in karts:
+		kart._update_held_item()
 		var target: int = kart.slipstream_target
 		if not kart.finished and kart.slipstream_time > 0.0 and target >= 0 and target < karts.size():
 			kart._draw_draft(karts[target])
 		else:
 			for streak in kart._draft_streaks:
 				streak.hide()
+
+
+func _update_held_item() -> void:
+	if not is_instance_valid(_carry_socket):
+		return
+	if not is_instance_valid(_held_item) or _held_item.get_parent() != _carry_socket:
+		if item_name.is_empty() or finished:
+			return
+		_held_item = HeldItem.new()
+		_carry_socket.add_child(_held_item)
+	_held_item.show_item("" if finished else item_name)
+	if _held_item.visible:
+		# The hand carries the capsule, with its faces aligned along the kart.
+		_held_item.global_basis = _driver.global_basis.orthonormalized()
 
 
 static func resolve_contacts(karts: Array, impact_callback: Callable = Callable()) -> void:
@@ -468,6 +499,7 @@ func _progressive_steer(input: float, dt: float) -> float:
 	var returning := absf(target) < absf(_steer_response)
 	var reversing := target * _steer_response < 0.0
 	var rate := STEER_RETURN_RATE if returning or reversing else STEER_RISE_RATE
+	rate *= handling.y if drifting else handling.x
 	_steer_response = move_toward(_steer_response, target, dt * rate)
 	return _steer_response
 
@@ -544,10 +576,11 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	if item_stagger > 0.0:
 		speed_limit *= 0.61
 	if _gliding:
-		speed = move_toward(speed, lerpf(19.0, 28.0, clampf(throttle, 0.0, 1.0)), dt * 7.0)
+		var glide_speed := GLIDER_TRICK_SPEED if boost_time > 0.0 else lerpf(19.0, 28.0, clampf(throttle, 0.0, 1.0))
+		speed = move_toward(speed, glide_speed, dt * 7.0)
 	elif drifting:
 		# A slide spends entry speed. Throttle can only drive the kart again once it grips.
-		speed = move_toward(speed, 0.0, dt * lerpf(2.8, 0.85, clampf(throttle, 0.0, 1.0)))
+		speed = move_toward(speed, 0.0, dt * lerpf(2.8, 0.85, clampf(throttle, 0.0, 1.0)) / handling.z)
 	elif speed < 0.0 or throttle < 0.0:
 		speed = move_toward(speed, 0.0 if throttle > -0.1 else -6.0, dt * (31.0 if speed > 0.0 else 11.0))
 	elif throttle > 0.05 or boost_time > 0.0:
@@ -566,8 +599,10 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	if player_steering:
 		var high_speed := smoothstep(15.0, BOOST_SPEED, absf(speed))
 		turn_rate *= lerpf(1.0, 0.73 if not drifting else 0.88, high_speed)
+		if not drifting:
+			turn_rate *= handling.x
 	if drifting:
-		turn_rate *= DRIFT_TURN_SCALE
+		turn_rate *= DRIFT_TURN_SCALE * handling.y
 		var steer_into_drift := turn_input * _drift_sign
 		var steer_scale := DRIFT_STEER_BIAS - DRIFT_MIN_TURN if steer_into_drift < 0.0 else DRIFT_STEER_SCALE
 		turn_input = _drift_sign * clampf(DRIFT_STEER_BIAS + steer_into_drift * steer_scale, DRIFT_MIN_TURN, 1.0)
@@ -585,7 +620,7 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	if drifting:
 		if was_drifting:
 			var slip_heading := heading - _drift_sign * DRIFT_SLIP_ANGLE
-			var traction := lerpf(DRIFT_VELOCITY_TURN_RATE, 0.86, smoothstep(16.0, BOOST_SPEED, speed))
+			var traction := lerpf(DRIFT_VELOCITY_TURN_RATE, 0.86, smoothstep(16.0, BOOST_SPEED, speed)) * handling.y
 			# Countersteer widens the arc; neither the chassis nor its momentum can
 			# straighten while the drift is held. Preserve momentum on entry only.
 			var slip_turn := angle_difference(_travel_heading, slip_heading) * _drift_sign
@@ -743,7 +778,7 @@ func _preferred_bot_lane() -> int:
 
 
 func _bot_pace_scale() -> float:
-	return 0.94 + (_grid % 5) * 0.015
+	return (0.94 if battle_mode else 1.04) + (_grid % 5) * 0.015
 
 
 func _bot_has_straight(distance: int) -> bool:
@@ -849,12 +884,13 @@ func _follow_surface(dt: float, projection: Vector4, best_distance: float) -> vo
 	_advance_clocks(dt)
 	if progress >= 0.0 and progress > previous:
 		var current_lap := floori(progress / _length)
-		for pickup_index in PICKUP_FRACTIONS.size():
-			var pickup: float = current_lap * _length + _length * PICKUP_FRACTIONS[pickup_index]
-			var token := current_lap * PICKUP_FRACTIONS.size() + pickup_index
-			if pickups_enabled and not _airborne() and previous < pickup and progress >= pickup and best_distance <= pow(road_half_width * 0.8, 2.0) and token > _last_pickup:
-				_last_pickup = token
-				give_item()
+		if pickups_enabled and not _airborne() and best_distance <= pow(road_half_width * 0.8, 2.0):
+			for pickup_index in pickup_fractions.size():
+				var pickup: float = current_lap * _length + _length * pickup_fractions[pickup_index]
+				var token := current_lap * pickup_fractions.size() + pickup_index
+				if previous < pickup and progress >= pickup and token > _last_pickup:
+					_last_pickup = token
+					give_item()
 		if not battle_mode and progress >= lap * _length:
 			last_lap = lap_time
 			best_lap = last_lap if best_lap <= 0.0 else minf(best_lap, last_lap)
@@ -948,6 +984,7 @@ func _device_distance(segment: int) -> float:
 func _update_airborne(dt: float, before: float, trick_pressed: bool, steer: float) -> void:
 	_trick_pose = maxf(0.0, _trick_pose - dt)
 	var was_airborne := _airborne()
+	var was_gliding := _gliding
 	_glider_trick_buffer = maxf(0.0, _glider_trick_buffer - dt)
 	if trick_pressed and not was_airborne and wall_impact == 0.0:
 		_glider_trick_buffer = GLIDER_TRICK_BUFFER
@@ -963,7 +1000,7 @@ func _update_airborne(dt: float, before: float, trick_pressed: bool, steer: floa
 		if _air_height <= 0.0:
 			_air_velocity = 0.0
 	if was_airborne and not _airborne():
-		if _tricked and not _trick_failed:
+		if _tricked and not _trick_failed and not was_gliding:
 			boost_time = maxf(boost_time, 1.0)
 		_tricked = false
 		_trick_failed = false
@@ -999,6 +1036,9 @@ func _update_airborne(dt: float, before: float, trick_pressed: bool, steer: floa
 		var sequence := int(_gliding)
 		_trick_style = posmod(_grid + _trick_sequences[sequence], KartMotion.GROUND.size())
 		_trick_sequences[sequence] += 1
+		if _gliding:
+			speed = maxf(speed, GLIDER_TRICK_SPEED)
+			boost_time = maxf(boost_time, GLIDER_TRICK_BOOST)
 	position.y += _air_height
 	on_road = not _airborne()
 
@@ -1240,14 +1280,7 @@ func _build_exhaust(side: float, metal: Material, graphite: Material, flame: Mat
 	_boost_flames.append(jet)
 
 func _build_driver(paint: Material, accent: Material, cream: Material, visor: Material, suit: Material, lamp: Material) -> void:
-	_driver = Node3D.new()
-	_driver.position = Vector3(0.0, 0.650, -0.226)
-	_shell.add_child(_driver)
-	_oval(_driver, Vector3(0.0, 0.15, 0.0), Vector3(0.236, 0.232, 0.164), suit).rotation.x = 0.20
-	_oval(_driver, Vector3(0.0, 0.253, -0.093), Vector3(0.205, 0.100, 0.084), paint)
-	_oval(_driver, Vector3(0.0, 0.156, -0.156), Vector3(0.104, 0.130, 0.030), accent)
-	_oval(_driver, Vector3(0.0, 0.332, 0.031), Vector3(0.14, 0.071, 0.126), cream)
-
+	_driver_materials.assign([paint, accent, cream, visor, suit, lamp])
 	_steering_wheel = Node3D.new()
 	_steering_wheel.position = Vector3(0.0, 0.738, 0.271)
 	_steering_wheel.rotation.x = PI * 0.31
@@ -1256,19 +1289,79 @@ func _build_driver(paint: Material, accent: Material, cream: Material, visor: Ma
 	var face := _oval(wheel, Vector3.ZERO, Vector3(0.061, 0.027, 0.061), accent)
 	face.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for side in [-1.0, 1.0]:
-		_round_tube(_driver, Vector3(side * 0.172, 0.214, 0.02), Vector3(side * 0.248, 0.118, 0.198), 0.072, paint)
-		_round_tube(_driver, Vector3(side * 0.244, 0.118, 0.198), Vector3(side * 0.132, 0.107, 0.456), 0.052, suit)
-		_oval(_steering_wheel, Vector3(side * 0.127, 0.014, -0.046), Vector3(0.063, 0.050, 0.061), cream)
 		_round_tube(wheel, Vector3.ZERO, Vector3(side * 0.139, 0.0, 0.0), 0.020, suit)
+	_mount_driver()
 
+
+func get_driver_model() -> int:
+	return _driver_model
+
+
+func set_driver_model(model: int) -> void:
+	if model == _driver_model or model < 0 or model >= DriverRoster.TOTAL:
+		return
+	_driver_model = model
+	if is_instance_valid(_shell):
+		_mount_driver()
+
+
+func _mount_driver() -> void:
+	if is_instance_valid(_driver) and _driver.get_parent() == _shell:
+		_shell.remove_child(_driver)
+		_driver.queue_free()
+	var model := DriverRoster.model_for(_driver_model)
+	_driver = model.instantiate() as Node3D if model != null else Node3D.new()
+	_driver.position = Vector3(0.0, 0.650, -0.226)
+	_shell.add_child(_driver)
+	if model != null:
+		var rig := _driver.get_node("DriverRig")
+		_helmet = rig.get_node("Head")
+		_wheel_arm = rig.get_node("WheelArm")
+		_carry_arm = rig.get_node("CarryArm")
+		_carry_socket = _carry_arm.get_node("CarrySocket")
+		return
+
+	var paint := _driver_materials[0]
+	var accent := _driver_materials[1]
+	var cream := _driver_materials[2]
+	var visor := _driver_materials[3]
+	var suit := _driver_materials[4]
+	var lamp := _driver_materials[5]
+	_oval(_driver, Vector3(0.0, 0.15, 0.0), Vector3(0.236, 0.232, 0.164), suit).rotation.x = 0.20
+	_oval(_driver, Vector3(0.0, 0.253, -0.093), Vector3(0.205, 0.100, 0.084), paint)
+	_oval(_driver, Vector3(0.0, 0.156, -0.156), Vector3(0.104, 0.130, 0.030), accent)
+	_oval(_driver, Vector3(0.0, 0.332, 0.031), Vector3(0.14, 0.071, 0.126), cream)
+	for side in [-1.0, 1.0]:
+		var pivot := Node3D.new()
+		pivot.position = Vector3(side * 0.17, 0.214, 0.020)
+		_driver.add_child(pivot)
+		var elbow := Vector3(side * 0.248, 0.118, 0.198) - pivot.position
+		var hand := Vector3(side * 0.127, 0.105, 0.449) - pivot.position
+		_round_tube(pivot, Vector3.ZERO, elbow, 0.072, paint)
+		_round_tube(pivot, elbow, hand, 0.052, suit)
+		_oval(pivot, hand, Vector3(0.063, 0.045, 0.058), cream)
+		if side < 0.0:
+			_wheel_arm = pivot
+		else:
+			_carry_arm = pivot
+			_carry_socket = Node3D.new()
+			_carry_socket.position = hand + Vector3(0.010, 0.057, 0.007)
+			_carry_arm.add_child(_carry_socket)
 	_helmet = Node3D.new()
 	_helmet.position = Vector3(0.0, 0.545, 0.055)
 	_driver.add_child(_helmet)
 	_build_helmet(paint, accent, cream, visor, suit, lamp)
 
 
+func _animate_driver_arms(held: bool, steer: float, dt: float) -> void:
+	var response := 1.0 - exp(-dt * 15.0)
+	_wheel_arm.rotation.z = lerpf(_wheel_arm.rotation.z, steer * 0.13, response)
+	var pose := Vector3(-0.57, 1.02, 0.26) if held else Vector3(0.0, 0.0, steer * 0.13)
+	_carry_arm.rotation = _carry_arm.rotation.lerp(pose, response)
+
+
 func _build_helmet(paint: Material, accent: Material, cream: Material, visor: Material, suit: Material, lamp: Material) -> void:
-	match _grid % 6:
+	match _driver_model:
 		0:
 			# Aviation: a leather flight cap, oversized goggles, and a streaming scarf.
 			var leather := _material(Color("#673f28"), 0.03, 0.58)
@@ -1411,6 +1504,7 @@ func _animate(dt: float, steer: float, moving := true) -> void:
 	_driver.rotation.z = _driver_steer_roll + float(pose[5])
 	_helmet.rotation.y = lerpf(_helmet.rotation.y, steer * 0.28, minf(dt * 7.0, 1.0))
 	_helmet.position.y = 0.545 + 0.014 * sin(_visual_age * (3.5 + absf(speed) * 0.09))
+	_animate_driver_arms(not item_name.is_empty() and not finished, steer, dt)
 	_steering_wheel.rotation.y = lerpf(_steering_wheel.rotation.y, steer * -0.62, minf(dt * 12.0, 1.0))
 	for pivot in _steering:
 		pivot.rotation.y = lerpf(pivot.rotation.y, steer * 0.44, minf(dt * 13.0, 1.0))

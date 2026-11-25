@@ -7,7 +7,11 @@ signal grand_prix_round_started(course: int, lineup: Array, prior_results: Array
 signal snapshot_received(state: String, elapsed: float, countdown: float, go_timer: float, finish_times: Dictionary, karts: Array)
 signal item_field_received(effects: PackedVector4Array)
 signal feedback_received(contacts: PackedVector4Array, recovered: bool)
+signal remote_driver_selected(driver: int)
+signal driver_grid_received(driver_ids: PackedInt32Array)
 
+const Kart := preload("res://racing/kart.gd")
+const DriverRoster := preload("res://racing/driver_roster.gd")
 const DEFAULT_PORT := 24680
 const SNAPSHOT_INTERVAL := 1.0 / 24.0
 const RECOVERY_REPEAT_TIME := 4.0 * SNAPSHOT_INTERVAL
@@ -16,6 +20,8 @@ const CONTROL_TIMEOUT_MS := 500
 var is_host := false
 var is_client := false
 var connected := false
+var local_driver := DriverRoster.BUILTIN_COUNT
+var remote_driver := -1
 
 var _remote_peer := 0
 var _race_id := 0
@@ -29,7 +35,7 @@ var _last_input_ticks := 0
 var _remote_axes := Vector2.ZERO
 var _remote_drift := false
 var _remote_item := false
-var _remote_reset := false
+var remote_handling := Vector3.ONE
 var _remote_trick := false
 
 
@@ -71,6 +77,7 @@ func close() -> void:
 	is_client = false
 	connected = false
 	_remote_peer = 0
+	remote_driver = -1
 	_race_id = 0
 	_reset_race_streams()
 	if peer:
@@ -86,24 +93,28 @@ func start_race(course: int, lineup: Array = [], prior_results: Array = []) -> v
 	_receive_race.rpc_id(_remote_peer, _race_id, course, lineup, prior_results)
 
 
+func send_driver_grid(driver_ids: PackedInt32Array) -> void:
+	if is_host and connected and _race_id > 0:
+		_receive_driver_grid.rpc_id(_remote_peer, _race_id, driver_ids)
+
+
 func remote_controls() -> Array:
 	if not connected or Time.get_ticks_msec() - _last_input_ticks > CONTROL_TIMEOUT_MS:
 		_remote_axes = Vector2.ZERO
 		_remote_drift = false
-	var controls := [_remote_axes.x, _remote_axes.y, _remote_drift, _remote_item, _remote_reset, _remote_trick]
+	var controls := [_remote_axes.x, _remote_axes.y, _remote_drift, _remote_item, false, _remote_trick]
 	_remote_item = false
-	_remote_reset = false
 	_remote_trick = false
 	return controls
 
 
-func send_controls(controls: Array) -> void:
+func send_controls(controls: Array, handling := Vector3.ONE) -> void:
 	if not is_client or not connected or _race_id == 0:
 		return
-	_receive_controls.rpc_id(1, _race_id, Vector2(controls[0], controls[1]), bool(controls[2]))
+	_receive_controls.rpc_id(1, _race_id, Vector2(controls[0], controls[1]), bool(controls[2]), handling)
 	var trick := controls.size() > 5 and bool(controls[5])
-	if controls[3] or controls[4] or trick:
-		_receive_actions.rpc_id(1, _race_id, bool(controls[3]), bool(controls[4]), trick)
+	if controls[3] or trick:
+		_receive_actions.rpc_id(1, _race_id, bool(controls[3]), trick)
 
 
 func queue_contact(point: Vector3, strength: float) -> void:
@@ -158,21 +169,31 @@ func _receive_race(race_id: int, course: int, lineup: Array, prior_results: Arra
 		grand_prix_round_started.emit(course, lineup, prior_results)
 
 
+@rpc("authority", "call_remote", "reliable", 0)
+func _receive_driver_grid(race_id: int, driver_ids: PackedInt32Array) -> void:
+	if not is_client or race_id != _race_id or driver_ids.size() != Kart.BODYWORK.size():
+		return
+	for driver in driver_ids:
+		if driver < 0 or driver >= DriverRoster.TOTAL:
+			return
+	driver_grid_received.emit(driver_ids)
+
+
 @rpc("any_peer", "call_remote", "unreliable_ordered", 1)
-func _receive_controls(race_id: int, axes: Vector2, drift: bool) -> void:
-	if not _accept_driver(race_id) or not axes.is_finite():
+func _receive_controls(race_id: int, axes: Vector2, drift: bool, handling: Vector3) -> void:
+	if not _accept_driver(race_id) or not axes.is_finite() or not handling.is_finite():
 		return
 	_remote_axes = axes.clamp(Vector2(-1.0, -1.0), Vector2(1.0, 1.0))
 	_remote_drift = drift
+	remote_handling = handling.clampf(Kart.MIN_HANDLING_SCALE, Kart.MAX_HANDLING_SCALE)
 	_last_input_ticks = Time.get_ticks_msec()
 
 
 @rpc("any_peer", "call_remote", "reliable", 0)
-func _receive_actions(race_id: int, item: bool, reset: bool, trick: bool) -> void:
+func _receive_actions(race_id: int, item: bool, trick: bool) -> void:
 	if not _accept_driver(race_id):
 		return
 	_remote_item = _remote_item or item
-	_remote_reset = _remote_reset or reset
 	_remote_trick = _remote_trick or trick
 
 
@@ -201,6 +222,15 @@ func _apply_snapshot(race_id: int, sequence: int, state: String, elapsed: float,
 	return true
 
 
+@rpc("any_peer", "call_remote", "reliable", 0)
+func _receive_driver_selection(driver: int) -> void:
+	if (not is_host or not connected or multiplayer.get_remote_sender_id() != _remote_peer
+			or remote_driver >= 0 or driver < 0 or driver >= DriverRoster.TOTAL):
+		return
+	remote_driver = driver
+	remote_driver_selected.emit(driver)
+
+
 func _accept_driver(race_id: int) -> bool:
 	return is_host and connected and race_id > 0 and race_id == _race_id and multiplayer.get_remote_sender_id() == _remote_peer
 
@@ -209,13 +239,13 @@ func _reset_race_streams() -> void:
 	_snapshot_sequence = 0
 	_snapshot_timer = 0.0
 	_published_state = ""
+	remote_handling = Vector3.ONE
 	clear_feedback()
 	_played_recovery_time = -1.0
 	_last_input_ticks = 0
 	_remote_axes = Vector2.ZERO
 	_remote_drift = false
 	_remote_item = false
-	_remote_reset = false
 	_remote_trick = false
 
 
@@ -229,6 +259,7 @@ func _on_peer_connected(peer_id: int) -> void:
 func _on_peer_disconnected(peer_id: int) -> void:
 	if is_host and peer_id == _remote_peer:
 		_remote_peer = 0
+		remote_driver = -1
 		connected = false
 		_reset_race_streams()
 		connection_changed.emit(false, "Player 2 disconnected")
@@ -237,6 +268,7 @@ func _on_peer_disconnected(peer_id: int) -> void:
 func _on_connected_to_server() -> void:
 	if is_client:
 		connected = true
+		_receive_driver_selection.rpc_id(1, local_driver)
 		connection_changed.emit(true, "Connected to host")
 
 

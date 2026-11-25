@@ -1,6 +1,7 @@
 extends SceneTree
 
 const Kart := preload("res://racing/kart.gd")
+const CourseFeatures := preload("res://map/course_features.gd")
 const STEP := 1.0 / 60.0
 
 var failures := 0
@@ -20,6 +21,9 @@ func run() -> void:
 	for course in 2:
 		game.start_race(course, 1)
 		check_course(game, game.campus.route, game.campus.route_widths, game.campus.course_devices)
+		check_rolling_grades(game, course)
+		if course == 0:
+			check_bounce_pickup(game)
 		await process_frame
 	game.start_battle(0, 1)
 	check_course(game, game.battle.arena.route, game.battle.arena.route_widths, game.battle.arena.course_devices)
@@ -28,6 +32,48 @@ func run() -> void:
 	await create_timer(0.35).timeout
 	print("Course feature check failures: ", failures)
 	quit(int(failures > 0))
+
+
+func check_rolling_grades(game: Node, course: int) -> void:
+	for span: Vector2i in CourseFeatures.ROLLING_GRADES[course]:
+		var crest := 0.0
+		for index in range(span.x, span.y):
+			crest = maxf(crest, game.campus.route[index].y)
+		check(crest >= 1.4 and is_zero_approx(game.campus.route[span.x].y)
+			and is_zero_approx(game.campus.route[span.y].y), "New crests taper back to campus grade")
+
+
+func check_bounce_pickup(game: Node) -> void:
+	var kart: Node3D = game.karts[0]
+	var bounce := -1
+	for device: Vector2i in game.campus.course_devices:
+		if device.y == Kart.CourseDevice.BOUNCE:
+			bounce = device.x
+			break
+	check(bounce >= 0, "Bell Tower has a bounce before its first pickup")
+	if bounce < 0:
+		return
+	var trigger: float = kart._device_distance(bounce)
+	var station := game.pads.get_child(1) as Node3D
+	var pickup_distance: float = kart.get_route_length() * kart.pickup_fractions[0]
+	check(station.position.is_equal_approx(kart.sample_route(pickup_distance)),
+		"The first pickup marker and trigger share the relocated station")
+	for entry_speed: float in [14.0, Kart.BOOST_SPEED]:
+		stage(kart, trigger - 0.08, 0.0, entry_speed)
+		kart.item_name = ""
+		kart.reserve_item_name = ""
+		kart._last_pickup = -1
+		if entry_speed == Kart.BOOST_SPEED:
+			kart.boost_time = 2.0
+		kart.step(STEP, 1.0, 0.0, false, false, false)
+		check(kart._airborne(), "The pickup approach crosses the bounce pad")
+		for frame in 240:
+			kart.step(STEP, 1.0, 0.0, false, false, false)
+			if kart.progress >= pickup_distance:
+				break
+		check(not kart._airborne() and not kart.item_name.is_empty()
+			and kart.position.distance_to(station.position) < 0.8,
+			"Bell Tower's first station awards a pickup after a %.0f m/s bounce" % entry_speed)
 
 
 func check_course(game: Node, route: PackedVector3Array, widths: PackedFloat32Array, devices: Array[Vector2i]) -> void:
@@ -65,7 +111,8 @@ func check_course(game: Node, route: PackedVector3Array, widths: PackedFloat32Ar
 		check(not game.controls(0)[5], "Holding Space sends only one trick input")
 		space(false)
 		game.controls(0)
-		check(kart._trick_pose > 0.0 and kart.boost_time == 0.0, "A trick animates before awarding any boost")
+		check(kart._trick_pose > 0.0 and (kart.boost_time > 0.0) == kart._gliding,
+			"Glider tricks boost immediately while ground ramp tricks wait for landing")
 		for frame in 210:
 			var steer := 0.0
 			if not kart._gliding:
@@ -74,7 +121,8 @@ func check_course(game: Node, route: PackedVector3Array, widths: PackedFloat32Ar
 			kart.step(STEP, 1.0, steer, false, false, false)
 			if not kart._airborne():
 				break
-		check(not kart._airborne() and kart.boost_time > 0.0, "A clean trick landing grants a boost")
+		check(not kart._airborne() and (kart.boost_time > 0.0) == (device.y != Kart.CourseDevice.GLIDER),
+			"Ground ramp tricks award a landing boost; glider tricks award it once at launch")
 		if device.y == Kart.CourseDevice.GLIDER:
 			check(kart.progress >= trigger + kart._glide_span, "Glider flies all the way to the landing")
 			check_glider_trick(game, kart, trigger)
@@ -119,8 +167,8 @@ func check_glider_trick(game: Node, kart: Node3D, trigger: float) -> void:
 		kart.step(STEP, 1.0, 0.0, false, false, false)
 		if kart._gliding:
 			break
-	check(kart._gliding and kart._trick_pose > 0.0 and kart.boost_time == 0.0,
-		"The queued trick starts as the glider deploys")
+	check(kart._gliding and kart._trick_pose > 0.0 and kart.boost_time > 0.0 and kart.speed >= Kart.GLIDER_TRICK_SPEED,
+		"The queued trick animates and immediately accelerates the kart at glider takeoff")
 	check(kart._trick_style == next_style and kart._trick_style != previous_style,
 		"Consecutive tricks choose distinct clips")
 	for frame in 8:
@@ -140,7 +188,7 @@ func check_glider_trick(game: Node, kart: Node3D, trigger: float) -> void:
 		kart.step(STEP, 1.0, 0.0, false, false, false)
 		if not kart._airborne():
 			break
-	check(not kart._airborne() and kart.boost_time > 0.0, "The glider trick grants its boost on landing")
+	check(not kart._airborne() and kart.boost_time == 0.0, "A glider trick does not grant a second boost on landing")
 	check(is_equal_approx(kart._landing_motion, Kart.LANDING_MOTION), "Glider touchdown starts the landing clip")
 
 	stage(kart, trigger - 0.4, 0.0, 0.0)

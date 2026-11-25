@@ -139,6 +139,25 @@ func check_bodywork() -> void:
 	check(models.size() == game.karts.size(), "All six grid karts mount distinct body meshes")
 
 
+func check_held_item() -> void:
+	var kart = game.karts[0]
+	kart.store_item("Turbo")
+	kart.store_item("Safety Flag")
+	kart._update_held_item()
+	var carried: Node3D = kart._held_item
+	check(carried != null and carried.visible and carried.get_parent() == kart._carry_socket,
+		"The first item is visible at the driver's hand")
+	if carried != null:
+		var original_icon: Texture2D = carried._front.texture
+		kart.consume_item()
+		kart._update_held_item()
+		check(kart.item_name == "Safety Flag" and carried.visible and carried._front.texture != original_icon,
+			"The held prop switches to the reserve item after using the active item")
+		kart.consume_item()
+		kart._update_held_item()
+		check(not carried.visible, "An empty inventory hides the held prop")
+
+
 func check_brake_drift_controls() -> void:
 	game.start_race(0, 1)
 	key(KEY_UP, true)
@@ -164,12 +183,14 @@ func run():
 	game = load("res://main.tscn").instantiate()
 	var record_path := "user://race_flow_%d_%d.cfg" % [OS.get_process_id(), Time.get_ticks_usec()]
 	var graphics_path := record_path.get_basename() + "_graphics.cfg"
+	var handling_path := record_path.get_basename() + "_handling.cfg"
 	var saved := ConfigFile.new()
 	saved.set_value("best_time", "0", "invalid")
 	saved.set_value("best_time", "1", 1.0)
 	check(saved.save(record_path) == OK, "Create isolated course records")
 	game.records_path = record_path
 	game.graphics_path = graphics_path
+	game.handling_path = handling_path
 	root.add_child(game)
 	await process_frame
 	check(game.state == "menu","Initial menu")
@@ -187,6 +208,15 @@ func run():
 	check(graphics.get_value("graphics", "features", {}) == {"distance_haze": false},
 		"An individual graphics switch persists as a preset override")
 	game.ui._close_graphics()
+	game.ui._show_handling(false)
+	game.ui._adjust_handling(0, -0.1)
+	game.ui._adjust_handling(1, 0.1)
+	game.ui._adjust_handling(2, 0.1)
+	game.ui._close_handling()
+	var handling := ConfigFile.new()
+	var expected := Vector3(0.9, 1.1, 1.1)
+	check(handling.load(handling_path) == OK and handling.get_value("handling", "scales").is_equal_approx(expected),
+		"Handling adjustments persist independently of graphics and records")
 	check_brake_drift_controls()
 	var menu_focus := root.gui_get_focus_owner()
 	game.ui._join_dialog()
@@ -207,6 +237,14 @@ func run():
 		if track == 0:
 			check_controllers()
 			check_bodywork()
+			check_held_item()
+			check(game.karts[0].handling.is_equal_approx(expected) and game.karts[1].handling.is_equal_approx(expected)
+				and game.karts[2].handling == Vector3.ONE, "Local handling applies to both players and leaves the AI at default")
+			key(KEY_R, true)
+			key(KEY_BACKSPACE, true)
+			check(not game.controls(0)[4] and not game.controls(1)[4], "The old reset keys have no driving action")
+			key(KEY_R, false)
+			key(KEY_BACKSPACE, false)
 		check(game.karts.size()==6 and game.cameras.size()==2,"Split-screen grid")
 		check(game.ui._minimaps.size() == 2 and game.ui._minimaps[0].local_index == 0
 			and game.ui._minimaps[1].local_index == 1, "Each split-screen minimap follows its own driver")
@@ -367,6 +405,7 @@ func run():
 	game = load("res://main.tscn").instantiate()
 	game.records_path = record_path
 	game.graphics_path = graphics_path
+	game.handling_path = handling_path
 	root.add_child(game)
 	check(game.graphics_quality == 3, "Saved graphics quality reloads on startup")
 	check(game.graphics_overrides == {"distance_haze": false} and not game.race_world.environment.fog_enabled,
@@ -390,5 +429,6 @@ func run():
 	Engine.max_fps = original_frame_limit
 	check(DirAccess.remove_absolute(record_path) == OK, "Clean up isolated course records")
 	check(DirAccess.remove_absolute(graphics_path) == OK, "Clean up isolated graphics settings")
+	check(DirAccess.remove_absolute(handling_path) == OK, "Clean up isolated handling settings")
 	print("Race flow verification failures: ",failures)
 	quit(1 if failures else 0)

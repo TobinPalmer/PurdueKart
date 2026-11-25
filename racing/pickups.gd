@@ -10,7 +10,7 @@ var _rings: Dictionary[Vector2, TorusMesh] = {}
 var _time := 0.0
 
 
-func build(route: PackedVector3Array) -> void:
+func build(route: PackedVector3Array, fractions: Array = Kart.PICKUP_FRACTIONS) -> void:
 	var distances := PackedFloat32Array([0.0])
 	for i in route.size():
 		var edge := route[(i + 1) % route.size()] - route[i]
@@ -24,7 +24,7 @@ func build(route: PackedVector3Array) -> void:
 	glow.emission = Color("#40b6bd")
 	glow.emission_energy_multiplier = 0.72
 
-	for fraction in Kart.PICKUP_FRACTIONS:
+	for fraction in fractions:
 		var at: float = fraction * length
 		var segment := 0
 		while distances[segment + 1] < at:
