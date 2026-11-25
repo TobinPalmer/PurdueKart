@@ -37,7 +37,7 @@ godot4 --path .
 | Recover to track | R | Backspace | Y |
 | Pause | Escape | Escape | Start |
 
-The arrow keys also drive in Solo and LAN. To slide, turn while holding the drift button or while pressing accelerate and brake together. Steer into the drift to tighten the arc or countersteer to widen it. Release the drift before starting one in the opposite direction. Only clean cornering builds charge. Release drift when **Boost Ready** appears, or hold for **Full Charge** and a longer boost. A rail hit or a hard kart impact wipes the charge.
+The arrow keys also drive in Solo and LAN. To slide, turn while holding the drift button or while pressing accelerate and brake together. Steer into the drift to tighten the arc or countersteer to widen it. Holding a drift always curves your travel in the chosen direction, even under full countersteer; release it to drive straight. Release the drift before starting one in the opposite direction. Only clean cornering builds charge. Release drift when **Boost Ready** appears, or hold for **Full Charge** and a longer boost. A rail hit or a hard kart impact wipes the charge.
 
 Drive over track pads to boost, bounce, or deploy your glider. Tap Space (Shift for Player 2, RB / R1 on controller) as you take off or while airborne for a boost on a clean landing. Glider ramps also accept a tap just before takeoff. Hard wall impacts shed much more speed than light scrapes.
 

@@ -154,18 +154,6 @@ func _check_committed_drifts() -> bool:
 	var passed := _check(kart.drifting and is_equal_approx(kart._travel_heading, entry_heading)
 		and not is_equal_approx(kart.heading, entry_heading) and kart.speed < 17.0,
 		"Drift entry should yaw the chassis while carrying the previous direction and speed")
-	var stayed_clean := true
-	for frame in 65:
-		var aim := entry_heading + Kart.DRIFT_SLIP_ANGLE + sin(frame * 0.2) * 0.04
-		var aim_error := angle_difference(kart.heading, aim)
-		var correction := clampf((aim_error * 2.0 - Kart.DRIFT_STEER_BIAS) / Kart.DRIFT_STEER_SCALE, -1.0, 1.0)
-		kart.step(STEP, 1.0, correction, true, false, false)
-		stayed_clean = stayed_clean and kart.drifting and kart.wall_impact == 0.0
-	passed = _check(stayed_clean and kart.drift_charge == 0.0,
-		"A sustained drift on a straight should never build charge even when the driver avoids the rails") and passed
-	kart.step(STEP, 1.0, 0.0, false, false, false)
-	passed = _check(kart.boost_time == 0.0,
-		"Alternating steering on a straight should not earn a drift boost") and passed
 
 	for direction: float in [-1.0, 1.0]:
 		kart.setup(straight, 0, Color.ORANGE, false)
@@ -173,14 +161,18 @@ func _check_committed_drifts() -> bool:
 		kart.step(STEP, 1.0, direction, true, false, false)
 		var held_direction := true
 		var wide_turn := 0.0
-		for frame in 12:
+		var start_position := kart.position
+		for frame in 45:
 			var previous_heading := kart.heading
 			var previous_travel := kart._travel_heading
 			kart.step(STEP, 1.0, -direction, true, false, false)
 			wide_turn = direction * angle_difference(previous_heading, kart.heading)
 			held_direction = (held_direction and kart.drifting and kart._drift_sign == direction
-				and wide_turn >= -0.00001
-				and direction * angle_difference(previous_travel, kart._travel_heading) >= -0.00001)
+				and wide_turn > 0.0
+				and direction * angle_difference(previous_travel, kart._travel_heading) > 0.0)
+		passed = _check(held_direction and direction * (kart.position.x - start_position.x) > 0.6
+			and kart.drift_charge == 0.0,
+			"Full countersteer must curve the travel path in both directions without charging on a straight") and passed
 		for frame in 8:
 			kart.step(STEP, 1.0, direction, true, false, false)
 		var previous_heading := kart.heading
@@ -191,6 +183,7 @@ func _check_committed_drifts() -> bool:
 		passed = _check(tight_turn / STEP < deg_to_rad(90.0),
 			"Full inward drift steering should stay under 90 degrees per second") and passed
 		kart.step(STEP, 1.0, -direction, false, false, false)
+		passed = _check(kart.boost_time == 0.0, "Drifting on a straight must not award a boost") and passed
 		kart.step(STEP, 1.0, -direction, true, false, false)
 		passed = _check(kart.drifting and kart._drift_sign == -direction,
 			"Starting a new drift should let the kart choose the opposite direction") and passed
