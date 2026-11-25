@@ -1,13 +1,25 @@
 extends Node3D
-## World-space tire marks and short-lived sparks from the two rear contact patches.
+## World-space tire marks, sparks, and smoke from the two rear contact patches.
 
 const MAX_MARKS := 200
-const MAX_SPARKS := 56
+const MAX_SPARKS := 96
+const MAX_PUFFS := 32
+const SPRAY_INTERVAL := 0.032
+const PUFF_INTERVAL := 0.085
+const PUFF_LIFETIME := 0.52
 const MARK_LIFETIME := 2.8
 const MARK_SHADER := preload("res://racing/skid_mark.gdshader")
+const SMOKE_SHADER := preload("res://racing/drift_smoke.gdshader")
 
 var _marks: MultiMesh
+class Puff:
+	var position: Vector3
+	var velocity: Vector3
+	var age := 0.0
+
 var _sparks: MultiMesh
+var _smoke: MultiMesh
+var _puffs: Array[Puff] = []
 var _mark_transforms: Array[Transform3D] = []
 var _mark_expiry: Array[float] = []
 var _spark_points: Array[Vector3] = []
@@ -19,6 +31,7 @@ var _right := Vector3.ZERO
 var _has_contacts := false
 var _time := 0.0
 var _spray_timer := 0.0
+var _puff_timer := 0.0
 var _serial := 0
 
 
@@ -29,6 +42,7 @@ func drive(dt: float, center: Vector3, forward: Vector3, skidding: bool, charge:
 		_build_batches()
 	_time += dt
 	_spray_timer -= dt
+	_puff_timer -= dt
 
 	if skidding:
 		var lateral := Vector3(forward.z, 0.0, -forward.x)
@@ -47,9 +61,13 @@ func drive(dt: float, center: Vector3, forward: Vector3, skidding: bool, charge:
 			_right = right
 
 		if _spray_timer <= 0.0 and travel > 0.008:
-			_spray_timer = 0.042
+			_spray_timer = SPRAY_INTERVAL
 			_emit_sparks(left, -lateral, forward, charge, tint)
 			_emit_sparks(right, lateral, forward, charge, tint)
+		if _puff_timer <= 0.0 and travel > 0.008:
+			_puff_timer = PUFF_INTERVAL
+			_emit_puff(left, -lateral, forward)
+			_emit_puff(right, lateral, forward)
 	else:
 		_has_contacts = false
 
@@ -66,16 +84,19 @@ func _build_batches() -> void:
 	mark_material.shader = MARK_SHADER
 	_marks = _batch(plate, mark_material, MAX_MARKS)
 
-	var chip := SphereMesh.new()
-	chip.radius = 1.0
-	chip.height = 2.0
-	chip.radial_segments = 6
-	chip.rings = 3
+	# An elongated low-poly chip reads as a streak even without glow enabled.
+	var chip := BoxMesh.new()
+	chip.size = Vector3(2.0, 2.0, 2.0)
 	var glitter := StandardMaterial3D.new()
 	glitter.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	glitter.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	glitter.vertex_color_use_as_albedo = true
 	_sparks = _batch(chip, glitter, MAX_SPARKS)
+	var smoke := ShaderMaterial.new()
+	smoke.shader = SMOKE_SHADER
+	smoke.render_priority = -1
+	var quad := QuadMesh.new()
+	_smoke = _batch(quad, smoke, MAX_PUFFS)
 
 
 func _batch(mesh: Mesh, material: Material, capacity: int) -> MultiMesh:
@@ -107,17 +128,46 @@ func _add_mark(from: Vector3, to: Vector3) -> void:
 
 
 func _emit_sparks(contact: Vector3, away: Vector3, forward: Vector3, charge: float, tint: Color) -> void:
-	for i in 3:
+	for i in (4 + roundi(clampf(charge, 0.0, 1.0) * 3.0)):
 		if _spark_points.size() == MAX_SPARKS:
 			break
 		_serial += 1
 		var mix := fposmod(_serial * 0.618034, 1.0)
 		var intensity := 1.0 + minf(charge, 1.2) * 0.35
-		var velocity := -forward * (2.0 + 4.2 * mix) + away * (0.8 + 2.9 * (1.0 - mix))
-		_spark_points.append(contact + Vector3.UP * 0.095)
-		_spark_velocity.append((velocity + Vector3.UP * (1.0 + mix * 2.35)) * intensity)
-		_spark_life.append(0.17 + 0.13 * mix)
+		var scatter := fposmod(_serial * 0.414214, 1.0)
+		var velocity := -forward * (3.5 + 5.0 * mix) + away * (0.55 + 2.7 * scatter)
+		_spark_points.append(contact - forward * (scatter * 0.28) + away * (mix * 0.13)
+			+ Vector3.UP * (0.09 + 0.08 * scatter))
+		_spark_velocity.append((velocity + Vector3.UP * (1.55 + scatter * 2.55)) * intensity)
+		_spark_life.append(0.22 + 0.16 * mix)
 		_spark_colors.append(tint.srgb_to_linear())
+
+
+func _emit_puff(contact: Vector3, away: Vector3, forward: Vector3) -> void:
+	if _puffs.size() >= MAX_PUFFS:
+		return
+	var puff := Puff.new()
+	puff.position = contact + Vector3.UP * 0.17
+	puff.velocity = -forward * 2.9 + away * 0.65 + Vector3.UP * 0.55
+	_puffs.append(puff)
+
+
+func _update_smoke(dt: float) -> void:
+	for index in range(_puffs.size() - 1, -1, -1):
+		var puff := _puffs[index]
+		puff.age += dt
+		if puff.age >= PUFF_LIFETIME:
+			_puffs.remove_at(index)
+			continue
+		puff.position += puff.velocity * dt
+		puff.velocity *= exp(-1.6 * dt)
+	_smoke.visible_instance_count = _puffs.size()
+	for index in _puffs.size():
+		var puff := _puffs[index]
+		var phase := puff.age / PUFF_LIFETIME
+		var diameter := lerpf(0.48, 1.12, phase)
+		_smoke.set_instance_transform(index, Transform3D(Basis.from_scale(Vector3.ONE * diameter), puff.position))
+		_smoke.set_instance_color(index, Color(0.64, 0.60, 0.54, 0.54 * (1.0 - phase)))
 
 
 func _update_batches(dt: float) -> void:
@@ -134,7 +184,7 @@ func _update_batches(dt: float) -> void:
 		_spark_life[index] -= dt
 		_spark_velocity[index].y -= 12.0 * dt
 		_spark_points[index] += _spark_velocity[index] * dt
-		if _spark_life[index] <= 0.0 or _spark_points[index].y < 0.025:
+		if _spark_life[index] <= 0.0:
 			_spark_points.remove_at(index)
 			_spark_velocity.remove_at(index)
 			_spark_life.remove_at(index)
@@ -142,8 +192,9 @@ func _update_batches(dt: float) -> void:
 	_sparks.visible_instance_count = _spark_points.size()
 	for index in _spark_points.size():
 		var life := _spark_life[index]
-		var axis := Basis.looking_at(_spark_velocity[index], Vector3.UP).scaled_local(Vector3(0.020, 0.020, 0.062 + life * 0.43))
+		var axis := Basis.looking_at(_spark_velocity[index], Vector3.UP).scaled_local(Vector3(0.026, 0.026, 0.074 + life * 0.49))
 		_sparks.set_instance_transform(index, Transform3D(axis, _spark_points[index]))
 		var tint := _spark_colors[index].lerp(Color.WHITE, life * 1.5)
 		tint.a = minf(life * 12.0, 1.0)
 		_sparks.set_instance_color(index, tint)
+	_update_smoke(dt)
