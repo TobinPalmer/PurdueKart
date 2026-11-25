@@ -1,5 +1,8 @@
 extends SceneTree
 ## Integration smoke test: both local views, inputs, race clock, pause, results and replay.
+const InteriorRoutes := preload("res://map/interiors/interior_routes.gd")
+const CourseRoute := preload("res://map/course_route.gd")
+
 var game
 var failures := 0
 func check(ok:bool, message:String):
@@ -9,6 +12,25 @@ func check(ok:bool, message:String):
 
 func _initialize():
 	call_deferred("run")
+
+func check_interior_routes(track: int) -> void:
+	var room_lengths := {}
+	var route: PackedVector3Array = game.campus.route
+	for i in route.size():
+		var a := route[i]
+		var b := route[(i + 1) % route.size()]
+		var room := InteriorRoutes.room_at(track, a.lerp(b, 0.5) / CourseRoute.WORLD_SCALE)
+		room_lengths[room] = room_lengths.get(room, 0.0) + a.distance_to(b)
+	var expected := {InteriorRoutes.Room.WALC: 45.0} if track == 0 else (
+		{InteriorRoutes.Room.STEWART: 75.0, InteriorRoutes.Room.UNION: 55.0} if track == 1 else {})
+	check(game.campus._race_shells.size() == 3, "Keep all three course-specific landmark shells")
+	for room in expected:
+		check(room_lengths.get(room, 0.0) >= expected[room], "Retain a substantial indoor race line")
+	for room in game.campus._race_shells:
+		var shell: MeshInstance3D = game.campus._race_shells[room][0]
+		var material := shell.get_surface_override_material(0) as ShaderMaterial
+		var cutout: Vector4 = material.get_shader_parameter("race_cut_min")
+		check((cutout.w > 0) == expected.has(room), "Open the corresponding shell only on its campus course")
 
 func trigger(device:int, strength:float):
 	var event := InputEventJoypadMotion.new()
@@ -233,6 +255,7 @@ func run():
 		"Escape cancels the connection and returns to the menu")
 	for track in range(game.campus.titles.size()):
 		game.ui.start_requested.emit(track,2)
+		check_interior_routes(track)
 		check(Engine.max_fps == 60, "Split-screen caps rendering at 60 FPS")
 		if track == 0:
 			check_controllers()
@@ -285,7 +308,7 @@ func run():
 		if track == 0:
 			check(game.ui._page == "results", "A damaged course record allows results to open")
 			check(saved.load(record_path) == OK, "Load the updated records from disk")
-			var best: Variant = saved.get_value("best_time_v3", "0", INF)
+			var best: Variant = saved.get_value("best_time_v4", "0", INF)
 			check(best is float and is_equal_approx(best, minf(game.finish_times[0], game.finish_times[1])),
 				"Store the faster split-screen finish for Bell Tower Circuit")
 		game.ui.restart_requested.emit()

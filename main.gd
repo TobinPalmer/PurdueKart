@@ -987,12 +987,13 @@ func end_race():
 		var score := "%.2f s" % float(finish_times[i]) if finish_times.has(i) else "Racing · Lap %d" % karts[i].lap
 		if finish_times.has(i) and i < players and (not networked or i == local_index):
 			var record_key := str(course)
-			var stored: Variant = records.get_value("best_time_v3", record_key, INF)
+			var record_section := "best_time_v4" if course < Campus.CAMPUS_COURSE_COUNT else "best_time_v3"
+			var stored: Variant = records.get_value(record_section, record_key, INF)
 			var best := INF
 			if (stored is float or stored is int) and is_finite(stored) and stored > 0:
 				best = float(stored)
 			if finish_times[i] < best:
-				records.set_value("best_time_v3",record_key,finish_times[i])
+				records.set_value(record_section, record_key, finish_times[i])
 				if not records_path.is_empty(): records.save(records_path)
 				score += "    COURSE BEST"
 			else:

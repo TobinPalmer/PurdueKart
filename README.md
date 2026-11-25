@@ -54,8 +54,8 @@ All courses run three laps. The courses and battle arena use a more compact scal
 
 | Course | Approx. lap | Highlights |
 | --- | ---: | --- |
-| Bell Tower Circuit | 967 m | Boiler loading yard, steam tunnel, bounce straight |
-| Union Run | 763 m | Lantern garden, glass arcade, elevated banking |
+| Bell Tower Circuit | 961 m | WALC atrium, boiler loading yard, steam tunnel |
+| Union Run | 886 m | Stewart Center foyer, Purdue Memorial Union arcade, lantern garden |
 | Wabash Floodway | 985 m | Spillway gates, river levees, flood control gallery |
 | Foundry Shift | 1,125 m | Crane crossing, fabrication halls, casting tunnel |
 | Observatory Ridge | 1,043 m | Radio dishes, wooded ridge, glider run |
@@ -63,6 +63,16 @@ All courses run three laps. The courses and battle arena use a more compact scal
 Cyan edge strips mark magnetic banks. A kart-to-kart bump on the bank gives both drivers a short boost. Narrow speed strips reward lining up on the correct side of the track. Watch for marked service crossings where vehicles move across the driving line.
 
 Track coins give a small speed kick and raise normal top speed by 0.12 m/s each, up to 5% with ten. The HUD shows your count. Hard hits and recovery cost up to three coins, while track pickups respawn after eight seconds. A Medallion from an item box gives two coins. Time Trial also uses track coins. Battle keeps its own scoring. Records for the old layouts stay in the save file, and the compact layouts keep separate records.
+
+### Campus interior projects
+
+These three buildings are selected for full interior modeling. The first playable pass covers the public spaces seen from the race line. Doorways, clearances, and some room connections are widened or rearranged for racing. Further rooms and floors will follow the available plans and photos.
+
+| Building | Race section | Material direction |
+| --- | --- | --- |
+| Wilmeth Active Learning Center (WALC) | Bell Tower Circuit enters from the west plaza, crosses the reading atrium, and turns out toward the glider approach. The existing PurdueMap model provides the surrounding shell. | Pale stone, cast concrete, glass, dark metal mullions, tile, and warm wood. |
+| Stewart Center | Union Run loops through the public foyer and past a library and gallery before returning to the south plaza. | Indiana limestone, terrazzo, oak, acoustic finishes, and bronze. |
+| Purdue Memorial Union | Union Run enters the south portal, travels the east-wing arcade past lit lounges, and exits at the north portal. | Limestone, terrazzo, quartersawn oak, brass, and leaded glass. |
 
 ## Graphics
 

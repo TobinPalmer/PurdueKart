@@ -2,7 +2,11 @@
 
 The campus layout uses the supplied PurdueMap repository's `purdue_roads.json`, `purdue_campus_buildings.json`, and `modular/manifest.json`. Road and footprint data © OpenStreetMap contributors under the Open Database License. [OpenStreetMap copyright and license](https://www.openstreetmap.org/copyright).
 
-The landmark scene contains exports of PurdueMap's modular Blender buildings, placed in the specified campus coordinate system at 0.65× scale. Road racing widths, rounded turns, grass and trees are gameplay adaptations. The Union Run course cuts through an adapted race lobby in Purdue Memorial Union's east wing, with new entry openings and arcade set dressing.
+The landmark scene contains exports of PurdueMap's modular Blender buildings, placed in the specified campus coordinate system at 0.65× scale. Road racing widths, rounded turns, grass and trees are gameplay adaptations. The campus circuits use race-only openings in the imported WALC, Stewart Center, and Purdue Memorial Union shells. The modeled atrium, foyer and arcade follow the finish and architectural cues of their real counterparts. The playable openings, room dimensions, furniture arrangements, and lap connections are adapted for racing.
+
+- WALC's daylight, layered glazing, timber ceiling, and reading spaces draw on the [Turner project interiors](https://www.turnerconstruction.com/projects/purdue-university-wilmeth-active-learning-center).
+- Stewart's public foyer and library and gallery adjacencies draw on the [2024 Purdue Road School floor maps](https://www.roadschool.purdue.edu/maps/2024%20Stewart%20Center%20Maps.pdf). The stylized mural is original geometry.
+- The Union's limestone, leaded glass, dark oak and public hall details draw on [Purdue's Union history](https://stories.purdue.edu/topic/the-purdue-memorial-union-turns-100/) and the PurdueMap Union model. The arcade reuses the game's campus mural and stained glass artwork.
 
 Grissom Hall, St. Thomas Aquinas, Krannert, Materials and Electrical Engineering, and the Physics Skywalk use original procedural façades over the supplied campus footprints. The skywalk is drawn above the racing surface.
 

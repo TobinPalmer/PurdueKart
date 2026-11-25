@@ -2,7 +2,6 @@ shader_type spatial;
 render_mode cull_disabled;
 
 uniform vec4 ink : source_color = vec4(1.0);
-uniform vec4 terrazzo_ink : source_color = vec4(0.60, 0.48, 0.39, 1.0);
 uniform vec4 brick_mortar_ink : source_color = vec4(0.58, 0.52, 0.45, 1.0);
 uniform int finish = 0;
 uniform bool tint_vertices = false;
@@ -11,6 +10,11 @@ uniform bool baked_verge = false;
 uniform int barrier_profile = 0;
 uniform sampler2D campus_detail : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float photo_weight : hint_range(0.0, 1.0) = 1.0;
+uniform float source_roughness : hint_range(0.0, 1.0) = 0.87;
+uniform float source_metallic : hint_range(0.0, 1.0) = 0.0;
+uniform vec4 source_emission : source_color = vec4(0.0);
+uniform vec4 race_cut_min = vec4(0.0);
+uniform vec4 race_cut_max = vec4(0.0);
 global uniform float campus_photo_quality;
 
 varying vec3 position_world;
@@ -84,6 +88,10 @@ void vertex() {
 }
 
 void fragment() {
+	if (race_cut_min.w > 0.0 && all(greaterThan(position_world, race_cut_min.xyz))
+		&& all(lessThan(position_world, race_cut_max.xyz))) {
+		discard;
+	}
 	vec3 base = ink.rgb;
 	if (tint_vertices) {
 		base *= COLOR.rgb;
@@ -93,7 +101,9 @@ void fragment() {
 	float photo = campus_photo_quality * photo_weight;
 	float relief = 0.0;
 	float occlusion = 1.0;
-	ROUGHNESS = 0.87;
+	ROUGHNESS = source_roughness;
+	METALLIC = source_metallic;
+	EMISSION = source_emission.rgb;
 	if (finish == 0) {
 		float patch = noise_field(ground * 0.20);
 		float clumps = filtered_noise(ground * 2.7, ground_footprint * 2.7);
@@ -146,15 +156,7 @@ void fragment() {
 			relief += pavement * (0.012 - tire * 0.004);
 			occlusion *= 1.0 + min(0.0, pavement) * 0.28;
 		}
-		if (abs(ground.x - 160.55) < 5.5 && ground.y > 144.5 && ground.y < 212.5) {
-			float lobby = smoothstep(144.5, 151.0, ground.y) * (1.0 - smoothstep(205.0, 212.5, ground.y));
-			float slab = joint(ground / 1.75, ground_footprint / 1.75);
-			vec3 terrazzo = terrazzo_ink.rgb * (0.82 + grain * 0.52 + slab * 0.17 - tire * 0.08);
-			base = mix(base, terrazzo, lobby);
-			ROUGHNESS = mix(ROUGHNESS, 0.58 + wear * 0.10 + (1.0 - slab) * 0.10, lobby);
-			SPECULAR = mix(SPECULAR, 0.40, lobby);
-			relief *= mix(1.0, 0.35, lobby);
-		}
+
 	} else if (finish == 2) {
 		vec2 tiles = ground / 1.05;
 		vec2 footprint = ground_footprint / 1.05;

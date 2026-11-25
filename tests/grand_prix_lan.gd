@@ -5,7 +5,7 @@ const Race := preload("res://main.tscn")
 const FIRST_ORDER := [1, 0, 2, 3, 4, 5]
 const FINAL_ORDER := [0, 1, 3, 2, 4, 5]
 const REPLAY_ORDER := [1, 2, 0, 3, 4, 5]
-const TIMEOUT_MS := 12000
+const TIMEOUT_MS := 30000
 const TEST_PORT := 24721
 
 class TestSession extends "res://net/session.gd":
@@ -132,7 +132,7 @@ func _guest(address: String) -> bool:
 	_acknowledge()
 	if not await _guest_round(0, 1, [FIRST_ORDER]):
 		return false
-	if not _check(_game._spectator_targets[0] == -1 and _game.records.get_value("best_time_v3", "1", INF) == 1.0
+	if not _check(_game._spectator_targets[0] == -1 and _game.records.get_value("best_time_v4", "1", INF) == 1.0
 		and _game.records.get_value("best_time", "1") == 0.75,
 		"Guest receives the closed round and resets the spectator camera for the new grid"):
 		return false

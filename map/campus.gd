@@ -17,6 +17,10 @@ const CampusExtensions := preload("res://map/campus_extensions.gd")
 const CourseRoute := preload("res://map/course_route.gd")
 const NewCourses := preload("res://map/new_courses.gd")
 const GrassCover := preload("res://map/grass_cover.gd")
+const InteriorRoutes := preload("res://map/interiors/interior_routes.gd")
+const WalcInterior := preload("res://map/interiors/walc_interior.gd")
+const StewartInterior := preload("res://map/interiors/stewart_interior.gd")
+const UnionInterior := preload("res://map/interiors/union_interior.gd")
 const CAMPUS_COURSE_COUNT := 2
 const EXTRA_COURSE_COLORS := [
 	[Color("#81c8a5"), Color("#345d60"), Color("#3e5058")],
@@ -24,7 +28,7 @@ const EXTRA_COURSE_COLORS := [
 	[Color("#b9b9fc"), Color("#443b79"), Color("#3c4155")],
 ]
 const FOLIAGE_SHADER := preload("res://map/foliage_cards.gdshader")
-const STEAM_GANTRY := Vector2(6, 0)
+const STEAM_GANTRY := Vector2(56, 0)
 const FOUNTAIN_GARDEN := Vector2(48, -16.5)
 const UNION_GATEWAY := Vector2(24, 0)
 const FLIGHT_HALL := Vector2(70, -14.5)
@@ -33,7 +37,7 @@ const BELL_APPROACH := Vector2(154, 6.4)
 const BELL_BANDSTAND := Vector2(171, -12.0)
 const UNION_APPROACH := Vector2(110, 6.4)
 const UNION_ROCKET_EXHIBIT := Vector2(123, 10.2)
-enum Finish { TURF, ASPHALT, PAVING, BRICK, LIMESTONE, GLASS, FOLIAGE, OAK, ENAMEL, TRACK_PAINT, KERB }
+enum Finish { TURF, ASPHALT, PAVING, BRICK, LIMESTONE, GLASS, FOLIAGE, OAK, ENAMEL, TRACK_PAINT, KERB, PRESERVED }
 const VERGE_FINISHES := preload("res://map/verge-finishes.png")
 # Segment ranges for the inside kerb, from turn-in through the opening of the exit.
 const CORNER_SPANS := [
@@ -80,6 +84,7 @@ var _building_bounds: Array[Rect2] = []
 var _road_lines: Array[PackedVector2Array] = []
 var _road_bounds: Array[Rect2] = []
 var _road_half_widths := PackedFloat64Array()
+var _race_shells: Dictionary[int, Array] = {}
 
 
 static func prix_lineup(index: int, count: int) -> Array:
@@ -116,8 +121,10 @@ func _route_data(index: int) -> Dictionary:
 	var original := PackedVector3Array()
 	for point: Array in _layout["routes"][index]:
 		original.append(_point(point))
+	InteriorRoutes.reroute(index, original)
 	var points := CampusExtensions.extend(index, original)
 	var old_widths := CourseFeatures.apply(index, original)
+	InteriorRoutes.grade(index, original)
 	var widths := PackedFloat32Array()
 	widths.resize(points.size())
 	var splice: Vector2i = CampusExtensions.SPLICES[index]
@@ -186,6 +193,7 @@ func build(index: int) -> void:
 	var course_index := posmod(index, titles.size())
 	_course_index = course_index
 	_static_context.visible = course_index < CAMPUS_COURSE_COUNT
+	_update_race_shells(course_index)
 	_course_data = _route_data(course_index)
 	route = _course_data.route
 	route_widths = _course_data.widths
@@ -219,7 +227,11 @@ func build(index: int) -> void:
 	else:
 		streetscape.build_union_shelters(_verge_frame(Vector2(140, 0)))
 	_build_landscape(_layout, course_index, streetscape)
-	_build_lobby(course_index == 1)
+	if course_index == 0:
+		WalcInterior.build(_content)
+	else:
+		StewartInterior.build(_content)
+		UnionInterior.build(_content)
 	CampusExtensions.decorate(_content, course_index, route, route_widths)
 	var event := CampusEvent.new()
 	_content.add_child(event)
@@ -363,6 +375,9 @@ func _build_course_ground(course: int) -> void:
 	var exclusions: Array[PackedVector2Array] = [opening]
 	if course < CAMPUS_COURSE_COUNT:
 		exclusions.append_array(_building_outlines)
+		for bounds_3d: AABB in InteriorRoutes.ROOMS.values():
+			exclusions.append(GrassCover.rectangle(Rect2(bounds_3d.position.x, bounds_3d.position.z,
+				bounds_3d.size.x, bounds_3d.size.z)))
 		var paths := _surface()
 		for road in _road_lines.size():
 			var line := _road_lines[road]
@@ -439,6 +454,12 @@ func _flat_polygon(surface: SurfaceTool, polygon: PackedVector2Array, height: fl
 
 func _finish_landmarks(campus: Node3D) -> void:
 	for object: MeshInstance3D in campus.find_children("*", "MeshInstance3D", true, false):
+		var building := String(object.name).split(" ", true, 1)[0]
+		var room: int = InteriorRoutes.LANDMARKS.get(building, InteriorRoutes.Room.NONE)
+		if room != InteriorRoutes.Room.NONE:
+			if not _race_shells.has(room):
+				_race_shells[room] = []
+			_race_shells[room].append(object)
 		for i in object.mesh.get_surface_count():
 			var original := object.mesh.surface_get_material(i) as StandardMaterial3D
 			if not original:
@@ -453,8 +474,32 @@ func _finish_landmarks(campus: Node3D) -> void:
 				material = _surface_material(label, color.lerp(Color("#a05c45"), 0.34).darkened(0.19), Finish.BRICK)
 			elif "limestone" in label or "plaza_concrete" in label or "walkway_concrete" in label or "precast" in label:
 				material = _surface_material(label, color.lerp(Color("#baa78c"), 0.43).darkened(0.13), Finish.LIMESTONE)
+			elif room != InteriorRoutes.Room.NONE:
+				# Keep the source finish outside the race cutaway, down to its base
+				# roughness, metallic response, and emissive fixtures.
+				var preserved := _surface_material(building + " " + label, color, Finish.PRESERVED, false, false, false)
+				preserved.set_shader_parameter("source_roughness", original.roughness)
+				preserved.set_shader_parameter("source_metallic", original.metallic)
+				if original.emission_enabled:
+					preserved.set_shader_parameter("source_emission", original.emission * original.emission_energy_multiplier)
+				material = preserved
 			if material:
-				object.set_surface_override_material(i, material)
+				# Only the selected landmarks need a private material for opening the race wing.
+				object.set_surface_override_material(i, material if room == InteriorRoutes.Room.NONE else material.duplicate())
+
+
+func _update_race_shells(course: int) -> void:
+	for room: int in _race_shells:
+		var bounds: AABB = InteriorRoutes.ROOMS[room]
+		var minimum := bounds.position * CourseRoute.WORLD_SCALE
+		var maximum := bounds.end * CourseRoute.WORLD_SCALE
+		var enabled := float(InteriorRoutes.active(course, room))
+		for object: MeshInstance3D in _race_shells[room]:
+			for i in object.mesh.get_surface_count():
+				var material := object.get_surface_override_material(i) as ShaderMaterial
+				if material:
+					material.set_shader_parameter("race_cut_min", Vector4(minimum.x, minimum.y, minimum.z, enabled))
+					material.set_shader_parameter("race_cut_max", Vector4(maximum.x, maximum.y, maximum.z, 0))
 
 
 func _surface() -> SurfaceTool:
@@ -599,6 +644,8 @@ func _build_verges(course_index: int) -> void:
 			if placement.x in [STEAM_GANTRY.x, 52.0]:
 				continue
 			var frame := _verge_frame(placement)
+			if InteriorRoutes.room_at(course_index, frame.origin) != InteriorRoutes.Room.NONE:
+				continue
 			var length := 5.6 if i % 2 == 0 else 4.3
 			_verge_box(frame, Vector3(0, 0.09, 0), Vector3(2.35, 0.30, length + 0.36), plinth)
 			_verge_box(frame, Vector3(0, 0.39, 0), Vector3(2.20, 0.43, length), limestone)
@@ -632,6 +679,8 @@ func _build_verges(course_index: int) -> void:
 		for i in UNION_MARQUEES.size():
 			var placement: Vector2 = UNION_MARQUEES[i]
 			var frame := _verge_frame(placement)
+			if InteriorRoutes.room_at(course_index, frame.origin) != InteriorRoutes.Room.NONE:
+				continue
 			var inward := -signf(placement.y)
 			var canopy := i in [1, 3, 4, 5, 7, 9]
 			var height := 3.7 if canopy else 2.8
@@ -742,7 +791,8 @@ func _build_landscape(layout: Dictionary, course_index: int, streetscape: Campus
 	var splice_end := CampusExtensions.remap(course_index, splice.y)
 	for point: Array in layout["trees"]:
 		var tree := _point(point)
-		if _extension_tree_clear(Vector2(tree.x, tree.z), splice.x, splice_end):
+		if InteriorRoutes.room_at(course_index, tree) == InteriorRoutes.Room.NONE \
+				and _extension_tree_clear(Vector2(tree.x, tree.z), splice.x, splice_end):
 			_add_tree(tree, greens, trunks, branches, canopy, canopy_colors, leaf_cards, leaf_colors)
 
 	var distance := 0.0
@@ -764,6 +814,9 @@ func _build_landscape(layout: Dictionary, course_index: int, streetscape: Campus
 			for sign_value: float in [-1.0, 1.0]:
 				var outward := side * sign_value
 				var at := center + outward * (7.8 if union else 6.7)
+				if InteriorRoutes.room_at(course_index, center) != InteriorRoutes.Room.NONE \
+						or InteriorRoutes.room_at(course_index, at) != InteriorRoutes.Room.NONE:
+					continue
 				if course_index == 1 and absf(at.x - 160.55) < 8.0 and at.z > 140.0 and at.z < 214.0:
 					continue
 				var occupied := false
@@ -1085,6 +1138,9 @@ func _build_track(course_index: int) -> void:
 	var union := course_index == 1
 	var road := _surface()
 	var alternate := _surface()
+	var interior_decks := {}
+	var interior_rail := _surface()
+	var interior_wall := _surface()
 	var magnets := _surface()
 	var has_alternate := false
 	var has_magnets := false
@@ -1107,11 +1163,18 @@ func _build_track(course_index: int) -> void:
 		var width_a := wall_a - 0.35
 		var width_b := wall_b - 0.35
 		var banked := absf(course_banks[i]) > 0.035 or absf(course_banks[next]) > 0.035
+		var room := InteriorRoutes.room_at(course_index, a.lerp(b, 0.5))
 		if not gap:
-			var differentiated := banked or (i >= trench.x and i < trench.w)
-			has_alternate = has_alternate or differentiated
-			_track_quad(alternate if differentiated else road, a + side_a * width_a, a - side_a * width_a,
-				b - side_b * width_b, b + side_b * width_b)
+			if room != InteriorRoutes.Room.NONE:
+				if not interior_decks.has(room):
+					interior_decks[room] = _surface()
+				_track_quad(interior_decks[room], a + side_a * wall_a, a - side_a * wall_a,
+					b - side_b * wall_b, b + side_b * wall_b)
+			else:
+				var differentiated := banked or (i >= trench.x and i < trench.w)
+				has_alternate = has_alternate or differentiated
+				_track_quad(alternate if differentiated else road, a + side_a * width_a, a - side_a * width_a,
+					b - side_b * width_b, b + side_b * width_b)
 		for edge: float in [-1.0, 1.0]:
 			var outer_a := a + side_a * (edge * wall_a)
 			var outer_b := b + side_b * (edge * wall_b)
@@ -1119,6 +1182,10 @@ func _build_track(course_index: int) -> void:
 			_quad(camera_wall, outer_a + Vector3.DOWN * 4.0, outer_b + Vector3.DOWN * 4.0,
 				outer_b + Vector3.UP * 12.0, outer_a + Vector3.UP * 12.0)
 			if gap:
+				continue
+			if room != InteriorRoutes.Room.NONE:
+				_quad(interior_wall, outer_a, outer_b, outer_b + Vector3.UP * 0.30, outer_a + Vector3.UP * 0.30)
+				_track_strip(interior_rail, outer_a, outer_b, side_a, side_b, edge, -0.07, 0.07, 0.30)
 				continue
 			_quad(wall, outer_a, outer_b, outer_b + Vector3.UP * 0.73, outer_a + Vector3.UP * 0.73)
 			_track_strip(shoulder, outer_a, outer_b, side_a, side_b, edge, -0.57, 0.0, 0.017)
@@ -1142,6 +1209,18 @@ func _build_track(course_index: int) -> void:
 		barrier_color = shades[1]
 		asphalt_color = shades[2]
 	_mesh_node(asphalt, _surface_material("Dressed race asphalt", asphalt_color, Finish.ASPHALT))
+	if not interior_decks.is_empty():
+		var edging := _material("Indoor lane edging", Color("#77726a"))
+		edging.roughness = 0.53
+		var cap := _material("Indoor bronze lane cap", Color("#98764f"))
+		cap.metallic = 0.68
+		cap.roughness = 0.39
+		for room in interior_decks:
+			var deck: Mesh = interior_decks[room].commit()
+			_mesh_node(deck, _interior_floor_material(room)).name = "Indoor race floor"
+			_mesh_collision(deck, "Indoor track surface")
+		_mesh_node(interior_wall.commit(), edging)
+		_mesh_node(interior_rail.commit(), cap)
 	if has_alternate:
 		var surface := alternate.commit()
 		_mesh_node(surface, _surface_material("Tunnel and bank pavement", asphalt_color.lightened(0.14), Finish.PAVING))
@@ -1162,6 +1241,16 @@ func _build_track(course_index: int) -> void:
 	_mesh_collision(camera_wall.commit(), "Course camera boundary", CAMERA_LAYER)
 	_build_turn_markings(course_index)
 	_track_markings(course_index)
+
+
+func _interior_floor_material(room: InteriorRoutes.Room) -> Material:
+	match room:
+		InteriorRoutes.Room.WALC:
+			return WalcInterior.floor_material()
+		InteriorRoutes.Room.STEWART:
+			return StewartInterior.floor_material()
+		_:
+			return UnionInterior.floor_material()
 
 
 func _build_course_structures(course: int) -> void:
@@ -1410,6 +1499,8 @@ func _turn_marking(surface: SurfaceTool, point: Vector3, forward: Vector3, insid
 
 
 func _turn_board(backing: SurfaceTool, arrows: SurfaceTool, approach: Transform3D, inside: float) -> bool:
+	if InteriorRoutes.room_at(_course_index, approach.origin) != InteriorRoutes.Room.NONE:
+		return false
 	var right := approach.basis.x
 	var toward_driver := approach.basis.z
 	var anchor := approach.origin - right * (inside * 6.65)
@@ -1512,176 +1603,6 @@ func _oriented_box(at: Vector3, size: Vector3, material: Material, heading: floa
 	var box := _box(at, size, material)
 	box.rotation.y = heading
 	return box
-
-
-func _build_lobby(active: bool) -> void:
-	# The imported east wing opens onto this original campus axis.
-	var stone := _surface_material("Union limestone ashlar", Color("#b69972"), Finish.LIMESTONE)
-	var trim := _surface_material("Union pale carved stone", Color("#d4b387"), Finish.LIMESTONE)
-	var oak := _surface_material("Union quartersawn oak", Color("#694631"), Finish.OAK)
-	var shadow := _material("Union dark timber", Color("#382927"))
-	var brass := _material("Union brushed brass", Color("#a57a47"))
-	brass.metallic = 0.40
-	brass.roughness = 0.43
-	var amber := _material("Union opal glass", Color("#ffe2a0"), 0.7)
-	var glass := _union_glass()
-	var floor := _surface_material("Union side aisle terrazzo", Color("#8f7562"), Finish.PAVING)
-	var center := _campus_point(247, -274, 0)
-	var artwork := _union_artwork()
-	if not active:
-		_box(_campus_point(247, -274, -0.055), Vector3(14.8, 0.04, 78), floor)
-	_box(center + Vector3.UP * 4.42, Vector3(14.3, 0.18, 70), shadow)
-	for side: float in [-1.0, 1.0]:
-		var wall_x := center.x + side * 6.52
-		_box(Vector3(wall_x, 2.2, center.z), Vector3(0.29, 4.4, 70), stone)
-		_box(Vector3(wall_x - side * 0.17, 0.56, center.z), Vector3(0.10, 1.12, 70), oak)
-		_box(Vector3(wall_x - side * 0.22, 1.12, center.z), Vector3(0.19, 0.10, 70), brass)
-		_box(Vector3(wall_x - side * 0.24, 4.16, center.z), Vector3(0.30, 0.16, 70), trim)
-		_box(Vector3(wall_x - side * 0.26, 4.31, center.z), Vector3(0.34, 0.09, 70), oak)
-		_box(Vector3(center.x + side * 5.63, -0.029, center.z), Vector3(1.83, 0.049, 70), floor)
-		_box(Vector3(center.x + side * 5.05, 0.002, center.z), Vector3(0.10, 0.014, 70), brass)
-
-		for i in range(11):
-			var z := 144.30 + i * 6.75
-			_box(Vector3(wall_x - side * 0.30, 2.12, z), Vector3(0.44, 4.22, 0.44), trim)
-			_box(Vector3(wall_x - side * 0.36, 0.25, z), Vector3(0.53, 0.51, 0.61), stone)
-			_box(Vector3(wall_x - side * 0.38, 3.96, z), Vector3(0.58, 0.34, 0.71), trim)
-			if i == 10:
-				continue
-			var bay_z := z + 3.375
-			var hero := (i == 4 or i == 7) if side < 0.0 else (i == 2 or i == 6)
-			if hero:
-				_union_mural(Vector3(wall_x - side * 0.45, 2.47, bay_z), side, artwork, oak, brass, amber)
-			else:
-				_union_window(Vector3(wall_x - side * 0.19, 1.39, bay_z), side, glass, trim, brass)
-			_box(Vector3(wall_x - side * 0.22, 0.57, bay_z), Vector3(0.075, 0.50, 5.23), shadow)
-			for panel in range(3):
-				var panel_z := bay_z + (panel - 1) * 1.68
-				_box(Vector3(wall_x - side * 0.27, 0.57, panel_z), Vector3(0.070, 0.39, 1.52), oak)
-			if not hero:
-				for edge: float in [-1.0, 1.0]:
-					var sconce := Vector3(wall_x - side * 0.42, 2.85, bay_z + edge * 2.42)
-					_box(sconce, Vector3(0.14, 0.38, 0.17), amber)
-					for lift: float in [-1.0, 1.0]:
-						_box(sconce + Vector3.UP * lift * 0.21, Vector3(0.23, 0.06, 0.24), brass)
-
-	for i in range(10):
-		var z := 147.7 + i * 6.75
-		_box(Vector3(center.x, 4.20, z - 3.37), Vector3(12.72, 0.24, 0.38), oak)
-		_box(Vector3(center.x, 4.09, z - 3.37), Vector3(12.57, 0.039, 0.24), brass)
-		for side: float in [-1.0, 1.0]:
-			_box(Vector3(center.x + side * 3.05, 4.30, z), Vector3(0.26, 0.14, 6.4), oak)
-			_box(Vector3(center.x + side * 3.05, 4.23, z), Vector3(0.10, 0.040, 6.4), brass)
-		_box(Vector3(center.x, 4.25, z), Vector3(5.45, 0.12, 1.24), oak)
-		_box(Vector3(center.x, 4.15, z), Vector3(4.5, 0.11, 0.85), brass)
-		_box(Vector3(center.x, 4.08, z), Vector3(4.21, 0.055, 0.62), amber)
-		if active:
-			var light := OmniLight3D.new()
-			light.light_color = Color("#ffce9b")
-			light.light_energy = 1.0
-			light.omni_range = 6.2
-			light.omni_attenuation = 1.36
-			_content.add_child(light)
-			light.position = Vector3(center.x, 3.91, z)
-
-	var panel_at := _campus_point(247, -328, 3.74)
-	var panel := _box(panel_at, Vector3(8.85, 0.69, 0.24), shadow)
-	panel.name = "Union Run Entrance"
-	for cap: float in [-1.0, 1.0]:
-		_box(panel_at + Vector3.UP * cap * 0.32, Vector3(8.94, 0.065, 0.29), brass)
-	_label("PURDUE MEMORIAL UNION", panel_at + Vector3.BACK * 0.133, Vector3.BACK, 0.027)
-
-
-func _union_artwork() -> StandardMaterial3D:
-	var picture := _material("Union campus mural", Color.WHITE)
-	var image_path := "res://art/union-mural.png"
-	if ResourceLoader.exists(image_path):
-		picture.albedo_texture = load(image_path) as Texture2D
-		picture.emission_enabled = true
-		picture.emission = Color.WHITE
-		picture.emission_texture = picture.albedo_texture
-		picture.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
-		picture.emission_energy_multiplier = 0.30
-	picture.roughness = 0.56
-	picture.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-	return picture
-
-
-func _union_mural(at: Vector3, side: float, picture: Material, oak: Material, brass: Material, amber: Material) -> void:
-	var angle := -side * 1.36
-	var facing := Vector3(sin(angle), 0.0, cos(angle))
-	var tangent := Vector3(cos(angle), 0.0, -sin(angle))
-	_oriented_box(at, Vector3(4.63, 3.19, 0.17), oak, angle)
-	_oriented_box(at + facing * 0.10, Vector3(4.48, 3.01, 0.055), brass, angle)
-	var canvas := QuadMesh.new()
-	canvas.size = Vector2(4.32, 2.88)
-	var panel := _mesh_node(canvas, picture)
-	panel.position = at + facing * 0.134
-	panel.rotation.y = angle
-	for edge: float in [-1.0, 1.0]:
-		_oriented_box(at + facing * 0.154 + tangent * edge * 2.21, Vector3(0.065, 3.01, 0.07), brass, angle)
-		_oriented_box(at + facing * 0.154 + Vector3.UP * edge * 1.49, Vector3(4.48, 0.055, 0.07), brass, angle)
-	_oriented_box(at + facing * 0.32 + Vector3.UP * 1.55, Vector3(2.07, 0.10, 0.32), brass, angle)
-	_oriented_box(at + facing * 0.37 + Vector3.UP * 1.48, Vector3(1.84, 0.038, 0.19), amber, angle)
-
-
-func _union_glass() -> StandardMaterial3D:
-	var glass := _material("Union stained glass", Color("#c2d1d3"))
-	var image_path := "res://art/union-glass.png"
-	if ResourceLoader.exists(image_path):
-		glass.albedo_texture = load(image_path) as Texture2D
-		glass.emission_enabled = true
-		glass.emission = Color.WHITE
-		glass.emission_texture = glass.albedo_texture
-		glass.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
-		glass.emission_energy_multiplier = 0.65
-	glass.roughness = 0.28
-	glass.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-	return glass
-
-
-func _glass_triangle(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3,
-		at: Vector3, side: float, radius: float) -> void:
-	for point: Vector3 in [a, b, c]:
-		var u := 0.5 + side * (point.z - at.z) / (2.0 * radius)
-		var v := 1.0 - (point.y - at.y) / 2.30
-		surface.set_uv(Vector2(u, v))
-		surface.set_normal(Vector3(-side, 0, 0))
-		surface.add_vertex(point)
-
-
-func _union_window(at: Vector3, side: float, glass: Material, trim: Material, brass: Material) -> void:
-	var pane := _surface()
-	var bars := _surface()
-	var face_x := at.x - side * 0.06
-	var trim_x := at.x - side * 0.13
-	var mid_y := at.y + 1.27
-	var radius := 0.82
-	var sill_a := Vector3(face_x, at.y, at.z - radius)
-	var sill_b := Vector3(face_x, at.y, at.z + radius)
-	var spring_a := Vector3(face_x, mid_y, sill_a.z)
-	var spring_b := Vector3(face_x, mid_y, sill_b.z)
-	_glass_triangle(pane, sill_a, sill_b, spring_b, at, side, radius)
-	_glass_triangle(pane, sill_a, spring_b, spring_a, at, side, radius)
-	var previous := Vector3(face_x, mid_y, at.z + radius)
-	var previous_outer := Vector3(trim_x, mid_y, at.z + radius + 0.08)
-	var previous_inner := Vector3(trim_x, mid_y, at.z + radius - 0.022)
-	for i in range(1, 11):
-		var phase := i * PI / 10.0
-		var height := sin(phase) * 1.03
-		var point := Vector3(face_x, mid_y + height, at.z + cos(phase) * radius)
-		_glass_triangle(pane, Vector3(face_x, mid_y, at.z), previous, point, at, side, radius)
-		var outer := Vector3(trim_x, mid_y + height * 1.08, at.z + cos(phase) * (radius + 0.08))
-		var inner := Vector3(trim_x, mid_y + height * 0.98, at.z + cos(phase) * (radius - 0.022))
-		_quad(bars, previous_outer, outer, inner, previous_inner)
-		previous = point
-		previous_outer = outer
-		previous_inner = inner
-	_mesh_node(pane.commit(), glass)
-	_mesh_node(bars.commit(), brass)
-	for edge: float in [-1.0, 1.0]:
-		_box(Vector3(trim_x, at.y + 0.63, at.z + edge * (radius + 0.026)), Vector3(0.13, 1.29, 0.10), trim)
-	_box(Vector3(trim_x, at.y, at.z), Vector3(0.23, 0.13, 2.18), trim)
 
 
 func _label(text: String, at: Vector3, facing: Vector3, size: float) -> void:
