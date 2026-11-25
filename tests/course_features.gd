@@ -2,6 +2,7 @@ extends SceneTree
 
 const Kart := preload("res://racing/kart.gd")
 const CourseFeatures := preload("res://map/course_features.gd")
+const CampusExtensions := preload("res://map/campus_extensions.gd")
 const STEP := 1.0 / 60.0
 
 var failures := 0
@@ -18,10 +19,15 @@ func run() -> void:
 	root.add_child(game)
 	game.set_physics_process(false)
 	check_motion_catalog()
-	for course in 2:
+	for course in game.campus.titles.size():
 		game.start_race(course, 1)
 		check_course(game, game.campus.route, game.campus.route_widths, game.campus.course_devices)
-		check_rolling_grades(game, course)
+		check(game.karts[0].get_route_length() > [980.0, 810.0, 1000.0, 1100.0, 1050.0][course],
+			"Course %s meets its longer lap target" % game.campus.titles[course])
+		check_banks_and_boost_lane(game)
+		check_service_crossing(game)
+		if course < 2:
+			check_rolling_grades(game, course)
 		if course == 0:
 			check_bounce_pickup(game)
 		await process_frame
@@ -37,10 +43,12 @@ func run() -> void:
 func check_rolling_grades(game: Node, course: int) -> void:
 	for span: Vector2i in CourseFeatures.ROLLING_GRADES[course]:
 		var crest := 0.0
-		for index in range(span.x, span.y):
+		var first := CampusExtensions.remap(course, span.x)
+		var last := CampusExtensions.remap(course, span.y)
+		for index in range(first, last):
 			crest = maxf(crest, game.campus.route[index].y)
-		check(crest >= 1.4 and is_zero_approx(game.campus.route[span.x].y)
-			and is_zero_approx(game.campus.route[span.y].y), "New crests taper back to campus grade")
+		check(crest >= 1.4 and is_zero_approx(game.campus.route[first].y)
+			and is_zero_approx(game.campus.route[last].y), "Campus crests taper back to grade")
 
 
 func check_bounce_pickup(game: Node) -> void:
@@ -98,7 +106,8 @@ func check_course(game: Node, route: PackedVector3Array, widths: PackedFloat32Ar
 			continue
 		types.append(device.y)
 		var trigger: float = kart._device_distance(device.x)
-		stage(kart, trigger - 0.08, 0.0, 14.0)
+		var lane: Vector2 = kart._lane_boosts.get(device.x, Vector2.ZERO)
+		stage(kart, trigger - 0.08, -lane.x, 14.0)
 		kart.step(STEP, 1.0, 0.0, false, false, false)
 		if device.y == Kart.CourseDevice.BOOST:
 			check(kart.speed >= 25.0 and kart.boost_time > 0.0, "Boost pad accelerates the kart")
@@ -135,6 +144,55 @@ func check_course(game: Node, route: PackedVector3Array, widths: PackedFloat32Ar
 			check(kart._gliding, "Recovered kart can take the glider again")
 	types.sort()
 	check(types == [0, 1, 2, 3], "All four course devices are usable")
+
+
+func check_banks_and_boost_lane(game: Node) -> void:
+	var kart: Node3D = game.karts[0]
+	var peak := 0
+	for i in game.campus.course_banks.size():
+		if absf(game.campus.course_banks[i]) > absf(game.campus.course_banks[peak]):
+			peak = i
+	var at: float = kart._distances[peak]
+	stage(kart, at, 1.2, 15.0)
+	var right_height := kart.position.y
+	stage(kart, at, -1.2, 15.0)
+	check(absf(kart.position.y - right_height) > 0.3 and kart._on_magnetic_bank(),
+		"Kart placement follows the bank surface on both sides")
+	stage(kart, at, 0.0, 17.0)
+	var rival: Node3D = game.karts[1]
+	stage(rival, at + 1.65, 0.0, 8.0)
+	Kart.resolve_contacts([kart, rival])
+	check(kart.boost_time > 0.0 and rival.boost_time > 0.0, "Magnetic contact boosts both karts")
+
+	for segment: int in game.campus.lane_boosts:
+		var lane: Vector2 = game.campus.lane_boosts[segment]
+		var trigger: float = kart._device_distance(segment)
+		stage(kart, trigger - 0.07, 0.0, 17.0)
+		kart.step(STEP, 1.0, 0.0, false, false, false)
+		check(kart.boost_time == 0.0, "The center line bypasses the offset boost strip")
+		stage(kart, trigger - 0.07, -lane.x, 17.0)
+		kart.step(STEP, 1.0, 0.0, false, false, false)
+		check(kart.boost_time > 0.0, "The offset lane rewards a deliberate approach")
+
+
+func check_service_crossing(game: Node) -> void:
+	var crossing = game.course_obstacles
+	var kart: Node3D = game.karts[0]
+	var left_time: float = -crossing._phase / TAU * crossing.CROSSING_PERIOD
+	crossing.animate(left_time)
+	var left: Vector3 = crossing._cart.position
+	crossing.animate(left_time + crossing.CROSSING_PERIOD * 0.5)
+	var right: Vector3 = crossing._cart.position
+	check(left.distance_to(right) > 2.0, "The marked service vehicle crosses between lanes")
+	crossing.animate(0.5)
+	var center: Vector3 = crossing._cart.position
+	kart.position = center + Vector3(0.3, 0.0, 0.0)
+	kart.speed = 15.0
+	kart.coins = 4
+	kart.item_stagger = 0.0
+	crossing.advance(0.5, [kart], PackedVector3Array([center - Vector3(0.3, 0.0, 0.0)]))
+	check(kart.item_stagger > 0.0 and kart.coins == 1 and kart.speed < 10.0,
+		"Crossing contact slows the kart and costs coins")
 
 
 func check_motion_catalog() -> void:

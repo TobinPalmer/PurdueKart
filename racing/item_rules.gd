@@ -78,7 +78,7 @@ static func release(field: Node3D, karts: Array, slot: int, on_hit: Callable) ->
 				kart.item_cooldown = 0.55
 				return true
 			ROLE.TOKEN:
-				kart.medallions = mini(kart.medallions + 1, 5)
+				kart.add_coins(1 if kart.battle_mode else 2)
 				kart.boost_time = maxf(kart.boost_time, 0.35)
 			ROLE.HOP:
 				if not kart.battle_mode:

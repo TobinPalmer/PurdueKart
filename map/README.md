@@ -15,3 +15,8 @@ The copper-roofed bandstand on Bell Tower Circuit and student rocketry exhibit o
 Bell Tower Circuit’s conservatories and Union Run’s exhibition shelters are original roadside models built in `campus_streetscape.gd`.
 
 The course profiles add rolling grades and narrower bends to both races. Bell Tower climbs the approach to the bandstand and crests before its closing bends. Union Run rolls toward the glider and crosses a raised bounce lane past the rocketry exhibit. Grass banks and gravel toes blend those grades into the surrounding campus.
+
+
+The Boiler Loading Yards and Lantern Garden loops extend the playable campus courses. The embedded map and original landmark exports remain the source for the surrounding campus. Wabash Floodway, Foundry Shift, and Observatory Ridge are fictional regional courses with original procedural scenery and no external assets. Their road and kart simulation use the same bank profiles, and all courses have marked offset speed strips and service crossings.
+
+Track design references: [Nintendo's Wave 6 gameplay video](https://www.nintendo.com/us/whatsnew/mario-kart-8-deluxe-booster-course-pass-funky-kong-pauline-and-more-join-the-race/), [Eurogamer's review](https://www.eurogamer.net/mario-kart-8-deluxe-review), and [Nintendo Life's review](https://www.nintendolife.com/reviews/nintendo-switch/mario_kart_8_deluxe). The references informed sector rhythm, corner readability, and racing line choices.

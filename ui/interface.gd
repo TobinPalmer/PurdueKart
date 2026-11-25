@@ -19,6 +19,7 @@ signal graphics_quality_requested(value: int)
 signal graphics_feature_requested(key: String, enabled: bool)
 signal driver_selection_requested(slot: int, driver: int)
 
+const Campus := preload("res://map/campus.gd")
 const SIZE := Vector2(1280, 720)
 const INK := Color("#12110f")
 const PAPER := Color("#fff9ed")
@@ -393,11 +394,10 @@ func _ready() -> void:
 	add_child(_screen)
 	get_viewport().size_changed.connect(_resize)
 	_resize()
-	var map_file := "res://map/campus_layout.json"
-	if FileAccess.file_exists(map_file):
-		var campus: Variant = JSON.parse_string(FileAccess.get_file_as_string(map_file))
-		if campus is Dictionary:
-			_routes = campus.get("routes", [])
+
+
+func set_course_previews(routes: Array) -> void:
+	_routes = routes
 
 
 func _resize() -> void:
@@ -560,24 +560,17 @@ func _render_menu(focus_name := "") -> void:
 	_text(_content, "SELECT COURSE", Rect2(67, 271, 186, 26), 15, INK, _label_font)
 
 	if not _titles.is_empty():
-		var course_y := 311.0
-		var row_height := clampf(117.0 / _titles.size(), 28.0, 52.0)
-		var course_list := ScrollContainer.new()
-		course_list.position = Vector2(54, course_y)
-		course_list.size = Vector2(570, 117)
-		course_list.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-		course_list.follow_focus = true
-		var rows := VBoxContainer.new()
-		rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		rows.add_theme_constant_override("separation", 6)
-		_content.add_child(course_list)
-		course_list.add_child(rows)
+		var compact := _titles.size() > 2
 		for course in _titles.size():
 			var mark := "●" if course == _track else "○"
-			var choice := _button(rows, "%s    %s" % [mark, _titles[course]], Rect2(), _choose_track.bind(course), course == _track)
+			var column := course % 2 if compact else 0
+			var row := floori(float(course) / 2.0) if compact else course
+			var bounds := Rect2(54 + 286 * column, 311 + (39 if compact else 56) * row,
+				278 if compact else 570, 34 if compact else 50)
+			var choice := _button(_content, "%s    %s" % [mark, _titles[course]],
+				bounds, _choose_track.bind(course), course == _track)
 			choice.name = "Course%d" % course
 			choice.alignment = HORIZONTAL_ALIGNMENT_LEFT
-			choice.custom_minimum_size = Vector2(0, row_height - 5)
 			for state in ["normal", "hover", "pressed"]:
 				choice.get_theme_stylebox(state).content_margin_left = 16
 
@@ -731,8 +724,8 @@ func _grand_prix_menu() -> void:
 	_modal("GRAND PRIX", hide_pause)
 	_text(_overlay, "RACE ORDER", Rect2(420, 257, 440, 22), 15, MUTED, _label_font)
 	var lineup := PackedStringArray()
-	for offset in _titles.size():
-		lineup.append("%d.  %s" % [offset + 1, _titles[(_track + offset) % _titles.size()]])
+	for course in Campus.prix_lineup(_track, _titles.size()):
+		lineup.append("%d.  %s" % [lineup.size() + 1, _titles[course]])
 	var courses := _text(_overlay, "\n".join(lineup), Rect2(420, 282, 440, 78), 21, PAPER, _heading_font)
 	courses.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 	_text(_overlay, "3 laps per race · 6 to 1 points by finish order", Rect2(420, 374, 440, 34), 17, MUTED)
@@ -878,6 +871,25 @@ func _build_hud(player: int, players: int, effects: RaceEffects, time_trial: boo
 	_text(standings, stat_title, Rect2(column + inset, heading_y, 58, 16), 11 if split else 13, tint, _label_font)
 	var lap := _text(standings, "1 / 3", lap_bounds, 17 if split else 24)
 
+	var coin_count: Label
+	if battle_mode < 0:
+		var coin_bounds := Rect2(standings_bounds.end.x + 8.0, standings_bounds.position.y,
+			86.0 if split else 110.0, standings_bounds.size.y)
+		var coin_panel := _box(_content, coin_bounds, translucent)
+		var coin_icon := TextureRect.new()
+		coin_icon.texture = HeldItem.icon_for(ItemCatalog.Role.TOKEN)
+		coin_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		coin_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		coin_icon.position = Vector2(5, 7) if split else Vector2(7, 12)
+		coin_icon.size = Vector2.ONE * (29.0 if split else 37.0)
+		coin_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		coin_panel.add_child(coin_icon)
+		var coin_text_x := 37.0 if split else 48.0
+		_text(coin_panel, "COINS", Rect2(coin_text_x, heading_y, 58, 16), 11 if split else 13, GOLD, _label_font)
+		coin_count = _text(coin_panel, "00 / 10",
+			Rect2(coin_text_x, value_y, coin_bounds.size.x - coin_text_x, value_height),
+			13 if split else 16, PAPER, _label_font)
+
 	var time_bounds := Rect2(1102, top + 12, 162, 43) if split else Rect2(1053, top + 20, 202, 55)
 	var clock := _box(_content, time_bounds, translucent)
 	var time_heading := _text(clock, "TIME", Rect2(inset, heading_y, time_bounds.size.x - inset * 2, 16),
@@ -927,6 +939,7 @@ func _build_hud(player: int, players: int, effects: RaceEffects, time_trial: boo
 		"place": place, "lap": lap, "time": time, "item": item, "reserve": reserve, "speed": speed,
 		"place_heading": place_heading,
 		"time_heading": time_heading,
+		"coins": coin_count,
 		"item_status": item_status,
 		"gauge_width": speed_bounds.size.x,
 		"gauge": gauge, "notice_panel": notice_panel, "notice_label": notice_label,
@@ -1061,7 +1074,7 @@ func show_battle_stats(player: int, mode: int, points: int, shields: int, remain
 
 
 func update_hud(player: int, lap: int, speed: float, place: int, item: String, elapsed: float,
-		boost_time: float = 0.0, drifting := false, drift_charge := 0.0, reserve_item := "", charges := 0) -> void:
+		boost_time: float = 0.0, drifting := false, drift_charge := 0.0, reserve_item := "", charges := 0, coins := 0) -> void:
 	if player < 0 or player >= _hud.size():
 		return
 	var fields := _hud[player]
@@ -1073,6 +1086,8 @@ func update_hud(player: int, lap: int, speed: float, place: int, item: String, e
 			3: suffix = "RD"
 	fields.place.text = "%d%s" % [place, suffix]
 	fields.lap.text = "%d / 3" % clampi(lap, 1, 3)
+	if fields.coins != null:
+		fields.coins.text = "%02d / %d" % [coins, Kart.MAX_COINS]
 	var millis := int(maxf(elapsed, 0.0) * 1000.0)
 	fields.time.text = "%d:%02d.%03d" % [millis / 60000, (millis / 1000) % 60, millis % 1000]
 	_update_item_slot(fields.item, item, charges)

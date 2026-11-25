@@ -31,6 +31,7 @@ func _run() -> void:
 	_game.lan.free()
 	_game.lan = TestSession.new()
 	_game.records_path = ""
+	_game.records.set_value("best_time", "1", 0.75)
 	root.add_child(_game)
 	if arguments[0] == "host":
 		if not await _host():
@@ -131,7 +132,8 @@ func _guest(address: String) -> bool:
 	_acknowledge()
 	if not await _guest_round(0, 1, [FIRST_ORDER]):
 		return false
-	if not _check(_game._spectator_targets[0] == -1 and _game.records.get_value("best_time", "1", INF) == 1.0,
+	if not _check(_game._spectator_targets[0] == -1 and _game.records.get_value("best_time_v2", "1", INF) == 1.0
+		and _game.records.get_value("best_time", "1") == 0.75,
 		"Guest receives the closed round and resets the spectator camera for the new grid"):
 		return false
 	if not await _guest_results([FIRST_ORDER, FINAL_ORDER], true, [0, 1, 3, 2, 4, 5], [11, 11, 7, 7, 4, 2]):

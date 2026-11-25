@@ -79,6 +79,9 @@ func _host() -> void:
 	if _game.elapsed != 0 or _game.karts[1].speed != 0:
 		_fail("Holding the accelerator moved the client before the start")
 		return
+	_game.karts[1].add_coins(6)
+	_game.coin_field._set_available(0, false)
+	_game.coin_field._cooldowns[0] = 30.0
 	# Isolate input routing from momentum transferred by the AI field.
 	for i in range(2, _game.karts.size()):
 		_game.karts[i]._bot = false
@@ -221,6 +224,12 @@ func _client() -> void:
 	if not await _wait_until(func(): return _game.karts[1].speed > 5.0 and _game.karts[1].position.distance_to(start_position) > 1.0):
 		_fail("The client did not render authoritative movement")
 		return
+	if not await _wait_until(func(): return _game.karts[1].coins == 6 and not _game.coin_field.is_available(0)):
+		_fail("Guest did not receive the coin count and consumed pickup from the host")
+		return
+	if _game.ui._hud[0].coins.text != "06 / 10":
+		_fail("The guest HUD did not display the authoritative coin count")
+		return
 	if _game.audio.starting_cues != ["3", "2", "1", "GO"]:
 		_fail("Client countdown cues: %s" % str(_game.audio.starting_cues))
 		return
@@ -242,6 +251,9 @@ func _client() -> void:
 		_fail("The guest did not receive both the wall and kart impacts")
 		return
 	var kart = _game.karts[1]
+	if not await _wait_until(func(): return kart.coins == 3):
+		_fail("Guest did not lose three coins after the authoritative wall hit")
+		return
 	var wall: Vector4 = _game.audio.contacts[0]
 	var bump: Vector4 = _game.audio.contacts[1]
 	var center: Vector3 = kart.sample_route(CONTACT_PROGRESS)
@@ -285,6 +297,9 @@ func _client() -> void:
 		return
 	if not await _wait_until(func(): return _game.state == "race" and _check_lan_driver_models()):
 		_fail("Replay did not reach the race with both selected drivers")
+		return
+	if _game.karts[1].coins != 0 or not _game.coin_field.is_available(0):
+		_fail("The guest's replay retained coin state from the previous race")
 		return
 	await create_timer(0.22).timeout
 	if not _game.audio.recoveries.is_empty() or _game.audio.contacts.size() != 2:

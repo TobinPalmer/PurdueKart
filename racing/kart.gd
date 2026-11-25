@@ -18,6 +18,10 @@ const BODYWORK := [
 
 const RACE_LAPS := 3
 const TOP_SPEED := 24.0
+const MAX_COINS := 10
+const COIN_SPEED := 0.12
+const COIN_LOSS := 3
+const COIN_LOSS_COOLDOWN := 0.45
 const BOOST_SPEED := 32.0
 const PICKUP_FRACTIONS := [0.28, 0.65]
 const KART_RADIUS := 1.42
@@ -83,7 +87,8 @@ var item_stagger := 0.0
 var item_autopilot := 0.0
 var item_hop := 0.0
 var item_cooldown := 0.0
-var medallions := 0
+var coins := 0
+var _coin_loss_timer := 0.0
 var pickups_enabled := true
 var pickup_fractions := PICKUP_FRACTIONS
 var boost_time := 0.0
@@ -104,6 +109,9 @@ var _distances := PackedFloat32Array()
 var _length := 0.0
 var _course_widths := PackedFloat32Array()
 var _course_devices: Array[Vector2i] = []
+var _course_banks := PackedFloat32Array()
+var _lane_boosts: Dictionary = {}
+var _magnetic_cooldown := 0.0
 var _glide_span := 40.0
 var _glide_start := 0.0
 var _air_height := 0.0
@@ -178,6 +186,9 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_m
 	_length = _distances[-1]
 	_course_widths.clear()
 	_course_devices.clear()
+	_course_banks.clear()
+	_lane_boosts.clear()
+	_magnetic_cooldown = 0.0
 	_last_device = -1
 	_grade_pitch = 0.0
 	_clear_flight()
@@ -205,7 +216,8 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_m
 	item_autopilot = 0.0
 	item_hop = 0.0
 	item_cooldown = 0.0
-	medallions = 0
+	coins = 0
+	_coin_loss_timer = 0.0
 	pickups_enabled = true
 	pickup_fractions = PICKUP_FRACTIONS
 	boost_time = 0.0
@@ -240,10 +252,12 @@ func get_route_length() -> float:
 
 
 func configure_course(widths: PackedFloat32Array, devices: Array[Vector2i], landing_sample := -1,
-		fallback_glide_span := 40.0) -> void:
+		fallback_glide_span := 40.0, banks := PackedFloat32Array(), lane_boosts := {}) -> void:
 	if widths.size() >= _route.size():
 		_course_widths = widths.duplicate()
 	_course_devices = devices.duplicate()
+	_course_banks = banks.duplicate() if banks.size() == _route.size() else PackedFloat32Array()
+	_lane_boosts = lane_boosts.duplicate()
 	_glide_span = maxf(1.0, fallback_glide_span)
 	if landing_sample > 0 and landing_sample < _route.size():
 		for device in _course_devices:
@@ -307,10 +321,22 @@ func use_item_charge() -> void:
 		consume_item()
 
 
+func add_coins(amount: int) -> void:
+	coins = mini(coins + amount, 5 if battle_mode else MAX_COINS)
+
+
+func lose_coins() -> void:
+	if battle_mode or coins <= 0 or _coin_loss_timer > 0.0:
+		return
+	coins = maxi(0, coins - COIN_LOSS)
+	_coin_loss_timer = COIN_LOSS_COOLDOWN
+
+
 func receive_item_hit(duration: float, speed_scale: float) -> bool:
 	if finished or item_guard > 0.0 or item_stagger > 0.0:
 		return false
 	item_stagger = duration
+	lose_coins()
 	speed *= speed_scale
 	boost_time = 0.0
 	drift_charge = 0.0
@@ -423,8 +449,23 @@ static func resolve_contacts(karts: Array, impact_callback: Callable = Callable(
 			var strength := clampf(closing * 0.052, 0.0, 1.0)
 			a._apply_contact_impulse(-normal, impulse, strength)
 			b._apply_contact_impulse(normal, impulse, strength)
+			if closing > 2.6 and a._on_magnetic_bank() and b._on_magnetic_bank():
+				a._magnetic_bump()
+				b._magnetic_bump()
 			if impact_callback.is_valid() and closing >= 3.5:
 				impact_callback.call(a.global_position.lerp(b.global_position, 0.5), strength)
+
+
+func _on_magnetic_bank() -> bool:
+	return not _airborne() and absf(_bank_angle(progress)) > deg_to_rad(4.0)
+
+
+func _magnetic_bump() -> void:
+	if _magnetic_cooldown > 0.0:
+		return
+	_magnetic_cooldown = 1.7
+	speed = maxf(speed, minf(26.0, speed + 2.5))
+	boost_time = maxf(boost_time, 0.42)
 
 
 ## The chassis poses define the centers and axes. The separating axis test
@@ -511,7 +552,9 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	if _length <= 0.0 or dt <= 0.0:
 		return
 	wall_impact = 0.0
+	_coin_loss_timer = maxf(0.0, _coin_loss_timer - dt)
 	_advance_contact_reaction(dt)
+	_magnetic_cooldown = maxf(0.0, _magnetic_cooldown - dt)
 	_contact_velocity *= exp(-dt * 7.0)
 	slipstream_time = maxf(0.0, slipstream_time - dt)
 	if slipstream_time == 0.0:
@@ -568,7 +611,7 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	elif not drifting:
 		drift_charge = 0.0
 
-	var speed_limit := (BOOST_SPEED if boost_time > 0.0 else TOP_SPEED) + medallions * 0.16
+	var speed_limit := BOOST_SPEED if boost_time > 0.0 else TOP_SPEED + coins * COIN_SPEED
 	if _bot or finished:
 		speed_limit *= _bot_pace_scale()
 	if _draft_drag_time > 0.0:
@@ -822,12 +865,29 @@ func _corridor_radius(distance := INF) -> float:
 	return maxf(0.25, width - RAIL_MARKER_DEPTH - KART_RADIUS)
 
 
+func _bank_angle(distance: float) -> float:
+	if _course_banks.is_empty():
+		return 0.0
+	var wrapped := fposmod(distance, _length)
+	var segment := _segment_at(wrapped)
+	var blend := inverse_lerp(_distances[segment], _distances[segment + 1], wrapped)
+	return lerpf(_course_banks[segment], _course_banks[(segment + 1) % _route.size()], blend)
+
+
+func _bank_height(distance: float, lateral: Vector3) -> float:
+	if _course_banks.is_empty():
+		return 0.0
+	var tangent := _route_heading(distance)
+	return lateral.dot(Vector3(cos(tangent), 0.0, -sin(tangent))) * tan(_bank_angle(distance))
+
+
 func _constrain_contact(offset: Vector3) -> void:
 	var candidate := position + offset
 	var projection := _track_projection(candidate, progress)
 	var center := Vector3(projection.x, projection.y, projection.z)
 	var lateral := Vector3(candidate.x - center.x, 0.0, candidate.z - center.z)
-	position = center + lateral.limit_length(_corridor_radius(projection.w)) + Vector3.UP * _air_height
+	lateral = lateral.limit_length(_corridor_radius(projection.w))
+	position = center + lateral + Vector3.UP * (_air_height + _bank_height(projection.w, lateral))
 
 
 func _move_in_corridor(dt: float) -> bool:
@@ -861,11 +921,15 @@ func _move_in_corridor(dt: float) -> bool:
 					boost_time = 0.0
 		else:
 			position = center + lateral
+	if wall_impact >= 0.56:
+		lose_coins()
 	if wall_impact > 0.27 and _contact_hit.w < CONTACT_DURATION - 0.18:
 		var reaction := Vector3(projection.x, projection.y, projection.z) - position
 		var local := Basis(Vector3.UP, -heading) * reaction.normalized()
 		_begin_contact_reaction(Vector2(local.x, local.z), wall_impact * 0.64)
-	_follow_surface(dt, projection, position.distance_squared_to(Vector3(projection.x, projection.y, projection.z)))
+	var final_lateral := Vector3(position.x - projection.x, 0.0, position.z - projection.z)
+	position.y += _bank_height(projection.w, final_lateral)
+	_follow_surface(dt, projection, final_lateral.length_squared())
 	return touched_rail
 
 
@@ -927,10 +991,12 @@ func _place_on_route(distance: float, lateral: float) -> void:
 	heading = atan2(direction.x, direction.z)
 	_travel_heading = heading
 	rotation.y = heading
-	position = center + Vector3(cos(heading) * lateral, 0.04, -sin(heading) * lateral)
+	var offset := Vector3(cos(heading) * lateral, 0.0, -sin(heading) * lateral)
+	position = center + offset + Vector3.UP * (0.04 + _bank_height(distance, offset))
 
 
 func _recover() -> void:
+	lose_coins()
 	if _gliding:
 		_last_device -= 1
 	_clear_flight()
@@ -1015,6 +1081,11 @@ func _update_airborne(dt: float, before: float, trick_pressed: bool, steer: floa
 				continue
 			_last_device = token
 			if device.y == CourseDevice.BOOST:
+				if _lane_boosts.has(device.x):
+					var lane: Vector2 = _lane_boosts[device.x]
+					var offset := -_route_offset(position, trigger, _route_heading(trigger))
+					if absf(offset - lane.x) > lane.y:
+						break
 				speed = maxf(speed, 25.0)
 				boost_time = maxf(boost_time, 1.35)
 			else:
@@ -1491,7 +1562,7 @@ func _animate(dt: float, steer: float, moving := true) -> void:
 	_contact_yaw = -_contact_hit.x * recoil * 0.16
 	var roll := clampf(steer * speed * 0.004, -0.12, 0.12) - _contact_hit.x * recoil * 0.3
 	_contact_roll = lerpf(_contact_roll, roll, minf(dt * 13.0, 1.0))
-	_contact_shell = Transform3D(Basis.from_euler(Vector3(base_pitch, _contact_yaw, _contact_roll)), base_origin)
+	_contact_shell = Transform3D(Basis.from_euler(Vector3(base_pitch, _contact_yaw, _contact_roll + (0.0 if _airborne() else _bank_angle(progress)))), base_origin)
 	var pose := _motion_pose(dt, moving)
 	var motion_basis := Basis.from_euler(Vector3(pose[0], pose[1], pose[2]))
 	var motion := Transform3D(motion_basis, MOTION_PIVOT - motion_basis * MOTION_PIVOT + Vector3.UP * float(pose[3]))

@@ -120,7 +120,7 @@ func _status_items() -> void:
 				_expect(rival.item_stagger > 0.0 and leader.item_stagger == 0.0 and kart.boost_time > 0.0,
 					"Track Hound hits the nearby rival ahead and boosts its owner")
 			"Medallion":
-				_expect(kart.medallions == 1, "Medallion grants one token")
+				_expect(kart.coins == 2, "Medallion grants two coins")
 		_expect_charge(kart, item)
 
 
@@ -157,7 +157,7 @@ func _pit_kit() -> void:
 			_expect(kart.item_name == "Pit Kit" and kart.item_charges == 7 - index, "Pit Kit spends one charge per use")
 	_expect(kart.item_name == "Grip" and kart.item_charges == 1 and kart.reserve_item_name.is_empty(),
 		"Pit Kit promotes the reserve after eight uses")
-	_expect(kart.medallions == 1 and kart.item_guard > 0.0 and _karts[1].item_obscured > 0.0,
+	_expect(kart.coins == 2 and kart.item_guard > 0.0 and _karts[1].item_obscured > 0.0,
 		"Pit Kit applies its token, protection, and visibility effects")
 
 

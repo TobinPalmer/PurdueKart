@@ -285,7 +285,7 @@ func run():
 		if track == 0:
 			check(game.ui._page == "results", "A damaged course record allows results to open")
 			check(saved.load(record_path) == OK, "Load the updated records from disk")
-			var best: Variant = saved.get_value("best_time", "0")
+			var best: Variant = saved.get_value("best_time_v2", "0", INF)
 			check(best is float and is_equal_approx(best, minf(game.finish_times[0], game.finish_times[1])),
 				"Store the faster split-screen finish for Bell Tower Circuit")
 		game.ui.restart_requested.emit()
@@ -313,7 +313,7 @@ func run():
 		if game.state == "results":
 			break
 	check(game.state == "results" and game._trial_laps.size() == 3
-		and game.records.has_section_key("time_trial", "1"), "Time Trial records all three splits and a separate best")
+		and game.records.has_section_key("time_trial_v2", "1"), "Time Trial records all three splits and a separate best")
 	game.ui.restart_requested.emit()
 	check(game._time_trial and game.karts.size() == 1 and game._trial_laps.is_empty(),
 		"Time Trial replay resets the timer and splits while retaining the mode")
@@ -400,6 +400,18 @@ func run():
 		"A new Grand Prix starts on the original course with fresh points")
 	game.open_menu()
 	check(game._championship.get_race_index() == -1 and game.ui._track == 1, "Leaving Grand Prix restores the starting course selection")
+	game.start_championship(3, 1)
+	check(game._championship.get_lineup() == [3, 4, 2], "The Regional Cup starts on the selected course")
+	for round in 3:
+		game.finish_times[0] = 150.0
+		game.end_race()
+		if round < 2:
+			game.advance_championship()
+	check(game._championship.is_complete() and game.course == 2
+		and game._championship.get_round_results().size() == 3, "The Regional Cup scores all three new courses")
+	game.open_menu()
+	check(game.course == 3 and game.course_obstacles.get_child_count() == 0,
+		"Leaving the Regional Cup restores its course and clears the service crossing")
 	game.queue_free()
 	await create_timer(0.4).timeout
 	game = load("res://main.tscn").instantiate()

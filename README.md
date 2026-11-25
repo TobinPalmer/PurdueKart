@@ -46,6 +46,22 @@ Open **Handling** from the main menu or pause screen to adjust steering speed, d
 
 **Choose Driver** opens the 18-racer roster. Split screen saves a separate choice for Player 2. A LAN guest chooses their driver on their own main menu before joining.
 
+## Courses and coins
+
+All courses run three laps. Bell Tower Circuit and Union Run make up the Campus Cup. Choose any of the three new courses to start the Regional Cup from that course.
+
+| Course | Approx. lap | Highlights |
+| --- | ---: | --- |
+| Bell Tower Circuit | 1,075 m | Boiler loading yard, steam tunnel, bounce straight |
+| Union Run | 847 m | Lantern garden, glass arcade, elevated banking |
+| Wabash Floodway | 1,094 m | Spillway gates, river levees, flood control gallery |
+| Foundry Shift | 1,250 m | Crane crossing, fabrication halls, casting tunnel |
+| Observatory Ridge | 1,159 m | Radio dishes, wooded ridge, glider run |
+
+Cyan edge strips mark magnetic banks. A kart-to-kart bump on the bank gives both drivers a short boost. Narrow speed strips reward lining up on the correct side of the track. Watch for marked service crossings where vehicles move across the driving line.
+
+Track coins give a small speed kick and raise normal top speed by 0.12 m/s each, up to 5% with ten. The HUD shows your count. Hard hits and recovery cost up to three coins, while track pickups respawn after eight seconds. A Medallion from an item box gives two coins. Time Trial also uses track coins. Battle keeps its own scoring. Records for the old layouts stay in the save file, and the longer courses keep separate records.
+
 ## Graphics
 
 Open **Graphics** from the main menu or pause screen. **Ultra** is the default on a fresh install and enables the supported lighting and image-quality options. **Performance** lowers 3D resolution and shadow quality. The panel has individual switches for lighting, atmospheric effects, photographic materials and sky, antialiasing, texture filtering, resolution, and geometry detail. Changes apply live and are saved on this device. Select a preset to restore its defaults.
@@ -58,7 +74,7 @@ Choose **Solo**, select a course, then choose **Time Trial**. Complete three lap
 
 ## Grand Prix
 
-Choose **Grand Prix** in Solo or Split Screen, or **Host Grand Prix** in LAN. The series starts on the selected course and runs three laps on each course. First place earns six points and sixth place earns one. Ties go to the driver with more wins, then more second places and so on. If those counts match, the latest result decides.
+Choose **Grand Prix** in Solo or Split Screen, or **Host Grand Prix** in LAN. The series starts on the selected course and runs three laps on each course in that cup. First place earns six points and sixth place earns one. Ties go to the driver with more wins, then more second places and so on. If those counts match, the latest result decides.
 
 After finishing, each player can follow a CPU kart or another player. Use the on-screen arrows, **A/D** (arrow keys for Player 2), or the controller D-pad to switch drivers. Select **Next Race** whenever you’re ready, or **Final Results** in the last round. You can also use your item button for that action. In LAN, the host controls advancement and replay, and the guest can choose whom to watch.
 

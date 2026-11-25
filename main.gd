@@ -10,6 +10,8 @@ const Interface = preload("res://ui/interface.gd")
 const Soundtrack = preload("res://audio.gd")
 const Championship := preload("res://racing/championship.gd")
 const ItemField := preload("res://racing/item_field.gd")
+const CoinField := preload("res://racing/coin_field.gd")
+const CourseObstacles := preload("res://map/course_obstacles.gd")
 const ItemRules := preload("res://racing/item_rules.gd")
 const BattleRound := preload("res://racing/battle_round.gd")
 const PAINT = [Color("#ffbd32"), Color("#38d8df"), Color("#fe605c"), Color("#9579ef"), Color("#9bdd6d"), Color("#e8e8e3")]
@@ -32,6 +34,8 @@ var networked := false
 var local_index := 0
 var client_overlay := false
 var rows: Array = []
+var coin_field := CoinField.new()
+var course_obstacles := CourseObstacles.new()
 var item_field := ItemField.new()
 var guest_item_field := ItemField.new(true)
 var battle := BattleRound.new()
@@ -87,6 +91,8 @@ func _ready():
 	world.add_child(campus)
 	world.add_child(spectators)
 	world.add_child(item_field)
+	world.add_child(coin_field)
+	world.add_child(course_obstacles)
 	world.add_child(guest_item_field)
 	world.add_child(battle)
 	item_field.hit.connect(_on_item_field_hit)
@@ -106,6 +112,7 @@ func _ready():
 	lan.grand_prix_round_started.connect(_join_grand_prix_round)
 	lan.snapshot_received.connect(receive_snapshot)
 	lan.item_field_received.connect(guest_item_field.apply_presentation_snapshot)
+	lan.coin_state_received.connect(_apply_coin_state)
 	lan.feedback_received.connect(_play_lan_feedback)
 	add_child(audio)
 	add_child(ui)
@@ -291,6 +298,8 @@ func add_view():
 	_rear_views.append(false)
 
 func clear_karts():
+	coin_field.clear()
+	course_obstacles.clear()
 	item_field.clear()
 	guest_item_field.clear()
 	for kart in karts:
@@ -312,7 +321,7 @@ func load_course(index:int):
 		pads.queue_free()
 	pads = Pickups.new()
 	world.add_child(pads)
-	pads.build(campus.route, Campus.CourseFeatures.PICKUP_FRACTIONS[posmod(index, campus.titles.size())])
+	pads.build(campus.route, campus.pickup_fractions)
 	spectators.build(campus.route,index)
 
 func open_menu():
@@ -338,6 +347,7 @@ func open_menu():
 	load_course(course)
 	pads.show()
 	add_view()
+	ui.set_course_previews(campus.course_previews())
 	ui.show_menu(campus.titles)
 	audio.engine(0,false)
 	audio.music_scene(&"menu")
@@ -359,9 +369,7 @@ func start_time_trial(index: int) -> void:
 func start_championship(index: int, human_count: int) -> void:
 	if (networked and not lan.is_host) or index < 0 or index >= campus.titles.size():
 		return
-	var lineup := []
-	for offset in campus.titles.size():
-		lineup.append((index + offset) % campus.titles.size())
+	var lineup := Campus.prix_lineup(index, campus.titles.size())
 	if _championship.start(lineup, range(PAINT.size()), campus.titles.size()):
 		_grand_prix_seed = maxi(1, randi())
 		_time_trial = false
@@ -444,11 +452,13 @@ func _start_event(index: int, human_count: int) -> void:
 		world.add_child(kart)
 		kart.road_half_width = width
 		kart.setup(route, i, PAINT[i], i >= players, 0, 0, driver_ids[i])
-		var landing: int = -1 if in_battle else Campus.CourseFeatures.FLIGHTS[course].y
+		var landing: int = -1 if in_battle else campus.flight.y
 		var glide_span: float = battle.arena.glide_span if in_battle else 40.0
-		kart.configure_course(widths, devices, landing, glide_span)
-		if not in_battle:
-			kart.pickup_fractions = Campus.CourseFeatures.PICKUP_FRACTIONS[course]
+		if in_battle:
+			kart.configure_course(widths, devices, landing, glide_span)
+		else:
+			kart.configure_course(widths, devices, landing, glide_span, campus.course_banks, campus.lane_boosts)
+			kart.pickup_fractions = campus.pickup_fractions
 		if i < players and (not networked or i == local_index):
 			kart.handling = handling
 		if not previous_grid.is_empty():
@@ -467,6 +477,9 @@ func _start_event(index: int, human_count: int) -> void:
 			kart.store_item("Turbo")
 		karts.append(kart)
 		last_buttons.append([false, false])
+	if not in_battle:
+		coin_field.build(karts[0])
+		course_obstacles.build(karts[0], campus.crossing_sample, course)
 	if networked and lan.is_host:
 		lan.send_driver_grid(driver_ids)
 	for i in range(1 if networked else players):
@@ -743,7 +756,7 @@ func refresh_hud():
 		var kart = karts[i]
 		ui.update_hud(screen, mini(3, kart.lap), absf(kart.speed) * 3.6, race_place(i), "" if watching else kart.item_name,
 			finish_times.get(i, elapsed), kart.boost_time, kart.drifting, kart.drift_charge,
-			"" if watching else kart.reserve_item_name, kart.item_charges)
+			"" if watching else kart.reserve_item_name, kart.item_charges, kart.coins)
 		if kart._airborne():
 			ui.show_flight(screen, kart._gliding)
 		if _championship.get_race_index() >= 0:
@@ -774,10 +787,12 @@ func _physics_process(dt):
 				kart.heading = lerp_angle(kart.heading, rows[i][1], 1-exp(-25*dt))
 				kart.rotation.y = kart.heading
 				kart.animate_remote(dt, state == "race")
+			course_obstacles.animate(elapsed)
 			Kart.update_item_visuals(karts)
 			update_camera(0,dt)
 			return
 		lan.publish(dt,state,elapsed,countdown,go_timer,finish_times,karts,item_field.presentation_snapshot())
+		lan.publish_coins(dt, coin_field.availability(), karts)
 	if state == "menu":
 		menu_angle += dt * 0.08
 		var center:Vector3 = campus.route[0]
@@ -851,6 +866,8 @@ func _physics_process(dt):
 					kart.item_charges = 0
 		Kart.resolve_contacts(karts,_contact_feedback)
 		Kart.resolve_items(karts)
+		course_obstacles.advance(elapsed, karts, previous_positions)
+		coin_field.advance(dt, karts, previous_positions)
 		item_field.advance(dt, karts, previous_positions)
 		for i in karts.size():
 			if not karts[i].finished and karts[i].item_requested:
@@ -937,12 +954,12 @@ func end_race():
 		var score := "%.2f s" % float(finish_times[i]) if finish_times.has(i) else "Racing · Lap %d" % karts[i].lap
 		if finish_times.has(i) and i < players and (not networked or i == local_index):
 			var record_key := str(course)
-			var stored: Variant = records.get_value("best_time", record_key, INF)
+			var stored: Variant = records.get_value("best_time_v2", record_key, INF)
 			var best := INF
 			if (stored is float or stored is int) and is_finite(stored) and stored > 0:
 				best = float(stored)
 			if finish_times[i] < best:
-				records.set_value("best_time",record_key,finish_times[i])
+				records.set_value("best_time_v2",record_key,finish_times[i])
 				if not records_path.is_empty(): records.save(records_path)
 				score += "    COURSE BEST"
 			else:
@@ -998,13 +1015,13 @@ func _grand_prix_tie_note(leader: int, challenger: int) -> String:
 func _show_trial_results() -> void:
 	var time: float = finish_times[0]
 	var key := str(course)
-	var previous: Variant = records.get_value("time_trial", key, INF)
+	var previous: Variant = records.get_value("time_trial_v2", key, INF)
 	var best := INF
 	if (previous is float or previous is int) and is_finite(previous) and previous > 0:
 		best = float(previous)
 	var lines := ["TIME   %.2f s" % time]
 	if time < best:
-		records.set_value("time_trial", key, time)
+		records.set_value("time_trial_v2", key, time)
 		if not records_path.is_empty():
 			records.save(records_path)
 		lines.append("PERSONAL BEST")
@@ -1069,12 +1086,24 @@ func connection_changed(connected:bool, message:String):
 		if not lineup.is_empty():
 			course = lineup[0]
 		_championship.reset()
+		coin_field.clear()
+		course_obstacles.clear()
 		item_field.clear()
 		guest_item_field.clear()
 		audio.engine(0,false)
 		audio.music_scene(&"menu")
 		state = "network"
 		ui.show_network_error(message)
+
+func _apply_coin_state(available: PackedByteArray, counts: PackedByteArray) -> void:
+	if not networked or not lan.is_client or counts.size() != karts.size():
+		return
+	coin_field.apply_availability(available)
+	for i in karts.size():
+		karts[i].coins = clampi(counts[i], 0, Kart.MAX_COINS)
+	if not cameras.is_empty():
+		refresh_hud()
+
 
 func receive_snapshot(next:String, time:float, count:float, go:float, times:Dictionary, snapshots:Array):
 	if not networked or not lan.is_client or state == "network" or snapshots.size()!=karts.size(): return

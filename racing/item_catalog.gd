@@ -104,7 +104,7 @@ const PRESENTATION := {
 	Role.BITE: ["Strike a nearby rival ahead", Color("#ff786c"), ">"],
 	Role.SWEEP: ["Clear nearby hazards", Color("#81f4e6"), "O"],
 	Role.KIT: ["Use a mixed kit of items", Color("#f3dbaf"), "+"],
-	Role.TOKEN: ["Raise your top speed", Color("#f3dbaf"), "+"],
+	Role.TOKEN: ["Gain coins for more top speed", Color("#f3dbaf"), "+"],
 	Role.STEAL: ["Steal a nearby rival's item", Color("#c3a9ff"), "<"],
 	Role.HOP: ["Hop over attacks", Color("#aeea86"), "^"],
 }

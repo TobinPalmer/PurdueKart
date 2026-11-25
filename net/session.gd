@@ -6,6 +6,7 @@ signal race_started(course: int)
 signal grand_prix_round_started(course: int, lineup: Array, prior_results: Array)
 signal snapshot_received(state: String, elapsed: float, countdown: float, go_timer: float, finish_times: Dictionary, karts: Array)
 signal item_field_received(effects: PackedVector4Array)
+signal coin_state_received(available: PackedByteArray, counts: PackedByteArray)
 signal feedback_received(contacts: PackedVector4Array, recovered: bool)
 signal remote_driver_selected(driver: int)
 signal driver_grid_received(driver_ids: PackedInt32Array)
@@ -14,6 +15,7 @@ const Kart := preload("res://racing/kart.gd")
 const DriverRoster := preload("res://racing/driver_roster.gd")
 const DEFAULT_PORT := 24680
 const SNAPSHOT_INTERVAL := 1.0 / 24.0
+const COIN_STATE_INTERVAL := 0.10
 const RECOVERY_REPEAT_TIME := 4.0 * SNAPSHOT_INTERVAL
 const CONTROL_TIMEOUT_MS := 500
 
@@ -28,6 +30,9 @@ var _race_id := 0
 var _snapshot_sequence := 0
 var _snapshot_timer := 0.0
 var _published_state := ""
+var _coin_send_timer := 0.0
+var _sent_coin_availability := PackedByteArray()
+var _sent_coin_counts := PackedByteArray()
 var _pending_contacts := PackedVector4Array()
 var _recovery_time := -1.0
 var _played_recovery_time := -1.0
@@ -96,6 +101,23 @@ func start_race(course: int, lineup: Array = [], prior_results: Array = []) -> v
 func send_driver_grid(driver_ids: PackedInt32Array) -> void:
 	if is_host and connected and _race_id > 0:
 		_receive_driver_grid.rpc_id(_remote_peer, _race_id, driver_ids)
+
+
+func publish_coins(dt: float, available: PackedByteArray, karts: Array) -> void:
+	if not is_host or not connected or _race_id == 0:
+		return
+	_coin_send_timer -= dt
+	if _coin_send_timer > 0.0:
+		return
+	_coin_send_timer = COIN_STATE_INTERVAL
+	var counts := PackedByteArray()
+	for kart in karts:
+		counts.append(kart.coins)
+	if available == _sent_coin_availability and counts == _sent_coin_counts:
+		return
+	_sent_coin_availability = available
+	_sent_coin_counts = counts
+	_receive_coin_state.rpc_id(_remote_peer, _race_id, available, counts)
 
 
 func remote_controls() -> Array:
@@ -179,6 +201,12 @@ func _receive_driver_grid(race_id: int, driver_ids: PackedInt32Array) -> void:
 	driver_grid_received.emit(driver_ids)
 
 
+@rpc("authority", "call_remote", "reliable", 0)
+func _receive_coin_state(race_id: int, available: PackedByteArray, counts: PackedByteArray) -> void:
+	if is_client and race_id == _race_id:
+		coin_state_received.emit(available, counts)
+
+
 @rpc("any_peer", "call_remote", "unreliable_ordered", 1)
 func _receive_controls(race_id: int, axes: Vector2, drift: bool, handling: Vector3) -> void:
 	if not _accept_driver(race_id) or not axes.is_finite() or not handling.is_finite():
@@ -239,6 +267,9 @@ func _reset_race_streams() -> void:
 	_snapshot_sequence = 0
 	_snapshot_timer = 0.0
 	_published_state = ""
+	_coin_send_timer = 0.0
+	_sent_coin_availability.clear()
+	_sent_coin_counts.clear()
 	remote_handling = Vector3.ONE
 	clear_feedback()
 	_played_recovery_time = -1.0
