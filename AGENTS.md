@@ -28,15 +28,17 @@ Use Astra as the lead orchestrator when available. Astra owns the plan, decision
 
 - **Sol** handles substantial implementation, debugging, and testing. For example, assign Sol a kart handling fix with its regression check or a LAN state change across `net/session.gd` and `main.gd`.
 - **Luna** handles bounded investigation and mechanical work. For example, ask Luna to trace how a route is loaded, locate relevant smoke tests, or summarize a failing test log with file references.
-- **Astra** gives each delegate an expected result, context, and verification criteria. Assign distinct file ownership for edits in a shared checkout. Astra reviews the findings and diffs, resolves dependencies, runs the relevant integration checks, and handles commits or pushes when requested.
+- **Astra** gives each delegate an expected result, context, and verification criteria. Assign distinct file ownership for edits in a shared checkout. Astra reviews the findings and diffs, resolves dependencies, runs the relevant integration checks, and commits and pushes each completed change.
 
 ## Make a change
 
-- Check `git status --short --branch` before editing. Keep the diff focused, follow nearby GDScript patterns, and use the existing scene, UI signals, and race lifecycle for gameplay changes.
+- At the start of each task, check `git status --short --branch` and run `git pull --ff-only` before editing. If the pull cannot fast-forward, resolve the branch state while preserving existing work before making changes.
+- Keep the diff focused, follow nearby GDScript patterns, and use the existing scene, UI signals, and race lifecycle for gameplay changes.
 - Preserve LAN host authority. The client sends driver inputs and applies host snapshots. Update the sender, receiver, and game integration together when changing their shared data. The default LAN port is UDP 24680.
 - Keep the closed route, visible road, kart boundaries, and recoverable positions aligned when editing a course. Preserve the map attribution in [map/README.md](map/README.md) and document the source and license of any new third-party assets.
 - Keep track of new or changed Godot `.uid` and `.import` sidecars alongside the resources they describe. Generated `.godot/` and `build/` output stays local. Keep the project runnable with the Godot version in the README unless the task includes a version upgrade.
-- Update [README.md](README.md) when controls, launch steps, LAN setup, or packaging instructions change. Use a focused commit message that describes the change and report the checks you ran and any gaps.
+- Update [README.md](README.md) when controls, launch steps, LAN setup, or packaging instructions change.
+- After every completed change, run the relevant checks, commit it with a focused message, and push to the branch's upstream before starting the next change or handing off. Report the checks you ran and any gaps.
 
 ## Verify before handoff
 
