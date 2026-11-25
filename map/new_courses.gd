@@ -27,7 +27,7 @@ const _TUNNEL_STRAIGHT := [2, 8, 12]
 const _JUMP_STRAIGHTS := [Vector2i(10, 5), Vector2i(2, 11), Vector2i(9, 4)]
 const _BOOST_STRAIGHTS := [[0, 2, 8, 11], [0, 4, 8, 12], [3, 6, 8, 11]]
 const _BANK_CORNERS := [[3, 7, 9], [2, 5, 8, 12], [2, 4, 8, 10]]
-const _GROUND := [Color("#415447"), Color("#475153"), Color("#454955")]
+const _GROUND := [Color("#465b3e"), Color("#55593f"), Color("#465448")]
 const _TUNNEL := ["FLOOD CONTROL GALLERY", "CASTING TUNNEL", "INSTRUMENT SERVICE VAULT"]
 const _PICKUPS := [[0.11, 0.33, 0.54, 0.82], [0.12, 0.32, 0.57, 0.84], [0.17, 0.41, 0.65, 0.88]]
 

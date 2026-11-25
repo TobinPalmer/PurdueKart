@@ -16,6 +16,7 @@ const CourseFeatures := preload("res://map/course_features.gd")
 const CampusExtensions := preload("res://map/campus_extensions.gd")
 const CourseRoute := preload("res://map/course_route.gd")
 const NewCourses := preload("res://map/new_courses.gd")
+const GrassCover := preload("res://map/grass_cover.gd")
 const CAMPUS_COURSE_COUNT := 2
 const EXTRA_COURSE_COLORS := [
 	[Color("#81c8a5"), Color("#345d60"), Color("#3e5058")],
@@ -32,7 +33,7 @@ const BELL_APPROACH := Vector2(154, 6.4)
 const BELL_BANDSTAND := Vector2(171, -12.0)
 const UNION_APPROACH := Vector2(110, 6.4)
 const UNION_ROCKET_EXHIBIT := Vector2(123, 10.2)
-enum Finish { TURF, ASPHALT, PAVING, BRICK, LIMESTONE, GLASS, FOLIAGE, OAK, ENAMEL }
+enum Finish { TURF, ASPHALT, PAVING, BRICK, LIMESTONE, GLASS, FOLIAGE, OAK, ENAMEL, TRACK_PAINT, KERB }
 const VERGE_FINISHES := preload("res://map/verge-finishes.png")
 # Segment ranges for the inside kerb, from turn-in through the opening of the exit.
 const CORNER_SPANS := [
@@ -352,26 +353,34 @@ func _build_course_ground(course: int) -> void:
 	var bounds := _point_bounds(opening)
 	var ground := _surface()
 	var plot: Rect2 = _course_data.get("ground_bounds", Rect2(-520, -445, 1040, 940))
-	var terrain := PackedVector2Array([plot.position, Vector2(plot.end.x, plot.position.y), plot.end,
-		Vector2(plot.position.x, plot.end.y)])
+	var terrain := GrassCover.rectangle(plot)
 	_flat_outside(ground, terrain, opening, bounds, -0.08)
 	var ground_mesh := ground.commit()
-	var lawn := _mesh_node(ground_mesh, _surface_material("Course ground", _course_data.get("ground_color", Color("#3b6334")), Finish.TURF))
+	var turf: Color = _course_data.get("ground_color", Color("#3b6334"))
+	var lawn := _mesh_node(ground_mesh, _surface_material("Course ground", turf, Finish.TURF))
 	lawn.name = "Campus Ground"
 	_mesh_collision(ground_mesh, "Campus Ground Surface")
-	if course >= CAMPUS_COURSE_COUNT:
-		return
-
-	var paths := _surface()
-	for road: Array in _layout["roads"]:
-		var half := float(road[0]) * 0.5
-		for i in range(2, road.size()):
-			var a := Vector2(road[i - 1][0], road[i - 1][1])
-			var b := Vector2(road[i][0], road[i][1])
-			var side := (b - a).normalized().orthogonal() * half
-			_flat_outside(paths, PackedVector2Array([a + side, a - side, b - side, b + side]),
-				opening, bounds, -0.068)
-	_mesh_node(paths.commit(), _surface_material("Campus paths and plazas", Color("#918779"), Finish.PAVING))
+	var exclusions: Array[PackedVector2Array] = [opening]
+	if course < CAMPUS_COURSE_COUNT:
+		exclusions.append_array(_building_outlines)
+		var paths := _surface()
+		for road in _road_lines.size():
+			var line := _road_lines[road]
+			for i in range(1, line.size()):
+				var a := line[i - 1]
+				var b := line[i]
+				var side := (b - a).normalized().orthogonal() * _road_half_widths[road]
+				var pavement := PackedVector2Array([a + side, a - side, b - side, b + side])
+				_flat_outside(paths, pavement, opening, bounds, -0.068)
+				exclusions.append(pavement)
+		_mesh_node(paths.commit(), _surface_material("Campus paths and plazas", Color("#918779"), Finish.PAVING))
+	elif course == CAMPUS_COURSE_COUNT:
+		# The floodway scenery covers this side of the plot with a river and concrete bank.
+		exclusions.append(GrassCover.rectangle(Rect2(plot.end.x - 177.0, plot.position.y, 177.0, plot.size.y)))
+	var grass_edges := PackedVector3Array()
+	for i in route.size():
+		grass_edges.append(_track_side(i) * (route_widths[i] + 0.34))
+	GrassCover.build(_content, route, grass_edges, plot, -0.077, turf, exclusions)
 
 
 func _flat_outside(surface: SurfaceTool, polygon: PackedVector2Array,
@@ -1140,9 +1149,9 @@ func _build_track(course_index: int) -> void:
 	if has_magnets:
 		var strips := _mesh_node(magnets.commit(), _material("Magnetic bank edge strips", Color("#65e9f2"), 0.64))
 		strips.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_mesh_node(shoulder.commit(), _surface_material("Track apron", apron_color, Finish.PAVING, false, true))
-	_mesh_node(paint.commit(), _surface_material("Race edge paint", Color("#e1dace"), Finish.PAVING, false, false, false))
-	_mesh_node(accent.commit(), _surface_material("Inside turn kerbs", kerb_color, Finish.PAVING, false, true, false))
+	_mesh_node(shoulder.commit(), _surface_material("Track apron", apron_color, Finish.KERB, false, false, false))
+	_mesh_node(paint.commit(), _surface_material("Race edge paint", Color("#e1dace"), Finish.TRACK_PAINT, false, false, false))
+	_mesh_node(accent.commit(), _surface_material("Inside turn kerbs", kerb_color, Finish.KERB, false, false, false))
 	_mesh_node(rail.commit(), _surface_material("Barrier top cap", cap_color, Finish.PAVING, false, true))
 	var barrier_finish := Finish.ENAMEL if union else Finish.LIMESTONE
 	var facing := _surface_material("Course barrier facing", barrier_color, barrier_finish, false, true)
@@ -1362,7 +1371,7 @@ func _build_turn_markings(course_index: int) -> void:
 	var color := Color("#f0d494") if course_index == 0 else Color("#98ded9")
 	if course_index >= CAMPUS_COURSE_COUNT:
 		color = EXTRA_COURSE_COLORS[course_index - CAMPUS_COURSE_COUNT][0]
-	var marks := _mesh_node(surface.commit(), _material("Turn approach paint", color, 0.08))
+	var marks := _mesh_node(surface.commit(), _surface_material("Turn approach paint", color, Finish.TRACK_PAINT, false, false, false))
 	marks.name = "Turn approach markings"
 	marks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if has_boards:

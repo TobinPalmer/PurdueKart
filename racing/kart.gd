@@ -145,6 +145,7 @@ var _last_pickup := -1
 var _item_count := 0
 var _recovery_progress := 0.0
 var _shell: Node3D
+var _wheel_rig: Node3D
 var _driver: Node3D
 var _wheel_arm: Node3D
 var _carry_arm: Node3D
@@ -156,6 +157,14 @@ var _steering_wheel: Node3D
 var _visual_heading := 0.0
 var _visual_age := 0.0
 var _visual_airborne := false
+var _visual_speed := 0.0
+var _visual_height := 0.0
+var _fall_speed := 0.0
+var _corner_load := 0.0
+var _longitudinal_load := 0.0
+var _shoulder_load := 0.0
+var _landing_load := 0.0
+var _axle_attitude := Vector2.ZERO
 var _visual_started := false
 var _visual_finished := false
 var _landing_motion := 0.0
@@ -371,6 +380,11 @@ func animate_stopped(dt: float) -> void:
 	_trick_pose = maxf(0.0, _trick_pose - dt)
 	_advance_contact_reaction(dt)
 	_animate(dt, 0.0, false)
+
+
+func tire_feedback() -> Vector4:
+	return Vector4(absf(_corner_load), _shoulder_load, float(_wheels_grounded()),
+		_landing_load if _landing_motion > 0.0 else 0.0)
 
 
 static func resolve_items(karts: Array) -> void:
@@ -1026,6 +1040,10 @@ func _airborne() -> bool:
 	return _gliding or _air_height > 0.0 or _air_velocity > 0.0
 
 
+func _wheels_grounded() -> bool:
+	return not _airborne() and item_hop <= 0.0
+
+
 func _clear_flight() -> void:
 	_gliding = false
 	_air_height = 0.0
@@ -1036,6 +1054,14 @@ func _clear_flight() -> void:
 	_trick_style = 0
 	_glider_trick_buffer = 0.0
 	_visual_airborne = false
+	_visual_speed = 0.0
+	_visual_height = 0.0
+	_fall_speed = 0.0
+	_corner_load = 0.0
+	_longitudinal_load = 0.0
+	_shoulder_load = 0.0
+	_landing_load = 0.0
+	_axle_attitude = Vector2.ZERO
 	_landing_motion = 0.0
 	_launch_motion = 0.0
 	_contact_shell = Transform3D.IDENTITY
@@ -1198,6 +1224,9 @@ func _build_body(color: Color) -> void:
 	if is_instance_valid(_shell):
 		remove_child(_shell)
 		_shell.queue_free()
+	if is_instance_valid(_wheel_rig):
+		remove_child(_wheel_rig)
+		_wheel_rig.queue_free()
 	if is_instance_valid(_air_visual):
 		remove_child(_air_visual)
 		_air_visual.queue_free()
@@ -1209,6 +1238,8 @@ func _build_body(color: Color) -> void:
 	_visual_heading = heading
 	_shell = Node3D.new()
 	add_child(_shell)
+	_wheel_rig = Node3D.new()
+	add_child(_wheel_rig)
 	_air_visual = AirborneVisual.new()
 	add_child(_air_visual)
 	_skids = SkidEffects.new()
@@ -1308,7 +1339,7 @@ func _draw_draft(rival: Node3D) -> void:
 func _build_wheel(side: float, axle: float, rubber: Material, metal: Material, graphite: Material, accent: Material) -> void:
 	var pivot := Node3D.new()
 	pivot.position = Vector3(side * 0.79, 0.326, axle)
-	_shell.add_child(pivot)
+	_wheel_rig.add_child(pivot)
 	if axle > 0.0:
 		_steering.append(pivot)
 	var wheel := Node3D.new()
@@ -1520,8 +1551,42 @@ func _build_helmet(paint: Material, accent: Material, cream: Material, visor: Ma
 				_oval(_helmet, Vector3(side * 0.089, 0.053, 0.319), Vector3(0.043, 0.026, 0.015), lamp)
 
 
-func _motion_pose(dt: float, moving: bool) -> Array:
-	var airborne := _airborne()
+func _sample_chassis_feedback(dt: float, moving: bool, grounded: bool) -> float:
+	var direction := Vector3(sin(heading), 0.0, cos(heading))
+	var tire_contact := moving and grounded and dt > 0.0
+	var turn_rate := angle_difference(_visual_heading, heading) / maxf(dt, 0.001)
+	var speed_change := (speed - _visual_speed) / maxf(dt, 0.001)
+	var weight := 1.0 - exp(-dt * 11.0)
+	var turn_load := clampf(turn_rate * absf(speed) / 28.0, -1.0, 1.0)
+	var drive_load := clampf(speed_change / 20.0, -1.0, 1.0)
+	_corner_load = lerpf(_corner_load, turn_load if tire_contact else 0.0, weight)
+	_longitudinal_load = lerpf(_longitudinal_load, drive_load if tire_contact else 0.0, weight)
+	var shoulder_side := 0.0
+	var shoulder := 0.0
+	if tire_contact and absf(speed) > 3.0 and not _course_widths.is_empty():
+		var tangent := _route_heading(progress)
+		var offset := _route_offset(position, progress, tangent)
+		var road_side := Vector3(cos(tangent), 0.0, -sin(tangent))
+		var kart_side := Vector3(direction.z, 0.0, -direction.x)
+		shoulder_side = signf(offset * road_side.dot(kart_side))
+		var outside_tire := (absf(road_side.dot(kart_side)) * 0.79
+			+ absf(road_side.dot(direction)) * 0.82 + 0.14) * scale.x
+		var wall := _corridor_radius() + RAIL_MARKER_DEPTH + KART_RADIUS * scale.x
+		# The shoulder and inside kerbs occupy roughly the outer half meter of road.
+		shoulder = 1.0 - smoothstep(0.0, 0.24, wall - absf(offset) - outside_tire - 0.57)
+	_shoulder_load = maxf(shoulder, _shoulder_load * exp(-dt * 18.0))
+	_visual_heading = heading
+	_visual_speed = speed
+	var height := maxf(_air_height, sin(item_hop / 0.65 * PI) * 0.85 * scale.y)
+	var vertical_speed := (height - _visual_height) / maxf(dt, 0.001)
+	if grounded and _visual_airborne:
+		_landing_load = lerpf(0.35, 1.0, smoothstep(0.9, 7.8, maxf(-vertical_speed, -_fall_speed)))
+	_fall_speed = lerpf(_fall_speed, vertical_speed, 1.0 - exp(-dt * 15.0)) if not grounded else 0.0
+	_visual_height = height
+	return shoulder_side
+
+
+func _motion_pose(dt: float, moving: bool, airborne: bool) -> Array:
 	_landing_motion = maxf(0.0, _landing_motion - dt)
 	_launch_motion = maxf(0.0, _launch_motion - dt)
 	_finish_motion = maxf(0.0, _finish_motion - dt)
@@ -1547,35 +1612,56 @@ func _motion_pose(dt: float, moving: bool) -> Array:
 
 
 func _animate(dt: float, steer: float, moving := true) -> void:
-	_visual_heading = heading
 	_visual_age += dt
+	var grounded := _wheels_grounded()
+	var shoulder_side := _sample_chassis_feedback(dt, moving, grounded)
+	var landed := grounded and _visual_airborne and moving
 	var age := CONTACT_DURATION - _contact_hit.w
 	var recoil := sin(age * 26.0 + 0.54) * exp(-age * 8.5) * _contact_hit.z if _contact_hit.w > 0.0 else 0.0
 	var suspension := sin(age * 20.0) * exp(-age * 11.0) * _contact_hit.z if _contact_hit.w > 0.0 else 0.0
 	var base_origin := Vector3(_contact_hit.x * recoil * 0.25, sin(item_hop / 0.65 * PI) * 0.85 + suspension * 0.13,
 		_contact_hit.y * recoil * 0.16)
 	var pitch := 0.0
+	var bank := 0.0 if _airborne() else _bank_angle(progress)
+	var road_attitude := Vector2(0.0, bank)
 	if not _course_widths.is_empty() and not _airborne():
 		var grade := sample_route(progress + 1.1) - sample_route(progress - 1.1)
 		var forward := Vector3(sin(heading), 0.0, cos(heading))
 		var horizontal := Vector3(grade.x, 0.0, grade.z)
-		pitch = -atan2(grade.y, horizontal.length()) * forward.dot(horizontal.normalized())
-	_grade_pitch = lerpf(_grade_pitch, pitch, 1.0 - exp(-dt * 13.0))
+		var tangent := horizontal.normalized()
+		pitch = -atan2(grade.y, horizontal.length()) * forward.dot(tangent)
+		# Resolve the road gradient along both visual axles when the kart is sideways.
+		var gradient := tangent * (grade.y / maxf(horizontal.length(), 0.001)) + Vector3.UP.cross(tangent) * tan(bank)
+		road_attitude = Vector2(-atan(gradient.dot(forward)), atan(gradient.dot(Vector3.UP.cross(forward))))
+	var grade_blend := 1.0 - exp(-dt * 13.0)
+	_grade_pitch = lerpf(_grade_pitch, pitch, grade_blend)
+	_axle_attitude = _axle_attitude.lerp(road_attitude, grade_blend)
 	var base_pitch := _grade_pitch + _contact_hit.y * recoil * 0.25
 	_contact_yaw = -_contact_hit.x * recoil * 0.16
 	var roll := clampf(steer * speed * 0.004, -0.12, 0.12) - _contact_hit.x * recoil * 0.3
 	_contact_roll = lerpf(_contact_roll, roll, minf(dt * 13.0, 1.0))
-	_contact_shell = Transform3D(Basis.from_euler(Vector3(base_pitch, _contact_yaw, _contact_roll + (0.0 if _airborne() else _bank_angle(progress)))), base_origin)
-	var pose := _motion_pose(dt, moving)
-	var motion_basis := Basis.from_euler(Vector3(pose[0], pose[1], pose[2]))
-	var motion := Transform3D(motion_basis, MOTION_PIVOT - motion_basis * MOTION_PIVOT + Vector3.UP * float(pose[3]))
-	_shell.transform = _contact_shell * motion
+	_contact_shell = Transform3D(Basis.from_euler(Vector3(base_pitch, _contact_yaw, _contact_roll + bank)), base_origin)
+	var pose := _motion_pose(dt, moving, not grounded)
+	var pose_strength := lerpf(0.65, 1.13, _landing_load) if _landing_motion > 0.0 and _trick_pose <= 0.0 else 1.0
+	var motion_basis := Basis.from_euler(Vector3(pose[0], pose[1], pose[2]) * pose_strength)
+	var motion := Transform3D(motion_basis,
+		MOTION_PIVOT - motion_basis * MOTION_PIVOT + Vector3.UP * (float(pose[3]) * pose_strength))
+	var curb_ripple := _shoulder_load * sin(progress * TAU / 0.61)
+	var chassis_roll := _axle_attitude.y + _corner_load * 0.11 - _contact_hit.x * recoil * 0.30 - shoulder_side * curb_ripple * 0.028
+	var chassis_pitch := _axle_attitude.x + _contact_hit.y * recoil * 0.25 - _longitudinal_load * 0.085
+	var compression := absf(_corner_load) * 0.026 + absf(_longitudinal_load) * 0.012
+	var chassis := Transform3D(Basis.from_euler(Vector3(chassis_pitch, _contact_yaw, chassis_roll)),
+		base_origin + Vector3.UP * (curb_ripple * 0.023 - compression))
+	_shell.transform = (chassis if grounded else _contact_shell) * motion
+	# Under load the shell moves against the axles. Airborne wheels follow the entire trick pose.
+	var axle_rest := Transform3D(Basis.from_euler(Vector3(_axle_attitude.x, 0.0, _axle_attitude.y)), Vector3.ZERO)
+	_wheel_rig.transform = axle_rest if grounded else _shell.transform
 	_air_visual.transform = _shell.transform if _gliding else Transform3D.IDENTITY
 	_air_visual.update_glider(_gliding, dt)
-	var driver_roll := clampf(steer * speed * 0.007, -0.16, 0.16) - _contact_hit.x * recoil * 0.38
+	var driver_roll := -_corner_load * 0.14 - _contact_hit.x * recoil * 0.38
 	_driver_steer_roll = lerpf(_driver_steer_roll, driver_roll, minf(dt * 10.0, 1.0))
-	_driver.rotation.x = float(pose[4]) + 0.018 * sin(_visual_age * 4.0)
-	_driver.rotation.z = _driver_steer_roll + float(pose[5])
+	_driver.rotation.x = float(pose[4]) * pose_strength - _longitudinal_load * 0.045 + 0.018 * sin(_visual_age * 4.0)
+	_driver.rotation.z = _driver_steer_roll + float(pose[5]) * pose_strength
 	_helmet.rotation.y = lerpf(_helmet.rotation.y, steer * 0.28, minf(dt * 7.0, 1.0))
 	_helmet.position.y = 0.545 + 0.014 * sin(_visual_age * (3.5 + absf(speed) * 0.09))
 	_animate_driver_arms(not item_name.is_empty() and not finished, steer, dt)
@@ -1593,5 +1679,10 @@ func _animate(dt: float, steer: float, moving := true) -> void:
 		spark_tint = FULL_DRIFT_TINT
 	elif drift_charge >= MIN_DRIFT_CHARGE:
 		spark_tint = READY_DRIFT_TINT
-	_skids.drive(dt, global_position, Vector3(sin(heading), 0.0, cos(heading)),
-		moving and not _airborne() and drifting and absf(speed) > 6.0, drift_charge, spark_tint, scale.x)
+	var effects := Vector3(shoulder_side * _shoulder_load, wall_impact, _landing_load if landed else 0.0)
+	if effects.y > 0.0 and is_zero_approx(effects.x):
+		effects.x = -signf(_contact_hit.x) * 0.05
+	if moving and grounded and wall_impact == 0.0 and _shoulder_load > 0.2 and age < 0.085:
+		effects.y = absf(_contact_hit.x) * _contact_hit.z
+	_skids.drive(dt, _wheel_rig.global_transform, moving and grounded and drifting and absf(speed) > 6.0,
+		drift_charge, spark_tint, effects if moving and grounded else Vector3.ZERO)

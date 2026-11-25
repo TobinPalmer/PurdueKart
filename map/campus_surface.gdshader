@@ -97,16 +97,16 @@ void fragment() {
 	if (finish == 0) {
 		float patch = noise_field(ground * 0.20);
 		float clumps = filtered_noise(ground * 2.7, ground_footprint * 2.7);
-		float stripe = sin(ground.x * 0.41 + ground.y * 0.22);
-		vec2 blade_scale = vec2(15.0, 8.0);
+		float stripe = sin(ground.x * 0.41 + ground.y * 0.22) * (0.3 + patch * 0.7);
+		vec2 blade_scale = vec2(16.0, 11.0);
 		float tips = filtered_noise(ground * blade_scale, ground_footprint * blade_scale);
-		base *= 0.91 + patch * 0.23 + clumps * 0.15 + stripe * 0.028 + tips * 0.30;
+		base *= 0.91 + patch * 0.23 + clumps * 0.21 + stripe * 0.018 + tips * 0.32;
 		base *= mix(vec3(0.86, 1.02, 0.95), vec3(1.12, 1.01, 0.83), patch);
 		ROUGHNESS = 0.89 + patch * 0.08 + tips * 0.06;
 		SPECULAR = 0.26;
 		relief = clumps * 0.007 + tips * 0.004;
 		if (photo > 0.0) {
-			float grass = ground_photo(ground * 0.5, patch, photo).g * photo;
+			float grass = ground_photo(ground * 0.65, patch, photo).g * photo;
 			float dry = smoothstep(0.37, 0.75, noise_field(ground * 0.062) * 0.66 + patch * 0.34);
 			vec3 turf_mix = mix(vec3(0.90, 1.02, 0.99), vec3(1.66, 1.12, 0.63), dry);
 			base *= mix(vec3(1.0), turf_mix, photo);
@@ -121,8 +121,21 @@ void fragment() {
 		float wear = noise_field(ground * 0.39);
 		float tire = 1.0 - smoothstep(0.023, 0.063, abs(abs(UV.x - 0.5) - 0.207));
 		float edge = smoothstep(0.43, 0.50, abs(UV.x - 0.5));
-		base *= 0.96 + wear * 0.13 + grain * 0.29 + aggregate * 0.13 - tire * 0.10 - edge * 0.12;
+		vec2 repair_uv = vec2(ground.x + ground.y * 0.44, ground.y - ground.x * 0.44) * vec2(0.25, 0.18);
+		vec2 repair_cell = floor(repair_uv);
+		vec2 center = vec2(hash_cell(repair_cell + 19.0), hash_cell(repair_cell + 61.0)) * 0.26 + 0.37;
+		vec2 offset = abs(fract(repair_uv) - center);
+		float boundary = max(offset.x, offset.y * 0.83) + aggregate * 0.035;
+		float antialias = max(0.003, length(fwidth(repair_uv)));
+		float repaired = step(0.76, hash_cell(repair_cell + 83.0));
+		float patch = repaired * (1.0 - smoothstep(0.20 - antialias, 0.20 + antialias, boundary));
+		float seam = repaired * (1.0 - smoothstep(0.003, 0.012 + antialias, abs(boundary - 0.20)))
+			* detail_visibility(fwidth(repair_uv) * 8.0);
+		base *= 0.96 + wear * 0.13 + grain * 0.29 + aggregate * 0.13 - tire * 0.10 - patch * 0.15 - seam * 0.09;
+		float grit = edge * (0.13 + wear * 0.21 + max(aggregate, 0.0) * 0.22);
+		base = mix(base, base * vec3(1.52, 1.22, 0.90), grit);
 		ROUGHNESS = 0.90 - wear * 0.10 - tire * 0.06 + grain * 0.09;
+		ROUGHNESS += grit * 0.11 - patch * 0.11;
 		SPECULAR = 0.29;
 		relief = (grain * 0.0017 + aggregate * 0.0025) * (1.0 - tire * 0.24);
 		occlusion = 1.0 - edge * 0.13;
@@ -229,6 +242,19 @@ void fragment() {
 		float leaf = noise_field(position_world.xz * 8.5 + position_world.y * 3.6);
 		base *= 0.73 + leaf * 0.38 + max(normal_world.y, 0.0) * 0.22;
 		ROUGHNESS = 0.96;
+	} else if (finish == 9 || finish == 10) {
+		float wear = noise_field(ground * 2.9);
+		float grit = filtered_noise(ground * 31.0, ground_footprint * 31.0);
+		float worn = smoothstep(0.61, 0.89, wear + grit * 0.42);
+		if (finish == 9) {
+			base *= 0.97 + grit * 0.12 - worn * 0.50;
+			relief = grit * 0.0006;
+		} else {
+			base *= mix(vec3(1.04, 1.00, 0.93), vec3(0.57, 0.55, 0.54), worn * 0.66);
+			base *= 0.98 + grit * 0.29;
+			relief = grit * 0.0017;
+		}
+		ROUGHNESS = 0.79 + worn * 0.13 + grit * 0.08;
 	}
 	if (baked_verge) {
 		// Red is limestone pores, green is brushed enamel. Project onto the face

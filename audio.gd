@@ -75,11 +75,15 @@ class VehicleVoice:
 	var texture: StringName = &"road"
 	var playing_texture: StringName = &"road"
 	var texture_mix := 0.0
+	var tire_feedback := Vector4(0.0, 0.0, 1.0, 0.0)
+	var drifting := false
+	var landing := false
 
 
 var music_enabled := true
 @onready var _music := AudioStreamPlayer.new()
 var _score := AudioStreamSynchronized.new()
+var _landing_sound: AudioStreamWAV
 var _scene: StringName = &"menu"
 var _duck := 0.0
 var _speed := 0.0
@@ -101,6 +105,7 @@ var _listener_ids := PackedInt32Array()
 
 
 func _ready() -> void:
+	_landing_sound = _build_landing_sound()
 	_score.stream_count = SCORE.size()
 	for i in SCORE.size():
 		SCORE[i].loop = true
@@ -167,6 +172,26 @@ func _new_positional_player() -> AudioStreamPlayer2D:
 	return player
 
 
+func _build_landing_sound() -> AudioStreamWAV:
+	const RATE := 22050
+	var frame_count := roundi(RATE * 0.20)
+	var samples := PackedByteArray()
+	samples.resize(frame_count * 2)
+	for i in frame_count:
+		var time := float(i) / RATE
+		# The tire compresses first, then the chassis gives a short, higher rebound.
+		var attack := minf(time * 480.0, 1.0)
+		var thump := sin(TAU * (47.0 * time + 1.1 * (1.0 - exp(-32.0 * time)))) * exp(-29.0 * time)
+		var rattle := sin(TAU * 144.0 * time) * exp(-45.0 * time)
+		var sample := attack * (0.65 * thump + 0.15 * rattle)
+		samples.encode_s16(i * 2, roundi(sample * 32767.0))
+	var stream := AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_16_BITS
+	stream.mix_rate = RATE
+	stream.data = samples
+	return stream
+
+
 func music_scene(scene: StringName) -> void:
 	if SCENE_MIXES.has(scene):
 		_scene = scene
@@ -184,6 +209,7 @@ func engine(speed: float, active: bool) -> void:
 		voice.gain = 0.0
 		voice.pan = 0.0
 		voice.texture = &"road"
+		voice.tire_feedback = Vector4(0.0, 0.0, 1.0, 0.0)
 		return
 	for voice in _voices:
 		voice.gain = SILENT
@@ -214,6 +240,7 @@ func drive(karts: Array, listeners: Array, loads: Array = []) -> void:
 		if i >= karts.size() or karts[i].finished:
 			voice.gain = SILENT
 			voice.boosting = false
+			voice.landing = false
 			continue
 		var kart = karts[i]
 		var listener := _listener_ids.find(i)
@@ -228,18 +255,29 @@ func drive(karts: Array, listeners: Array, loads: Array = []) -> void:
 		voice.throttle = clampf(float(loads[i]), 0.0, 1.0) if i < loads.size() and loads[i] != null else estimated_load
 		voice.last_speed = voice.speed
 		var boosting: bool = kart.boost_time > 0.0
+		var tires: Vector4 = kart.tire_feedback()
+		var tire_gate := 0.69 if voice.texture == &"tire" else 0.86
+		var shoulder_gate := 0.14 if voice.texture == &"gravel" else 0.28
+		voice.tire_feedback = tires
+		voice.drifting = kart.drifting
 		voice.texture = &"road"
 		if boosting:
 			voice.texture = &"jet"
 			voice.throttle = 1.0
-		elif kart.drifting:
+		elif tires.z > 0.0 and kart.drifting:
 			voice.texture = &"tire"
-		elif not kart.on_road:
+		elif tires.z > 0.0 and tires.y > shoulder_gate:
 			voice.texture = &"gravel"
+		elif tires.z > 0.0 and tires.x > tire_gate:
+			voice.texture = &"tire"
 		if boosting and not voice.boosting and voice.gain > -33.0 and _time - _last_boost >= 0.08:
 			_last_boost = _time
 			_play_positioned(CUES[&"boost"], voice.pan, -13.0 + voice.gain, 1.05 - i * 0.018)
 		voice.boosting = boosting
+		if tires.w > 0.0 and not voice.landing and voice.gain > -32.0:
+			var landing_gain := voice.gain - 17.0 + linear_to_db(tires.w)
+			_play_positioned(_landing_sound, voice.pan, landing_gain, lerpf(1.11, 0.83, tires.w))
+		voice.landing = tires.w > 0.0
 		if listener >= 0:
 			_speed += voice.speed / listener_count
 
@@ -382,13 +420,23 @@ func _update_vehicle(voice: VehicleVoice, index: int, delta: float) -> void:
 	else:
 		voice.texture_mix = move_toward(voice.texture_mix, 1.0, delta * 7.0)
 	var texture_level := -43.0
+	var texture_pitch := 0.79 + voice.speed * 0.019
+	var tire_load := voice.tire_feedback.x
+	var shoulder_load := voice.tire_feedback.y
 	match voice.playing_texture:
-		&"tire": texture_level = -18.0
-		&"gravel": texture_level = -25.0
+		&"road": texture_level += tire_load * 10.0
+		&"tire":
+			texture_level = -18.0 if voice.drifting else lerpf(-36.0, -29.0, tire_load)
+			texture_pitch += tire_load * 0.13
+		&"gravel":
+			texture_level = lerpf(-42.0, -27.0, shoulder_load)
+			texture_pitch -= 0.12
 		&"jet": texture_level = -21.0
 	var tire_speed := clampf((voice.speed - 1.0) / 20.0, 0.001, 1.0)
 	texture_level += linear_to_db(maxf(0.001, tire_speed * voice.texture_mix))
-	_update_loop(voice.surface, texture_level + voice.gain, 0.79 + voice.speed * 0.019, smoothing)
+	if voice.tire_feedback.z == 0.0 and voice.playing_texture != &"jet":
+		texture_level -= 20.0
+	_update_loop(voice.surface, texture_level + voice.gain, texture_pitch, smoothing)
 
 
 func _update_loop(player: AudioStreamPlayer2D, level: float, pitch: float, weight: float) -> void:

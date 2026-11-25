@@ -5,6 +5,9 @@ const SURFACE := preload("res://map/campus_surface.gdshader")
 const CAMPUS_DETAIL := preload("res://art/surface/campus-detail.png")
 const FOLIAGE := preload("res://map/foliage_cards.gdshader")
 const CourseRoute := preload("res://map/course_route.gd")
+const GrassCover := preload("res://map/grass_cover.gd")
+const TRACK_PAINT_FINISH := 9
+const KERB_FINISH := 10
 const TITLE := "Foundry Proving Loop"
 const ROAD_HALF_WIDTH := 9.0
 const CAMERA_COLLISION_MASK := 1 << 2
@@ -161,9 +164,9 @@ func _build_deck() -> void:
 			_strip(paint, a.lerp(b, 0.17), a.lerp(b, 0.64), edge_a, edge_b, -0.068, 0.068, 0.016)
 	_mesh(self, asphalt, _campus_finish("Weathered proving ground asphalt", Color("#535961"), 1))
 	_mesh(self, footing, _campus_finish("Cast retaining ledge", Color("#9f9584"), 4))
-	_mesh(self, curb, _campus_finish("Concrete drain apron", Color("#877f71"), 2))
+	_mesh(self, curb, _campus_finish("Concrete drain apron", Color("#877f71"), KERB_FINISH))
 	_mesh(self, rail, _material("Galvanized steel guardrails", Color("#7e8b8f"), 0.55, 0.50))
-	_mesh(self, paint, _material("Worn lane paint", Color("#d8d2be"), 0.0, 0.86))
+	_mesh(self, paint, _campus_finish("Worn lane paint", Color("#d8d2be"), TRACK_PAINT_FINISH))
 	_mesh(self, grate, _material("Storm drains", Color("#323b3e"), 0.5, 0.72))
 	_mesh(self, posts, _material("Steel guardrail posts", Color("#555f63"), 0.48, 0.63))
 	_mesh(self, retaining, _campus_finish("Foundry retaining walls", Color("#9e9589"), 4))
@@ -173,7 +176,14 @@ func _build_deck() -> void:
 	_grade_tile(ground, _TRENCH_RIGHT, 600.0, -600.0, 600.0)
 	_grade_tile(ground, _TRENCH_LEFT, _TRENCH_RIGHT, -600.0, trench_far)
 	_grade_tile(ground, _TRENCH_LEFT, _TRENCH_RIGHT, trench_near, 600.0)
-	_mesh(self, ground, _campus_finish("Foundry verge", Color("#616743"), 0))
+	var turf := Color("#616743")
+	_mesh(self, ground, _campus_finish("Foundry verge", turf, 0))
+	var grass_edges := PackedVector3Array()
+	for i in route.size():
+		grass_edges.append(_edge_at(i) * (route_widths[i] + 0.48))
+	var cutout := Rect2(_TRENCH_LEFT, trench_far, _TRENCH_RIGHT - _TRENCH_LEFT, trench_near - trench_far)
+	GrassCover.build(self, route, grass_edges, Rect2(-600, -600, 1200, 1200), _GRADE + 0.003,
+		turf, [GrassCover.rectangle(cutout)])
 	_camera_collision(camera_wall)
 	_camera_collision(asphalt)
 

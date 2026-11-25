@@ -8,6 +8,8 @@ const SPRAY_INTERVAL := 0.032
 const PUFF_INTERVAL := 0.085
 const PUFF_LIFETIME := 0.52
 const MARK_LIFETIME := 2.8
+const RAIL_INTERVAL := 0.20
+const RAIL_TINT := Color("#efbd79")
 const MARK_SHADER := preload("res://racing/skid_mark.gdshader")
 const SMOKE_SHADER := preload("res://racing/drift_smoke.gdshader")
 
@@ -15,6 +17,7 @@ var _marks: MultiMesh
 class Puff:
 	var position: Vector3
 	var velocity: Vector3
+	var strength := 1.0
 	var age := 0.0
 
 var _sparks: MultiMesh
@@ -32,31 +35,36 @@ var _has_contacts := false
 var _time := 0.0
 var _spray_timer := 0.0
 var _puff_timer := 0.0
+var _rail_timer := 0.0
 var _serial := 0
 
 
-func drive(dt: float, center: Vector3, forward: Vector3, skidding: bool, charge: float, tint: Color, body_scale := 1.0) -> void:
-	if not skidding and _marks == null:
+func drive(dt: float, ground: Transform3D, skidding: bool, charge: float, tint: Color, contact: Vector3) -> void:
+	# Contact holds signed shoulder load, rail impact strength, and a one-tick landing strength.
+	if not skidding and contact.is_zero_approx() and _marks == null:
 		return
 	if _marks == null:
 		_build_batches()
 	_time += dt
 	_spray_timer -= dt
 	_puff_timer -= dt
+	_rail_timer -= dt
+
+	var lateral := ground.basis.x.normalized()
+	var forward := ground.basis.z.normalized()
+	var up := ground.basis.y.normalized()
+	var left := ground * Vector3(-0.79, -0.024, -0.81)
+	var right := ground * Vector3(0.79, -0.024, -0.81)
 
 	if skidding:
-		var lateral := Vector3(forward.z, 0.0, -forward.x)
-		var rear := center - forward * (0.81 * body_scale) - Vector3.UP * 0.024
-		var left := rear - lateral * (0.79 * body_scale)
-		var right := rear + lateral * (0.79 * body_scale)
 		var travel := maxf(_left.distance_squared_to(left), _right.distance_squared_to(right))
 		if not _has_contacts:
 			_left = left
 			_right = right
 			_has_contacts = true
 		elif travel > 0.07:
-			_add_mark(_left, left)
-			_add_mark(_right, right)
+			_add_mark(_left, left, up)
+			_add_mark(_right, right, up)
 			_left = left
 			_right = right
 
@@ -71,6 +79,17 @@ func drive(dt: float, center: Vector3, forward: Vector3, skidding: bool, charge:
 	else:
 		_has_contacts = false
 
+	var outside := left if contact.x < 0.0 else right
+	var outward := lateral * signf(contact.x)
+	if absf(contact.x) > 0.35 and not skidding and _puff_timer <= 0.0:
+		_puff_timer = PUFF_INTERVAL * 1.5
+		_emit_puff(outside, outward, forward, absf(contact.x) * 0.46)
+	if contact.y > 0.32 and _rail_timer <= 0.0:
+		_rail_timer = RAIL_INTERVAL
+		_emit_sparks(outside + outward * 0.16 + up * 0.16, -outward, forward, contact.y * 0.5, RAIL_TINT)
+	if contact.z > 0.0:
+		_emit_puff(left, -lateral, forward, contact.z * 0.72)
+		_emit_puff(right, lateral, forward, contact.z * 0.72)
 	_update_batches(dt)
 
 
@@ -114,7 +133,7 @@ func _batch(mesh: Mesh, material: Material, capacity: int) -> MultiMesh:
 	return batch
 
 
-func _add_mark(from: Vector3, to: Vector3) -> void:
+func _add_mark(from: Vector3, to: Vector3, normal: Vector3) -> void:
 	var displacement := to - from
 	var length := displacement.length()
 	if length < 0.06 or length > 1.45:
@@ -122,7 +141,7 @@ func _add_mark(from: Vector3, to: Vector3) -> void:
 	if _mark_transforms.size() == MAX_MARKS:
 		_mark_transforms.pop_front()
 		_mark_expiry.pop_front()
-	var basis := Basis.looking_at(displacement, Vector3.UP).scaled_local(Vector3(0.18, 1.0, length + 0.14))
+	var basis := Basis.looking_at(displacement, normal).scaled_local(Vector3(0.18, 1.0, length + 0.14))
 	_mark_transforms.append(Transform3D(basis, from.lerp(to, 0.5)))
 	_mark_expiry.append(_time + MARK_LIFETIME)
 
@@ -143,12 +162,13 @@ func _emit_sparks(contact: Vector3, away: Vector3, forward: Vector3, charge: flo
 		_spark_colors.append(tint.srgb_to_linear())
 
 
-func _emit_puff(contact: Vector3, away: Vector3, forward: Vector3) -> void:
+func _emit_puff(contact: Vector3, away: Vector3, forward: Vector3, strength := 1.0) -> void:
 	if _puffs.size() >= MAX_PUFFS:
 		return
 	var puff := Puff.new()
 	puff.position = contact + Vector3.UP * 0.17
 	puff.velocity = -forward * 2.9 + away * 0.65 + Vector3.UP * 0.55
+	puff.strength = strength
 	_puffs.append(puff)
 
 
@@ -165,9 +185,9 @@ func _update_smoke(dt: float) -> void:
 	for index in _puffs.size():
 		var puff := _puffs[index]
 		var phase := puff.age / PUFF_LIFETIME
-		var diameter := lerpf(0.48, 1.12, phase)
+		var diameter := lerpf(0.48, 1.12, phase) * lerpf(0.54, 1.0, puff.strength)
 		_smoke.set_instance_transform(index, Transform3D(Basis.from_scale(Vector3.ONE * diameter), puff.position))
-		_smoke.set_instance_color(index, Color(0.64, 0.60, 0.54, 0.54 * (1.0 - phase)))
+		_smoke.set_instance_color(index, Color(0.64, 0.60, 0.54, puff.strength * 0.54 * (1.0 - phase)))
 
 
 func _update_batches(dt: float) -> void:

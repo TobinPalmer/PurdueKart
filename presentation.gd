@@ -136,7 +136,6 @@ func setup(world: Node3D, sun: DirectionalLight3D, environment: Environment) -> 
 	environment.volumetric_fog_temporal_reprojection_amount = 0.75
 	environment.volumetric_fog_sky_affect = 0.0
 	if _forward_plus:
-		RenderingServer.environment_set_sdfgi_ray_count(RenderingServer.ENV_SDFGI_RAY_COUNT_64)
 		RenderingServer.environment_set_sdfgi_frames_to_update_light(RenderingServer.ENV_SDFGI_UPDATE_LIGHT_IN_16_FRAMES)
 	world.get_world_3d().environment = environment
 	set_course_lighting(0)
@@ -184,12 +183,12 @@ func _apply_daylight() -> void:
 	var photographic: bool = _features.photographic_sky and _panorama_material != null
 	_sun.rotation_degrees = Vector3(PANORAMA_SUN_ELEVATION if photographic else (-48.0 if _union else -28.0), -48.0, 0.0)
 	_sun.light_color = Color("#fff4e7") if _union else (Color("#ffead7") if photographic else Color("#ffe2c5"))
-	_sun.light_energy = (1.78 if photographic else 1.66) if _forward_plus else (0.89 if photographic else 0.77)
+	_sun.light_energy = (1.66 if photographic else 1.62) if _forward_plus else (0.89 if photographic else 0.77)
 	if _course_style >= 2:
 		_sun.light_color = OUTPOST_LIGHT[_course_style - 2][2]
 		_sun.light_energy *= float(OUTPOST_LIGHT[_course_style - 2][5])
 	if photographic:
-		_panorama_material.energy_multiplier = 0.80 if _union else 0.67
+		_panorama_material.energy_multiplier = 0.73 if _union else 0.67
 		_environment.sky.sky_material = _panorama_material
 		# The sky texture uses atan2(x, -z) for azimuth. Match its sun to the shadow direction.
 		var sun_direction := _sun.basis.z
@@ -348,24 +347,24 @@ func _apply_world_quality(split: bool) -> void:
 	_environment.sky.radiance_size = Sky.RADIANCE_SIZE_256 if ultra else (Sky.RADIANCE_SIZE_128 if high else Sky.RADIANCE_SIZE_64)
 	_apply_daylight()
 
-	var near_shadows := (split and not ultra) or performance
+	var near_shadows := split or performance
 	_sun.shadow_enabled = _features.shadows
 	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if near_shadows else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	var shadow_ranges := [62.0, 95.0, 110.0, 130.0] if split else [78.0, 115.0, 140.0, 170.0]
 	_sun.directional_shadow_max_distance = shadow_ranges[_quality]
-	_sun.directional_shadow_split_1 = 0.135 if near_shadows else (0.065 if ultra else 0.09)
-	_sun.shadow_bias = 0.045 if high else 0.075
-	_sun.shadow_normal_bias = 0.85 if ultra else 1.35
+	_sun.directional_shadow_split_1 = 0.17 if split else (0.135 if performance else 0.075)
+	_sun.shadow_bias = 0.035 if high else 0.055
+	_sun.shadow_normal_bias = 0.65 if high else 0.94
 	var soft_shadows: bool = _forward_plus and _features.soft_shadows
 	# The shared low-cost filter still softens shadows without PCSS in split-screen.
-	_sun.light_angular_distance = 0.53 if soft_shadows and (not split or ultra) else 0.0
+	_sun.light_angular_distance = 0.53 if soft_shadows and not split else 0.0
 	_environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY if _forward_plus else Environment.AMBIENT_SOURCE_COLOR
 	_environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY if _features.reflections else Environment.REFLECTION_SOURCE_DISABLED
 	_environment.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	_environment.tonemap_exposure = 1.0
 	if _features.film_tonemap:
 		_environment.tonemap_mode = Environment.TONE_MAPPER_AGX if ultra else Environment.TONE_MAPPER_FILMIC
-		_environment.tonemap_exposure = (1.16 if ultra else 1.12) if _forward_plus else 0.89
+		_environment.tonemap_exposure = (1.08 if ultra else 1.05) if _forward_plus else 0.89
 	_environment.tonemap_white = 1.75 if _forward_plus else 1.0
 	_environment.tonemap_agx_white = 8.0
 	_environment.tonemap_agx_contrast = 1.08
@@ -375,8 +374,8 @@ func _apply_world_quality(split: bool) -> void:
 	_environment.volumetric_fog_enabled = _forward_plus and _features.volumetric_fog
 	_environment.sdfgi_enabled = _forward_plus and _features.global_illumination
 	_environment.ssao_enabled = supports_feature("ambient_occlusion") and _features.ambient_occlusion
-	_environment.ssao_radius = 1.10 if ultra else 0.88
-	_environment.ssao_intensity = 1.48 if ultra else 1.25
+	_environment.ssao_radius = 0.88 if ultra else 0.68
+	_environment.ssao_intensity = 1.42 if ultra else 1.22
 	_environment.ssao_detail = 0.72 if ultra else 0.55
 	_environment.ssao_light_affect = 0.0 if ultra else 0.09
 	_environment.ssao_ao_channel_affect = 0.25
@@ -385,26 +384,31 @@ func _apply_world_quality(split: bool) -> void:
 	_environment.ssil_intensity = 0.57 if ultra else 0.43
 	_environment.ssil_sharpness = 0.88
 	_environment.ssr_enabled = _forward_plus and _features.reflections
-	_environment.ssr_max_steps = 96 if ultra else 48
+	_environment.ssr_max_steps = 80 if ultra and not split else 48
+	# Blend long screen-space rays toward the cached sky to soften camera-dependent changes.
+	_environment.ssr_fade_out = 2.8
 	_environment.ssr_depth_tolerance = 0.22
 	_environment.glow_enabled = _features.glow
 	_environment.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
 	_environment.glow_intensity = 0.10 if ultra else 0.13
 	_environment.glow_hdr_threshold = 1.45
 	if _forward_plus:
-		var atlas_size := 2048 if performance else (8192 if ultra else 4096)
+		var full_effect_buffers := ultra and not split
+		RenderingServer.environment_set_sdfgi_ray_count(
+			RenderingServer.ENV_SDFGI_RAY_COUNT_32 if split else RenderingServer.ENV_SDFGI_RAY_COUNT_64)
+		var atlas_size := 2048 if performance else (8192 if ultra and not split else 4096)
 		RenderingServer.directional_shadow_atlas_set_size(atlas_size if _features.shadows else 0, not high)
 		var shadow_filter := RenderingServer.SHADOW_QUALITY_HARD
 		if soft_shadows:
-			shadow_filter = RenderingServer.SHADOW_QUALITY_SOFT_HIGH if ultra else RenderingServer.SHADOW_QUALITY_SOFT_LOW
+			shadow_filter = RenderingServer.SHADOW_QUALITY_SOFT_HIGH if full_effect_buffers else RenderingServer.SHADOW_QUALITY_SOFT_LOW
 		RenderingServer.directional_soft_shadow_filter_set_quality(shadow_filter)
 		RenderingServer.positional_soft_shadow_filter_set_quality(shadow_filter)
 		RenderingServer.environment_set_ssao_quality(
 			RenderingServer.ENV_SSAO_QUALITY_HIGH if high else RenderingServer.ENV_SSAO_QUALITY_MEDIUM,
-			not ultra, 0.5, 2, 45.0 if ultra else 50.0, 200.0 if ultra else 300.0)
+			not full_effect_buffers, 0.5, 2, 45.0 if ultra else 50.0, 200.0 if ultra else 300.0)
 		RenderingServer.environment_set_ssil_quality(
 			RenderingServer.ENV_SSIL_QUALITY_HIGH if ultra else RenderingServer.ENV_SSIL_QUALITY_MEDIUM,
-			not ultra, 0.5, 4, 40.0 if ultra else 50.0, 160.0 if ultra else 300.0)
+			not full_effect_buffers, 0.5, 4, 40.0 if ultra else 50.0, 160.0 if ultra else 300.0)
 
 
 func follow(camera: Camera3D, kart_position: Vector3, heading: float, speed: float,
