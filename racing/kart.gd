@@ -24,6 +24,7 @@ const COIN_LOSS := 3
 const COIN_LOSS_COOLDOWN := 0.45
 const BOOST_SPEED := 32.0
 const PICKUP_FRACTIONS := [0.28, 0.65]
+const RACE_BODY_SCALE := 0.82
 const KART_RADIUS := 1.42
 const RAIL_MARKER_DEPTH := 0.11
 const MAX_SWEEP_STEP := 0.55
@@ -32,6 +33,7 @@ const CONTACT_HALF_LENGTH := 1.18
 const CONTACT_DURATION := 0.48
 const MIN_HANDLING_SCALE := 0.6
 const MAX_HANDLING_SCALE := 1.4
+const STEERING_BASE_SCALE := 0.8
 const STEER_RISE_RATE := 8.5
 const STEER_RETURN_RATE := 13.5
 const SLIPSTREAM_RANGE := 20.0
@@ -419,7 +421,7 @@ func _update_held_item() -> void:
 	_held_item.show_item("" if finished else item_name)
 	if _held_item.visible:
 		# The hand carries the capsule, with its faces aligned along the kart.
-		_held_item.global_basis = _driver.global_basis.orthonormalized()
+		_held_item.global_basis = _driver.global_basis.orthonormalized().scaled_local(scale)
 
 
 static func resolve_contacts(karts: Array, impact_callback: Callable = Callable()) -> void:
@@ -431,7 +433,8 @@ static func resolve_contacts(karts: Array, impact_callback: Callable = Callable(
 			var b: Node3D = karts[second]
 			if b.finished or a.position.distance_squared_to(b.position) > 10.24:
 				continue
-			if absf(a.position.y + a._contact_shell.origin.y - b.position.y - b._contact_shell.origin.y) >= 0.64:
+			if absf(a.position.y + a._contact_shell.origin.y * a.scale.y - b.position.y
+					- b._contact_shell.origin.y * b.scale.y) >= 0.32 * (a.scale.y + b.scale.y):
 				continue
 			var displacement := _contact_displacement(a, b)
 			if displacement.is_zero_approx():
@@ -481,8 +484,8 @@ static func _contact_displacement(a: Node3D, b: Node3D) -> Vector2:
 	var minimum := INF
 	var normal := Vector2.ZERO
 	for axis: Vector2 in [right_a, forward_a, right_b, forward_b]:
-		var support := CONTACT_HALF_WIDTH * (absf(axis.dot(right_a)) + absf(axis.dot(right_b)))
-		support += CONTACT_HALF_LENGTH * (absf(axis.dot(forward_a)) + absf(axis.dot(forward_b)))
+		var support := CONTACT_HALF_WIDTH * (absf(axis.dot(right_a)) * a.scale.x + absf(axis.dot(right_b)) * b.scale.x)
+		support += CONTACT_HALF_LENGTH * (absf(axis.dot(forward_a)) * a.scale.z + absf(axis.dot(forward_b)) * b.scale.z)
 		var along := center_delta.dot(axis)
 		var penetration := support - absf(along)
 		if penetration <= 0.0:
@@ -495,7 +498,7 @@ static func _contact_displacement(a: Node3D, b: Node3D) -> Vector2:
 
 func _contact_pose() -> Vector3:
 	var chassis := _contact_shell * Vector3(0.0, 0.38, 0.0)
-	var center := position + Basis(Vector3.UP, heading) * chassis
+	var center := position + Basis(Vector3.UP, heading) * (chassis * scale)
 	return Vector3(center.x, center.z, heading + _contact_yaw)
 
 
@@ -540,7 +543,7 @@ func _progressive_steer(input: float, dt: float) -> float:
 	var returning := absf(target) < absf(_steer_response)
 	var reversing := target * _steer_response < 0.0
 	var rate := STEER_RETURN_RATE if returning or reversing else STEER_RISE_RATE
-	rate *= handling.y if drifting else handling.x
+	rate *= handling.y if drifting else handling.x * STEERING_BASE_SCALE
 	_steer_response = move_toward(_steer_response, target, dt * rate)
 	return _steer_response
 
@@ -643,7 +646,7 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 		var high_speed := smoothstep(15.0, BOOST_SPEED, absf(speed))
 		turn_rate *= lerpf(1.0, 0.73 if not drifting else 0.88, high_speed)
 		if not drifting:
-			turn_rate *= handling.x
+			turn_rate *= handling.x * STEERING_BASE_SCALE
 	if drifting:
 		turn_rate *= DRIFT_TURN_SCALE * handling.y
 		var steer_into_drift := turn_input * _drift_sign
@@ -862,7 +865,7 @@ func _corridor_radius(distance := INF) -> float:
 		var index := _segment_at(wrapped)
 		var ratio := inverse_lerp(_distances[index], _distances[index + 1], wrapped)
 		width = lerpf(_course_widths[index], _course_widths[(index + 1) % _route.size()], ratio)
-	return maxf(0.25, width - RAIL_MARKER_DEPTH - KART_RADIUS)
+	return maxf(0.25, width - RAIL_MARKER_DEPTH - KART_RADIUS * scale.x)
 
 
 func _bank_angle(distance: float) -> float:
@@ -1581,7 +1584,7 @@ func _animate(dt: float, steer: float, moving := true) -> void:
 		pivot.rotation.y = lerpf(pivot.rotation.y, steer * 0.44, minf(dt * 13.0, 1.0))
 	for tire in _tires:
 		if moving:
-			tire.rotation.x = wrapf(tire.rotation.x + speed * dt / 0.326, -PI, PI)
+			tire.rotation.x = wrapf(tire.rotation.x + speed * dt / (0.326 * scale.x), -PI, PI)
 	for flame in _boost_flames:
 		flame.visible = moving and boost_time > 0.0
 		flame.scale.z = 0.87 + 0.22 * sin(_visual_age * 48.0)
@@ -1591,4 +1594,4 @@ func _animate(dt: float, steer: float, moving := true) -> void:
 	elif drift_charge >= MIN_DRIFT_CHARGE:
 		spark_tint = READY_DRIFT_TINT
 	_skids.drive(dt, global_position, Vector3(sin(heading), 0.0, cos(heading)),
-		moving and not _airborne() and drifting and absf(speed) > 6.0, drift_charge, spark_tint)
+		moving and not _airborne() and drifting and absf(speed) > 6.0, drift_charge, spark_tint, scale.x)

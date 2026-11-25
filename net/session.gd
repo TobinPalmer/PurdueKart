@@ -120,8 +120,16 @@ func publish_coins(dt: float, available: PackedByteArray, karts: Array) -> void:
 	_receive_coin_state.rpc_id(_remote_peer, _race_id, available, counts)
 
 
+func _controls_current() -> bool:
+	return connected and Time.get_ticks_msec() - _last_input_ticks <= CONTROL_TIMEOUT_MS
+
+
+func remote_throttle() -> float:
+	return _remote_axes.x if _controls_current() else 0.0
+
+
 func remote_controls() -> Array:
-	if not connected or Time.get_ticks_msec() - _last_input_ticks > CONTROL_TIMEOUT_MS:
+	if not _controls_current():
 		_remote_axes = Vector2.ZERO
 		_remote_drift = false
 	var controls := [_remote_axes.x, _remote_axes.y, _remote_drift, _remote_item, false, _remote_trick]

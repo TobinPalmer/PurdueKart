@@ -4,6 +4,7 @@ const Presentation = preload("res://presentation.gd")
 var presentation := Presentation.new()
 const Spectators = preload("res://race_day/spectators.gd")
 const Campus = preload("res://map/campus.gd")
+const CourseRoute := preload("res://map/course_route.gd")
 const Kart = preload("res://racing/kart.gd")
 const Pickups = preload("res://racing/pickups.gd")
 const Interface = preload("res://ui/interface.gd")
@@ -25,6 +26,9 @@ const TRICK_KEYS := [KEY_Q, KEY_CTRL]
 const REAR_VIEW_KEYS := [KEY_C, KEY_SLASH]
 const STEER_DEAD_ZONE := 0.12
 const SPLIT_SCREEN_FPS := 60
+const LAUNCH_BOOST_SPEED := 11.0
+const LAUNCH_BOOST_TIME := 0.75
+const LAUNCH_THROTTLE := 0.5
 const PRIX_RACE_LIMIT := 240.0
 const PRIX_FIRST_FINISH_WINDOW := 45.0
 
@@ -59,6 +63,8 @@ var course := 0
 var players := 1
 var elapsed := 0.0
 var countdown := 0.0
+var _launch_held: Array[bool] = [false, false]
+var _launch_ready: Array[bool] = [false, false]
 var go_timer := 0.0
 var hud_timer := 0.0
 var menu_angle := 0.0
@@ -434,7 +440,7 @@ func _start_event(index: int, human_count: int) -> void:
 	spectators.visible = not in_battle
 	pads.visible = not _time_trial and not in_battle
 	var route: PackedVector3Array = battle.arena.route if in_battle else campus.route
-	var width: float = BattleRound.Arena.ROAD_HALF_WIDTH if in_battle else 4.75
+	var width: float = (BattleRound.Arena.ROAD_HALF_WIDTH if in_battle else 4.75) * CourseRoute.WORLD_SCALE
 	var widths: PackedFloat32Array = battle.arena.route_widths if in_battle else campus.route_widths
 	var devices: Array[Vector2i] = battle.arena.course_devices if in_battle else campus.course_devices
 	item_field.configure_route(route, width, widths)
@@ -449,11 +455,12 @@ func _start_event(index: int, human_count: int) -> void:
 	var driver_ids := _race_driver_models()
 	for i in (1 if _time_trial else 6):
 		var kart = Kart.new()
+		kart.scale = Vector3.ONE * Kart.RACE_BODY_SCALE
 		world.add_child(kart)
 		kart.road_half_width = width
 		kart.setup(route, i, PAINT[i], i >= players, 0, 0, driver_ids[i])
 		var landing: int = -1 if in_battle else campus.flight.y
-		var glide_span: float = battle.arena.glide_span if in_battle else 40.0
+		var glide_span: float = battle.arena.glide_span if in_battle else 40.0 * CourseRoute.WORLD_SCALE
 		if in_battle:
 			kart.configure_course(widths, devices, landing, glide_span)
 		else:
@@ -488,6 +495,8 @@ func _start_event(index: int, human_count: int) -> void:
 	finish_times.clear()
 	elapsed = 0
 	countdown = 3
+	_launch_held.fill(false)
+	_launch_ready.fill(false)
 	hud_timer = 0
 	state = "grid"
 	rows.clear()
@@ -771,6 +780,28 @@ func refresh_hud():
 				ui.show_battle_stats(screen, battle_mode, entry.points, entry.shields, battle.rules.get_time_left(), entry.rank)
 				break
 
+func _sample_launch_inputs() -> void:
+	var in_window := ceili(countdown) == 2
+	for i in players:
+		var throttle: float = lan.remote_throttle() if networked and i == 1 else controls(i, false)[0]
+		var held := throttle >= LAUNCH_THROTTLE
+		if not held:
+			_launch_ready[i] = false
+		elif not _launch_held[i]:
+			_launch_ready[i] = in_window
+		_launch_held[i] = held
+
+
+func _apply_launch_boosts() -> void:
+	for i in players:
+		if not _launch_ready[i]:
+			continue
+		karts[i].speed = LAUNCH_BOOST_SPEED
+		karts[i].boost_time = LAUNCH_BOOST_TIME
+		if not networked or i == local_index:
+			ui.notice(0 if networked else i, "LAUNCH BOOST")
+
+
 func _physics_process(dt):
 	var racing := state == "race" and not client_overlay
 	spectators.update_listener(karts[local_index].position if racing else Vector3.ZERO, racing)
@@ -796,9 +827,10 @@ func _physics_process(dt):
 	if state == "menu":
 		menu_angle += dt * 0.08
 		var center:Vector3 = campus.route[0]
-		cameras[0].position = center + Vector3(36*cos(menu_angle),29,36*sin(menu_angle))
+		cameras[0].position = center + Vector3(36 * cos(menu_angle), 29, 36 * sin(menu_angle)) * CourseRoute.WORLD_SCALE
 		cameras[0].look_at(center)
 	elif state == "grid":
+		_sample_launch_inputs()
 		for kart in karts:
 			kart.animate_stopped(dt)
 		audio.drive(karts,[0,1] if players==2 and not networked else [0])
@@ -808,6 +840,7 @@ func _physics_process(dt):
 			state = "race"
 			go_timer = 1.0
 			ui.banner("GO!")
+			_apply_launch_boosts()
 			audio.cue(&"go")
 			audio.music_scene(&"race")
 		elif ceili(countdown) != prev:
@@ -954,12 +987,12 @@ func end_race():
 		var score := "%.2f s" % float(finish_times[i]) if finish_times.has(i) else "Racing · Lap %d" % karts[i].lap
 		if finish_times.has(i) and i < players and (not networked or i == local_index):
 			var record_key := str(course)
-			var stored: Variant = records.get_value("best_time_v2", record_key, INF)
+			var stored: Variant = records.get_value("best_time_v3", record_key, INF)
 			var best := INF
 			if (stored is float or stored is int) and is_finite(stored) and stored > 0:
 				best = float(stored)
 			if finish_times[i] < best:
-				records.set_value("best_time_v2",record_key,finish_times[i])
+				records.set_value("best_time_v3",record_key,finish_times[i])
 				if not records_path.is_empty(): records.save(records_path)
 				score += "    COURSE BEST"
 			else:
@@ -1015,13 +1048,13 @@ func _grand_prix_tie_note(leader: int, challenger: int) -> String:
 func _show_trial_results() -> void:
 	var time: float = finish_times[0]
 	var key := str(course)
-	var previous: Variant = records.get_value("time_trial_v2", key, INF)
+	var previous: Variant = records.get_value("time_trial_v3", key, INF)
 	var best := INF
 	if (previous is float or previous is int) and is_finite(previous) and previous > 0:
 		best = float(previous)
 	var lines := ["TIME   %.2f s" % time]
 	if time < best:
-		records.set_value("time_trial_v2", key, time)
+		records.set_value("time_trial_v3", key, time)
 		if not records_path.is_empty():
 			records.save(records_path)
 		lines.append("PERSONAL BEST")
@@ -1160,6 +1193,8 @@ func receive_snapshot(next:String, time:float, count:float, go:float, times:Dict
 		end_race()
 	elif state != "results":
 		ui.banner("HOST PAUSED" if state=="paused" else (str(ceili(count)) if state=="grid" else ("GO!" if go>0 else "")))
+		if old == "grid" and state == "race" and karts[local_index].boost_time > 0.0:
+			ui.notice(0, "LAUNCH BOOST")
 		if state=="paused": audio.engine(0,false)
 		refresh_hud()
 

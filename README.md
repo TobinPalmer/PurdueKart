@@ -36,31 +36,33 @@ godot4 --path .
 | Air trick | Space (or Q) | Shift (or Ctrl) | RB / R1 |
 | Pause | Escape | Escape | Start |
 
+For a launch boost, press and hold accelerate when **2** appears on the starting countdown. Keep holding through **GO**.
+
 The arrow keys also drive in Solo and LAN. To slide, turn while holding the drift button or while pressing accelerate and brake together. Steer into the drift to tighten the arc or countersteer to widen it. Holding a drift always curves your travel in the chosen direction, even under full countersteer; release it to drive straight. Release the drift before starting one in the opposite direction. Only clean cornering builds charge. Release drift when **Boost Ready** appears, or hold for **Full Charge** and a longer boost. A rail hit or a hard kart impact wipes the charge.
 
 Drive over track pads to boost, bounce, or deploy your glider. Tap Space (Shift for Player 2, RB / R1 on controller) as you take off or while airborne for a boost on a clean landing. On a glider ramp, a tap just before takeoff starts the trick animation and gives a speed burst as the glider opens. Hard wall impacts shed much more speed than light scrapes.
 
 Collect track pickups to hold up to two items. Use Item spends one charge from the active slot. The driver holds the active item in their right hand. When its charges run out, the **Next** item moves into its place. The pickup pool changes with race position. Use Safety Flag to block hits or Bell Burst to clear nearby hazards. Press **M** to toggle the soundtrack. Each course saves its best race time locally.
 
-Open **Handling** from the main menu or pause screen to adjust steering speed, drift turn speed, and how much speed you retain in a slide. Each setting runs from 60% to 140% and saves on your device. In LAN play, the host applies each driver’s settings to their own kart.
+Open **Handling** from the main menu or pause screen to adjust steering speed, drift turn speed, and how much speed you retain in a slide. Each setting runs from 60% to 140% and saves on your device. Steering at the new 100% feels like the former 80%. In LAN play, the host applies each driver’s settings to their own kart.
 
 **Choose Driver** opens the 18-racer roster. Split screen saves a separate choice for Player 2. A LAN guest chooses their driver on their own main menu before joining.
 
 ## Courses and coins
 
-All courses run three laps. Bell Tower Circuit and Union Run make up the Campus Cup. Choose any of the three new courses to start the Regional Cup from that course.
+All courses run three laps. The courses and battle arena use a more compact scale, and the karts are smaller relative to the surrounding buildings. Bell Tower Circuit and Union Run make up the Campus Cup. Choose any of the three new courses to start the Regional Cup from that course.
 
 | Course | Approx. lap | Highlights |
 | --- | ---: | --- |
-| Bell Tower Circuit | 1,075 m | Boiler loading yard, steam tunnel, bounce straight |
-| Union Run | 847 m | Lantern garden, glass arcade, elevated banking |
-| Wabash Floodway | 1,094 m | Spillway gates, river levees, flood control gallery |
-| Foundry Shift | 1,250 m | Crane crossing, fabrication halls, casting tunnel |
-| Observatory Ridge | 1,159 m | Radio dishes, wooded ridge, glider run |
+| Bell Tower Circuit | 967 m | Boiler loading yard, steam tunnel, bounce straight |
+| Union Run | 763 m | Lantern garden, glass arcade, elevated banking |
+| Wabash Floodway | 985 m | Spillway gates, river levees, flood control gallery |
+| Foundry Shift | 1,125 m | Crane crossing, fabrication halls, casting tunnel |
+| Observatory Ridge | 1,043 m | Radio dishes, wooded ridge, glider run |
 
 Cyan edge strips mark magnetic banks. A kart-to-kart bump on the bank gives both drivers a short boost. Narrow speed strips reward lining up on the correct side of the track. Watch for marked service crossings where vehicles move across the driving line.
 
-Track coins give a small speed kick and raise normal top speed by 0.12 m/s each, up to 5% with ten. The HUD shows your count. Hard hits and recovery cost up to three coins, while track pickups respawn after eight seconds. A Medallion from an item box gives two coins. Time Trial also uses track coins. Battle keeps its own scoring. Records for the old layouts stay in the save file, and the longer courses keep separate records.
+Track coins give a small speed kick and raise normal top speed by 0.12 m/s each, up to 5% with ten. The HUD shows your count. Hard hits and recovery cost up to three coins, while track pickups respawn after eight seconds. A Medallion from an item box gives two coins. Time Trial also uses track coins. Battle keeps its own scoring. Records for the old layouts stay in the save file, and the compact layouts keep separate records.
 
 ## Graphics
 

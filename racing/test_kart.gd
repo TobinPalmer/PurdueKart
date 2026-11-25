@@ -66,20 +66,20 @@ func _check_player_steering_and_contacts() -> bool:
 	var start_heading := player.heading
 	player.step(STEP, 1.0, 1.0, false, false, false)
 	var tap := absf(angle_difference(start_heading, player.heading))
-	for frame in 7:
+	for frame in 8:
 		player.step(STEP, 1.0, 1.0, false, false, false)
 	var held := absf(player._steer_response)
 	var passed := _check(tap > 0.002 and tap < 0.009 and held > 0.95,
 		"Keyboard taps should trim the line and a held key should quickly reach full lock")
 	var release_heading := player.heading
-	for frame in 6:
+	for frame in 8:
 		player.step(STEP, 1.0, 0.0, false, false, false)
 	passed = _check(is_zero_approx(player._steer_response)
 		and absf(angle_difference(release_heading, player.heading)) < 0.07,
 		"Releasing the steering should return to neutral without a long yaw tail") and passed
 	_stage_kart(player, 30.0, 0.0, 15.0)
 	player.step(STEP, 1.0, 0.25, false, false, false)
-	passed = _check(player._steer_response > 0.12 and player._steer_response < 0.16,
+	passed = _check(player._steer_response > 0.11 and player._steer_response < 0.16,
 		"Small stick inputs should stay proportional with extra precision near center") and passed
 	player.step(STEP, 1.0, -1.0, true, false, false)
 	passed = _check(player._steer_response < 0.0 and player.drifting and player._drift_sign < 0.0,

@@ -18,6 +18,9 @@ func _run() -> void:
 		game.ui.battle_requested.emit(mode, 2)
 		_check(game.state == "grid" and game.cameras.size() == 2, "Battle starts with two views")
 		_check(game.battle.visible and not game.campus.visible and not game.pads.visible, "Arena replaces the race scene")
+		if mode == 0:
+			await physics_frame
+			_check_scaled_layout(game.battle)
 		for kart in game.karts:
 			kart._bot = true
 		var go: float = game.countdown
@@ -40,6 +43,24 @@ func _run() -> void:
 	if _errors == 0:
 		print("Battle flow checks passed")
 	quit(int(_errors > 0))
+
+
+func _check_scaled_layout(battle: Node3D) -> void:
+	var arena: Node3D = battle.arena
+	var lane_scale := Battle.CourseRoute.WORLD_SCALE
+	var road_point: Vector3 = arena.route[1]
+	var ray := PhysicsRayQueryParameters3D.create(road_point + Vector3.UP,
+		road_point + Vector3.DOWN, Battle.Arena.CAMERA_COLLISION_MASK)
+	var hit := arena.get_world_3d().direct_space_state.intersect_ray(ray)
+	_check(not hit.is_empty() and road_point.distance_to(hit.position) < 0.025,
+		"Battle kart route and scaled asphalt collision share the same height")
+	var ring: Vector3 = arena.item_positions[0]
+	var marker: MeshInstance3D = battle._items[0]
+	_check(marker.global_position.is_equal_approx(ring + Vector3.UP * (0.66 * lane_scale)),
+		"Battle item visual floats above the scaled collection point")
+	_check(is_equal_approx(arena.route_widths[0], 8.65 * lane_scale)
+		and is_equal_approx(arena.glide_span, 30.0 * lane_scale),
+		"Battle road width and glide span use the same scale")
 
 
 func _check(condition: bool, message: String) -> void:

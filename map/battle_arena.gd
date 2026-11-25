@@ -4,6 +4,7 @@ extends Node3D
 const SURFACE := preload("res://map/campus_surface.gdshader")
 const CAMPUS_DETAIL := preload("res://art/surface/campus-detail.png")
 const FOLIAGE := preload("res://map/foliage_cards.gdshader")
+const CourseRoute := preload("res://map/course_route.gd")
 const TITLE := "Foundry Proving Loop"
 const ROAD_HALF_WIDTH := 9.0
 const CAMERA_COLLISION_MASK := 1 << 2
@@ -18,11 +19,12 @@ const _TRENCH_END := 42
 const _TRENCH_LEFT := -38.0
 const _TRENCH_RIGHT := -15.0
 const _GRADE := -0.09
+const _CHECKPOINT_SAMPLES := [10, 14, 23, 33, 42, 51]
 
 var route := PackedVector3Array()
 var route_widths := PackedFloat32Array()
 var course_devices: Array[Vector2i] = [Vector2i(1, 2), Vector2i(18, 1), Vector2i(39, 0), Vector2i(47, 3)]
-var glide_span := 30.0
+var glide_span := 30.0 * CourseRoute.WORLD_SCALE
 var checkpoint_positions := PackedVector3Array()
 var checkpoint_directions := PackedVector3Array()
 var collection_positions := PackedVector3Array()
@@ -32,8 +34,8 @@ var _checkpoint_markers: Node3D
 var _collection_markers: Node3D
 
 
-## Layout points are local to the arena. Mount it at the shared world's origin
-## when supplying them to the karts, item field and battle rules.
+## Build from authored coordinates, then publish the scaled layout for gameplay.
+## The arena is mounted at the shared world's origin.
 func build(show_checkpoints: bool = false, show_collection: bool = false) -> void:
 	if route.is_empty():
 		_build_layout()
@@ -41,8 +43,23 @@ func build(show_checkpoints: bool = false, show_collection: bool = false) -> voi
 		_build_facilities()
 		_build_track_features()
 		_build_markers()
+		_publish_scaled_layout()
 	_checkpoint_markers.visible = show_checkpoints
 	_collection_markers.visible = show_collection
+
+
+func checkpoint_half_width(index: int) -> float:
+	return route_widths[_CHECKPOINT_SAMPLES[index]]
+
+
+func _publish_scaled_layout() -> void:
+	scale = Vector3.ONE * CourseRoute.WORLD_SCALE
+	route = transform * route
+	checkpoint_positions = transform * checkpoint_positions
+	collection_positions = transform * collection_positions
+	item_positions = transform * item_positions
+	for i in route_widths.size():
+		route_widths[i] *= CourseRoute.WORLD_SCALE
 
 
 func _build_layout() -> void:
@@ -66,7 +83,7 @@ func _build_layout() -> void:
 		[9.0, 9.0, 8.94, 8.90, 8.92, 8.98, 9.0])
 	# Match the approaching grid ramp across the wrap seam.
 	_set_profile(54, [0.0, 0.22], [8.95, 8.78])
-	for index: int in [10, 14, 23, 33, 42, 51]:
+	for index: int in _CHECKPOINT_SAMPLES:
 		checkpoint_positions.append(route[index])
 		checkpoint_directions.append(Vector3.UP.cross(_edge_at(index)).normalized())
 	for index: int in [11, 17, 25, 36, 45, 53]:
@@ -529,7 +546,7 @@ func _build_markers() -> void:
 	var gold := _material("Sector gate panels", Color("#e5b555"), 0.15, 0.72)
 	for i in checkpoint_positions.size():
 		var point := checkpoint_positions[i]
-		var index := route.find(point)
+		var index: int = _CHECKPOINT_SAMPLES[i]
 		var right := _edge_at(index).normalized()
 		var forward := checkpoint_directions[i]
 		var width := route_widths[index]

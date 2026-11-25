@@ -1,5 +1,7 @@
 extends RefCounted
 
+const CourseRoute := preload("res://map/course_route.gd")
+
 enum Quality { PERFORMANCE, BALANCED, HIGH, ULTRA }
 
 const DAYLIGHT_PANORAMA := "res://art/lighting/kloofendal-daylight.hdr"
@@ -89,7 +91,7 @@ var _camera_query := PhysicsShapeQueryParameters3D.new()
 
 func _init() -> void:
 	var probe := SphereShape3D.new()
-	probe.radius = CAMERA_CLEARANCE
+	probe.radius = CAMERA_CLEARANCE * CourseRoute.WORLD_SCALE
 	_camera_query.shape = probe
 
 
@@ -412,13 +414,13 @@ func follow(camera: Camera3D, kart_position: Vector3, heading: float, speed: flo
 		forward = -forward
 	var pace := clampf(absf(speed) / 39.0, 0.0, 1.0)
 	var boost := clampf(boost_time * 5.0, 0.0, 1.0)
-	var distance := 6.4 + pace * 0.5 + boost * 1.0
-	var height := 3.18 + pace * 0.20
+	var distance := (6.4 + pace * 0.5 + boost) * CourseRoute.WORLD_SCALE
+	var height := (3.18 + pace * 0.20) * CourseRoute.WORLD_SCALE
 	var target := kart_position - forward * distance + Vector3.UP * height
 	var ahead_of_kart := (camera.global_position - kart_position).dot(forward) > 0.0
 	var snap := ahead_of_kart or delta >= 0.5 or camera.global_position.distance_squared_to(target) > 235.0
 	var blend := 1.0 if snap else 1.0 - exp(-11.0 * delta)
-	var pivot := kart_position + Vector3.UP * 1.50
+	var pivot := kart_position + Vector3.UP * (1.50 * CourseRoute.WORLD_SCALE)
 	var candidate := camera.global_position.lerp(target, blend)
 	# Sweep the smoothed position so camera lag cannot carry the view through a wall.
 	_camera_query.transform.origin = pivot
@@ -426,7 +428,7 @@ func follow(camera: Camera3D, kart_position: Vector3, heading: float, speed: flo
 	_camera_query.collision_mask = collision_mask
 	var hit := camera.get_world_3d().direct_space_state.cast_motion(_camera_query)
 	camera.global_position = pivot + _camera_query.motion * hit[0] if not hit.is_empty() else candidate
-	var aim := kart_position + Vector3.UP * 1.50 + forward * (6.0 + pace * 2.1)
+	var aim := kart_position + Vector3.UP * (1.50 * CourseRoute.WORLD_SCALE) + forward * ((6.0 + pace * 2.1) * CourseRoute.WORLD_SCALE)
 	var lateral := (camera.global_position - target).dot(forward.cross(Vector3.UP))
 	var bank := clampf(lateral * (0.024 if drifting else 0.009), -0.045, 0.045)
 	camera.look_at(aim, Vector3.UP.rotated(forward, bank))

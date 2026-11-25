@@ -2,10 +2,13 @@ extends Node3D
 
 const Match = preload("res://racing/battle_match.gd")
 const Arena = preload("res://map/battle_arena.gd")
+const CourseRoute := preload("res://map/course_route.gd")
 const TITLES := ["Pennant Survival", "Checkpoint Sprint", "Token Rally"]
 const DURATION := 75.0
 const ITEM_RESPAWN := 5.0
 const TOKEN_RESPAWN := 7.0
+const ITEM_REACH := 1.7 * CourseRoute.WORLD_SCALE
+const TOKEN_REACH := 2.05 * CourseRoute.WORLD_SCALE
 
 var arena := Arena.new()
 var rules := Match.new()
@@ -77,14 +80,14 @@ func step(dt: float, karts: Array, previous: PackedVector3Array) -> void:
 		var from := previous[i]
 		var to: Vector3 = kart.global_position
 		for j in _items.size():
-			if _item_time[j] <= 0.0 and _touches(arena.item_positions[j], from, to, 1.7) and kart.give_item():
+			if _item_time[j] <= 0.0 and _touches(arena.item_positions[j], from, to, ITEM_REACH) and kart.give_item():
 				_consume(_items[j], _item_time, j, ITEM_RESPAWN)
 		match rules.get_mode():
 			Match.Mode.CHECKPOINT:
 				_advance_checkpoint(i, from, to)
 			Match.Mode.COLLECTION:
 				for j in _tokens.size():
-					if _token_time[j] <= 0.0 and _touches(arena.collection_positions[j], from, to, 2.05):
+					if _token_time[j] <= 0.0 and _touches(arena.collection_positions[j], from, to, TOKEN_REACH):
 						if rules.collect(i, _token_ids[j]):
 							_consume(_tokens[j], _token_time, j, TOKEN_RESPAWN)
 	rules.advance_time(dt)
@@ -99,7 +102,7 @@ func _advance_checkpoint(driver: int, from: Vector3, to: Vector3) -> void:
 	if start > 0.0 or stop <= 0.0:
 		return
 	var crossing := from.lerp(to, -start / (stop - start))
-	if crossing.distance_to(point) <= Arena.ROAD_HALF_WIDTH and rules.reach_checkpoint(driver, index):
+	if crossing.distance_to(point) <= arena.checkpoint_half_width(index) and rules.reach_checkpoint(driver, index):
 		_checkpoints[driver] = (index + 1) % arena.checkpoint_positions.size()
 
 
@@ -152,8 +155,9 @@ func _make_markers(points: PackedVector3Array, tint: Color, tokens: bool) -> Arr
 		var node := MeshInstance3D.new()
 		node.mesh = mesh
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		node.position = point + Vector3.UP * 0.66
+		node.position = point + Vector3.UP * (0.66 * CourseRoute.WORLD_SCALE)
 		node.rotation.x = PI * (0.5 if tokens else 0.17)
+		node.scale = Vector3.ONE * CourseRoute.WORLD_SCALE
 		add_child(node)
 		markers.append(node)
 	return markers

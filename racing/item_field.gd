@@ -33,6 +33,7 @@ const IMPACT_TINTS := [
 ]
 
 class Driver:
+	var radius := KART_RADIUS
 	var slot: int
 	var from: Vector3
 	var to: Vector3
@@ -178,6 +179,7 @@ func advance(dt: float, slots: Array, previous_positions: PackedVector3Array = P
 		if not _active(slots[slot]):
 			continue
 		var driver := Driver.new()
+		driver.radius *= slots[slot].scale.x
 		driver.slot = slot
 		driver.to = slots[slot].global_position
 		if not _valid_point(driver.to):
@@ -477,7 +479,7 @@ static func _contact(effect: Effect, driver: Driver, from: Vector3, to: Vector3,
 	var driver_end := driver.from.lerp(driver.to, window.y / dt)
 	var relative := from_clipped - driver_start
 	var movement := (to - driver_end) - relative
-	var radius := lerpf(radii.x, radii.y, skip) + KART_RADIUS
+	var radius := lerpf(radii.x, radii.y, skip) + driver.radius
 	var growth := (radii.y - radii.x) * (1.0 - skip)
 	var fraction := _first_overlap(relative, movement, radius, growth)
 	if fraction > 1.0:

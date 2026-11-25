@@ -95,6 +95,9 @@ func _host() -> void:
 	if _game.karts[1].speed <= 0:
 		_fail("The client missed the first driving tick despite holding the accelerator")
 		return
+	if _game.karts[1].boost_time > 0.0:
+		_fail("Holding the accelerator from 3 triggered a launch boost")
+		return
 	if not await _wait_until(func(): return _game.karts[1].speed > 8.0 and _game.karts[1].progress > 1.0):
 		_fail("Remote input did not move the kart in the authoritative host simulation")
 		return
@@ -155,6 +158,12 @@ func _host() -> void:
 	_game.ui.restart_requested.emit()
 	if _game.state != "grid" or not _game.finish_times.is_empty() or _game.elapsed != 0:
 		_fail("Host replay retained the previous classification or clock")
+		return
+	if not await _wait_until(func(): return _game.state == "race"):
+		_fail("The replay countdown did not reach GO")
+		return
+	if _game.karts[1].boost_time <= 0.0 or _game.karts[1].speed < 10.0 or _game.karts[0].boost_time > 0.0:
+		_fail("The host did not award the timed launch to only the guest")
 		return
 	if not await _wait_until(func(): return not _game.lan.connected and _game.state == "network"):
 		_fail("Client exit did not update host connection state")
@@ -295,8 +304,16 @@ func _client() -> void:
 	if not _game.finish_times.is_empty() or _game.elapsed != 0 or _game.karts[1].finished or _game.course != 1:
 		_fail("Client replay did not start a fresh grid on the host course")
 		return
+	if not await _wait_until(func(): return _game.state == "grid" and ceili(_game.countdown) == 2):
+		_fail("Client did not see 2 on the replay grid")
+		return
+	_set_key(KEY_W, true)
 	if not await _wait_until(func(): return _game.state == "race" and _check_lan_driver_models()):
 		_fail("Replay did not reach the race with both selected drivers")
+		return
+	_set_key(KEY_W, false)
+	if _game.karts[1].boost_time <= 0.0 or _game.karts[1].speed < 10.0:
+		_fail("The client did not receive its authoritative launch boost")
 		return
 	if _game.karts[1].coins != 0 or not _game.coin_field.is_available(0):
 		_fail("The guest's replay retained coin state from the previous race")

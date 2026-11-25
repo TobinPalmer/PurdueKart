@@ -285,7 +285,7 @@ func run():
 		if track == 0:
 			check(game.ui._page == "results", "A damaged course record allows results to open")
 			check(saved.load(record_path) == OK, "Load the updated records from disk")
-			var best: Variant = saved.get_value("best_time_v2", "0", INF)
+			var best: Variant = saved.get_value("best_time_v3", "0", INF)
 			check(best is float and is_equal_approx(best, minf(game.finish_times[0], game.finish_times[1])),
 				"Store the faster split-screen finish for Bell Tower Circuit")
 		game.ui.restart_requested.emit()
@@ -313,7 +313,7 @@ func run():
 		if game.state == "results":
 			break
 	check(game.state == "results" and game._trial_laps.size() == 3
-		and game.records.has_section_key("time_trial_v2", "1"), "Time Trial records all three splits and a separate best")
+		and game.records.has_section_key("time_trial_v3", "1"), "Time Trial records all three splits and a separate best")
 	game.ui.restart_requested.emit()
 	check(game._time_trial and game.karts.size() == 1 and game._trial_laps.is_empty(),
 		"Time Trial replay resets the timer and splits while retaining the mode")

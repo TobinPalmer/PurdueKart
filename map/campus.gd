@@ -168,6 +168,7 @@ func _route_data(index: int) -> Dictionary:
 
 
 func build(index: int) -> void:
+	scale = Vector3.ONE * CourseRoute.WORLD_SCALE
 	if is_instance_valid(_content):
 		remove_child(_content)
 		_content.queue_free()
@@ -205,6 +206,7 @@ func build(index: int) -> void:
 	_build_signs(course_index)
 	if course_index >= CAMPUS_COURSE_COUNT:
 		NewCourses.decorate(course_index - CAMPUS_COURSE_COUNT, _course_data, _content)
+		_publish_world_route()
 		return
 	_build_verges(course_index)
 	var streetscape := CampusStreetscape.new()
@@ -226,6 +228,21 @@ func build(index: int) -> void:
 	else:
 		event.setup_union(_verge_frame(UNION_GATEWAY), _verge_frame(FLIGHT_HALL))
 		event.add_union_cues(_verge_frame(UNION_APPROACH), _verge_frame(UNION_ROCKET_EXHIBIT))
+
+	_publish_world_route()
+
+
+func _publish_world_route() -> void:
+	# Meshes and their collision shapes share the root transform. Publish the
+	# same world-space distances for the race simulation and its pickups.
+	route = route.duplicate()
+	route_widths = route_widths.duplicate()
+	for i in route.size():
+		route[i] *= CourseRoute.WORLD_SCALE
+		route_widths[i] *= CourseRoute.WORLD_SCALE
+	lane_boosts = lane_boosts.duplicate()
+	for segment: int in lane_boosts:
+		lane_boosts[segment] *= CourseRoute.WORLD_SCALE
 
 
 func _point(point: Array, elevation: float = 0.0) -> Vector3:

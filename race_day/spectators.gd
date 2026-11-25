@@ -1,6 +1,7 @@
 extends Node3D
 ## Two trackside supporter stands. The local racing position drives cheering.
 
+const CourseRoute := preload("res://map/course_route.gd")
 const PENNANT := preload("res://race_day/pennant.gdshader")
 const CHEER_PATH := "res://race_day/grandstand.wav"
 const SITES := [[Vector2(14.5, -1), Vector2(210, 1)], [Vector2(18.5, 1), Vector2(440, 1)]]
@@ -61,15 +62,17 @@ func build(route: PackedVector3Array, index: int) -> void:
 	var choices: Array = SITES[posmod(index, SITES.size())]
 	for i in choices.size():
 		var site: Vector2 = choices[i]
-		var origin := _sample(route, site.x)
-		var tangent := (_sample(route, site.x + 2.5) - _sample(route, site.x - 2.5)).normalized()
+		var distance := site.x * CourseRoute.WORLD_SCALE
+		var origin := _sample(route, distance)
+		var tangent := (_sample(route, distance + 2.5) - _sample(route, distance - 2.5)).normalized()
 		var side := Vector3(tangent.z, 0.0, -tangent.x) * site.y
 		var stand := Stand.new()
 		stand.root = Node3D.new()
 		stand.root.name = "Start Straight Grandstand" if i == 0 else "Campus Supporters Stand"
 		add_child(stand.root)
-		stand.root.position = origin + side * 9.50
+		stand.root.position = origin + side * (9.50 * CourseRoute.WORLD_SCALE)
 		stand.root.look_at(global_transform * origin, Vector3.UP, true)
+		stand.root.scale = Vector3.ONE * CourseRoute.WORLD_SCALE
 		_build_structure(stand.root, i == 0)
 		_build_fans(stand, random, i == 0)
 		stand.sound = AudioStreamPlayer2D.new()

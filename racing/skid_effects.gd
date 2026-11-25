@@ -22,7 +22,7 @@ var _spray_timer := 0.0
 var _serial := 0
 
 
-func drive(dt: float, center: Vector3, forward: Vector3, skidding: bool, charge: float, tint: Color) -> void:
+func drive(dt: float, center: Vector3, forward: Vector3, skidding: bool, charge: float, tint: Color, body_scale := 1.0) -> void:
 	if not skidding and _marks == null:
 		return
 	if _marks == null:
@@ -32,9 +32,9 @@ func drive(dt: float, center: Vector3, forward: Vector3, skidding: bool, charge:
 
 	if skidding:
 		var lateral := Vector3(forward.z, 0.0, -forward.x)
-		var rear := center - forward * 0.81 - Vector3.UP * 0.024
-		var left := rear - lateral * 0.79
-		var right := rear + lateral * 0.79
+		var rear := center - forward * (0.81 * body_scale) - Vector3.UP * 0.024
+		var left := rear - lateral * (0.79 * body_scale)
+		var right := rear + lateral * (0.79 * body_scale)
 		var travel := maxf(_left.distance_squared_to(left), _right.distance_squared_to(right))
 		if not _has_contacts:
 			_left = left

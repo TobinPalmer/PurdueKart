@@ -1,6 +1,8 @@
 extends RefCounted
 ## Shared profiles for road geometry and the authoritative kart simulation.
 
+const WORLD_SCALE := 0.90
+
 
 static func bank_profile(count: int, spans: Array) -> PackedFloat32Array:
 	var result := PackedFloat32Array()

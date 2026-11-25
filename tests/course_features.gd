@@ -1,5 +1,6 @@
 extends SceneTree
 
+const CourseRoute := preload("res://map/course_route.gd")
 const Kart := preload("res://racing/kart.gd")
 const CourseFeatures := preload("res://map/course_features.gd")
 const CampusExtensions := preload("res://map/campus_extensions.gd")
@@ -22,8 +23,12 @@ func run() -> void:
 	for course in game.campus.titles.size():
 		game.start_race(course, 1)
 		check_course(game, game.campus.route, game.campus.route_widths, game.campus.course_devices)
-		check(game.karts[0].get_route_length() > [980.0, 810.0, 1000.0, 1100.0, 1050.0][course],
+		check(game.karts[0].get_route_length() > [980.0, 810.0, 1000.0, 1100.0, 1050.0][course] * CourseRoute.WORLD_SCALE,
 			"Course %s meets its longer lap target" % game.campus.titles[course])
+		var start: Vector3 = game.campus._course_data.route[0]
+		check(game.campus.route[0].is_equal_approx(game.campus.to_global(start))
+			and is_equal_approx(game.campus.route_widths[0], game.campus._course_data.widths[0] * CourseRoute.WORLD_SCALE),
+			"Course world samples and rails match compact geometry")
 		check_banks_and_boost_lane(game)
 		check_service_crossing(game)
 		if course < 2:
@@ -47,7 +52,7 @@ func check_rolling_grades(game: Node, course: int) -> void:
 		var last := CampusExtensions.remap(course, span.y)
 		for index in range(first, last):
 			crest = maxf(crest, game.campus.route[index].y)
-		check(crest >= 1.4 and is_zero_approx(game.campus.route[first].y)
+		check(crest >= 1.4 * CourseRoute.WORLD_SCALE and is_zero_approx(game.campus.route[first].y)
 			and is_zero_approx(game.campus.route[last].y), "Campus crests taper back to grade")
 
 
@@ -122,15 +127,18 @@ func check_course(game: Node, route: PackedVector3Array, widths: PackedFloat32Ar
 		game.controls(0)
 		check(kart._trick_pose > 0.0 and (kart.boost_time > 0.0) == kart._gliding,
 			"Glider tricks boost immediately while ground ramp tricks wait for landing")
+		var previous_boost := 0.0
 		for frame in 210:
 			var steer := 0.0
 			if not kart._gliding:
 				var heading: float = kart._route_heading(kart.progress + 3.0)
 				steer = clampf(angle_difference(kart.heading, heading) * 3.0, -1.0, 1.0)
+			previous_boost = kart.boost_time
 			kart.step(STEP, 1.0, steer, false, false, false)
 			if not kart._airborne():
 				break
-		check(not kart._airborne() and (kart.boost_time > 0.0) == (device.y != Kart.CourseDevice.GLIDER),
+		var landing_reward: bool = kart.boost_time > previous_boost
+		check(not kart._airborne() and landing_reward == (device.y != Kart.CourseDevice.GLIDER),
 			"Ground ramp tricks award a landing boost; glider tricks award it once at launch")
 		if device.y == Kart.CourseDevice.GLIDER:
 			check(kart.progress >= trigger + kart._glide_span, "Glider flies all the way to the landing")
@@ -242,11 +250,13 @@ func check_glider_trick(game: Node, kart: Node3D, trigger: float) -> void:
 	check(guest._gliding and guest._trick_style == next_style and guest._trick_pose == snapshot.z,
 		"The airborne snapshot preserves the host-selected trick style")
 	guest.free()
+	var previous_boost := 0.0
 	for frame in 210:
+		previous_boost = kart.boost_time
 		kart.step(STEP, 1.0, 0.0, false, false, false)
 		if not kart._airborne():
 			break
-	check(not kart._airborne() and kart.boost_time == 0.0, "A glider trick does not grant a second boost on landing")
+	check(not kart._airborne() and kart.boost_time <= previous_boost, "A glider trick does not grant a second boost on landing")
 	check(is_equal_approx(kart._landing_motion, Kart.LANDING_MOTION), "Glider touchdown starts the landing clip")
 
 	stage(kart, trigger - 0.4, 0.0, 0.0)
