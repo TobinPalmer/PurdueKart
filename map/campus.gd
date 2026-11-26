@@ -138,7 +138,7 @@ func _route_data(index: int) -> Dictionary:
 		# Convert the first speed strip to an optional offset line.
 		for device: Vector2i in data.devices:
 			if device.y == CourseFeatures.Device.BOOST:
-				data.lane_boosts = {device.x: Vector2(-1.9 if index == 3 else 1.9, 0.87)}
+				data.lane_boosts[device.x] = Vector2(-1.9 if index == 3 else 1.9, 0.87)
 				break
 		return data
 	var original := PackedVector3Array()
@@ -1311,8 +1311,29 @@ func _build_track(course_index: int) -> void:
 	_mesh_collision(asphalt, "Track Surface")
 	_mesh_collision(barriers, "Track Barrier")
 	_mesh_collision(camera_wall.commit(), "Course camera boundary", CAMERA_LAYER)
+	if course_index == CAMPUS_COURSE_COUNT:
+		_build_floodway_service_line()
 	_build_turn_markings(course_index)
 	_track_markings(course_index)
+
+
+func _build_floodway_service_line() -> void:
+	var span := NewCourses.WABASH_SERVICE_LINE
+	var lane := NewCourses.WABASH_SERVICE_LANE
+	var paving := _surface()
+	var paint := _surface()
+	for i in range(span.x, span.z):
+		var a := route[i]
+		var b := route[i + 1]
+		var side_a := _road_side(i)
+		var side_b := _road_side(i + 1)
+		_track_strip(paving, a, b, side_a, side_b, 1.0, lane.x - 0.82, lane.x + 0.82, 0.022)
+		for edge: float in [-1.0, 1.0]:
+			var stripe := lane.x + edge * 0.73
+			_track_strip(paint, a, b, side_a, side_b, 1.0, stripe - 0.045, stripe + 0.045, 0.028)
+	_mesh_node(paving.commit(), _surface_material("Floodway service concrete", Color("#aca084"), Finish.PAVING,
+		false, false, false)).name = "Floodway service line"
+	_mesh_node(paint.commit(), _material("Floodway service gold", Color("#e6b85e"))).name = "Floodway service stripes"
 
 
 func _interior_floor_material(room: InteriorRoutes.Room) -> Material:

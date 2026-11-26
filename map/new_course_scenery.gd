@@ -108,6 +108,7 @@ func _floodway(data: Dictionary) -> void:
 		_river_lab(station)
 	for marker: int in [_sample(0, 0.94), _straights[0].y + 4, _sample(1, 0.79), _straights[1].y + 4]:
 		_floodway_turn_board(marker)
+	_floodway_service_sign(_sample(1, 0.55))
 	_arch(_sample(4, 0.45), "PUMP STATION 04", "concrete", "cyan", 4.1)
 	_arch(data.flight.y + 2, "HIGH WATER LANDING", "concrete", "ochre", 4.7)
 	for j in 4:
@@ -197,6 +198,25 @@ func _floodway_turn_board(index: int) -> void:
 		for side: float in [-1.0, 1.0]:
 			_place(frame, "ochre", _box, Vector3(x, 2.0 + side * 0.16, -0.13),
 				Vector3(0.51, 0.16, 0.06), Basis(Vector3.BACK, side * PI / 4.0))
+
+
+func _floodway_service_sign(index: int) -> void:
+	var frame := _verge_frame(index, -_widths[index] - 2.5)
+	if not _is_clear(frame.origin, 1.7):
+		return
+	for x in [-1.35, 1.35]:
+		_place(frame, "steel", _box, Vector3(x, 0.92, 0), Vector3(0.13, 1.84, 0.16))
+	_place(frame, "ochre", _box, Vector3(0, 1.97, 0), Vector3(3.62, 0.83, 0.19))
+	_place(frame, "steel", _box, Vector3(0, 1.97, -0.11), Vector3(3.46, 0.68, 0.05))
+	var label := Label3D.new()
+	label.text = "SERVICE BOOST  ›"
+	label.font_size = 38
+	label.pixel_size = 0.010
+	label.modulate = Color("#ffe5a2")
+	label.outline_size = 0
+	add_child(label)
+	label.position = frame * Vector3(0, 1.98, -0.14)
+	label.look_at(label.global_position - frame.basis.z, Vector3.UP, true)
 
 
 func _spillway(x: float, z: float) -> void:

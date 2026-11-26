@@ -42,7 +42,7 @@ func run():
 		check(widths.size() == route.size(), "Each road sample needs a width")
 		check(distances[-1] > 1000.0, "New lap should be at least a kilometer")
 		check(minimum <= -5.79 and maximum > 4.5 and grade < 0.46, "Course should use distinct but drivable vertical profiles")
-		check(data.devices.size() == 7 and data.bank_spans.size() >= 3, "Course should have varied racing features")
+		check(data.devices.size() == (8 if slot == 0 else 7) and data.bank_spans.size() >= 3, "Course should have varied racing features")
 		for i in plan.size():
 			for j in range(i + 2, plan.size()):
 				if i == 0 and j == plan.size() - 1:
@@ -56,7 +56,7 @@ func run():
 			var kart := Kart.new()
 			field.add_child(kart)
 			kart.setup(route, i, Color("#ffcc86"), true)
-			kart.configure_course(widths, data.devices, data.flight.y)
+			kart.configure_course(widths, data.devices, data.flight.y, 40.0, PackedFloat32Array(), data.lane_boosts)
 			kart.pickup_fractions = data.pickup_fractions
 			karts.append(kart)
 		var glided := {}

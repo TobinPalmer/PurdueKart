@@ -4,6 +4,8 @@ extends RefCounted
 
 const Scenery := preload("res://map/new_course_scenery.gd")
 const TITLES := ["Wabash Floodway", "Foundry Shift", "Observatory Ridge"]
+const WABASH_SERVICE_LINE := Vector3i(43, 48, 52)
+const WABASH_SERVICE_LANE := Vector2(3.0, 0.65)
 const _ORIGIN := Vector2(925.0, -50.0)
 const _SAMPLE_STEP := 4.5
 const _KNOTS := [
@@ -110,11 +112,15 @@ static func make(slot: int) -> Dictionary:
 	for k: int in _BOOST_STRAIGHTS[slot]:
 		var fraction := 0.68 if k == 0 else 0.44
 		devices.append(Vector2i(_sample(straights[k], fraction), 0))
+	var lane_boosts := {}
+	if slot == 0:
+		devices.append(Vector2i(WABASH_SERVICE_LINE.y, 0))
+		lane_boosts[WABASH_SERVICE_LINE.y] = WABASH_SERVICE_LANE
 	devices.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.x < b.x)
 	var bounds := Rect2(Vector2(route[0].x, route[0].z), Vector2.ZERO)
 	for point in route:
 		bounds = bounds.expand(Vector2(point.x, point.z))
-	return {"route": route, "widths": widths, "devices": devices, "flight": flight, "underpass": tunnel,
+	return {"route": route, "widths": widths, "devices": devices, "flight": flight, "underpass": tunnel, "lane_boosts": lane_boosts,
 		"rolling_grades": grades, "corner_spans": corners, "bank_spans": bank_spans,
 		"pickup_fractions": _PICKUPS[slot], "ground_bounds": bounds.grow(185.0),
 		"ground_color": _GROUND[slot], "tunnel_name": _TUNNEL[slot], "straights": straights}
