@@ -70,14 +70,13 @@ func _check() -> void:
 	for tick in 30:
 		kart.step(STEP, 1.0, 1.0, true, true, false)
 	_expect(kart.speed == 0.0 and kart.progress == stopped_progress and kart.boost_time == 0.0
-		and kart.item_name == "Turbo", "A spinning kart stays stopped and cannot cut the recovery short with an item")
-	_expect(kart._shell.basis.z.dot(Vector3.BACK) < -0.6 and
-		kart._wheel_rig.transform.is_equal_approx(kart._shell.transform),
-		"The chassis and wheels spin together without changing the driving direction")
+		and kart.item_name == "Turbo", "A recovering kart stays stopped and cannot cut the recovery short with an item")
+	_expect(kart._shell.basis.z.dot(Vector3.BACK) > 0.9,
+		"The chassis keeps facing forward during recovery")
 	for tick in 35:
 		kart.step(STEP, 1.0, 0.0, false, false, false)
 	_expect(kart.item_stagger == 0.0 and kart.speed > 0.0 and kart.speed < 2.0 and kart.progress > stopped_progress,
-		"After spinning out, throttle accelerates from a standstill")
+		"After recovery, throttle accelerates from a standstill")
 	kart._coin_loss_timer = 0.0
 	kart.progress = 28.0
 	kart._place_on_route(kart.progress, kart._corridor_radius() - 0.05)
@@ -86,7 +85,7 @@ func _check() -> void:
 	kart._travel_heading = kart.heading
 	kart.step(STEP, 1.0, 0.0, false, false, false)
 	_expect(kart.wall_impact > 0.56 and kart.coins == 4 and kart.speed == 0.0 and kart.item_stagger > 0.0,
-		"A hard wall hit removes coins and spins the kart to a stop")
+		"A hard wall hit removes coins and stops the kart")
 	kart._coin_loss_timer = 0.0
 	kart._recover()
 	_expect(kart.coins == 1, "Recovery removes coins")

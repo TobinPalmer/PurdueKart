@@ -47,6 +47,7 @@ func _start() -> void:
 	_kart.item_guard = 1.25
 	_kart.slipstream_target = 2
 	_kart.slipstream_time = 0.5
+	_kart.draft_target = 3
 	_kart.drift_charge = 0.625
 	_kart.apply_contact_snapshot(CONTACT_POSE)
 	_kart.apply_airborne_snapshot(Vector3(1.25, 2.5, 0.4))
@@ -111,7 +112,7 @@ func _start_race(course: int) -> void:
 func _snapshot(state: String, elapsed: float, countdown: float, go_timer: float, finish_times: Dictionary, karts: Array) -> void:
 	if _passed:
 		return
-	if not _race_announced or karts.size() != 1 or karts[0].size() != 17:
+	if not _race_announced or karts.size() != 1 or karts[0].size() != 18:
 		_fail("Expected course announcement before receiving kart snapshots")
 		return
 	if karts[0][0].distance_to(Vector3(2.0, 0.04, 5.0)) > 0.001 or karts[0][6] != "Turbo" or karts[0][9] != 2 or not is_equal_approx(karts[0][10], 0.5):
@@ -128,6 +129,9 @@ func _snapshot(state: String, elapsed: float, countdown: float, go_timer: float,
 		return
 	if not karts[0][16].is_equal_approx(Vector3(1.25, 2.5, 0.4)):
 		_fail("Received wrong glider, trick style or pose")
+		return
+	if karts[0][17] != 3:
+		_fail("Received wrong wake target")
 		return
 	if _received_effects != _effects:
 		_fail("Received wrong item field presentation")

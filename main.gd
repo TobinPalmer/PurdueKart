@@ -814,7 +814,7 @@ func refresh_hud():
 				ui.show_grand_prix_clock(screen, maxi(0, remaining))
 		var field := guest_item_field if networked and lan.is_client else item_field
 		if not watching:
-			ui.show_item_status(screen, kart.item_guard, kart.item_obscured, kart.item_stagger, field.is_warned(i))
+			ui.show_item_status(screen, kart.item_guard, kart.item_obscured, kart.item_stagger, field.is_warned(i), kart.draft_target >= 0)
 		for entry in battle_standings:
 			if entry.driver_id == i:
 				ui.show_battle_stats(screen, battle_mode, entry.points, entry.shields, battle.rules.get_time_left() / race_pace, entry.rank)
@@ -962,6 +962,8 @@ func _step_race(dt: float, wall_dt: float) -> void:
 			ItemRules.release(item_field, karts, i, _apply_item_hit)
 	if in_battle:
 		battle.step(dt, karts, previous_positions)
+	else:
+		Kart.resolve_drafting(karts, dt)
 	Kart.update_item_visuals(karts)
 	for i in driver_feedback:
 		feedback(i, driver_feedback[i][0], driver_feedback[i][1], driver_feedback[i][2], karts[i])
@@ -1230,7 +1232,7 @@ func receive_snapshot(next:String, time:float, count:float, go:float, times:Dict
 				guest_item_field.show_impact(row[0])
 			kart.item_guard = status.x
 			kart.item_obscured = status.y
-			kart.apply_stagger_snapshot(status.z)
+			kart.item_stagger = status.z
 			kart.item_hop = status.w
 		if row.size() > 15:
 			kart.apply_contact_snapshot(row[15])
@@ -1239,6 +1241,7 @@ func receive_snapshot(next:String, time:float, count:float, go:float, times:Dict
 			if i == local_index and state == "race" and kart._trick_pose <= 0.0 and airborne.z > 0.0:
 				ui.notice(0, "TRICK")
 			kart.apply_airborne_snapshot(airborne)
+		kart.draft_target = row[17] if row.size() > 17 else -1
 		if i==local_index and not was_finished and state=="race": feedback(0,old_lap,held,reserve,kart)
 	if state!=old and state!="results":
 		audio.music_scene(&"final_lap" if state=="race" and karts[local_index].lap>=3 else StringName(state))

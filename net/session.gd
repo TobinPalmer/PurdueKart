@@ -186,7 +186,7 @@ func publish(dt: float, state: String, elapsed: float, countdown: float, go_time
 			kart.item_name, kart.boost_time, kart.drifting, kart.slipstream_target, kart.slipstream_time,
 			kart.drift_charge, kart.reserve_item_name, kart.item_charges,
 			Vector4(kart.item_guard, kart.item_obscured, kart.item_stagger, kart.item_hop),
-			kart.get_contact_snapshot(), kart.airborne_snapshot()])
+			kart.get_contact_snapshot(), kart.airborne_snapshot(), kart.draft_target])
 	if transition:
 		clear_feedback()
 		_receive_transition.rpc_id(_remote_peer, _race_id, _snapshot_sequence, state, elapsed, countdown, go_timer, finish_times, rows, effects)

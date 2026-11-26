@@ -242,7 +242,7 @@ func check_service_crossing(game: Node) -> void:
 	kart.item_stagger = 0.0
 	crossing.advance(0.5, [kart], PackedVector3Array([center - Vector3(0.3, 0.0, 0.0)]))
 	check(kart.item_stagger > 0.0 and kart.coins == 1 and kart.speed == 0.0,
-		"Crossing contact stops the kart in a spinout and costs coins")
+		"Crossing contact stops the kart and costs coins")
 
 
 func check_motion_catalog() -> void:
@@ -338,7 +338,7 @@ func check_wall_impact(kart: Node3D) -> void:
 
 func stage(kart: Node3D, distance: float, lateral: float, speed: float) -> void:
 	kart._clear_flight()
-	kart.apply_stagger_snapshot(0.0)
+	kart.item_stagger = 0.0
 	kart._last_device = -1
 	kart.progress = distance
 	kart._recovery_progress = distance

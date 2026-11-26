@@ -22,26 +22,32 @@ float plume(vec2 p, vec2 center, vec2 radius) {
 	return 1.0 - smoothstep(0.22, 1.0, dot(edge, edge));
 }
 
+// Round the joins where two billows overlap.
+float merge_plumes(float a, float b) {
+	float overlap = max(0.14 - abs(a - b), 0.0) / 0.14;
+	return max(a, b) + overlap * overlap * 0.035;
+}
+
 void fragment() {
-	vec2 flow = UV * vec2(7.0, 4.6) + vec2(TIME * 0.26, TIME * 0.43);
-	float billow = noise(flow);
-	float folds = noise(flow * 2.05 + vec2(9.0, 4.0));
-	float wisps = noise(flow * 4.1 + vec2(1.0, 11.0));
-	float soot = billow * 0.57 + folds * 0.29 + wisps * 0.14;
-	vec2 warped = UV + vec2(billow - 0.5, folds - 0.5) * vec2(0.21, 0.28);
+	float t = TIME * 0.48;
+	vec2 flow = UV * vec2(5.1, 3.6);
+	float billow = noise(flow + vec2(t * 0.21, t * 0.36));
+	float folds = noise(flow * 1.9 + vec2(9.0 - t * 0.17, 4.0 + t * 0.24));
+	float soot = mix(billow, folds, 0.32);
+	vec2 warped = UV + vec2(billow - 0.5, folds - 0.5) * vec2(0.12, 0.16);
+	warped += vec2(sin(t), cos(t * 0.8)) * vec2(0.016, 0.022);
 
 	float center = plume(warped, vec2(0.50, 0.49), vec2(0.37, 0.34));
 	float left = plume(warped, vec2(0.31, 0.61), vec2(0.31, 0.30));
 	float right = plume(warped, vec2(0.64, 0.67), vec2(0.33, 0.30));
 	float trail = plume(warped, vec2(0.73, 0.37), vec2(0.27, 0.23));
-	float field = max(center, max(left * 0.91, max(right * 0.92, trail * 0.63)));
-	float mask = field + (soot - 0.48) * 0.25;
-	// Expand and contract the silhouette. Covered pixels always hide the road.
-	if (mask < mix(1.15, 0.13, coverage)) {
-		discard;
-	}
-	float density = smoothstep(0.04, 0.84, mask);
+	float field = merge_plumes(merge_plumes(center, left * 0.91), merge_plumes(right * 0.92, trail * 0.63));
+	float edge = field + (soot - 0.5) * 0.09 - mix(1.15, 0.13, coverage);
+	// Antialias the contour, with opaque pigment throughout the interior.
+	float pixel = max(fwidth(edge), 0.001);
+	float alpha = smoothstep(-pixel, pixel, edge);
+	float density = smoothstep(0.04, 0.84, field);
 	vec3 pigment = mix(vec3(0.011, 0.013, 0.017), vec3(0.092, 0.101, 0.114),
 		(1.0 - density * 0.85) * soot);
-	COLOR = vec4(pigment, 1.0);
+	COLOR = vec4(pigment, alpha);
 }

@@ -159,7 +159,9 @@ class RaceEffects extends Control:
 				_burst = -1.0
 		var soot_target := smoothstep(0.0, 0.95, obscured)
 		if _soot != null and _soot_coverage != soot_target:
-			_soot_coverage = move_toward(_soot_coverage, soot_target, delta * 7.0)
+			_soot_coverage = lerpf(_soot_coverage, soot_target, 1.0 - exp(-delta * (13.0 if soot_target > _soot_coverage else 20.0)))
+			if absf(_soot_coverage - soot_target) < 0.002:
+				_soot_coverage = soot_target
 			_soot_material.set_shader_parameter("coverage", _soot_coverage)
 			_soot.visible = _soot_coverage > 0.0
 		queue_redraw()
@@ -1077,7 +1079,7 @@ func set_item_control(player: int, value: String) -> void:
 		fields.item.caption.text = value
 
 
-func show_item_status(player: int, guard: float, obscured: float, stagger: float, warned: bool) -> void:
+func show_item_status(player: int, guard: float, obscured: float, stagger: float, warned: bool, drafting: bool) -> void:
 	if player < 0 or player >= _hud.size():
 		return
 	var fields := _hud[player]
@@ -1087,7 +1089,9 @@ func show_item_status(player: int, guard: float, obscured: float, stagger: float
 	if guard > 0.0:
 		indicators.append("PROTECTED")
 	if stagger > 0.0:
-		indicators.append("SPINOUT")
+		indicators.append("RECOVERING")
+	if drafting:
+		indicators.append("SLIPSTREAM")
 	if obscured > 0.0:
 		indicators.append(ItemCatalog.get_display_name("Chalk Cloud").to_upper())
 	fields.item_status.text = "  ·  ".join(indicators)

@@ -52,6 +52,40 @@ func _stage_kart(kart: Kart, distance: float, offset: float, speed: float) -> vo
 	kart.speed = speed
 
 
+func _check_drafting() -> bool:
+	var route := PackedVector3Array([Vector3.ZERO, Vector3(0, 0, 150),
+		Vector3(130, 0, 150), Vector3(130, 0, 0)])
+	var player := Kart.new()
+	var rival := Kart.new()
+	root.add_child(player)
+	root.add_child(rival)
+	player.setup(route, 0, Color.ORANGE, false)
+	rival.setup(route, 1, Color.BLUE, false)
+	_stage_kart(player, 50.0, 0.0, 20.0)
+	_stage_kart(rival, 58.0, 0.3, 20.0)
+	var pack := [player, rival]
+	Kart.resolve_drafting(pack, 0.6)
+	var passed := _check(player.draft_target == 1 and rival.draft_target == -1 and player.boost_time == 0.0,
+		"Following a moving kart charges the wake from behind")
+	_stage_kart(player, 50.0, 3.0, 20.0)
+	Kart.resolve_drafting(pack, STEP)
+	passed = _check(player.draft_target == -1 and player.boost_time == 0.0,
+		"Pulling alongside breaks the draft") and passed
+	_stage_kart(player, 50.0, 0.0, 20.0)
+	Kart.resolve_drafting(pack, 0.3)
+	passed = _check(player.boost_time == 0.0, "Drafting must start over after leaving the wake") and passed
+	Kart.resolve_drafting(pack, 0.5)
+	passed = _check(player.boost_time == Kart.DRAFT_BOOST_TIME and player.speed > 20.0
+		and rival.speed == 20.0 and player.item_name.is_empty(),
+		"A sustained wake grants a free boost without slowing the leader") and passed
+	Kart.resolve_drafting(pack, 1.0)
+	passed = _check(player.draft_target == -1 and player.speed == 20.0 + Kart.DRAFT_SPEED_KICK,
+		"Drafting cannot recharge during a boost") and passed
+	player.free()
+	rival.free()
+	return passed
+
+
 func _check_player_steering_and_contacts() -> bool:
 	var route := PackedVector3Array([Vector3(0, 0, 0), Vector3(0, 0, 150),
 		Vector3(130, 0, 150), Vector3(130, 0, 0)])
@@ -342,6 +376,7 @@ func _check_bot_skill() -> bool:
 
 func _run() -> void:
 	var passed := _check_player_steering_and_contacts()
+	passed = _check_drafting() and passed
 	passed = _check_committed_drifts() and passed
 	passed = _check_bot_tactics() and passed
 	passed = _check_bot_skill() and passed

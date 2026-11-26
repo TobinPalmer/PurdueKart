@@ -32,14 +32,20 @@ const MAX_SWEEP_STEP := 0.55
 const CONTACT_HALF_WIDTH := 0.86
 const CONTACT_HALF_LENGTH := 1.18
 const CONTACT_DURATION := 0.48
-const RAIL_SPINOUT_THRESHOLD := 0.72
-const RAIL_SPINOUT_DURATION := 0.60
+const RAIL_STOP_THRESHOLD := 0.72
+const RAIL_STOP_DURATION := 0.60
 const MIN_HANDLING_SCALE := 0.6
 const MAX_HANDLING_SCALE := 1.4
 const STEERING_BASE_SCALE := 0.8
 const STEER_RISE_RATE := 8.5
 const STEER_RETURN_RATE := 13.5
 const SLIPSTREAM_RANGE := 20.0
+const DRAFT_RANGE := 14.0
+const DRAFT_WIDTH := 1.6
+const DRAFT_MIN_SPEED := 10.0
+const DRAFT_CHARGE_TIME := 0.75
+const DRAFT_BOOST_TIME := 0.65
+const DRAFT_SPEED_KICK := 2.5
 const SLIPSTREAM_DURATION := 0.92
 const ITEM_SEQUENCE := ["Turbo", "Slipstream", "Grip"]
 const DRIFT_TURN_SCALE := 0.82
@@ -97,8 +103,6 @@ var item_requested := false
 var item_guard := 0.0
 var item_obscured := 0.0
 var item_stagger := 0.0
-var _spinout_remaining := 0.0
-var _spinout_duration := 0.0
 var item_autopilot := 0.0
 var item_hop := 0.0
 var item_cooldown := 0.0
@@ -118,6 +122,8 @@ var on_road := true
 var wall_impact := 0.0
 var slipstream_target := -1
 var slipstream_time := 0.0
+var draft_target := -1
+var _draft_charge := 0.0
 
 var _route: PackedVector3Array
 var _distances := PackedFloat32Array()
@@ -239,8 +245,6 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_m
 	item_guard = 0.0
 	item_obscured = 0.0
 	item_stagger = 0.0
-	_spinout_remaining = 0.0
-	_spinout_duration = 0.0
 	item_autopilot = 0.0
 	item_hop = 0.0
 	item_cooldown = 0.0
@@ -258,6 +262,8 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_m
 	wall_impact = 0.0
 	slipstream_target = -1
 	slipstream_time = 0.0
+	draft_target = -1
+	_draft_charge = 0.0
 	_grip_time = 0.0
 	_draft_drag_time = 0.0
 	_slipstream_requested = false
@@ -373,8 +379,8 @@ func receive_obstacle_hit(duration: float) -> bool:
 		# A stopped kart cannot cross the flight gap. Return to the launch side.
 		_recover()
 	item_stagger = duration
-	_spinout_remaining = duration
-	_spinout_duration = duration
+	draft_target = -1
+	_draft_charge = 0.0
 	lose_coins()
 	speed = 0.0
 	_contact_velocity = Vector3.ZERO
@@ -392,16 +398,6 @@ func receive_obstacle_hit(duration: float) -> bool:
 	return true
 
 
-func apply_stagger_snapshot(remaining: float) -> void:
-	if remaining <= 0.0:
-		_spinout_remaining = 0.0
-		_spinout_duration = 0.0
-	elif item_stagger <= 0.0 or remaining > item_stagger:
-		_spinout_duration = remaining
-	_spinout_remaining = remaining
-	item_stagger = remaining
-
-
 func get_contact_snapshot() -> Vector4:
 	return _contact_hit
 
@@ -413,8 +409,6 @@ func apply_contact_snapshot(hit: Vector4) -> void:
 
 
 func animate_remote(dt: float, moving := true) -> void:
-	if moving:
-		_spinout_remaining = maxf(0.0, _spinout_remaining - dt)
 	var turn := angle_difference(_visual_heading, heading) / maxf(dt * 1.8, 0.001)
 	_advance_contact_reaction(dt)
 	_trick_pose = maxf(0.0, _trick_pose - dt)
@@ -422,7 +416,6 @@ func animate_remote(dt: float, moving := true) -> void:
 
 
 func animate_stopped(dt: float) -> void:
-	_spinout_remaining = maxf(0.0, _spinout_remaining - dt)
 	_trick_pose = maxf(0.0, _trick_pose - dt)
 	_advance_contact_reaction(dt)
 	_animate(dt, 0.0, false)
@@ -459,11 +452,56 @@ static func resolve_items(karts: Array) -> void:
 			kart.consume_item()
 
 
+static func resolve_drafting(karts: Array, dt: float) -> void:
+	# Accumulate before awarding boosts so every kart sees the same pack speeds.
+	var charged: Array = []
+	for kart in karts:
+		var nearest := DRAFT_RANGE
+		var target := -1
+		if not kart.battle_mode and kart._can_draft():
+			for i in karts.size():
+				var distance: float = kart._draft_gap(karts[i])
+				if distance < nearest:
+					nearest = distance
+					target = i
+		if target != kart.draft_target or target < 0:
+			kart._draft_charge = 0.0
+		kart.draft_target = target
+		if target >= 0:
+			kart._draft_charge += dt
+			if kart._draft_charge >= DRAFT_CHARGE_TIME:
+				charged.append(kart)
+	for kart in charged:
+		kart.speed = minf(BOOST_SPEED, kart.speed + DRAFT_SPEED_KICK)
+		kart.boost_time = DRAFT_BOOST_TIME
+		kart._draft_charge = 0.0
+		kart.draft_target = -1
+
+
+func _can_draft() -> bool:
+	return not finished and on_road and speed >= DRAFT_MIN_SPEED and item_stagger <= 0.0 and not _airborne() and not drifting and boost_time <= 0.0
+
+
+func _draft_gap(rival) -> float:
+	if rival == self or rival.finished or not rival.on_road or rival.speed < DRAFT_MIN_SPEED or rival._airborne():
+		return INF
+	var gap := fposmod(rival.progress - progress, _length)
+	if gap <= 2.0 or gap >= DRAFT_RANGE:
+		return INF
+	var offset: Vector3 = position - rival.position
+	var forward := Vector3(sin(rival.heading), 0.0, cos(rival.heading))
+	var depth := -offset.dot(forward)
+	var sideways := Vector3(forward.z, 0.0, -forward.x)
+	if depth <= 2.0 or depth >= DRAFT_RANGE or absf(offset.dot(sideways)) > DRAFT_WIDTH or absf(offset.y) > 1.8:
+		return INF
+	return gap if absf(angle_difference(heading, rival.heading)) < 0.42 else INF
+
+
 static func update_item_visuals(karts: Array) -> void:
 	for kart in karts:
 		kart._update_held_item()
-		var target: int = kart.slipstream_target
-		if not kart.finished and kart.slipstream_time > 0.0 and target >= 0 and target < karts.size():
+		var target: int = kart.slipstream_target if kart.slipstream_time > 0.0 else kart.draft_target
+		if not kart.finished and target >= 0 and target < karts.size():
 			kart._draw_draft(karts[target])
 		else:
 			for streak in kart._draft_streaks:
@@ -628,7 +666,6 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	item_guard = maxf(0.0, item_guard - dt)
 	item_obscured = maxf(0.0, item_obscured - dt)
 	item_stagger = maxf(0.0, item_stagger - dt)
-	_spinout_remaining = item_stagger
 	item_autopilot = maxf(0.0, item_autopilot - dt)
 	item_hop = maxf(0.0, item_hop - dt)
 	item_cooldown = maxf(0.0, item_cooldown - dt)
@@ -637,7 +674,7 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 		_advance_clocks(dt)
 		return
 	if item_stagger > 0.0:
-		# Hold the kart still while the shell spins. Any hop continues downward
+		# Hold the kart still during recovery. Any hop continues downward
 		# at the current route position and the race clock still runs.
 		position.y -= _air_height
 		_update_airborne(dt, progress, false, 0.0)
@@ -744,7 +781,7 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	else:
 		_travel_heading = lerp_angle(_travel_heading, heading, 1.0 - exp(-dt * 22.0))
 	var touched_rail := _move_in_corridor(dt)
-	if wall_impact >= RAIL_SPINOUT_THRESHOLD and receive_obstacle_hit(RAIL_SPINOUT_DURATION):
+	if wall_impact >= RAIL_STOP_THRESHOLD and receive_obstacle_hit(RAIL_STOP_DURATION):
 		# Let players steer their own way off the rail. CPU drivers reorient
 		# before pulling away so they don't re-enter the same impact.
 		if _bot:
@@ -1097,8 +1134,6 @@ func _place_on_route(distance: float, lateral: float) -> void:
 
 func _recover() -> void:
 	item_stagger = 0.0
-	_spinout_remaining = 0.0
-	_spinout_duration = 0.0
 	lose_coins()
 	if _gliding:
 		_last_device -= 1
@@ -1112,6 +1147,8 @@ func _recover() -> void:
 	_slipstream_requested = false
 	slipstream_target = -1
 	slipstream_time = 0.0
+	draft_target = -1
+	_draft_charge = 0.0
 	drift_charge = 0.0
 	_bot_lane = _preferred_bot_lane()
 	_bot_offset = 0.0
@@ -1413,9 +1450,10 @@ func _draw_draft(rival: Node3D) -> void:
 	var sideways := direction.cross(Vector3.UP).normalized()
 	var to_shell := (transform * _shell.transform).affine_inverse()
 	var local_direction := to_shell.basis * direction
+	var flow := -float(Time.get_ticks_msec() % 1000) * 0.002
 	for i in _draft_streaks.size():
 		var streak := _draft_streaks[i]
-		var ratio := fposmod(slipstream_time * 2.4 + float(i) / _draft_streaks.size(), 1.0)
+		var ratio := fposmod(flow + float(i) / _draft_streaks.size(), 1.0)
 		var turn := ratio * TAU + i * 2.7
 		streak.position = to_shell * (source.lerp(destination, ratio) + (sideways * sin(turn) + Vector3.UP * cos(turn)) * 0.37)
 		streak.basis = Basis.looking_at(local_direction).scaled_local(Vector3(0.021, 0.021, 0.42 + 0.19 * sin(turn)))
@@ -1728,12 +1766,6 @@ func _animate(dt: float, steer: float, moving := true) -> void:
 	_contact_roll = lerpf(_contact_roll, roll, minf(dt * 13.0, 1.0))
 	_contact_shell = Transform3D(Basis.from_euler(Vector3(base_pitch, _contact_yaw, _contact_roll + bank)), base_origin)
 	var pose := _motion_pose(dt, moving, not grounded)
-	var spinning := _spinout_remaining > 0.0
-	if spinning:
-		var phase := 1.0 - _spinout_remaining / maxf(_spinout_duration, 0.001)
-		var yaw := TAU * smoothstep(0.0, 1.0, phase)
-		var wobble := sin(phase * TAU) * 0.17
-		pose = [0.0, yaw * (-1.0 if _grid % 2 == 0 else 1.0), wobble, 0.0, 0.0, wobble]
 	var pose_strength := lerpf(0.65, 1.13, _landing_load) if _landing_motion > 0.0 and _trick_pose <= 0.0 else 1.0
 	var motion_basis := Basis.from_euler(Vector3(pose[0], pose[1], pose[2]) * pose_strength)
 	var motion := Transform3D(motion_basis,
@@ -1747,7 +1779,7 @@ func _animate(dt: float, steer: float, moving := true) -> void:
 	_shell.transform = (chassis if grounded else _contact_shell) * motion
 	# Under load the shell moves against the axles. Airborne wheels follow the entire trick pose.
 	var axle_rest := Transform3D(Basis.from_euler(Vector3(_axle_attitude.x, 0.0, _axle_attitude.y)), Vector3.ZERO)
-	_wheel_rig.transform = axle_rest if grounded and not spinning else _shell.transform
+	_wheel_rig.transform = axle_rest if grounded else _shell.transform
 	_air_visual.transform = _shell.transform if _gliding else Transform3D.IDENTITY
 	_air_visual.update_glider(_gliding, dt)
 	var driver_roll := -_corner_load * 0.14 - _contact_hit.x * recoil * 0.38
