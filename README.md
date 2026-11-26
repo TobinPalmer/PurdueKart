@@ -64,7 +64,7 @@ All courses run three laps. The courses and battle arena use a more compact scal
 | --- | ---: | --- |
 | Bell Tower Circuit | 961 m | WALC atrium, boiler loading yard, steam tunnel |
 | Union Run | 886 m | Stewart Center foyer, Purdue Memorial Union arcade, lantern garden |
-| Wabash Floodway | 985 m | Spillway gates, river levees, flood control gallery |
+| Wabash Floodway | 985 m | Purdue River Lab, spillway gates, flood control gallery |
 | Foundry Shift | 1,125 m | Crane crossing, fabrication halls, casting tunnel |
 | Observatory Ridge | 1,043 m | Radio dishes, wooded ridge, glider run |
 | Atrium Dash | 434 m | WALC reading atrium, rising east sweep, Bell Tower return |

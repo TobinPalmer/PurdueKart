@@ -103,6 +103,11 @@ func _floodway(data: Dictionary) -> void:
 				_lump("steel", _drum, pier + Vector3(d, 0.51, -1.23), Vector3(0.25, 1.46, 0.25))
 				_lump("steel", _drum, pier + Vector3(d, 0.51, 1.23), Vector3(0.25, 1.46, 0.25))
 	_arch(_sample(0, 0.30), "WABASH FLOODWAY", "steel", "cyan", 5.2)
+	var station := _verge_frame(_sample(0, 0.82), -15.5)
+	if _is_clear(station.origin, 10.0):
+		_river_lab(station)
+	for marker: int in [_sample(0, 0.94), _straights[0].y + 4, _sample(1, 0.79), _straights[1].y + 4]:
+		_floodway_turn_board(marker)
 	_arch(_sample(4, 0.45), "PUMP STATION 04", "concrete", "cyan", 4.1)
 	_arch(data.flight.y + 2, "HIGH WATER LANDING", "concrete", "ochre", 4.7)
 	for j in 4:
@@ -128,6 +133,70 @@ func _floodway(data: Dictionary) -> void:
 			_lump("grass", _round, frame.origin + Vector3(-1.1, 4.6, 0.6), Vector3(4.4, 2.9, 4.6))
 	# Rural horizon gives both long levees a recognizable destination.
 	_far_ridges(bounds, "grass", "reed", 7.0)
+
+
+func _river_lab(frame: Transform3D) -> void:
+	# Set the lab beside the levee, with its pump equipment facing the race.
+	_place(frame, "concrete", _box, Vector3(0, 0.17, 0), Vector3(11.0, 0.38, 17.0))
+	_place(frame, "brick", _box, Vector3(0.15, 1.85, 1.65), Vector3(8.5, 3.4, 12.6))
+	_place(frame, "steel", _box, Vector3(0.15, 3.52, 1.65), Vector3(8.72, 0.20, 12.8))
+	var gable := PrismMesh.new()
+	_place(frame, "brick", gable, Vector3(0.15, 4.08, 1.65), Vector3(8.63, 1.1, 12.67))
+	for side: float in [-1.0, 1.0]:
+		_place(frame, "white", _box, Vector3(0.15 + side * 2.28, 4.13, 1.65),
+			Vector3(4.91, 0.18, 13.39), Basis(Vector3.BACK, -side * 0.25))
+		for section in 5:
+			var at := Vector3(0.15 + side * 4.26, 2.36, -3.52 + section * 2.52)
+			_place(frame, "steel", _box, at, Vector3(0.22, 1.35, 1.78))
+			_place(frame, "glass", _box, at + Vector3.RIGHT * side * 0.12, Vector3(0.08, 1.11, 1.53))
+	_place(frame, "steel", _box, Vector3(0.15, 2.94, -4.76), Vector3(8.23, 0.74, 0.18))
+	_place(frame, "ochre", _box, Vector3(0.15, 3.32, -4.88), Vector3(8.30, 0.09, 0.18))
+	_place(frame, "steel", _box, Vector3(0.15, 1.28, -4.70), Vector3(3.21, 2.18, 0.08))
+	for rung in 8:
+		_place(frame, "blue", _box, Vector3(0.15, 0.39 + rung * 0.255, -4.77), Vector3(3.15, 0.055, 0.07))
+	_place(frame, "ochre", _box, Vector3(0.15, 4.71, 1.65), Vector3(0.16, 0.13, 13.45))
+
+	var label := Label3D.new()
+	label.text = "PURDUE RIVER LAB"
+	label.font_size = 48
+	label.pixel_size = 0.016
+	label.modulate = Color("#f2edda")
+	label.outline_size = 0
+	add_child(label)
+	label.position = frame * Vector3(0.15, 2.96, -4.89)
+	label.look_at(label.global_position - frame.basis.z, Vector3.UP, true)
+
+	# Flood gauge and paired inspection lines stand above the roof silhouette.
+	var gauge := Vector3(-3.75, 0.0, -6.35)
+	_place(frame, "concrete", _box, gauge + Vector3.UP * 0.25, Vector3(1.7, 0.50, 1.7))
+	_place(frame, "steel", _box, gauge + Vector3.UP * 4.21, Vector3(0.69, 8.1, 0.64))
+	_place(frame, "white", _box, gauge + Vector3(0, 5.72, -0.35), Vector3(0.61, 4.8, 0.10))
+	for mark in 8:
+		var finish := "cyan" if mark < 5 else "ochre"
+		_place(frame, finish, _box, gauge + Vector3(0, 3.60 + mark * 0.60, -0.42),
+			Vector3(0.54 if mark % 2 == 0 else 0.34, 0.12, 0.06))
+	_place(frame, "ochre", _box, gauge + Vector3.UP * 8.25, Vector3(1.22, 0.25, 1.14))
+	for x in [3.18, 1.75]:
+		_place(frame, "blue", _drum, Vector3(x, 0.95, -6.33), Vector3(0.86, 1.85, 0.86))
+		_place(frame, "steel", _drum, Vector3(x, 1.87, -6.33), Vector3(0.99, 0.22, 0.99))
+		_place(frame, "blue", _drum, Vector3(x, 0.92, -5.44), Vector3(0.67, 1.8, 0.67),
+			Basis(Vector3.RIGHT, PI * 0.5))
+		_place(frame, "ochre", _box, Vector3(x, 0.25, -6.35), Vector3(1.08, 0.16, 1.05))
+
+
+func _floodway_turn_board(index: int) -> void:
+	# Both approaches bend to the driver's right.
+	var frame := _verge_frame(index, _widths[index] + 2.15)
+	if not _is_clear(frame.origin, 1.35):
+		return
+	for x in [-1.05, 1.05]:
+		_place(frame, "steel", _box, Vector3(x, 0.96, 0.0), Vector3(0.15, 1.94, 0.15))
+	_place(frame, "ochre", _box, Vector3(0, 2.0, 0), Vector3(2.82, 1.14, 0.15))
+	_place(frame, "steel", _box, Vector3(0, 2.0, -0.09), Vector3(2.64, 0.96, 0.055))
+	for x in [-0.87, 0.0, 0.87]:
+		for side: float in [-1.0, 1.0]:
+			_place(frame, "ochre", _box, Vector3(x, 2.0 + side * 0.16, -0.13),
+				Vector3(0.51, 0.16, 0.06), Basis(Vector3.BACK, side * PI / 4.0))
 
 
 func _spillway(x: float, z: float) -> void:
