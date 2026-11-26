@@ -25,6 +25,7 @@ const FeaturedCourses := preload("res://map/interiors/featured_courses.gd")
 # Authored outdoor sections with room for six rows and a straight launch.
 const CAMPUS_START_SAMPLES := [70, 147]
 const CAMPUS_COURSE_COUNT := 2
+const CAMPUS_PICKUP_FRACTIONS := [[0.18, 0.41, 0.77], [0.23, 0.48, 0.76]]
 const FEATURED_COURSE_START := InteriorRoutes.FEATURED_COURSE_START
 const FEATURED_ACCENTS := [Color("#e7bc81"), Color("#a7b8d8"), Color("#78c5bf")]
 const EXTRA_COURSE_COLORS := [
@@ -193,7 +194,7 @@ func _route_data(index: int) -> Dictionary:
 			CampusExtensions.remap(index, trench.z), CampusExtensions.remap(index, trench.w)),
 		"rolling_grades": grades, "corner_spans": corners, "bank_spans": CampusExtensions.BANKS[index],
 		"start_sample": CAMPUS_START_SAMPLES[index],
-		"lane_boosts": {int(lane.x): Vector2(lane.y, 0.9)}, "pickup_fractions": CampusExtensions.PICKUPS[index],
+		"lane_boosts": {int(lane.x): Vector2(lane.y, 0.9)}, "pickup_fractions": CAMPUS_PICKUP_FRACTIONS[index],
 		"crossing": [106, 181][index],
 		"tunnel_name": "STEAM SERVICE TUNNEL" if index == 0 else "UNION UNDERPASS"}
 
@@ -296,14 +297,7 @@ func _publish_world_route() -> void:
 
 
 func _rotate_race_route(first: int) -> void:
-	var length := 0.0
-	var start_distance := 0.0
 	var count := route.size()
-	for sample in count:
-		var delta := route[(sample + 1) % count] - route[sample]
-		length += Vector2(delta.x, delta.z).length()
-		if sample + 1 == first:
-			start_distance = length
 	route = route.slice(first) + route.slice(0, first)
 	route_widths = route_widths.slice(first) + route_widths.slice(0, first)
 	course_banks = course_banks.slice(first) + course_banks.slice(0, first)
@@ -316,8 +310,6 @@ func _rotate_race_route(first: int) -> void:
 	for segment: int in lane_boosts:
 		lanes[posmod(segment - first, count)] = lane_boosts[segment]
 	lane_boosts = lanes
-	pickup_fractions = pickup_fractions.map(func(fraction: float): return fposmod(fraction - start_distance / length, 1.0))
-	pickup_fractions.sort()
 	if flight.x >= 0:
 		flight = Vector2i(posmod(flight.x - first, count), posmod(flight.y - first, count))
 	if crossing_sample >= 0:

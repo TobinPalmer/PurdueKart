@@ -47,7 +47,6 @@ const GRADES := [
 	[Vector2i(156, 177), Vector2i(186, 207), Vector2i(218, 230)],
 ]
 const LANE_BOOST := [Vector2(115, -1.5), Vector2(205, 1.45)]
-const PICKUPS := [[0.292, 0.455, 0.769], [0.199, 0.463, 0.785]]
 
 var _route: PackedVector3Array
 var _widths: PackedFloat32Array

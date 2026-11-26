@@ -29,7 +29,9 @@ const _BOOST_STRAIGHTS := [[0, 2, 8, 11], [0, 4, 8, 12], [3, 6, 8, 11]]
 const _BANK_CORNERS := [[3, 7, 9], [2, 5, 8, 12], [2, 4, 8, 10]]
 const _GROUND := [Color("#465b3e"), Color("#55593f"), Color("#465448")]
 const _TUNNEL := ["FLOOD CONTROL GALLERY", "CASTING TUNNEL", "INSTRUMENT SERVICE VAULT"]
-const _PICKUPS := [[0.11, 0.33, 0.54, 0.82], [0.12, 0.32, 0.57, 0.84], [0.17, 0.41, 0.65, 0.88]]
+const _PICKUPS := [
+	[0.16, 0.38, 0.63, 0.78], [0.25, 0.37, 0.62, 0.88], [0.22, 0.43, 0.63, 0.82],
+]
 
 
 static func make(slot: int) -> Dictionary:

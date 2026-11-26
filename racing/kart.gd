@@ -348,6 +348,8 @@ func give_item() -> bool:
 	var item: String = ITEM_SEQUENCE[(_item_count + _grid) % ITEM_SEQUENCE.size()]
 	if ranked_items:
 		item = ItemCatalog.roll(pickup_place, pickup_field_size, _grid, _item_count, battle_mode, pickup_seed)
+		if not _bot and ItemCatalog.get_role(item) == ItemCatalog.Role.OBSCURE:
+			item = "Turbo"
 	if not store_item(item):
 		return false
 	_item_count += 1

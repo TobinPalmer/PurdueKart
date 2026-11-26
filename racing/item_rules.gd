@@ -4,6 +4,7 @@ const Catalog = preload("res://racing/item_catalog.gd")
 const Field = preload("res://racing/item_field.gd")
 const ROLE = Catalog.Role
 const KIND = Field.Kind
+const SOOT_EARLIEST_USE := 10.0
 
 const PROJECTILES := {
 	ROLE.TRAP: KIND.TRAP,
@@ -54,6 +55,8 @@ static func release(field: Node3D, karts: Array, slot: int, on_hit: Callable) ->
 				kart.item_guard = maxf(kart.item_guard, 3.4)
 				kart.boost_time = maxf(kart.boost_time, 0.85)
 			ROLE.OBSCURE:
+				if not kart._bot or kart.total_time < SOOT_EARLIEST_USE or kart.progress < 0.0:
+					return false
 				if Catalog.get_role(kart.item_name) != ROLE.OBSCURE or kart.item_charges <= 0:
 					return false
 				for i in karts.size():
@@ -105,6 +108,8 @@ static func _nearest_rival(karts: Array, slot: int, max_distance: float, ahead: 
 	for index in karts.size():
 		var rival = karts[index]
 		if index == slot or rival.finished or rival.item_guard > 0.0 or (holding and rival.item_name.is_empty()):
+			continue
+		if holding and not kart._bot and Catalog.get_role(rival.item_name) == ROLE.OBSCURE:
 			continue
 		var offset: Vector3 = rival.position - kart.position
 		var distance := offset.length_squared()

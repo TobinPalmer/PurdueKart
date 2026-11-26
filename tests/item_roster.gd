@@ -130,6 +130,9 @@ func _status_items() -> void:
 		var kart = _karts[0]
 		var rival = _karts[1]
 		var leader = _karts[2]
+		if item == "Chalk Cloud":
+			kart._bot = true
+			kart.total_time = Rules.SOOT_EARLIEST_USE
 		_expect(kart.store_item(item) and _press(0), "Use " + item)
 		match item:
 			"Turbo", "Turbo Trio", "Turbo Relay":
@@ -205,6 +208,10 @@ func _soot_uses() -> void:
 		and Rules.release(_field, _karts, 1, _apply_hit) and target.item_obscured == 0.0,
 		"Soot in the reserve slot does not obscure rivals")
 	cpu.consume_item()
+	_expect(not Rules.release(_field, _karts, 1, _apply_hit) and cpu.item_name == "Chalk Cloud"
+		and target.item_obscured == 0.0, "A CPU cannot release soot in the opening seconds")
+	cpu.total_time = Rules.SOOT_EARLIEST_USE
+	other_cpu.total_time = Rules.SOOT_EARLIEST_USE
 	_expect(target.item_obscured == 0.0 and Rules.release(_field, _karts, 1, _apply_hit)
 		and target.item_obscured == Kart.SOOT_DURATION and cpu.item_name.is_empty(),
 		"Releasing an active CPU Soot Cloud consumes it and obscures a rival")
@@ -220,6 +227,17 @@ func _soot_uses() -> void:
 		target.step(TICK, 0.0, 0.0, false, false, false)
 	_expect(cpu.store_item("Chalk Cloud") and Rules.release(_field, _karts, 1, _apply_hit)
 		and target.item_obscured == Kart.SOOT_DURATION, "A new held cloud works after the clear interval")
+	_reset()
+	var human := _karts[0]
+	human.total_time = Rules.SOOT_EARLIEST_USE
+	human.ranked_items = true
+	human.pickup_place = Kart.RACE_GRID_SIZE
+	human.pickup_field_size = Kart.RACE_GRID_SIZE
+	for draw in Catalog.REAR_POOL.size():
+		_expect(human.give_item() and human.item_name != "Chalk Cloud", "Human loot cannot include soot")
+		human.consume_item()
+	_expect(human.store_item("Chalk Cloud") and not Rules.release(_field, _karts, 0, _apply_hit)
+		and _karts[1].item_obscured == 0.0, "A human cannot release a Soot Cloud")
 
 
 func _counterplay() -> void:
@@ -234,7 +252,10 @@ func _counterplay() -> void:
 		"Protection blocks the seeker impact")
 	_expect(kart.store_item("Grid Surge") and kart.store_item("Chalk Cloud"), "Load field effects")
 	kart.item_cooldown = 0.0
-	_expect(_press(0) and _press(0), "Use field effects against protected and exposed rivals")
+	_expect(_press(0), "Use slowdown against protected and exposed rivals")
+	kart._bot = true
+	kart.total_time = Rules.SOOT_EARLIEST_USE
+	_expect(_press(0), "Use soot against protected and exposed rivals")
 	_expect(rival.item_stagger == 0.0 and rival.item_obscured == 0.0
 		and _karts[2].item_stagger > 0.0 and _karts[2].item_obscured > 0.0, "Protection blocks slowdown and obscuring")
 	_expect(not _karts[2].receive_item_hit(2.0, 0.3), "Existing stagger blocks a repeated hit")

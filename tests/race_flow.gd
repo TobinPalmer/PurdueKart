@@ -110,9 +110,6 @@ func check_race_camera() -> void:
 func check_split_keyboard():
 	var first = game.karts[0]
 	var second = game.karts[1]
-	# Test control routing without a bot transferring momentum to a parked player.
-	for index in range(2, game.karts.size()):
-		game.karts[index]._bot = false
 	var first_progress: float = first.progress
 	key(KEY_W, true)
 	for frame in 60:
@@ -307,6 +304,10 @@ func run():
 		check(game.ui._hud[0].place.text == "1ST" and game.ui._hud[1].place.text == "2ND",
 			"Same-frame finishers have distinct places in grid order")
 		game.finish_times.clear()
+		if track == 0:
+			# Isolate player input before Expert CPUs get their launch impulse.
+			for kart in game.karts.slice(2):
+				kart._bot = false
 		for i in range(185): game._physics_process(1.0/60)
 		Input.action_press("ui_cancel")
 		var pause := InputEventAction.new()

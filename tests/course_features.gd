@@ -44,6 +44,7 @@ func run() -> void:
 			check_rolling_grades(game, course)
 		if course == 0:
 			check_bounce_pickup(game)
+		check_pickup_stations(game)
 		await process_frame
 	game.start_battle(0, 1)
 	check_course(game, game.battle.arena.route, game.battle.arena.route_widths, game.battle.arena.course_devices)
@@ -78,6 +79,26 @@ func check_rolling_grades(game: Node, course: int) -> void:
 			and is_zero_approx(authored[last].y), "Campus crests taper back to grade")
 
 
+func check_pickup_stations(game: Node) -> void:
+	var kart: Node3D = game.karts[0]
+	var length: float = kart.get_route_length()
+	var previous := 0.0
+	for i in kart.pickup_fractions.size():
+		var distance: float = kart.pickup_fractions[i] * length
+		var marker := game.pads.get_child(i * 3 + 1) as Node3D
+		check(distance - previous >= (60.0 if i == 0 else 30.0),
+			"Pickup stations leave room off the grid and between rows")
+		check(marker.position.is_equal_approx(kart.sample_route(distance)),
+			"Pickup marker matches its simulation trigger")
+		stage(kart, distance - 0.1, 0.0, 15.0)
+		kart.item_name = ""
+		kart.reserve_item_name = ""
+		kart._last_pickup = -1
+		kart.step(STEP, 1.0, 0.0, false, false, false)
+		check(not kart.item_name.is_empty(), "Passing a relocated station awards an item")
+		previous = distance
+
+
 func check_bounce_pickup(game: Node) -> void:
 	var kart: Node3D = game.karts[0]
 	var bounce := -1
@@ -89,13 +110,10 @@ func check_bounce_pickup(game: Node) -> void:
 	if bounce < 0:
 		return
 	var trigger: float = kart._device_distance(bounce)
-	var station := game.pads.get_child(1) as Node3D
 	var length: float = kart.get_route_length()
 	var pickup_distance: float = length * kart.pickup_fractions[0]
 	if pickup_distance < trigger:
 		pickup_distance += length
-	check(station.position.is_equal_approx(kart.sample_route(pickup_distance)),
-		"The first pickup marker and trigger share the relocated station")
 	for entry_speed: float in [14.0, Kart.BOOST_SPEED]:
 		stage(kart, trigger - 0.08, 0.0, entry_speed)
 		kart.lap = 1
@@ -108,11 +126,10 @@ func check_bounce_pickup(game: Node) -> void:
 		check(kart._airborne(), "The pickup approach crosses the bounce pad")
 		for frame in 240:
 			kart.step(STEP, 1.0, 0.0, false, false, false)
-			if kart.progress >= pickup_distance:
+			if not kart._airborne():
 				break
-		check(not kart._airborne() and not kart.item_name.is_empty()
-			and kart.position.distance_to(station.position) < 0.8,
-			"Bell Tower's first station awards a pickup after a %.0f m/s bounce" % entry_speed)
+		check(not kart._airborne() and kart.progress < pickup_distance,
+			"Bell Tower lands before the next pickup after a %.0f m/s bounce" % entry_speed)
 
 
 func check_course(game: Node, route: PackedVector3Array, widths: PackedFloat32Array, devices: Array[Vector2i], indoor := false) -> void:

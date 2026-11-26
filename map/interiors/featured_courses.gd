@@ -13,7 +13,9 @@ const _SPEED_TARGETS := [
 	[Vector2(9, 241)],
 	[Vector2(160.55, 151), Vector2(182, 175)],
 ]
-const _PICKUPS := [[0.15, 0.40, 0.67, 0.84], [0.15, 0.37, 0.60, 0.83], [0.19, 0.36, 0.66, 0.88]]
+const _PICKUPS := [
+	[0.22, 0.37, 0.54, 0.75], [0.25, 0.53, 0.70], [0.39, 0.54, 0.69, 0.89],
+]
 # Each return guide stores x, z and heading in degrees (+x is zero). The
 # existing routes supply the indoor path and both approaches to the portals.
 const _RETURN_GUIDES := [
