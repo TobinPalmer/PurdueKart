@@ -22,11 +22,20 @@ static func causes_spinout(kind: int) -> bool:
 	return kind in [KIND.TRAP, KIND.RICOCHET, KIND.FORWARD_SEEKER, KIND.LEADER_SEEKER]
 
 
+static func protects_on_release(item: String, charges: int) -> bool:
+	return _release_role(item, charges) in [ROLE.IMMUNITY, ROLE.AUTOPILOT, ROLE.SWEEP, ROLE.HOP]
+
+
+static func _release_role(item: String, charges: int) -> int:
+	var role := Catalog.get_role(item)
+	if role == ROLE.KIT:
+		return Catalog.get_role(Catalog.kit_item(Catalog.get_charges(item) - charges))
+	return role
+
+
 static func release(field: Node3D, karts: Array, slot: int, on_hit: Callable, rearward := false) -> bool:
 	var kart = karts[slot]
-	var role := Catalog.get_role(kart.item_name)
-	if role == ROLE.KIT:
-		role = Catalog.get_role(Catalog.kit_item(Catalog.get_charges(kart.item_name) - kart.item_charges))
+	var role := _release_role(kart.item_name, kart.item_charges)
 	if PROJECTILES.has(role):
 		var kind: int = PROJECTILES[role]
 		var forward := Vector3(sin(kart.heading), 0.0, cos(kart.heading))

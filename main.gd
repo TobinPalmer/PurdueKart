@@ -1000,8 +1000,18 @@ func _step_race(dt: float, wall_dt: float) -> void:
 	Kart.resolve_items(karts)
 	course_obstacles.advance(elapsed * race_pace, karts, previous_positions)
 	coin_field.advance(dt, karts, previous_positions)
-	item_field.advance(dt, karts, previous_positions)
+	var remaining_items: Array[int] = []
 	for i in karts.size():
+		var kart = karts[i]
+		if kart.finished or not kart.item_requested:
+			continue
+		# A defense pressed this tick can stop a projectile arriving this tick.
+		if ItemRules.protects_on_release(kart.item_name, kart.item_charges):
+			ItemRules.release(item_field, karts, i, _apply_item_hit)
+		else:
+			remaining_items.append(i)
+	item_field.advance(dt, karts, previous_positions)
+	for i in remaining_items:
 		if not karts[i].finished and karts[i].item_requested:
 			ItemRules.release(item_field, karts, i, _apply_item_hit, rearward_items[i] != 0)
 	if in_battle:
