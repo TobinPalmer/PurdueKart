@@ -172,7 +172,7 @@ func check_bodywork() -> void:
 				paint = mesh.get_surface_override_material(surface)
 		check(paint != null and paint.albedo_color == game.PAINT[kart._grid],
 			"Imported bodywork retains the kart's configured paint")
-	check(models.size() == game.karts.size(), "All six grid karts mount distinct body meshes")
+	check(models.size() == 6, "The twelve grid karts use all six body models")
 
 
 func check_held_item() -> void:
@@ -286,7 +286,7 @@ func run():
 			check(not game.controls(0)[4] and not game.controls(1)[4], "The old reset keys have no driving action")
 			key(KEY_R, false)
 			key(KEY_BACKSPACE, false)
-		check(game.karts.size()==6 and game.cameras.size()==2,"Split-screen grid")
+		check(game.karts.size()==12 and game.cameras.size()==2,"Twelve racers on the split-screen grid")
 		var skills := {}
 		for kart in game.karts.slice(2):
 			skills[kart.bot_skill] = true
@@ -330,7 +330,7 @@ func run():
 		if track == 0:
 			check(game.ui._page == "results", "A damaged course record allows results to open")
 			check(saved.load(record_path) == OK, "Load the updated records from disk")
-			var best: Variant = saved.get_value("best_time_v4", "0", INF)
+			var best: Variant = saved.get_value("best_time_v5", "0", INF)
 			check(best is float and is_equal_approx(best, minf(game.finish_times[0], game.finish_times[1])),
 				"Store the faster split-screen finish for Bell Tower Circuit")
 		game.ui.restart_requested.emit()
@@ -358,7 +358,7 @@ func run():
 		if game.state == "results":
 			break
 	check(game.state == "results" and game._trial_laps.size() == 3
-		and game.records.has_section_key("time_trial_v3", "1"), "Time Trial records all three splits and a separate best")
+		and game.records.has_section_key("time_trial_v4", "1"), "Time Trial records all three splits and a separate best")
 	game.ui.restart_requested.emit()
 	check(game._time_trial and game.karts.size() == 1 and game._trial_laps.is_empty(),
 		"Time Trial replay resets the timer and splits while retaining the mode")
@@ -417,6 +417,8 @@ func run():
 	game.karts[3].progress = 20.0
 	game.karts[4].progress = 30.0
 	game.karts[5].progress = 4.0
+	for i in range(6, game.karts.size()):
+		game.karts[i].progress = -3.0 * i
 	game.state = "race"
 	game._physics_process(1.0 / 60.0)
 	game.refresh_hud()
@@ -424,19 +426,19 @@ func run():
 		"Both finished players can continue watching independently")
 	game.ui.championship_advance_requested.emit()
 	check(game.state == "grid" and game.course == 0 and game._championship.get_race_index() == 1
-		and game._championship.get_round_results() == [[0, 1, 4, 3, 2, 5]]
-		and game._championship.get_standings()[0].points == 6,
+		and game._championship.get_round_results() == [[0, 1, 4, 3, 2, 5, 6, 7, 8, 9, 10, 11]]
+		and game._championship.get_standings()[0].points == 12,
 		"Advancing from the live round scores it once and places unfinished CPU drivers by progress")
 	check(game.karts[4].progress > game.karts[5].progress and game.karts[4].progress > game.karts[2].progress,
 		"Grand Prix uses the previous finish order for the next starting grid")
 	game.finish_times = {0: 250.0, 1: 251.0}
 	game.end_race()
-	check(game._championship.is_complete() and game._championship.get_standings()[0].points == 12,
+	check(game._championship.is_complete() and game._championship.get_standings()[0].points == 24,
 		"Grand Prix retains points across races")
 	var final_seed: int = game.karts[0].pickup_seed
 	game.ui.restart_requested.emit()
 	check(game.karts[0].pickup_seed == final_seed, "Replaying a Grand Prix round preserves its pickup deck")
-	check(game.state == "grid" and game._championship.get_standings()[0].points == 6,
+	check(game.state == "grid" and game._championship.get_standings()[0].points == 12,
 		"Replaying the final race rolls back only the final race's points")
 	game.finish_times = {0: 90.0, 1: 91.0}
 	game.end_race()

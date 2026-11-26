@@ -6,6 +6,7 @@ const Kart = preload("res://racing/kart.gd")
 const Rules = preload("res://racing/item_rules.gd")
 const Kind = Field.Kind
 const TICK := 1.0 / 60.0
+const CATCH_UP_ITEMS := ["Turbo Trio", "Turbo Relay", "Pace Car", "Lead Signal", "Grid Surge", "Pit Kit"]
 const PROJECTILE_ITEMS := {
 	"Marker": Kind.TRAP,
 	"Marker Trio": Kind.TRAP,
@@ -54,27 +55,40 @@ func _run() -> void:
 
 
 func _ranked_pickups() -> void:
-	var pools := [Catalog.LEAD_POOL, Catalog.CHASE_POOL, Catalog.REAR_POOL, Catalog.BATTLE_POOL]
-	for pool_index in pools.size():
-		var pool: Array = pools[pool_index]
-		var battle := pool_index == 3
-		var place := 1 if battle else 2 * pool_index + 1
-		var seen := {}
-		for seed in range(1, 65):
-			for draw in 6:
-				seen[Catalog.roll(place, 6, 0, draw, battle, seed)] = true
+	for place in range(1, 13):
+		var band := floori((place - 1) / 3.0)
+		var pool: Array = Catalog.RACE_POOLS[band]
 		var deck := []
+		var catch_up_count := 0
 		for draw in pool.size():
-			var item := Catalog.roll(place, 6, 0, draw, battle, 532422)
-			_expect(item == Catalog.roll(place, 6, 0, draw + pool.size(), battle, 532422),
+			var item := Catalog.roll(place, 12, 0, draw, false, 532422)
+			_expect(item == Catalog.roll(place, 12, 0, draw + pool.size(), false, 532422),
 				"Seeded deck repeats deterministically over a full cycle")
 			deck.append(item)
+			catch_up_count += int(item in CATCH_UP_ITEMS)
 		deck.sort()
 		var expected := pool.duplicate()
 		expected.sort()
-		_expect(deck == expected, "Seeded deck preserves item weighting")
-		for item in pool:
-			_expect(seen.has(item), "Grid slot zero can draw %s from pool %d in its first six pickups" % [item, pool_index])
+		_expect(deck == expected, "Seeded deck preserves item weighting in place %d" % place)
+		_expect(catch_up_count == [0, 1, 8, 15][band], "Catch-up loot rates rise through the field")
+
+	var different_seed := false
+	for draw in Catalog.LEAD_POOL.size():
+		different_seed = different_seed or Catalog.roll(1, 12, 0, draw, false, 84) != Catalog.roll(1, 12, 0, draw, false, 42)
+	_expect(different_seed, "Different race seeds shuffle the pickup order")
+	_expect(Catalog._race_pool(0, 12) == Catalog.LEAD_POOL and Catalog._race_pool(99, 12) == Catalog.REAR_POOL,
+		"Out-of-range ranks clamp to the nearest valid pool")
+	_expect(Catalog._race_pool(1, 1) == Catalog.LEAD_POOL and Catalog._race_pool(2, 2) == Catalog.REAR_POOL,
+		"Reduced fields still distinguish the leader and last place")
+	var battle_deck := []
+	for draw in Catalog.BATTLE_POOL.size():
+		var item := Catalog.roll(1, 12, 0, draw, true, 532422)
+		_expect(item == Catalog.roll(12, 12, 0, draw, true, 532422), "Battle loot ignores rank")
+		battle_deck.append(item)
+	battle_deck.sort()
+	var battle_pool := Catalog.BATTLE_POOL.duplicate()
+	battle_pool.sort()
+	_expect(battle_deck == battle_pool, "Battle deck preserves its original weights")
 
 
 func _projectiles() -> void:

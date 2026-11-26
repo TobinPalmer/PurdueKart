@@ -16,7 +16,11 @@ const CoinField := preload("res://racing/coin_field.gd")
 const CourseObstacles := preload("res://map/course_obstacles.gd")
 const ItemRules := preload("res://racing/item_rules.gd")
 const BattleRound := preload("res://racing/battle_round.gd")
-const PAINT = [Color("#ffbd32"), Color("#38d8df"), Color("#fe605c"), Color("#9579ef"), Color("#9bdd6d"), Color("#e8e8e3")]
+const BATTLE_GRID_SIZE := 6
+const NEW_START_RECORDS := [0, 1, Campus.FEATURED_COURSE_START + 1]
+const PAINT := [Color("#ffbd32"), Color("#38d8df"), Color("#fe605c"), Color("#9579ef"),
+	Color("#9bdd6d"), Color("#e8e8e3"), Color("#ff8c44"), Color("#5b91f2"),
+	Color("#f48fc7"), Color("#5dd498"), Color("#bd795c"), Color("#788291")]
 const DriverRoster := preload("res://racing/driver_roster.gd")
 const DRIVER_KEYS = [
 	[KEY_W, KEY_S, KEY_A, KEY_D, KEY_SPACE, KEY_E],
@@ -27,8 +31,8 @@ const TRICK_KEYS := [KEY_Q, KEY_CTRL]
 const REAR_VIEW_KEYS := [KEY_C, KEY_SLASH]
 const STEER_DEAD_ZONE := 0.12
 const SPLIT_SCREEN_FPS := 60
-const LAUNCH_BOOST_SPEED := 11.0
-const LAUNCH_BOOST_TIME := 0.75
+const LAUNCH_BOOST_SPEED := 7.5
+const LAUNCH_BOOST_TIME := 0.48
 const LAUNCH_THROTTLE := 0.5
 const PRIX_RACE_LIMIT := 240.0
 const PRIX_FIRST_FINISH_WINDOW := 45.0
@@ -198,7 +202,7 @@ func set_driver_selection(slot: int, driver: int) -> void:
 		push_warning("Could not save the driver selection")
 
 
-func _race_driver_models() -> PackedInt32Array:
+func _race_driver_models(grid_size: int) -> PackedInt32Array:
 	var driver_ids := PackedInt32Array()
 	if networked:
 		var remote: int = lan.remote_driver if lan.is_host else _selected_drivers[0]
@@ -209,7 +213,7 @@ func _race_driver_models() -> PackedInt32Array:
 		if players == 2:
 			driver_ids.append(_selected_drivers[1])
 	var next := DriverRoster.BUILTIN_COUNT + 2
-	while driver_ids.size() < PAINT.size():
+	while driver_ids.size() < grid_size:
 		if next not in driver_ids:
 			driver_ids.append(next)
 		next = (next + 1) % DriverRoster.TOTAL
@@ -217,7 +221,7 @@ func _race_driver_models() -> PackedInt32Array:
 
 
 func _refresh_lan_driver_grid(_identity: int) -> void:
-	var driver_ids := _race_driver_models()
+	var driver_ids := _race_driver_models(Kart.RACE_GRID_SIZE)
 	_apply_driver_grid(driver_ids)
 	lan.send_driver_grid(driver_ids)
 
@@ -373,6 +377,16 @@ func set_engine_class(cc: int) -> void:
 		ui.set_selected_engine_class(cc)
 
 
+func _race_record_section() -> String:
+	if course in NEW_START_RECORDS:
+		return "best_time_v5"
+	return "best_time_v3"
+
+
+func _trial_record_section() -> String:
+	return "time_trial_v4" if course in NEW_START_RECORDS else "time_trial_v3"
+
+
 func _record_key() -> String:
 	return str(course) if race_cc == EngineClass.DEFAULT_CC else "%d_%dcc" % [course, race_cc]
 
@@ -395,7 +409,7 @@ func start_championship(index: int, human_count: int) -> void:
 	if (networked and not lan.is_host) or index < 0 or index >= campus.titles.size():
 		return
 	var lineup := Campus.prix_lineup(index, campus.titles.size())
-	if _championship.start(lineup, range(PAINT.size()), campus.titles.size()):
+	if _championship.start(lineup, range(Kart.RACE_GRID_SIZE), campus.titles.size()):
 		_grand_prix_seed = maxi(1, randi())
 		_time_trial = false
 		battle.reset()
@@ -428,13 +442,13 @@ func _start_grand_prix_round(human_count: int) -> void:
 func _join_grand_prix_round(index: int, lineup: Array, prior_results: Array) -> void:
 	if not lan.is_client or prior_results.size() >= lineup.size() or lineup[prior_results.size()] != index:
 		return
-	if _championship.restore_round(lineup, range(PAINT.size()), campus.titles.size(), prior_results):
+	if _championship.restore_round(lineup, range(Kart.RACE_GRID_SIZE), campus.titles.size(), prior_results):
 		_time_trial = false
 		battle.reset()
 		_start_event(index, 2)
 
 func start_battle(mode: int, human_count: int) -> void:
-	if networked or not battle.start(mode, PAINT.size()):
+	if networked or not battle.start(mode, BATTLE_GRID_SIZE):
 		return
 	_time_trial = false
 	_championship.reset()
@@ -473,8 +487,9 @@ func _start_event(index: int, human_count: int) -> void:
 		if not prior.is_empty():
 			previous_grid = prior.back()
 	_trial_laps.clear()
-	var driver_ids := _race_driver_models()
-	for i in (1 if _time_trial else 6):
+	var grid_size := 1 if _time_trial else (BATTLE_GRID_SIZE if in_battle else Kart.RACE_GRID_SIZE)
+	var driver_ids := _race_driver_models(grid_size)
+	for i in grid_size:
 		var kart = Kart.new()
 		kart.scale = Vector3.ONE * Kart.RACE_BODY_SCALE
 		world.add_child(kart)
@@ -818,12 +833,14 @@ func _sample_launch_inputs() -> void:
 
 
 func _apply_launch_boosts() -> void:
-	for i in players:
-		if not _launch_ready[i]:
+	for i in karts.size():
+		var kart = karts[i]
+		var expert: bool = i >= players and kart._bot and not kart.battle_mode and kart.bot_skill == Kart.BotSkill.EXPERT
+		if not expert and (i >= players or not _launch_ready[i]):
 			continue
-		karts[i].speed = LAUNCH_BOOST_SPEED
-		karts[i].boost_time = LAUNCH_BOOST_TIME
-		if not networked or i == local_index:
+		kart.speed = LAUNCH_BOOST_SPEED
+		kart.boost_time = LAUNCH_BOOST_TIME
+		if i < players and (not networked or i == local_index):
 			ui.notice(0 if networked else i, "LAUNCH BOOST")
 
 
@@ -1023,7 +1040,7 @@ func end_race():
 		var score := "%.2f s" % float(finish_times[i]) if finish_times.has(i) else "Racing · Lap %d" % karts[i].lap
 		if finish_times.has(i) and i < players and (not networked or i == local_index):
 			var record_key := _record_key()
-			var record_section := "best_time_v4" if course < Campus.CAMPUS_COURSE_COUNT else "best_time_v3"
+			var record_section := _race_record_section()
 			var stored: Variant = records.get_value(record_section, record_key, INF)
 			var best := INF
 			if (stored is float or stored is int) and is_finite(stored) and stored > 0:
@@ -1085,13 +1102,14 @@ func _grand_prix_tie_note(leader: int, challenger: int) -> String:
 func _show_trial_results() -> void:
 	var time: float = finish_times[0]
 	var key := _record_key()
-	var previous: Variant = records.get_value("time_trial_v3", key, INF)
+	var section := _trial_record_section()
+	var previous: Variant = records.get_value(section, key, INF)
 	var best := INF
 	if (previous is float or previous is int) and is_finite(previous) and previous > 0:
 		best = float(previous)
 	var lines := ["TIME   %.2f s" % time]
 	if time < best:
-		records.set_value("time_trial_v3", key, time)
+		records.set_value(section, key, time)
 		if not records_path.is_empty():
 			records.save(records_path)
 		lines.append("PERSONAL BEST")
@@ -1212,7 +1230,7 @@ func receive_snapshot(next:String, time:float, count:float, go:float, times:Dict
 				guest_item_field.show_impact(row[0])
 			kart.item_guard = status.x
 			kart.item_obscured = status.y
-			kart.item_stagger = status.z
+			kart.apply_stagger_snapshot(status.z)
 			kart.item_hop = status.w
 		if row.size() > 15:
 			kart.apply_contact_snapshot(row[15])

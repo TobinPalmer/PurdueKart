@@ -19,6 +19,9 @@ const SNAPSHOT_INTERVAL := 1.0 / 24.0
 const COIN_STATE_INTERVAL := 0.10
 const RECOVERY_REPEAT_TIME := 4.0 * SNAPSHOT_INTERVAL
 const CONTROL_TIMEOUT_MS := 500
+const ROWS_PER_PACKET := 4
+const MAX_SNAPSHOT_PARTS := 6
+const MAX_CONTACTS_PER_SNAPSHOT := 24
 
 var race_cc := EngineClass.DEFAULT_CC
 var is_host := false
@@ -31,6 +34,8 @@ var _remote_peer := 0
 var _race_id := 0
 var _snapshot_sequence := 0
 var _snapshot_timer := 0.0
+var _part_sequence := 0
+var _snapshot_parts: Array = []
 var _published_state := ""
 var _coin_send_timer := 0.0
 var _sent_coin_availability := PackedByteArray()
@@ -152,7 +157,8 @@ func send_controls(controls: Array, handling := Vector3.ONE) -> void:
 
 
 func queue_contact(point: Vector3, strength: float) -> void:
-	_pending_contacts.append(Vector4(point.x, point.y, point.z, strength))
+	if _pending_contacts.size() < MAX_CONTACTS_PER_SNAPSHOT:
+		_pending_contacts.append(Vector4(point.x, point.y, point.z, strength))
 
 
 func queue_recovery(elapsed: float) -> void:
@@ -187,8 +193,20 @@ func publish(dt: float, state: String, elapsed: float, countdown: float, go_time
 	else:
 		# Contacts are transient. Repeat a recent recovery to survive a dropped snapshot.
 		var recovery_time := _recovery_time if elapsed - _recovery_time <= RECOVERY_REPEAT_TIME else -1.0
-		_receive_snapshot.rpc_id(_remote_peer, _race_id, _snapshot_sequence, state, elapsed, countdown, go_timer, finish_times, rows, effects, _pending_contacts, recovery_time)
+		_send_snapshot_parts([state, elapsed, countdown, go_timer, finish_times, _pending_contacts, recovery_time],
+			rows, effects)
 		_pending_contacts.clear()
+
+
+func _send_snapshot_parts(header: Array, rows: Array, effects: PackedVector4Array) -> void:
+	# Keep the unreliable packets below the ENet MTU. Publish a snapshot
+	# only after the guest has every part of that same sequence.
+	var parts: Array = [header]
+	for first in range(0, rows.size(), ROWS_PER_PACKET):
+		parts.append(rows.slice(first, first + ROWS_PER_PACKET))
+	parts.append(effects)
+	for i in parts.size():
+		_receive_snapshot_part.rpc_id(_remote_peer, _race_id, _snapshot_sequence, i, parts.size(), parts[i])
 
 
 @rpc("authority", "call_remote", "reliable", 0)
@@ -206,7 +224,7 @@ func _receive_race(race_id: int, course: int, lineup: Array, prior_results: Arra
 
 @rpc("authority", "call_remote", "reliable", 0)
 func _receive_driver_grid(race_id: int, driver_ids: PackedInt32Array) -> void:
-	if not is_client or race_id != _race_id or driver_ids.size() != Kart.BODYWORK.size():
+	if not is_client or race_id != _race_id or driver_ids.size() != Kart.RACE_GRID_SIZE:
 		return
 	for driver in driver_ids:
 		if driver < 0 or driver >= DriverRoster.TOTAL:
@@ -243,10 +261,33 @@ func _receive_transition(race_id: int, sequence: int, state: String, elapsed: fl
 	_apply_snapshot(race_id, sequence, state, elapsed, countdown, go_timer, finish_times, rows, effects)
 
 
-@rpc("authority", "call_remote", "unreliable_ordered", 2)
-func _receive_snapshot(race_id: int, sequence: int, state: String, elapsed: float, countdown: float, go_timer: float, finish_times: Dictionary, rows: Array, effects: PackedVector4Array, contacts: PackedVector4Array, recovery_time: float) -> void:
-	if not _apply_snapshot(race_id, sequence, state, elapsed, countdown, go_timer, finish_times, rows, effects) or state != "race":
+@rpc("authority", "call_remote", "unreliable", 2)
+func _receive_snapshot_part(race_id: int, sequence: int, index: int, count: int, payload: Variant) -> void:
+	if not is_client or race_id != _race_id or sequence <= _snapshot_sequence or sequence < _part_sequence:
 		return
+	if count < 2 or count > MAX_SNAPSHOT_PARTS or index < 0 or index >= count:
+		return
+	if sequence > _part_sequence:
+		_part_sequence = sequence
+		_snapshot_parts.clear()
+		_snapshot_parts.resize(count)
+	if count != _snapshot_parts.size():
+		return
+	_snapshot_parts[index] = payload
+	if _snapshot_parts.has(null):
+		return
+	var header: Array = _snapshot_parts[0]
+	var effects: PackedVector4Array = _snapshot_parts.back()
+	var rows := []
+	for part in range(1, count - 1):
+		rows.append_array(_snapshot_parts[part])
+	_snapshot_parts.clear()
+	if not _apply_snapshot(race_id, sequence, header[0], header[1], header[2], header[3], header[4], rows, effects):
+		return
+	if header[0] != "race":
+		return
+	var contacts: PackedVector4Array = header[5]
+	var recovery_time: float = header[6]
 	var recovered := recovery_time > _played_recovery_time
 	if recovered:
 		_played_recovery_time = recovery_time
@@ -278,6 +319,8 @@ func _accept_driver(race_id: int) -> bool:
 
 func _reset_race_streams() -> void:
 	_snapshot_sequence = 0
+	_part_sequence = 0
+	_snapshot_parts.clear()
 	_snapshot_timer = 0.0
 	_published_state = ""
 	_coin_send_timer = 0.0

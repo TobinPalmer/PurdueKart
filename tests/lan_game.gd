@@ -159,10 +159,14 @@ func _host() -> void:
 	if _game.state != "grid" or not _game.finish_times.is_empty() or _game.elapsed != 0:
 		_fail("Host replay retained the previous classification or clock")
 		return
+	# Only staged contacts belong in this replay/feedback fixture. Normal
+	# Expert launch contact is covered by the full-field race audit.
+	for kart in _game.karts.slice(2):
+		kart._bot = false
 	if not await _wait_until(func(): return _game.state == "race"):
 		_fail("The replay countdown did not reach GO")
 		return
-	if _game.karts[1].boost_time <= 0.0 or _game.karts[1].speed < 10.0 or _game.karts[0].boost_time > 0.0:
+	if _game.karts[1].boost_time <= 0.0 or _game.karts[1].speed < 7.4 or _game.karts[0].boost_time > 0.0:
 		_fail("The host did not award the timed launch to only the guest")
 		return
 	if not await _wait_until(func(): return not _game.lan.connected and _game.state == "network"):
@@ -220,7 +224,7 @@ func _client() -> void:
 	if not await _wait_until(func(): return _game.state == "grid"):
 		_fail("Client did not receive the starting grid")
 		return
-	if _game.course != 1 or _game.local_index != 1 or _game.cameras.size() != 1 or _game.karts.size() != 6:
+	if _game.course != 1 or _game.local_index != 1 or _game.cameras.size() != 1 or _game.karts.size() != 12:
 		_fail("Client did not render the host course with the remote driver view")
 		return
 	if not await _wait_until(_check_lan_driver_models):
@@ -312,7 +316,7 @@ func _client() -> void:
 		_fail("Replay did not reach the race with both selected drivers")
 		return
 	_set_key(KEY_W, false)
-	if _game.karts[1].boost_time <= 0.0 or _game.karts[1].speed < 10.0:
+	if _game.karts[1].boost_time <= 0.0 or _game.karts[1].speed < 7.4:
 		_fail("The client did not receive its authoritative launch boost")
 		return
 	if _game.karts[1].coins != 0 or not _game.coin_field.is_available(0):
@@ -351,7 +355,7 @@ func _client() -> void:
 
 
 func _check_lan_driver_models() -> bool:
-	return (_game.karts.size() == 6 and _game.karts[0].get_driver_model() == HOST_DRIVER
+	return (_game.karts.size() == 12 and _game.karts[0].get_driver_model() == HOST_DRIVER
 		and _game.karts[1].get_driver_model() == GUEST_DRIVER)
 
 

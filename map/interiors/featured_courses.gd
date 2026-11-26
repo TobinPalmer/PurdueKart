@@ -6,7 +6,7 @@ const Devices := preload("res://map/course_features.gd")
 const TITLES := ["Atrium Dash", "Stewart Switchback", "Union After Hours"]
 const _STEP := 3.0
 const _HALF_WIDTHS := [4.55, 4.50, 4.55]
-const _STARTS := [Vector2(57, 100), Vector2(28, 241), Vector2(182, 157)]
+const _STARTS := [Vector2(57, 100), Vector2(56, 208), Vector2(182, 157)]
 const _LANE_TARGETS := [Vector2(8, 4.5), Vector2(25, 190), Vector2(160.55, 183)]
 const _SPEED_TARGETS := [
 	[Vector2(70, 41), Vector2(24, 100)],
@@ -21,7 +21,7 @@ const _RETURN_GUIDES := [
 		Vector3(-17.0, 32.0, -135), Vector3(-28.8, 20.0, -105),
 		Vector3(-30.0, 2.0, -90), Vector3(-30.0, -20.15, -90),
 		Vector3(-21.175, -28.975, 0)],
-	[Vector3(50.5, 237.5, 140), Vector3(40.0, 241.0, 180), Vector3(8.0, 241.0, 180),
+	[Vector3(56.0, 235.0, 90), Vector3(50.5, 240.0, 164), Vector3(40.0, 241.0, 180), Vector3(8.0, 241.0, 180),
 		Vector3(-6.5, 235.5, -136), Vector3(-16.0, 221.0, -90),
 		Vector3(-12.0, 207.5, -35), Vector3(0.0, 207.0, 16),
 		Vector3(14.0, 216.5, 19)],

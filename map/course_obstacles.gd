@@ -174,7 +174,7 @@ func advance(race_time: float, karts: Array, previous: PackedVector3Array) -> vo
 			var at := _cart.position
 			var nearest := Geometry3D.get_closest_point_to_segment(at, previous[i], kart.position)
 			if nearest.distance_squared_to(at) < 1.40 * 1.40:
-				kart.receive_item_hit(0.45, 0.55)
+				kart.receive_obstacle_hit(0.72)
 		if _active_lane >= 0:
 			_award_lane(kart, previous[i])
 

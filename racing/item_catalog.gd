@@ -53,25 +53,33 @@ const ITEMS := {
 	"Vault": [Role.HOP, 1],
 }
 
-# Repeated entries weight practical options. The lead pool favors keeping
-# position, the chase pool favors passing, and the rear pool favors closing gaps.
+# Repeated entries set the odds. The four race bands represent places 1–3,
+# 4–6, 7–9, and 10–12 on a full grid. Give the back of the pack more ways
+# to close gaps, with direct speed boosts more common than field-wide hits.
 const LEAD_POOL := [
-	"Turbo", "Marker", "Grip", "Bank Shot", "Safety Flag", "Medallion",
-	"Marker Trio", "Turbo", "Bell Burst", "Marker", "Return Disc", "Grip",
-	"Time Charge", "Bank Shot", "Slipstream", "Decoy Pennant",
+	"Medallion", "Medallion", "Medallion", "Medallion", "Medallion",
+	"Marker", "Marker", "Marker", "Marker", "Bank Shot", "Bank Shot", "Bank Shot",
+	"Turbo", "Turbo", "Grip", "Grip", "Safety Flag", "Safety Flag", "Bell Burst", "Slipstream",
+]
+const PACK_POOL := [
+	"Marker", "Marker Trio", "Bank Shot", "Bank Shot", "Bank Trio",
+	"Turbo", "Turbo", "Turbo Trio", "Slipstream", "Slipstream", "Grip",
+	"Route Finder", "Route Finder", "Safety Flag", "Time Charge",
+	"Return Disc", "Bell Burst", "Decoy Pennant", "Medallion", "Medallion",
 ]
 const CHASE_POOL := [
-	"Slipstream", "Bank Trio", "Turbo Trio", "Route Finder", "Rally Volley",
-	"Grip", "Chalk Cloud", "Turbo", "Time Charge", "Finder Trio",
-	"Decoy Pennant", "Return Disc", "Track Hound", "Marker Trio",
-	"Bank Shot", "Safety Flag", "Bell Burst",
+	"Turbo Trio", "Turbo Trio", "Turbo Trio", "Turbo Relay", "Pace Car",
+	"Lead Signal", "Grid Surge", "Pit Kit", "Turbo", "Slipstream",
+	"Route Finder", "Finder Trio", "Finder Trio", "Bank Trio", "Rally Volley",
+	"Track Hound", "Chalk Cloud", "Time Charge", "Return Disc", "Safety Flag",
 ]
 const REAR_POOL := [
-	"Turbo Trio", "Lead Signal", "Slipstream", "Turbo Relay", "Finder Trio",
-	"Safety Flag", "Grid Surge", "Rally Volley", "Turbo Trio", "Pace Car",
-	"Chalk Cloud", "Track Hound", "Pit Kit", "Route Finder", "Bell Burst",
-	"Decoy Pennant", "Time Charge",
+	"Turbo Trio", "Turbo Trio", "Turbo Trio", "Turbo Trio", "Turbo Relay",
+	"Turbo Relay", "Turbo Relay", "Pace Car", "Pace Car", "Pace Car",
+	"Lead Signal", "Lead Signal", "Grid Surge", "Pit Kit", "Pit Kit",
+	"Finder Trio", "Rally Volley", "Track Hound", "Safety Flag", "Chalk Cloud",
 ]
+const RACE_POOLS := [LEAD_POOL, PACK_POOL, CHASE_POOL, REAR_POOL]
 const BATTLE_POOL := [
 	"Bank Shot", "Marker", "Route Finder", "Vault", "Rally Volley",
 	"Time Charge", "Safety Flag", "Marker Trio", "Bank Trio", "Return Disc",
@@ -171,10 +179,8 @@ static func roll(place: int, field_size: int, driver_id: int, draw_index: int, b
 
 
 static func _race_pool(place: int, field_size: int) -> Array:
-	var last := maxi(1, field_size)
-	var relative_place := float(clampi(place, 1, last) - 1) / float(maxi(1, last - 1))
-	if relative_place < 1.0 / 3.0:
-		return LEAD_POOL
-	if relative_place < 2.0 / 3.0:
-		return CHASE_POOL
-	return REAR_POOL
+	var count := maxi(1, field_size)
+	var rank := clampi(place, 1, count) - 1
+	var relative_rank := float(rank) / maxi(1, count - 1)
+	var band := mini(floori(relative_rank * RACE_POOLS.size()), RACE_POOLS.size() - 1)
+	return RACE_POOLS[band]

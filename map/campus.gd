@@ -22,6 +22,8 @@ const WalcInterior := preload("res://map/interiors/walc_interior.gd")
 const StewartInterior := preload("res://map/interiors/stewart_interior.gd")
 const UnionInterior := preload("res://map/interiors/union_interior.gd")
 const FeaturedCourses := preload("res://map/interiors/featured_courses.gd")
+# Authored outdoor sections with room for six rows and a straight launch.
+const CAMPUS_START_SAMPLES := [70, 147]
 const CAMPUS_COURSE_COUNT := 2
 const FEATURED_COURSE_START := InteriorRoutes.FEATURED_COURSE_START
 const FEATURED_ACCENTS := [Color("#e7bc81"), Color("#a7b8d8"), Color("#78c5bf")]
@@ -114,9 +116,12 @@ static func uses_campus(course: int) -> bool:
 func course_previews() -> Array:
 	if _previews.is_empty():
 		for i in titles.size():
-			var points: PackedVector3Array = _route_data(i).route
+			var data := _route_data(i)
+			var points: PackedVector3Array = data.route
+			var first: int = data.get("start_sample", 0)
 			var outline := []
-			for point in points:
+			for offset in points.size():
+				var point := points[(first + offset) % points.size()]
 				outline.append([point.x, point.z])
 			_previews.append(outline)
 	return _previews
@@ -187,6 +192,7 @@ func _route_data(index: int) -> Dictionary:
 		"underpass": Vector4i(CampusExtensions.remap(index, trench.x), CampusExtensions.remap(index, trench.y),
 			CampusExtensions.remap(index, trench.z), CampusExtensions.remap(index, trench.w)),
 		"rolling_grades": grades, "corner_spans": corners, "bank_spans": CampusExtensions.BANKS[index],
+		"start_sample": CAMPUS_START_SAMPLES[index],
 		"lane_boosts": {int(lane.x): Vector2(lane.y, 0.9)}, "pickup_fractions": CampusExtensions.PICKUPS[index],
 		"crossing": [106, 181][index],
 		"tunnel_name": "STEAM SERVICE TUNNEL" if index == 0 else "UNION UNDERPASS"}
@@ -273,8 +279,12 @@ func _build_active_interiors(course: int) -> void:
 
 
 func _publish_world_route() -> void:
-	# Meshes and their collision shapes share the root transform. Publish the
-	# same world-space distances for the race simulation and its pickups.
+	# Meshes build from authored sample indices. The race's zero distance can
+	# be a different sample; rotate the runtime arrays and triggers together.
+	var first: int = _course_data.get("start_sample", 0)
+	if first != 0:
+		_rotate_race_route(first)
+	# Publish distances in the same world coordinates as the scaled meshes.
 	route = route.duplicate()
 	route_widths = route_widths.duplicate()
 	for i in route.size():
@@ -283,6 +293,37 @@ func _publish_world_route() -> void:
 	lane_boosts = lane_boosts.duplicate()
 	for segment: int in lane_boosts:
 		lane_boosts[segment] *= CourseRoute.WORLD_SCALE
+
+
+func _rotate_race_route(first: int) -> void:
+	var length := 0.0
+	var start_distance := 0.0
+	var count := route.size()
+	for sample in count:
+		var delta := route[(sample + 1) % count] - route[sample]
+		length += Vector2(delta.x, delta.z).length()
+		if sample + 1 == first:
+			start_distance = length
+	route = route.slice(first) + route.slice(0, first)
+	route_widths = route_widths.slice(first) + route_widths.slice(0, first)
+	course_banks = course_banks.slice(first) + course_banks.slice(0, first)
+	var devices: Array[Vector2i] = []
+	for device in course_devices:
+		devices.append(Vector2i(posmod(device.x - first, count), device.y))
+	devices.sort_custom(func(a: Vector2i, b: Vector2i): return a.x < b.x)
+	course_devices = devices
+	var lanes := {}
+	for segment: int in lane_boosts:
+		lanes[posmod(segment - first, count)] = lane_boosts[segment]
+	lane_boosts = lanes
+	pickup_fractions = pickup_fractions.map(func(fraction: float): return fposmod(fraction - start_distance / length, 1.0))
+	pickup_fractions.sort()
+	if flight.x >= 0:
+		flight = Vector2i(posmod(flight.x - first, count), posmod(flight.y - first, count))
+	if crossing_sample >= 0:
+		crossing_sample = posmod(crossing_sample - first, count)
+	if dynamic_sample >= 0:
+		dynamic_sample = posmod(dynamic_sample - first, count)
 
 
 func _point(point: Array, elevation: float = 0.0) -> Vector3:
@@ -1619,8 +1660,9 @@ func _mesh_collision(mesh: Mesh, label: String, layer := 1) -> void:
 
 func _track_markings(course_index: int) -> void:
 	var union := course_index == 1
-	var start := route[0]
-	var forward := (route[1] - start).normalized()
+	var first: int = _course_data.get("start_sample", 0)
+	var start := route[first]
+	var forward := (route[(first + 1) % route.size()] - start).normalized()
 	var side := forward.cross(Vector3.UP)
 	var heading := atan2(forward.x, forward.z)
 	var checker_white := _material("white checker", Color("#fff9e9"))
@@ -1677,8 +1719,9 @@ func _label(text: String, at: Vector3, facing: Vector3, size: float) -> void:
 
 func _build_signs(course_index: int) -> void:
 	var sign := _material("campus signs", Color("#28251e"))
-	var start := route[0]
-	var forward := (route[1] - start).normalized()
+	var first: int = _course_data.get("start_sample", 0)
+	var start := route[first]
+	var forward := (route[(first + 1) % route.size()] - start).normalized()
 	var right := forward.cross(Vector3.UP)
 	var position := start + right * 6.5 + forward * 7.6
 	var board := _box(position + Vector3.UP * 1.3, Vector3(4.8, 0.84, 0.15), sign)

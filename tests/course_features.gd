@@ -29,10 +29,12 @@ func run() -> void:
 		if not indoor:
 			check(game.karts[0].get_route_length() > [980.0, 810.0, 1000.0, 1100.0, 1050.0][course] * CourseRoute.WORLD_SCALE,
 				"Course %s meets its longer lap target" % game.campus.titles[course])
-		var start: Vector3 = game.campus._course_data.route[0]
+		var first: int = game.campus._course_data.get("start_sample", 0)
+		var start: Vector3 = game.campus._course_data.route[first]
 		check(game.campus.route[0].is_equal_approx(game.campus.to_global(start))
-			and is_equal_approx(game.campus.route_widths[0], game.campus._course_data.widths[0] * CourseRoute.WORLD_SCALE),
+			and is_equal_approx(game.campus.route_widths[0], game.campus._course_data.widths[first] * CourseRoute.WORLD_SCALE),
 			"Course world samples and rails match compact geometry")
+		check_launch_straight(game.karts[0], game.campus.titles[course])
 		if indoor:
 			check_alternating_lanes(game)
 		else:
@@ -52,6 +54,15 @@ func run() -> void:
 	quit(int(failures > 0))
 
 
+func check_launch_straight(kart: Node3D, course_name: String) -> void:
+	var heading: float = kart._route_heading(0.0)
+	var worst := 0.0
+	# Slot 12 parks 19.5 m behind the stripe. Allow a gentle approach or exit.
+	for metre in range(-20, 26):
+		worst = maxf(worst, rad_to_deg(absf(angle_difference(heading, kart._route_heading(metre)))))
+	check(worst <= 12.0, "%s grid and launch stay straight (%.1f° deviation)" % [course_name, worst])
+
+
 func check_rolling_grades(game: Node, course: int) -> void:
 	for span: Vector2i in CourseFeatures.ROLLING_GRADES[course]:
 		# Stewart Center replaced this exposed crest with an indoor deck.
@@ -60,10 +71,11 @@ func check_rolling_grades(game: Node, course: int) -> void:
 		var crest := 0.0
 		var first := CampusExtensions.remap(course, span.x)
 		var last := CampusExtensions.remap(course, span.y)
+		var authored: PackedVector3Array = game.campus._course_data.route
 		for index in range(first, last):
-			crest = maxf(crest, game.campus.route[index].y)
-		check(crest >= 1.4 * CourseRoute.WORLD_SCALE and is_zero_approx(game.campus.route[first].y)
-			and is_zero_approx(game.campus.route[last].y), "Campus crests taper back to grade")
+			crest = maxf(crest, authored[index].y)
+		check(crest >= 1.4 and is_zero_approx(authored[first].y)
+			and is_zero_approx(authored[last].y), "Campus crests taper back to grade")
 
 
 func check_bounce_pickup(game: Node) -> void:
@@ -73,16 +85,20 @@ func check_bounce_pickup(game: Node) -> void:
 		if device.y == Kart.CourseDevice.BOUNCE:
 			bounce = device.x
 			break
-	check(bounce >= 0, "Bell Tower has a bounce before its first pickup")
+	check(bounce >= 0, "Bell Tower has a bounce on the pickup approach")
 	if bounce < 0:
 		return
 	var trigger: float = kart._device_distance(bounce)
 	var station := game.pads.get_child(1) as Node3D
-	var pickup_distance: float = kart.get_route_length() * kart.pickup_fractions[0]
+	var length: float = kart.get_route_length()
+	var pickup_distance: float = length * kart.pickup_fractions[0]
+	if pickup_distance < trigger:
+		pickup_distance += length
 	check(station.position.is_equal_approx(kart.sample_route(pickup_distance)),
 		"The first pickup marker and trigger share the relocated station")
 	for entry_speed: float in [14.0, Kart.BOOST_SPEED]:
 		stage(kart, trigger - 0.08, 0.0, entry_speed)
+		kart.lap = 1
 		kart.item_name = ""
 		kart.reserve_item_name = ""
 		kart._last_pickup = -1
@@ -225,8 +241,8 @@ func check_service_crossing(game: Node) -> void:
 	kart.coins = 4
 	kart.item_stagger = 0.0
 	crossing.advance(0.5, [kart], PackedVector3Array([center - Vector3(0.3, 0.0, 0.0)]))
-	check(kart.item_stagger > 0.0 and kart.coins == 1 and kart.speed < 10.0,
-		"Crossing contact slows the kart and costs coins")
+	check(kart.item_stagger > 0.0 and kart.coins == 1 and kart.speed == 0.0,
+		"Crossing contact stops the kart in a spinout and costs coins")
 
 
 func check_motion_catalog() -> void:
@@ -310,8 +326,8 @@ func check_wall_impact(kart: Node3D) -> void:
 	kart._travel_heading = kart.heading
 	kart.boost_time = 1.0
 	kart.step(STEP, 1.0, 0.0, false, false, false)
-	check(kart.wall_impact > 0.55 and kart.speed < 6.0 and kart.boost_time == 0.0,
-		"A head-on wall hit knocks out the boost and most of the kart's speed")
+	check(kart.wall_impact > 0.55 and kart.speed == 0.0 and kart.boost_time == 0.0 and kart.item_stagger > 0.0,
+		"A head-on wall hit knocks out the boost and spins the kart to a stop")
 	stage(kart, DISTANCE, kart._corridor_radius(DISTANCE) - 0.03, 23.0)
 	kart.heading += 0.16
 	kart._travel_heading = kart.heading
@@ -322,6 +338,7 @@ func check_wall_impact(kart: Node3D) -> void:
 
 func stage(kart: Node3D, distance: float, lateral: float, speed: float) -> void:
 	kart._clear_flight()
+	kart.apply_stagger_snapshot(0.0)
 	kart._last_device = -1
 	kart.progress = distance
 	kart._recovery_progress = distance

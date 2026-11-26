@@ -17,6 +17,7 @@ const BODYWORK := [
 ## Arcade kart. Distances are in meters along a closed route.
 
 const RACE_LAPS := 3
+const RACE_GRID_SIZE := 12
 const TOP_SPEED := 24.0
 const MAX_COINS := 10
 const COIN_SPEED := 0.12
@@ -31,6 +32,8 @@ const MAX_SWEEP_STEP := 0.55
 const CONTACT_HALF_WIDTH := 0.86
 const CONTACT_HALF_LENGTH := 1.18
 const CONTACT_DURATION := 0.48
+const RAIL_SPINOUT_THRESHOLD := 0.72
+const RAIL_SPINOUT_DURATION := 0.60
 const MIN_HANDLING_SCALE := 0.6
 const MAX_HANDLING_SCALE := 1.4
 const STEERING_BASE_SCALE := 0.8
@@ -49,7 +52,7 @@ const DRIFT_MIN_INPUT := 0.18
 const DRIFT_VELOCITY_TURN_RATE := 1.14
 enum BotSkill { ROOKIE, STANDARD, EXPERT }
 
-const BOT_PACE_MULTIPLIERS := [0.93, 1.0, 1.015]
+const BOT_PACE_MULTIPLIERS := [0.88, 0.94, 0.99]
 const BOT_LINE_ERROR := [0.42, 0.15, 0.0]
 const BOT_DRIFT_ENTRY := [0.37, 0.24, 0.21]
 const BOT_TRICK_HEIGHT := [0.92, 0.85, 0.55]
@@ -94,6 +97,8 @@ var item_requested := false
 var item_guard := 0.0
 var item_obscured := 0.0
 var item_stagger := 0.0
+var _spinout_remaining := 0.0
+var _spinout_duration := 0.0
 var item_autopilot := 0.0
 var item_hop := 0.0
 var item_cooldown := 0.0
@@ -234,6 +239,8 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_m
 	item_guard = 0.0
 	item_obscured = 0.0
 	item_stagger = 0.0
+	_spinout_remaining = 0.0
+	_spinout_duration = 0.0
 	item_autopilot = 0.0
 	item_hop = 0.0
 	item_cooldown = 0.0
@@ -353,20 +360,46 @@ func lose_coins() -> void:
 	_coin_loss_timer = COIN_LOSS_COOLDOWN
 
 
-func receive_item_hit(duration: float, speed_scale: float) -> bool:
-	if finished or item_guard > 0.0 or item_stagger > 0.0:
+func receive_item_hit(duration: float, _speed_scale: float) -> bool:
+	if item_guard > 0.0:
 		return false
+	return receive_obstacle_hit(duration)
+
+
+func receive_obstacle_hit(duration: float) -> bool:
+	if finished or item_stagger > 0.0 or duration <= 0.0:
+		return false
+	if _gliding:
+		# A stopped kart cannot cross the flight gap. Return to the launch side.
+		_recover()
 	item_stagger = duration
+	_spinout_remaining = duration
+	_spinout_duration = duration
 	lose_coins()
-	speed *= speed_scale
+	speed = 0.0
+	_contact_velocity = Vector3.ZERO
+	_steer_response = 0.0
 	boost_time = 0.0
+	item_autopilot = 0.0
+	item_requested = false
 	drift_charge = 0.0
 	drifting = false
+	_slipstream_requested = false
 	_trick_failed = _airborne()
 	_trick_pose = 0.0
 	_glider_trick_buffer = 0.0
 	_begin_contact_reaction(Vector2(0.35 if _grid % 2 == 0 else -0.35, -0.9), 0.82)
 	return true
+
+
+func apply_stagger_snapshot(remaining: float) -> void:
+	if remaining <= 0.0:
+		_spinout_remaining = 0.0
+		_spinout_duration = 0.0
+	elif item_stagger <= 0.0 or remaining > item_stagger:
+		_spinout_duration = remaining
+	_spinout_remaining = remaining
+	item_stagger = remaining
 
 
 func get_contact_snapshot() -> Vector4:
@@ -380,6 +413,8 @@ func apply_contact_snapshot(hit: Vector4) -> void:
 
 
 func animate_remote(dt: float, moving := true) -> void:
+	if moving:
+		_spinout_remaining = maxf(0.0, _spinout_remaining - dt)
 	var turn := angle_difference(_visual_heading, heading) / maxf(dt * 1.8, 0.001)
 	_advance_contact_reaction(dt)
 	_trick_pose = maxf(0.0, _trick_pose - dt)
@@ -387,6 +422,7 @@ func animate_remote(dt: float, moving := true) -> void:
 
 
 func animate_stopped(dt: float) -> void:
+	_spinout_remaining = maxf(0.0, _spinout_remaining - dt)
 	_trick_pose = maxf(0.0, _trick_pose - dt)
 	_advance_contact_reaction(dt)
 	_animate(dt, 0.0, false)
@@ -484,7 +520,7 @@ static func resolve_contacts(karts: Array, impact_callback: Callable = Callable(
 
 
 func _on_magnetic_bank() -> bool:
-	return not _airborne() and absf(_bank_angle(progress)) > deg_to_rad(4.0)
+	return item_stagger <= 0.0 and not _airborne() and absf(_bank_angle(progress)) > deg_to_rad(4.0)
 
 
 func _magnetic_bump() -> void:
@@ -531,6 +567,8 @@ func _planar_velocity() -> Vector3:
 
 
 func _apply_contact_impulse(normal: Vector3, magnitude: float, strength: float) -> void:
+	if item_stagger > 0.0:
+		return
 	var forward := Vector3(sin(heading), 0.0, cos(heading))
 	var longitudinal := normal.dot(forward)
 	if speed >= 0.0:
@@ -590,12 +628,22 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	item_guard = maxf(0.0, item_guard - dt)
 	item_obscured = maxf(0.0, item_obscured - dt)
 	item_stagger = maxf(0.0, item_stagger - dt)
+	_spinout_remaining = item_stagger
 	item_autopilot = maxf(0.0, item_autopilot - dt)
 	item_hop = maxf(0.0, item_hop - dt)
 	item_cooldown = maxf(0.0, item_cooldown - dt)
 	if reset_pressed and not finished:
 		_recover()
 		_advance_clocks(dt)
+		return
+	if item_stagger > 0.0:
+		# Hold the kart still while the shell spins. Any hop continues downward
+		# at the current route position and the race clock still runs.
+		position.y -= _air_height
+		_update_airborne(dt, progress, false, 0.0)
+		_advance_clocks(dt)
+		rotation.y = heading
+		_animate(dt, 0.0)
 		return
 	if _bot and not finished:
 		var input := _drive_bot(dt)
@@ -643,8 +691,6 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 		speed_limit *= _bot_pace_scale()
 	if _draft_drag_time > 0.0:
 		speed_limit *= 0.88
-	if item_stagger > 0.0:
-		speed_limit *= 0.61
 	if _gliding:
 		var glide_speed := GLIDER_TRICK_SPEED if boost_time > 0.0 else lerpf(19.0, 28.0, clampf(throttle, 0.0, 1.0))
 		speed = move_toward(speed, glide_speed, dt * 7.0)
@@ -698,6 +744,13 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	else:
 		_travel_heading = lerp_angle(_travel_heading, heading, 1.0 - exp(-dt * 22.0))
 	var touched_rail := _move_in_corridor(dt)
+	if wall_impact >= RAIL_SPINOUT_THRESHOLD and receive_obstacle_hit(RAIL_SPINOUT_DURATION):
+		# Let players steer their own way off the rail. CPU drivers reorient
+		# before pulling away so they don't re-enter the same impact.
+		if _bot:
+			heading = _route_heading(progress)
+			_travel_heading = heading
+		entry_progress = progress
 	if drifting:
 		_charge_corner(entry_progress, entry_heading)
 	elif release_charge >= MIN_DRIFT_CHARGE and not touched_rail:
@@ -1043,6 +1096,9 @@ func _place_on_route(distance: float, lateral: float) -> void:
 
 
 func _recover() -> void:
+	item_stagger = 0.0
+	_spinout_remaining = 0.0
+	_spinout_duration = 0.0
 	lose_coins()
 	if _gliding:
 		_last_device -= 1
@@ -1125,7 +1181,7 @@ func _update_airborne(dt: float, before: float, trick_pressed: bool, steer: floa
 		if _air_height <= 0.0:
 			_air_velocity = 0.0
 	if was_airborne and not _airborne():
-		if _tricked and not _trick_failed and not was_gliding:
+		if _tricked and not _trick_failed and not was_gliding and item_stagger <= 0.0:
 			boost_time = maxf(boost_time, 1.0)
 		_tricked = false
 		_trick_failed = false
@@ -1160,7 +1216,7 @@ func _update_airborne(dt: float, before: float, trick_pressed: bool, steer: floa
 					_air_velocity = 7.4 if device.y == CourseDevice.BOUNCE else 4.8
 				_glider_trick_buffer = 0.0
 			break
-	if _airborne() and not _tricked and not _trick_failed and (trick_pressed or _bot_wants_trick(steer)):
+	if _airborne() and not _tricked and not _trick_failed and item_stagger <= 0.0 and (trick_pressed or _bot_wants_trick(steer)):
 		_tricked = true
 		_trick_pose = TRICK_DURATION
 		var sequence := int(_gliding)
@@ -1672,6 +1728,12 @@ func _animate(dt: float, steer: float, moving := true) -> void:
 	_contact_roll = lerpf(_contact_roll, roll, minf(dt * 13.0, 1.0))
 	_contact_shell = Transform3D(Basis.from_euler(Vector3(base_pitch, _contact_yaw, _contact_roll + bank)), base_origin)
 	var pose := _motion_pose(dt, moving, not grounded)
+	var spinning := _spinout_remaining > 0.0
+	if spinning:
+		var phase := 1.0 - _spinout_remaining / maxf(_spinout_duration, 0.001)
+		var yaw := TAU * smoothstep(0.0, 1.0, phase)
+		var wobble := sin(phase * TAU) * 0.17
+		pose = [0.0, yaw * (-1.0 if _grid % 2 == 0 else 1.0), wobble, 0.0, 0.0, wobble]
 	var pose_strength := lerpf(0.65, 1.13, _landing_load) if _landing_motion > 0.0 and _trick_pose <= 0.0 else 1.0
 	var motion_basis := Basis.from_euler(Vector3(pose[0], pose[1], pose[2]) * pose_strength)
 	var motion := Transform3D(motion_basis,
@@ -1685,7 +1747,7 @@ func _animate(dt: float, steer: float, moving := true) -> void:
 	_shell.transform = (chassis if grounded else _contact_shell) * motion
 	# Under load the shell moves against the axles. Airborne wheels follow the entire trick pose.
 	var axle_rest := Transform3D(Basis.from_euler(Vector3(_axle_attitude.x, 0.0, _axle_attitude.y)), Vector3.ZERO)
-	_wheel_rig.transform = axle_rest if grounded else _shell.transform
+	_wheel_rig.transform = axle_rest if grounded and not spinning else _shell.transform
 	_air_visual.transform = _shell.transform if _gliding else Transform3D.IDENTITY
 	_air_visual.update_glider(_gliding, dt)
 	var driver_roll := -_corner_load * 0.14 - _contact_hit.x * recoil * 0.38

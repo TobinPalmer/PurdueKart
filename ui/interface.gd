@@ -124,7 +124,7 @@ class RaceEffects extends Control:
 	var _burst := -1.0
 	var _soot: ColorRect
 	var _soot_material: ShaderMaterial
-	var _soot_opacity := 0.0
+	var _soot_coverage := 0.0
 
 	func celebrate() -> void:
 		_burst = 0.0
@@ -158,12 +158,12 @@ class RaceEffects extends Control:
 			if _burst > 2.6:
 				_burst = -1.0
 		var soot_target := smoothstep(0.0, 0.95, obscured)
-		if _soot != null and _soot_opacity != soot_target:
-			_soot_opacity = move_toward(_soot_opacity, soot_target, delta * 7.0)
-			_soot_material.set_shader_parameter("opacity", _soot_opacity)
-			_soot.visible = _soot_opacity > 0.0
+		if _soot != null and _soot_coverage != soot_target:
+			_soot_coverage = move_toward(_soot_coverage, soot_target, delta * 7.0)
+			_soot_material.set_shader_parameter("coverage", _soot_coverage)
+			_soot.visible = _soot_coverage > 0.0
 		queue_redraw()
-		set_process(_strength > 0.0 or _burst >= 0.0 or _soot_opacity != soot_target)
+		set_process(_strength > 0.0 or _burst >= 0.0 or _soot_coverage != soot_target)
 
 	func _draw() -> void:
 		var center := size * Vector2(0.5, 0.45)
@@ -763,7 +763,7 @@ func _grand_prix_menu() -> void:
 		lineup.append("%d.  %s" % [lineup.size() + 1, _titles[course]])
 	var courses := _text(_overlay, "\n".join(lineup), Rect2(420, 282, 440, 78), 21, PAPER, _heading_font)
 	courses.vertical_alignment = VERTICAL_ALIGNMENT_TOP
-	_text(_overlay, "3 laps per race · 6 to 1 points by finish order", Rect2(420, 374, 440, 34), 17, MUTED)
+	_text(_overlay, "3 laps per race · 12 to 1 points by finish order", Rect2(420, 374, 440, 34), 17, MUTED)
 	var start := _button(_overlay, "HOST GRAND PRIX" if _players == 0 else "START GRAND PRIX",
 		Rect2(419, 453, 270, 52), _start_championship, true)
 	_button(_overlay, "BACK", Rect2(700, 453, 161, 52), hide_pause)
@@ -1087,7 +1087,7 @@ func show_item_status(player: int, guard: float, obscured: float, stagger: float
 	if guard > 0.0:
 		indicators.append("PROTECTED")
 	if stagger > 0.0:
-		indicators.append("SLOWED")
+		indicators.append("SPINOUT")
 	if obscured > 0.0:
 		indicators.append(ItemCatalog.get_display_name("Chalk Cloud").to_upper())
 	fields.item_status.text = "  ·  ".join(indicators)
@@ -1443,18 +1443,22 @@ func show_championship_results(entries: Array[Dictionary], round_number: int, ro
 		_text(_content, "RACE 1 PTS" if round_count == 2 else "EARLIER PTS", Rect2(756, 244, 135, 24), 16, MUTED, _label_font)
 	_text(_content, "RACE %d PTS" % round_number, Rect2(896, 244, 140, 24), 16, MUTED, _label_font)
 	_text(_content, "TOTAL PTS", Rect2(1045, 244, 152, 24), 16, MUTED, _label_font)
+	var row_step := minf(46.0, 276.0 / entries.size())
+	var row_height := row_step - 2.0
+	var driver_size := 18 if entries.size() > 6 else 22
+	var value_size := 16 if entries.size() > 6 else 19
 	for i in entries.size():
 		var entry := entries[i]
-		var y := 273 + i * 46
-		var row := _box(_content, Rect2(61, y, 1158, 41), Color("#72582cc9") if i == 0 else Color("#251f18bb"))
+		var y := 273 + i * row_step
+		var row := _box(_content, Rect2(61, y, 1158, row_height), Color("#72582cc9") if i == 0 else Color("#251f18bb"))
 		var tint := GOLD if i == 0 else PAPER
-		_rect(row, Rect2(0, 0, 3, 41), GOLD if i == 0 else FRAME)
-		_text(row, "%d.   %s" % [entry.rank, entry.driver], Rect2(19, 0, 515, 41), 22, tint, _heading_font)
-		_text(row, "#%d   %s" % [entry.round_place, entry.finish], Rect2(485, 0, 200, 41), 18, PAPER, _label_font)
+		_rect(row, Rect2(0, 0, 3, row_height), GOLD if i == 0 else FRAME)
+		_text(row, "%d.   %s" % [entry.rank, entry.driver], Rect2(19, 0, 515, row_height), driver_size, tint, _heading_font)
+		_text(row, "#%d   %s" % [entry.round_place, entry.finish], Rect2(485, 0, 200, row_height), value_size, PAPER, _label_font)
 		if final:
-			_text(row, str(entry.points - entry.round_points), Rect2(695, 0, 119, 41), 19, PAPER, _label_font)
-		_text(row, "+%d" % entry.round_points, Rect2(835, 0, 140, 41), 19, PAPER, _label_font)
-		_text(row, str(entry.points), Rect2(984, 0, 146, 41), 20, tint, _heading_font)
+			_text(row, str(entry.points - entry.round_points), Rect2(695, 0, 119, row_height), value_size, PAPER, _label_font)
+		_text(row, "+%d" % entry.round_points, Rect2(835, 0, 140, row_height), value_size, PAPER, _label_font)
+		_text(row, str(entry.points), Rect2(984, 0, 146, row_height), value_size, tint, _heading_font)
 	if not final:
 		_text(_content, "NEXT  ·  %s" % next_course, Rect2(62, 566, 1157, 30), 19, GOLD, _label_font)
 	elif not tie_note.is_empty():

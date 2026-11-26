@@ -28,7 +28,7 @@ godot4 --path .
 
 Run `./tests/track_audit.sh` from the repository root. If needed, point `GODOT` at your Godot 4.7.2 executable. The audit runs headless, takes a few minutes, and leaves your settings and records untouched.
 
-It uses keyboard events to measure acceleration, steering response and return to neutral, and the travel angle under full drift countersteer. Then six automated racers run every course through the real race loop. The report flags stalls, missing laps, missed gliders, repeated hard rail hits, absent pickups, and pace outside the expected range. Focused checks cover boost lanes, takeoff and landing, hazards, coins, launch timing, and all three battle modes.
+It uses keyboard events to measure acceleration, steering response and return to neutral, and the travel angle under full drift countersteer. Then twelve automated racers run every course through the real race loop. The report flags stalls, missing laps, missed gliders, repeated hard rail hits, absent pickups, and pace outside the expected range. Focused checks cover boost lanes, takeoff and landing, hazards, coins, launch timing, and all three battle modes.
 
 Results go to `build/qa/track-audit/report.json` with a log for each check. The command returns a nonzero status if a check fails. Set `TRACK_SEED` to try a different race seed, `TRACK_CC` to audit another engine class, or `TRACK_REPORT_DIR` to keep reports from separate runs. The timing ranges catch handling regressions. Controller feel and visual quality still need playtesting.
 
@@ -48,9 +48,9 @@ For a launch boost, press and hold accelerate when **2** appears on the starting
 
 The arrow keys also drive in Solo and LAN. To slide, turn while holding the drift button or while pressing accelerate and brake together. Steer into the drift to tighten the arc or countersteer to widen it. Holding a drift always curves your travel in the chosen direction, even under full countersteer; release it to drive straight. Release the drift before starting one in the opposite direction. Only clean cornering builds charge. Release drift when **Boost Ready** appears, or hold for **Full Charge** and a longer boost. A rail hit or a hard kart impact wipes the charge.
 
-Drive over track pads to boost, bounce, or deploy your glider. Tap Space (Shift for Player 2, RB / R1 on controller) as you take off or while airborne for a boost on a clean landing. On a glider ramp, a tap just before takeoff starts the trick animation and gives a speed burst as the glider opens. Hard wall impacts shed much more speed than light scrapes.
+Drive over track pads to boost, bounce, or deploy your glider. Tap Space (Shift for Player 2, RB / R1 on controller) as you take off or while airborne for a boost on a clean landing. On a glider ramp, a tap just before takeoff starts the trick animation and gives a speed burst as the glider opens. Item hits, service-vehicle collisions, and hard head-on wall impacts make the kart spin out. You have to accelerate again from a stop.
 
-Collect track pickups to hold up to two items. Use Item spends one charge from the active slot. The driver holds the active item in their right hand. When its charges run out, the **Next** item moves into its place. The pickup pool changes with race position. Use Safety Flag to block hits or Bell Burst to clear nearby hazards. Press **M** to toggle the soundtrack. Each course saves its best race time locally.
+Collect track pickups to hold up to two items. Use Item spends one charge from the active slot. The driver holds the active item in their right hand. When its charges run out, the **Next** item moves into its place. The front three mostly get defense, traps, and short boosts. Drivers farther back are more likely to draw strong catch-up items. Use Safety Flag to block hits or Bell Burst to clear nearby hazards. Soot Cloud puts opaque patches across a rival’s view. Press **M** to toggle the soundtrack. Each course saves its best race time locally.
 
 Open **Handling** from the main menu or pause screen to adjust steering speed, drift turn speed, and how much speed you retain in a slide. Each setting runs from 60% to 140% and saves on your device. Steering at the new 100% feels like the former 80%. In LAN play, the host applies each driver’s settings to their own kart.
 
@@ -68,12 +68,12 @@ All courses run three laps. The courses and battle arena use a more compact scal
 | Foundry Shift | 1,125 m | Crane crossing, fabrication halls, casting tunnel |
 | Observatory Ridge | 1,043 m | Radio dishes, wooded ridge, glider run |
 | Atrium Dash | 434 m | WALC reading atrium, rising east sweep, Bell Tower return |
-| Stewart Switchback | 248 m | Stewart Center gallery hairpin, Memorial Mall S-bends |
+| Stewart Switchback | 251 m | Stewart Center gallery hairpin, Memorial Mall S-bends |
 | Union After Hours | 251 m | PMU’s stained-glass arcade at dusk, banked bend, Grant Street trick crest |
 
 Cyan edge strips mark magnetic banks. A kart-to-kart bump on the bank gives both drivers a short boost. Narrow speed strips reward lining up on the correct side of the track. Watch for marked service crossings where vehicles move across the driving line. On Indoor Cup courses, the green boost lane swaps sides every 3.5 race seconds. Drive over the lit chevrons to earn one boost per lap.
 
-Track coins give a small speed kick and raise normal top speed by 0.12 m/s each, up to 5% with ten. The HUD shows your count. Hard hits and recovery cost up to three coins, while track pickups respawn after eight seconds. A Medallion from an item box gives two coins. Time Trial also uses track coins. Battle keeps its own scoring. Records for the old layouts stay in the save file, and the compact layouts keep separate records.
+Track coins give a small speed kick and raise normal top speed by 0.12 m/s each, up to 5% with ten. The HUD shows your count. Hard hits and recovery cost up to three coins, while track pickups respawn after eight seconds. A Medallion from an item box gives two coins. Time Trial also uses track coins. Battle keeps its own scoring. Older records stay in the save file. Bell Tower Circuit, Union Run, and Stewart Switchback have separate records for their new starts.
 
 ### Campus interior projects
 
@@ -97,7 +97,7 @@ Choose **Engine Class** in the main menu. 50cc runs at 70% speed, 100cc at 85%, 
 
 ## AI opponents
 
-Each race mixes Rookie, Standard, and Expert CPU drivers. Rookies take less precise lines, enter drifts less often, and skip most trick opportunities. Experts drive cleaner lines and attempt tricks on more ramps. Standard drivers fall between them. The mix applies to Solo, split screen, and LAN races, including Grand Prix.
+Each race has 12 racers with a mix of Rookie, Standard, and Expert CPUs. Expert CPUs earn a modest boost at GO, the same boost players can earn with launch timing. Rookies take less precise lines, enter drifts less often, and skip most trick opportunities. Experts drive cleaner lines and attempt tricks on more ramps. Standard drivers fall between them. The mix applies to Solo, split screen, and LAN races, including Grand Prix.
 
 ## Time Trial
 
@@ -105,7 +105,7 @@ Choose **Solo**, select a course, then choose **Time Trial**. Complete three lap
 
 ## Grand Prix
 
-Choose **Grand Prix** in Solo or Split Screen, or **Host Grand Prix** in LAN. The series starts on the selected course and runs three laps on each course in that cup. First place earns six points and sixth place earns one. Ties go to the driver with more wins, then more second places and so on. If those counts match, the latest result decides.
+Choose **Grand Prix** in Solo or Split Screen, or **Host Grand Prix** in LAN. The series starts on the selected course and runs three laps on each course in that cup. First place earns 12 points and last place earns one. Ties go to the driver with more wins, then more second places and so on. If those counts match, the latest result decides.
 
 After finishing, each player can follow a CPU kart or another player. Use the on-screen arrows, **A/D** (arrow keys for Player 2), or the controller D-pad to switch drivers. Select **Next Race** whenever you’re ready, or **Final Results** in the last round. You can also use your item button for that action. In LAN, the host controls advancement and replay, and the guest can choose whom to watch.
 

@@ -1,5 +1,6 @@
 extends SceneTree
 
+const Kart := preload("res://racing/kart.gd")
 const STEP := 1.0 / 60.0
 var _errors := 0
 
@@ -24,9 +25,14 @@ func _run() -> void:
 	_advance_until(game, 0)
 	_check(game.karts[0].boost_time == 0.0 and game.karts[0].speed == 0.0,
 		"Holding accelerate during 3 does not earn a boost")
-	_check(game.karts[1].boost_time > 0.0 and game.karts[1].speed >= 10.0,
+	_check(game.karts[1].boost_time > 0.0 and is_equal_approx(game.karts[1].speed, 7.5),
 		"Only the player who starts holding accelerate during 2 boosts at GO")
-	_check(game.karts[2].boost_time == 0.0, "Human timing does not boost AI karts")
+	for kart in game.karts.slice(2):
+		var expert: bool = kart.bot_skill == Kart.BotSkill.EXPERT
+		_check((kart.boost_time > 0.0) == expert, "Only Expert CPUs earn the automatic boost")
+		if expert:
+			_check(is_equal_approx(kart.speed, 7.5) and is_equal_approx(kart.boost_time, 0.48),
+				"Experts use the same modest launch boost as players")
 	_key(KEY_W, false)
 	_key(KEY_UP, false)
 
@@ -46,7 +52,7 @@ func _run() -> void:
 	_advance_until(game, 2)
 	_key(KEY_W, true)
 	_advance_until(game, 0)
-	_check(game.karts[0].boost_time > 0.0 and game.karts[0].speed >= 10.0
+	_check(game.karts[0].boost_time > 0.0 and is_equal_approx(game.karts[0].speed, 7.5)
 		and game.karts[0].item_name == "Turbo", "Time Trial launch does not spend an item")
 	_key(KEY_W, false)
 	game.queue_free()

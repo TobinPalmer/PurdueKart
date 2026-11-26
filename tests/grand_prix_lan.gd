@@ -2,9 +2,9 @@ extends SceneTree
 ## Run a host and a guest in separate processes with tests/grand_prix_lan.sh.
 
 const Race := preload("res://main.tscn")
-const FIRST_ORDER := [1, 0, 2, 3, 4, 5]
-const FINAL_ORDER := [0, 1, 3, 2, 4, 5]
-const REPLAY_ORDER := [1, 2, 0, 3, 4, 5]
+const FIRST_ORDER := [1, 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+const FINAL_ORDER := [0, 1, 3, 2, 4, 5, 6, 7, 8, 9, 10, 11]
+const REPLAY_ORDER := [1, 2, 0, 3, 4, 5, 6, 7, 8, 9, 10, 11]
 const TIMEOUT_MS := 30000
 const TEST_PORT := 24721
 
@@ -55,7 +55,7 @@ func _host() -> bool:
 		return false
 	for i in range(2, _game.karts.size()):
 		_game.karts[i]._bot = false
-	if not await _wait_for(func(): return _game.karts.size() == 6 and _game.karts[1].speed > 5.0,
+	if not await _wait_for(func(): return _game.karts.size() == 12 and _game.karts[1].speed > 5.0,
 			"Guest acceleration moves its own kart on the host"):
 		return false
 	if not _check(_game.state == "race" and _game.karts[0].speed == 0.0, "Guest input does not move the host kart"):
@@ -80,7 +80,7 @@ func _host() -> bool:
 	if not await _wait_for(func(): return _game.state == "race", "Second race starts"):
 		return false
 	_stage_finish(FINAL_ORDER, FINAL_ORDER.size())
-	if not await _host_results([FIRST_ORDER, FINAL_ORDER], true, [0, 1, 3, 2, 4, 5], [11, 11, 7, 7, 4, 2]):
+	if not await _host_results([FIRST_ORDER, FINAL_ORDER], true, [0, 1, 3, 2, 4, 5, 6, 7, 8, 9, 10, 11], [23, 23, 19, 19, 16, 14, 12, 10, 8, 6, 4, 2]):
 		return false
 	_game.ui.restart_requested.emit()
 	if not _check_round(0, 1, [FIRST_ORDER]):
@@ -94,7 +94,7 @@ func _host() -> bool:
 	_game.karts[5]._place_on_route(12.0, 0.0)
 	_game.karts[5].progress = 12.0
 	_game.ui.championship_advance_requested.emit()
-	if not await _host_results([FIRST_ORDER, REPLAY_ORDER], true, [1, 2, 0, 3, 4, 5], [12, 9, 9, 6, 4, 2], 4):
+	if not await _host_results([FIRST_ORDER, REPLAY_ORDER], true, [1, 2, 0, 3, 4, 5, 6, 7, 8, 9, 10, 11], [24, 21, 21, 18, 16, 14, 12, 10, 8, 6, 4, 2], 4):
 		return false
 	_game.ui.championship_restart_requested.emit()
 	if not _check_round(1, 0, []):
@@ -133,15 +133,15 @@ func _guest(address: String) -> bool:
 	_acknowledge()
 	if not await _guest_round(0, 1, [FIRST_ORDER]):
 		return false
-	if not _check(_game._spectator_targets[0] == -1 and _game.records.get_value("best_time_v4", "1_250cc", INF) == 1.0
+	if not _check(_game._spectator_targets[0] == -1 and _game.records.get_value("best_time_v5", "1_250cc", INF) == 1.0
 		and _game.records.get_value("best_time", "1") == 0.75,
 		"Guest receives the closed round and resets the spectator camera for the new grid"):
 		return false
-	if not await _guest_results([FIRST_ORDER, FINAL_ORDER], true, [0, 1, 3, 2, 4, 5], [11, 11, 7, 7, 4, 2]):
+	if not await _guest_results([FIRST_ORDER, FINAL_ORDER], true, [0, 1, 3, 2, 4, 5, 6, 7, 8, 9, 10, 11], [23, 23, 19, 19, 16, 14, 12, 10, 8, 6, 4, 2]):
 		return false
 	if not await _guest_round(0, 1, [FIRST_ORDER]):
 		return false
-	if not await _guest_results([FIRST_ORDER, REPLAY_ORDER], true, [1, 2, 0, 3, 4, 5], [12, 9, 9, 6, 4, 2], 4):
+	if not await _guest_results([FIRST_ORDER, REPLAY_ORDER], true, [1, 2, 0, 3, 4, 5, 6, 7, 8, 9, 10, 11], [24, 21, 21, 18, 16, 14, 12, 10, 8, 6, 4, 2], 4):
 		return false
 	if not await _guest_round(1, 0, []):
 		return false
@@ -192,13 +192,13 @@ func _guest_round(course: int, round_index: int, prior_results: Array) -> bool:
 	return _check_round(course, round_index, prior_results)
 
 
-func _host_results(history: Array, final: bool, order: Array, points: Array, finish_count := 6) -> bool:
+func _host_results(history: Array, final: bool, order: Array, points: Array, finish_count := 12) -> bool:
 	if not await _results(history, final, order, points, finish_count):
 		return false
 	return await _wait_for(func(): return _game.lan.remote_controls()[3], "Guest confirms the same standings")
 
 
-func _guest_results(history: Array, final: bool, order: Array, points: Array, finish_count := 6) -> bool:
+func _guest_results(history: Array, final: bool, order: Array, points: Array, finish_count := 12) -> bool:
 	if not await _results(history, final, order, points, finish_count):
 		return false
 	_game.ui.championship_advance_requested.emit()
