@@ -1,5 +1,6 @@
 extends SceneTree
 
+const Campus := preload("res://map/campus.gd")
 const CourseRoute := preload("res://map/course_route.gd")
 const Kart := preload("res://racing/kart.gd")
 const CourseFeatures := preload("res://map/course_features.gd")
@@ -17,20 +18,26 @@ func run() -> void:
 	var game = load("res://main.tscn").instantiate()
 	game.records_path = ""
 	game.graphics_path = ""
+	game.handling_path = ""
 	root.add_child(game)
 	game.set_physics_process(false)
 	check_motion_catalog()
 	for course in game.campus.titles.size():
 		game.start_race(course, 1)
-		check_course(game, game.campus.route, game.campus.route_widths, game.campus.course_devices)
-		check(game.karts[0].get_route_length() > [980.0, 810.0, 1000.0, 1100.0, 1050.0][course] * CourseRoute.WORLD_SCALE,
-			"Course %s meets its longer lap target" % game.campus.titles[course])
+		var indoor: bool = course >= Campus.FEATURED_COURSE_START
+		check_course(game, game.campus.route, game.campus.route_widths, game.campus.course_devices, indoor)
+		if not indoor:
+			check(game.karts[0].get_route_length() > [980.0, 810.0, 1000.0, 1100.0, 1050.0][course] * CourseRoute.WORLD_SCALE,
+				"Course %s meets its longer lap target" % game.campus.titles[course])
 		var start: Vector3 = game.campus._course_data.route[0]
 		check(game.campus.route[0].is_equal_approx(game.campus.to_global(start))
 			and is_equal_approx(game.campus.route_widths[0], game.campus._course_data.widths[0] * CourseRoute.WORLD_SCALE),
 			"Course world samples and rails match compact geometry")
-		check_banks_and_boost_lane(game)
-		check_service_crossing(game)
+		if indoor:
+			check_alternating_lanes(game)
+		else:
+			check_banks_and_boost_lane(game)
+			check_service_crossing(game)
 		if course < 2:
 			check_rolling_grades(game, course)
 		if course == 0:
@@ -47,6 +54,9 @@ func run() -> void:
 
 func check_rolling_grades(game: Node, course: int) -> void:
 	for span: Vector2i in CourseFeatures.ROLLING_GRADES[course]:
+		# Stewart Center replaced this exposed crest with an indoor deck.
+		if course == 1 and span.x == 35:
+			continue
 		var crest := 0.0
 		var first := CampusExtensions.remap(course, span.x)
 		var last := CampusExtensions.remap(course, span.y)
@@ -89,18 +99,19 @@ func check_bounce_pickup(game: Node) -> void:
 			"Bell Tower's first station awards a pickup after a %.0f m/s bounce" % entry_speed)
 
 
-func check_course(game: Node, route: PackedVector3Array, widths: PackedFloat32Array, devices: Array[Vector2i]) -> void:
+func check_course(game: Node, route: PackedVector3Array, widths: PackedFloat32Array, devices: Array[Vector2i], indoor := false) -> void:
 	var kart: Node3D = game.karts[0]
 	var lowest := INF
 	var highest := -INF
 	for point in route:
 		lowest = minf(lowest, point.y)
 		highest = maxf(highest, point.y)
-	check(lowest < -3.0 and highest > 1.0, "Course descends below campus and climbs")
+	if not indoor:
+		check(lowest < -3.0 and highest > 1.0, "Course descends below campus and climbs")
 	var ordered_widths := widths.duplicate()
 	ordered_widths.sort()
-	check(widths.size() == route.size() and ordered_widths[-1] - ordered_widths[0] > 0.6, "Rail widths vary with the course")
-	if widths.size() == route.size():
+	check(widths.size() == route.size() and (indoor or ordered_widths[-1] - ordered_widths[0] > 0.6), "Rail widths vary with the course")
+	if not indoor and widths.size() == route.size():
 		var narrow := widths.find(ordered_widths[0])
 		var wide := widths.find(ordered_widths[-1])
 		check(kart._corridor_radius(kart._distances[wide]) > kart._corridor_radius(kart._distances[narrow]),
@@ -151,7 +162,10 @@ func check_course(game: Node, route: PackedVector3Array, widths: PackedFloat32Ar
 			kart.step(STEP, 1.0, 0.0, false, false, false)
 			check(kart._gliding, "Recovered kart can take the glider again")
 	types.sort()
-	check(types == [0, 1, 2, 3], "All four course devices are usable")
+	if indoor:
+		check(Kart.CourseDevice.BOOST in types, "Indoor course has a usable boost strip")
+	else:
+		check(types == [0, 1, 2, 3], "All four course devices are usable")
 
 
 func check_banks_and_boost_lane(game: Node) -> void:
@@ -181,6 +195,18 @@ func check_banks_and_boost_lane(game: Node) -> void:
 		stage(kart, trigger - 0.07, -lane.x, 17.0)
 		kart.step(STEP, 1.0, 0.0, false, false, false)
 		check(kart.boost_time > 0.0, "The offset lane rewards a deliberate approach")
+
+
+func check_alternating_lanes(game: Node) -> void:
+	var crossing = game.course_obstacles
+	var kart: Node3D = game.karts[0]
+	var at: float = crossing._lane_distance
+	var offset: float = crossing._lane_radius * 0.6
+	for lane in range(2):
+		stage(kart, at + 0.1, offset, 17.0)
+		var previous := kart.position - 0.5 * Vector3(crossing._lane_forward)
+		crossing.advance(lane * crossing.LANE_PHASE_DURATION + 0.01, [kart], PackedVector3Array([previous]))
+		check((kart.boost_time > 0.0) == (lane == 1), "Only the lit side of the indoor boost lane awards a boost")
 
 
 func check_service_crossing(game: Node) -> void:

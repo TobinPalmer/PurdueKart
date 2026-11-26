@@ -24,6 +24,14 @@ On some systems the executable is named `godot4` instead:
 godot4 --path .
 ```
 
+## Automated track audit
+
+Run `./tests/track_audit.sh` from the repository root. If needed, point `GODOT` at your Godot 4.7.2 executable. The audit runs headless, takes a few minutes, and leaves your settings and records untouched.
+
+It uses keyboard events to measure acceleration, steering response and return to neutral, and the travel angle under full drift countersteer. Then six automated racers run every course through the real race loop. The report flags stalls, missing laps, missed gliders, repeated hard rail hits, absent pickups, and pace outside the expected range. Focused checks cover boost lanes, takeoff and landing, hazards, coins, launch timing, and all three battle modes.
+
+Results go to `build/qa/track-audit/report.json` with a log for each check. The command returns a nonzero status if a check fails. Set `TRACK_SEED` to try a different race seed or `TRACK_REPORT_DIR` to keep reports from separate runs. The timing ranges catch handling regressions. Controller feel and visual quality still need playtesting.
+
 ## Controls
 
 | Action | Player 1 | Player 2 | Controller |
