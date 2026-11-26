@@ -7,6 +7,8 @@ const Campus = preload("res://map/campus.gd")
 const CourseRoute := preload("res://map/course_route.gd")
 const Kart = preload("res://racing/kart.gd")
 const EngineClass := preload("res://racing/engine_class.gd")
+const TrialGhost := preload("res://racing/trial_ghost.gd")
+const TRIAL_GHOST_MATERIAL := preload("res://racing/trial_ghost_material.tres")
 const Pickups = preload("res://racing/pickups.gd")
 const Interface = preload("res://ui/interface.gd")
 const Soundtrack = preload("res://audio.gd")
@@ -92,6 +94,10 @@ var _host_grand_prix := false
 var _grand_prix_seed := 0
 var _spectator_targets := PackedInt32Array([-1, -1])
 var _trial_laps := PackedFloat64Array()
+var _trial_ghost := TrialGhost.new()
+var _ghost_kart: Node3D
+var _ghost_finish := 0.0
+var _ghost_layout := 0
 
 func _ready():
 	Input.joy_connection_changed.connect(_on_pad_connection_changed)
@@ -313,6 +319,10 @@ func add_view():
 	_rear_views.append(false)
 
 func clear_karts():
+	if is_instance_valid(_ghost_kart):
+		world.remove_child(_ghost_kart)
+		_ghost_kart.queue_free()
+		_ghost_kart = null
 	coin_field.clear()
 	course_obstacles.clear()
 	item_field.clear()
@@ -520,6 +530,8 @@ func _start_event(index: int, human_count: int) -> void:
 			kart.store_item("Turbo")
 		karts.append(kart)
 		last_buttons.append([false, false])
+	if _time_trial:
+		_prepare_trial_ghost()
 	if not in_battle:
 		coin_field.build(karts[0])
 		course_obstacles.build(karts[0], campus.crossing_sample, course, campus.dynamic_sample)
@@ -974,6 +986,9 @@ func _step_race(dt: float, wall_dt: float) -> void:
 	else:
 		Kart.resolve_drafting(karts, dt)
 	Kart.update_item_visuals(karts)
+	if _time_trial:
+		_trial_ghost.capture(elapsed, _trial_pose())
+		_update_trial_ghost()
 	for i in driver_feedback:
 		feedback(i, driver_feedback[i][0], driver_feedback[i][1], driver_feedback[i][2], karts[i])
 	for i in range(cameras.size()): update_camera(i,wall_dt)
@@ -1110,6 +1125,54 @@ func _grand_prix_tie_note(leader: int, challenger: int) -> String:
 			return "TIEBREAK  ·  MOST WINS" if place == 0 else "TIEBREAK  ·  MORE FINISHES IN PLACE %d" % (place + 1)
 	return "TIEBREAK  ·  BETTER FINAL-RACE FINISH"
 
+func _trial_pose() -> Vector4:
+	var kart = karts[0]
+	return Vector4(kart.position.x, kart.position.y, kart.position.z, kart.heading)
+
+
+func _trial_ghost_section() -> String:
+	return _trial_record_section() + "_ghost_v1"
+
+
+func _prepare_trial_ghost() -> void:
+	_trial_ghost.begin(_trial_pose())
+	_ghost_layout = hash([campus.route, campus.route_widths, campus.course_banks, campus.course_devices, campus.lane_boosts])
+	var stored: Variant = records.get_value(_trial_record_section(), _record_key(), 0.0)
+	if not (stored is float or stored is int):
+		return
+	_ghost_finish = float(stored)
+	if not _trial_ghost.load_reference(records.get_value(_trial_ghost_section(), _record_key(), {}), _ghost_layout, _ghost_finish):
+		return
+	var kart = karts[0]
+	_ghost_kart = Node3D.new()
+	_ghost_kart.name = "Personal Best Ghost"
+	_ghost_kart.scale = kart.scale
+	var to_kart: Transform3D = kart.global_transform.affine_inverse()
+	for branch: Node3D in [kart._shell, kart._wheel_rig]:
+		for source: MeshInstance3D in branch.find_children("*", "MeshInstance3D", true, false):
+			if source.mesh == null or not source.is_visible_in_tree():
+				continue
+			var part := MeshInstance3D.new()
+			part.mesh = source.mesh
+			part.material_override = TRIAL_GHOST_MATERIAL
+			part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			part.transform = to_kart * source.global_transform
+			_ghost_kart.add_child(part)
+	_ghost_kart.hide()
+	world.add_child(_ghost_kart)
+
+
+func _update_trial_ghost() -> void:
+	if not is_instance_valid(_ghost_kart):
+		return
+	var pose := _trial_ghost.pose_at(elapsed)
+	var point := Vector3(pose.x, pose.y, pose.z)
+	var kart = karts[0]
+	_ghost_kart.position = point
+	_ghost_kart.rotation.y = pose.w
+	_ghost_kart.visible = elapsed <= _ghost_finish and point.distance_squared_to(kart.position) > 2.25
+
+
 func _show_trial_results() -> void:
 	var time: float = finish_times[0]
 	var key := _record_key()
@@ -1121,6 +1184,8 @@ func _show_trial_results() -> void:
 	var lines := ["TIME   %.2f s" % time]
 	if time < best:
 		records.set_value(section, key, time)
+		var replay := _trial_ghost.record(_ghost_layout, time) if _trial_laps.size() == Kart.RACE_LAPS else {}
+		records.set_value(_trial_ghost_section(), key, replay)
 		if not records_path.is_empty():
 			records.save(records_path)
 		lines.append("PERSONAL BEST")
