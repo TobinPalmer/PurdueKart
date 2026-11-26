@@ -1084,7 +1084,7 @@ func set_item_control(player: int, value: String) -> void:
 		fields.item.caption.text = value
 
 
-func show_item_status(player: int, guard: float, obscured: float, stagger: float, warned: bool, drafting: bool) -> void:
+func show_item_status(player: int, guard: float, obscured: float, stagger: float, warned: bool) -> void:
 	if player < 0 or player >= _hud.size():
 		return
 	var fields := _hud[player]
@@ -1095,8 +1095,6 @@ func show_item_status(player: int, guard: float, obscured: float, stagger: float
 		indicators.append("PROTECTED")
 	if stagger > 0.0:
 		indicators.append("RECOVERING")
-	if drafting:
-		indicators.append("SLIPSTREAM")
 	if obscured > 0.0:
 		indicators.append(ItemCatalog.get_display_name("Chalk Cloud").to_upper())
 	fields.item_status.text = "  ·  ".join(indicators)
@@ -1126,7 +1124,7 @@ func show_battle_stats(player: int, mode: int, points: int, shields: int, remain
 
 
 func update_hud(player: int, lap: int, speed: float, place: int, item: String, elapsed: float,
-		boost_time: float = 0.0, drifting := false, drift_charge := 0.0, reserve_item := "", charges := 0, coins := 0) -> void:
+		boost_time: float = 0.0, drifting := false, drift_charge := 0.0, reserve_item := "", charges := 0, coins := 0, draft_charge := 0.0) -> void:
 	if player < 0 or player >= _hud.size():
 		return
 	var fields := _hud[player]
@@ -1161,6 +1159,10 @@ func update_hud(player: int, lap: int, speed: float, place: int, item: String, e
 			label = "DRIFT"
 			tint = Kart.DRIFT_TINT
 		gauge = drift_charge / Kart.FULL_DRIFT_CHARGE
+	elif active and not boosting and draft_charge > 0.0:
+		label = "SLIPSTREAM"
+		tint = BOOST
+		gauge = draft_charge / Kart.DRAFT_CHARGE_TIME
 	fields.pace_label.text = label
 	fields.pace_label.add_theme_color_override("font_color", tint)
 	fields.gauge.color = tint

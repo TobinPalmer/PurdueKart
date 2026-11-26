@@ -65,22 +65,32 @@ func _check_drafting() -> bool:
 	_stage_kart(rival, 58.0, 0.3, 20.0)
 	var pack := [player, rival]
 	Kart.resolve_drafting(pack, 0.6)
-	var passed := _check(player.draft_target == 1 and rival.draft_target == -1 and player.boost_time == 0.0,
-		"Following a moving kart charges the wake from behind")
+	var passed := _check(player.draft_target == 1 and rival.draft_target == -1 and player.boost_time == 0.0
+		and is_equal_approx(player.draft_charge, 0.6),
+		"Following a moving kart visibly charges the wake from behind")
 	_stage_kart(player, 50.0, 3.0, 20.0)
-	Kart.resolve_drafting(pack, STEP)
-	passed = _check(player.draft_target == -1 and player.boost_time == 0.0,
-		"Pulling alongside breaks the draft") and passed
+	Kart.resolve_drafting(pack, 0.04)
+	passed = _check(player.draft_target == -1 and is_equal_approx(player.draft_charge, 0.5),
+		"Briefly slipping sideways breaks contact and drains only part of the charge") and passed
 	_stage_kart(player, 50.0, 0.0, 20.0)
 	Kart.resolve_drafting(pack, 0.3)
-	passed = _check(player.boost_time == 0.0, "Drafting must start over after leaving the wake") and passed
-	Kart.resolve_drafting(pack, 0.5)
 	passed = _check(player.boost_time == Kart.DRAFT_BOOST_TIME and player.speed > 20.0
 		and rival.speed == 20.0 and player.item_name.is_empty(),
-		"A sustained wake grants a free boost without slowing the leader") and passed
+		"Regaining a wake grants a passing boost without slowing the leader") and passed
 	Kart.resolve_drafting(pack, 1.0)
 	passed = _check(player.draft_target == -1 and player.speed == 20.0 + Kart.DRAFT_SPEED_KICK,
 		"Drafting cannot recharge during a boost") and passed
+
+	player.boost_time = 0.0
+	_stage_kart(rival, 65.0, 0.0, 20.0)
+	_stage_kart(player, 50.0, 2.2, 20.0)
+	Kart.resolve_drafting(pack, 0.6)
+	passed = _check(player.draft_target == 1 and player.draft_charge > 0.0 and player.draft_charge < 0.5,
+		"The distant wake is wider and charges more slowly") and passed
+	rival.position.y += 4.0
+	Kart.resolve_drafting(pack, 0.4)
+	passed = _check(player.draft_target == -1 and player.draft_charge == 0.0,
+		"An overpass cannot supply a wake and the old charge expires") and passed
 	player.free()
 	rival.free()
 	return passed

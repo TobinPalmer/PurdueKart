@@ -42,8 +42,11 @@ const STEERING_BASE_SCALE := 0.8
 const STEER_RISE_RATE := 8.5
 const STEER_RETURN_RATE := 13.5
 const SLIPSTREAM_RANGE := 20.0
-const DRAFT_RANGE := 14.0
-const DRAFT_WIDTH := 1.6
+const DRAFT_RANGE := 17.0
+const DRAFT_FULL_CHARGE_RANGE := 9.0
+const DRAFT_NEAR_WIDTH := 1.4
+const DRAFT_FAR_WIDTH := 2.55
+const DRAFT_CHARGE_DECAY := 2.5
 const DRAFT_MIN_SPEED := 10.0
 const DRAFT_CHARGE_TIME := 0.75
 const DRAFT_BOOST_TIME := 0.65
@@ -131,7 +134,7 @@ var wall_impact := 0.0
 var slipstream_target := -1
 var slipstream_time := 0.0
 var draft_target := -1
-var _draft_charge := 0.0
+var draft_charge := 0.0
 
 var _route: PackedVector3Array
 var _distances := PackedFloat32Array()
@@ -276,7 +279,7 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_m
 	slipstream_target = -1
 	slipstream_time = 0.0
 	draft_target = -1
-	_draft_charge = 0.0
+	draft_charge = 0.0
 	_grip_time = 0.0
 	_draft_drag_time = 0.0
 	_slipstream_requested = false
@@ -419,7 +422,7 @@ func _receive_hit(duration: float, speed_scale: float, stops: bool, spins: bool)
 	if spins:
 		apply_spinout_snapshot(duration, duration)
 	draft_target = -1
-	_draft_charge = 0.0
+	draft_charge = 0.0
 	lose_coins()
 	speed = 0.0 if stops else speed * speed_scale
 	if stops:
@@ -507,30 +510,35 @@ static func resolve_drafting(karts: Array, dt: float) -> void:
 	# Accumulate before awarding boosts so every kart sees the same pack speeds.
 	var charged: Array = []
 	for kart in karts:
+		if kart.battle_mode or not kart._can_draft():
+			kart.draft_target = -1
+			kart.draft_charge = 0.0
+			continue
 		var nearest := DRAFT_RANGE
 		var target := -1
-		if not kart.battle_mode and kart._can_draft():
-			for i in karts.size():
-				var distance: float = kart._draft_gap(karts[i])
-				if distance < nearest:
-					nearest = distance
-					target = i
-		if target != kart.draft_target or target < 0:
-			kart._draft_charge = 0.0
+		for i in karts.size():
+			var distance: float = kart._draft_gap(karts[i])
+			if distance < nearest:
+				nearest = distance
+				target = i
 		kart.draft_target = target
-		if target >= 0:
-			kart._draft_charge += dt
-			if kart._draft_charge >= DRAFT_CHARGE_TIME:
-				charged.append(kart)
+		if target < 0:
+			kart.draft_charge = maxf(0.0, kart.draft_charge - dt * DRAFT_CHARGE_DECAY)
+			continue
+		var falloff := smoothstep(DRAFT_FULL_CHARGE_RANGE, DRAFT_RANGE, nearest)
+		kart.draft_charge += dt * lerpf(1.0, 0.66, falloff)
+		if kart.draft_charge >= DRAFT_CHARGE_TIME:
+			charged.append(kart)
 	for kart in charged:
 		kart.speed = minf(BOOST_SPEED, kart.speed + DRAFT_SPEED_KICK)
 		kart.boost_time = DRAFT_BOOST_TIME
-		kart._draft_charge = 0.0
+		kart.draft_charge = 0.0
 		kart.draft_target = -1
 
 
 func _can_draft() -> bool:
-	return not finished and on_road and speed >= DRAFT_MIN_SPEED and item_stagger <= 0.0 and not _airborne() and not drifting and boost_time <= 0.0
+	return not finished and on_road and speed >= DRAFT_MIN_SPEED and item_stagger <= 0.0 \
+		and not _airborne() and not drifting and boost_time <= 0.0
 
 
 func _draft_gap(rival) -> float:
@@ -543,9 +551,10 @@ func _draft_gap(rival) -> float:
 	var forward := Vector3(sin(rival.heading), 0.0, cos(rival.heading))
 	var depth := -offset.dot(forward)
 	var sideways := Vector3(forward.z, 0.0, -forward.x)
-	if depth <= 2.0 or depth >= DRAFT_RANGE or absf(offset.dot(sideways)) > DRAFT_WIDTH or absf(offset.y) > 1.8:
+	var width := lerpf(DRAFT_NEAR_WIDTH, DRAFT_FAR_WIDTH, clampf(depth / DRAFT_RANGE, 0.0, 1.0))
+	if depth <= 2.0 or depth >= DRAFT_RANGE or absf(offset.dot(sideways)) > width or absf(offset.y) > 1.8:
 		return INF
-	return gap if absf(angle_difference(heading, rival.heading)) < 0.42 else INF
+	return gap if absf(angle_difference(heading, rival.heading)) < 0.52 else INF
 
 
 static func update_item_visuals(karts: Array) -> void:
@@ -1215,7 +1224,7 @@ func _recover() -> void:
 	slipstream_target = -1
 	slipstream_time = 0.0
 	draft_target = -1
-	_draft_charge = 0.0
+	draft_charge = 0.0
 	drift_charge = 0.0
 	_bot_lane = _preferred_bot_lane()
 	_bot_offset = 0.0

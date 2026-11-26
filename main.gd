@@ -806,7 +806,7 @@ func refresh_hud():
 		var kart = karts[i]
 		ui.update_hud(screen, mini(3, kart.lap), absf(kart.speed) * race_pace * 3.6, race_place(i), "" if watching else kart.item_name,
 			finish_times.get(i, elapsed), kart.boost_time, kart.drifting, kart.drift_charge,
-			"" if watching else kart.reserve_item_name, kart.item_charges, kart.coins)
+			"" if watching else kart.reserve_item_name, kart.item_charges, kart.coins, kart.draft_charge)
 		var lane_cue := Vector2i(-1, 0)
 		if state == "race" and not watching and not _rear_views[screen] and not client_overlay:
 			lane_cue = course_obstacles.upcoming_lane(kart, elapsed * race_pace)
@@ -819,7 +819,7 @@ func refresh_hud():
 				ui.show_grand_prix_clock(screen, maxi(0, remaining))
 		var field := guest_item_field if networked and lan.is_client else item_field
 		if not watching:
-			ui.show_item_status(screen, kart.item_guard, kart.item_obscured, kart.item_stagger, field.is_warned(i), kart.draft_target >= 0)
+			ui.show_item_status(screen, kart.item_guard, kart.item_obscured, kart.item_stagger, field.is_warned(i))
 		for entry in battle_standings:
 			if entry.driver_id == i:
 				ui.show_battle_stats(screen, battle_mode, entry.points, entry.shields, battle.rules.get_time_left() / race_pace, entry.rank)
@@ -1251,6 +1251,7 @@ func receive_snapshot(next:String, time:float, count:float, go:float, times:Dict
 				ui.notice(0, "TRICK")
 			kart.apply_airborne_snapshot(airborne)
 		kart.draft_target = row[17] if row.size() > 17 else -1
+		kart.draft_charge = row[19] if row.size() > 19 else 0.0
 		kart.apply_spinout_snapshot(kart.item_stagger, row[18] if row.size() > 18 else 0.0)
 		if i==local_index and not was_finished and state=="race": feedback(0,old_lap,held,reserve,kart)
 	if state!=old and state!="results":
