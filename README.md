@@ -97,7 +97,7 @@ Choose **Engine Class** in the main menu. 50cc runs at 70% speed, 100cc at 85%, 
 
 ## AI opponents
 
-Each race has 12 racers with a mix of Rookie, Standard, and Expert CPUs. Expert CPUs earn a modest boost at GO, the same boost players can earn with launch timing. Rookies take less precise lines, enter drifts less often, and skip most trick opportunities. Experts drive cleaner lines and attempt tricks on more ramps. Standard drivers fall between them. The mix applies to Solo, split screen, and LAN races, including Grand Prix.
+Each race starts 12 racers across three staggered columns. CPUs use an open column to get around slower starters before settling into their race lines. The field has a mix of Rookie, Standard, and Expert CPUs. Expert CPUs earn a modest boost at GO, the same boost players can earn with launch timing. Rookies take less precise lines, enter drifts less often, and skip most trick opportunities. Experts drive cleaner lines and attempt tricks on more ramps. Standard drivers fall between them. The mix applies to Solo, split screen, and LAN races, including Grand Prix.
 
 ## Time Trial
 

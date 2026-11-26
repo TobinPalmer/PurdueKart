@@ -504,17 +504,14 @@ func _start_event(index: int, human_count: int) -> void:
 			kart.pickup_fractions = campus.pickup_fractions
 		if i < players and (not networked or i == local_index):
 			kart.handling = handling
-		if not previous_grid.is_empty():
-			var grid_position := previous_grid.find(i)
-			var distance := -1.5 - floorf(grid_position * 0.5) * 3.6
-			kart.progress = distance
-			kart._recovery_progress = distance
-			kart._place_on_route(distance, -1.5 if grid_position % 2 == 0 else 1.5)
+		if not in_battle and not _time_trial:
+			var slot := i if previous_grid.is_empty() else previous_grid.find(i)
+			kart.place_on_starting_grid(slot)
 		kart.ranked_items = not _time_trial
 		kart.pickup_seed = pickup_seed
 		if kart._bot and not in_battle:
 			# Rotate the tiers among drivers. A Grand Prix replay reuses the round seed.
-			kart.bot_skill = posmod(i - players + pickup_seed, Kart.BotSkill.size()) as Kart.BotSkill
+			kart.bot_skill = posmod(i - players + pickup_seed + floori(i / 3.0), Kart.BotSkill.size()) as Kart.BotSkill
 		kart.battle_mode = in_battle
 		kart.battle_collect_tokens = battle.rules.get_mode() == BattleRound.Match.Mode.COLLECTION
 		kart.pickups_enabled = not _time_trial and not in_battle

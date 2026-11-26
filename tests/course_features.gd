@@ -57,7 +57,7 @@ func run() -> void:
 func check_launch_straight(kart: Node3D, course_name: String) -> void:
 	var heading: float = kart._route_heading(0.0)
 	var worst := 0.0
-	# Slot 12 parks 19.5 m behind the stripe. Allow a gentle approach or exit.
+	# Slot 12 parks 18.3 m behind the stripe. Allow a gentle approach or exit.
 	for metre in range(-20, 26):
 		worst = maxf(worst, rad_to_deg(absf(angle_difference(heading, kart._route_heading(metre)))))
 	check(worst <= 12.0, "%s grid and launch stay straight (%.1f° deviation)" % [course_name, worst])

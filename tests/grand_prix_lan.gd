@@ -1,6 +1,7 @@
 extends SceneTree
 ## Run a host and a guest in separate processes with tests/grand_prix_lan.sh.
 
+const Kart := preload("res://racing/kart.gd")
 const Race := preload("res://main.tscn")
 const FIRST_ORDER := [1, 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
 const FINAL_ORDER := [0, 1, 3, 2, 4, 5, 6, 7, 8, 9, 10, 11]
@@ -176,8 +177,9 @@ func _check_round(course: int, round_index: int, prior_results: Array) -> bool:
 		return true
 	for grid_slot in FIRST_ORDER.size():
 		var kart = _game.karts[FIRST_ORDER[grid_slot]]
-		var distance := -1.5 - floorf(grid_slot * 0.5) * 3.6
-		var expected_side := -1.5 if grid_slot % 2 == 0 else 1.5
+		var column := grid_slot % 3
+		var distance: float = -1.5 - floorf(grid_slot / 3.0) * 4.8 - [0.0, 0.9, 2.4][column]
+		var expected_side: float = [-1, 1, 0][column] * minf(Kart.START_LANE_WIDTH, kart._corridor_radius(distance) * 0.76)
 		var offset: Vector3 = kart.position - kart.sample_route(distance)
 		var side := offset.dot(Vector3(cos(kart.heading), 0.0, -sin(kart.heading)))
 		if not _check(is_equal_approx(kart.progress, distance) and is_equal_approx(side, expected_side),

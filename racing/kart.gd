@@ -18,6 +18,8 @@ const BODYWORK := [
 
 const RACE_LAPS := 3
 const RACE_GRID_SIZE := 12
+const START_LANE_WIDTH := 2.1
+const START_LANE_END := 16.0
 const TOP_SPEED := 24.0
 const MAX_COINS := 10
 const COIN_SPEED := 0.12
@@ -157,6 +159,7 @@ var _bot := false
 var bot_skill: BotSkill = BotSkill.STANDARD
 var _grid := 0
 var _bot_lane := 0
+var _start_lane := 0
 var _bot_offset := 0.0
 var _drift_sign := 0.0
 var _boost_before_drift_release := -1.0
@@ -240,6 +243,7 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_m
 	_body_model = clampi(body_model, 0, 2)
 	_wheel_model = clampi(wheel_model, 0, 2)
 	_bot_lane = _preferred_bot_lane()
+	_start_lane = _bot_lane
 	_bot_offset = _bot_lane * 1.5
 	speed = 0.0
 	lap = 1
@@ -288,6 +292,16 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_m
 	progress = _recovery_progress
 	_place_on_route(progress, _bot_offset)
 	_build_body(color)
+
+
+func place_on_starting_grid(slot: int) -> void:
+	var column := slot % 3
+	_start_lane = [-1, 1, 0][column]
+	_bot_lane = _start_lane
+	progress = -1.5 - floorf(slot / 3.0) * 4.8 - [0.0, 0.9, 2.4][column]
+	_recovery_progress = progress
+	_bot_offset = _start_lane * minf(START_LANE_WIDTH, _corridor_radius(progress) * 0.76)
+	_place_on_route(progress, _bot_offset)
 
 
 func get_route_length() -> float:
@@ -897,8 +911,12 @@ func _drive_bot(dt: float) -> Vector4:
 	var offset := _route_offset(position, progress, tangent)
 	var room := _corridor_radius()
 	var lane_width := minf(4.5 if battle_collect_tokens else 1.8, room * 0.76)
-	var preferred := _preferred_bot_lane()
-	var lane_costs := Vector3(absf(-1.0 - preferred), 1.0, absf(1.0 - preferred)) * 0.24
+	# Preserve spacing from the grid while the pack is still accelerating.
+	var launching := not battle_mode and lap == 1 and progress < START_LANE_END and total_time < 4.0
+	var launch_weight := 1.0 - smoothstep(4.0, START_LANE_END, progress) if launching else 0.0
+	lane_width = lerpf(lane_width, minf(START_LANE_WIDTH, room * 0.76), launch_weight)
+	var preferred := _start_lane if launching else _preferred_bot_lane()
+	var lane_costs := Vector3(absf(-1.0 - preferred), 1.0, absf(1.0 - preferred)) * lerpf(0.24, 0.8, launch_weight)
 	var following_pace := 1.0
 	var can_draft := false
 	var clear_ahead := true
@@ -913,12 +931,16 @@ func _drive_bot(dt: float) -> Vector4:
 		var rival_offset := _route_offset(rival.position, rival.progress, _route_heading(rival.progress))
 		var closing := maxf(speed - float(rival.speed), 0.0)
 		var traffic_range := minf(22.0, 11.0 + closing * 0.7)
-		if gap < traffic_range:
+		if gap < traffic_range or (launching and gap < 18.0):
 			var weight := clampf(1.2 - absf(gap) / traffic_range, 0.0, 1.0)
 			for lane in 3:
 				var separation := absf((lane - 1.0) * lane_width - rival_offset)
 				lane_costs[lane] += weight * maxf(0.0, 2.5 - separation)
-		if gap > 0.0 and absf(offset - rival_offset) < 1.9:
+				if launching and gap > 0.0 and separation < 1.5 and (
+						(not rival._bot and gap < 17.0) or (total_time > 0.9 and gap < 8.0)):
+					# Take an open column around a slow starter before braking for it.
+					lane_costs[lane] += clampf((9.0 - rival.speed) * 1.15, 0.0, 10.0)
+		if gap > 0.0 and absf(offset - rival_offset) < lerpf(1.9, 1.5, launch_weight):
 			clear_ahead = false
 			if gap < 8.0:
 				var following_speed := maxf(5.0, rival.speed + (gap - 3.6) * 1.5)
@@ -936,7 +958,7 @@ func _drive_bot(dt: float) -> Vector4:
 		# Smooth, bounded aim error gives weaker drivers imperfect lines without
 		# jerking the steering or sending them toward a nearby rail.
 		var line_error: float = sin(progress * 0.09 + _grid * 2.39) * BOT_LINE_ERROR[bot_skill]
-		lateral_target = clampf(lateral_target + line_error, -room * 0.76, room * 0.76)
+		lateral_target = clampf(lateral_target + line_error * (1.0 - launch_weight), -room * 0.76, room * 0.76)
 	_bot_offset = move_toward(_bot_offset, lateral_target, dt * 3.8)
 
 	var look_ahead := clampf(4.0 + speed * 0.25 - bend * 2.2, 4.0, 11.0)
