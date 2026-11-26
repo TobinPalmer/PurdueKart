@@ -37,6 +37,7 @@ func _run() -> void:
 	_field.hit.connect(_field_hit)
 	_ranked_pickups()
 	_projectiles()
+	_hit_reactions()
 	_status_items()
 	_charge_and_reserve()
 	_pit_kit()
@@ -103,6 +104,22 @@ func _projectiles() -> void:
 		var rows: PackedVector4Array = _field.presentation_snapshot()
 		_expect(rows.size() == 2 and int(rows[1].x) == kind, "Field kind for " + item)
 		_expect_charge(kart, item)
+
+
+func _hit_reactions() -> void:
+	for item in PROJECTILE_ITEMS:
+		_reset()
+		var target := _karts[1]
+		var spins: bool = item in ["Marker", "Marker Trio", "Bank Shot", "Bank Trio",
+			"Route Finder", "Finder Trio", "Lead Signal"]
+		_field_hit(0, PROJECTILE_ITEMS[item], 0, 1, target.position)
+		_expect(target.item_stagger > 0.0 and (target.spinout_duration > 0.0) == spins,
+			"Expected hit reaction for " + item)
+		var before := target.progress
+		target.step(TICK, 1.0, 0.0, false, false, false)
+		_expect((target.speed == 0.0 and target.progress == before) if spins
+			else (target.speed > 0.0 and target.progress > before),
+			"Expected driving input during hit from " + item)
 
 
 func _status_items() -> void:
@@ -264,8 +281,8 @@ func _apply_hit(_owner: int, target: int, duration: float, speed_scale: float) -
 	_karts[target].receive_item_hit(duration, speed_scale)
 
 
-func _field_hit(_id: int, _kind: int, owner: int, target: int, _point: Vector3) -> void:
-	_apply_hit(owner, target, 0.95, 0.49)
+func _field_hit(_id: int, kind: int, _owner: int, target: int, _point: Vector3) -> void:
+	_karts[target].receive_item_hit(0.95, 0.49, Rules.causes_spinout(kind))
 
 
 func _expect_charge(kart: Kart, item: String) -> void:

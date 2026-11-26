@@ -45,6 +45,8 @@ func _start() -> void:
 	_kart.reserve_item_name = "Grip"
 	_kart.item_charges = 3
 	_kart.item_guard = 1.25
+	_kart.item_stagger = 0.3
+	_kart.apply_spinout_snapshot(0.3, 0.95)
 	_kart.slipstream_target = 2
 	_kart.slipstream_time = 0.5
 	_kart.draft_target = 3
@@ -112,7 +114,7 @@ func _start_race(course: int) -> void:
 func _snapshot(state: String, elapsed: float, countdown: float, go_timer: float, finish_times: Dictionary, karts: Array) -> void:
 	if _passed:
 		return
-	if not _race_announced or karts.size() != 1 or karts[0].size() != 18:
+	if not _race_announced or karts.size() != 1 or karts[0].size() != 19:
 		_fail("Expected course announcement before receiving kart snapshots")
 		return
 	if karts[0][0].distance_to(Vector3(2.0, 0.04, 5.0)) > 0.001 or karts[0][6] != "Turbo" or karts[0][9] != 2 or not is_equal_approx(karts[0][10], 0.5):
@@ -121,7 +123,7 @@ func _snapshot(state: String, elapsed: float, countdown: float, go_timer: float,
 	if not is_equal_approx(karts[0][11], 0.625):
 		_fail("Received wrong drift charge")
 		return
-	if karts[0][12] != "Grip" or karts[0][13] != 3 or karts[0][14] != Vector4(1.25, 0.0, 0.0, 0.0):
+	if karts[0][12] != "Grip" or karts[0][13] != 3 or karts[0][14] != Vector4(1.25, 0.0, 0.3, 0.0):
 		_fail("Received wrong reserve item, charge count or item status")
 		return
 	if not karts[0][15].is_equal_approx(CONTACT_POSE):
@@ -132,6 +134,9 @@ func _snapshot(state: String, elapsed: float, countdown: float, go_timer: float,
 		return
 	if karts[0][17] != 3:
 		_fail("Received wrong wake target")
+		return
+	if not is_equal_approx(karts[0][18], 0.95):
+		_fail("Received wrong spinout duration")
 		return
 	if _received_effects != _effects:
 		_fail("Received wrong item field presentation")

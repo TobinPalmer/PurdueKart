@@ -17,6 +17,10 @@ const PROJECTILES := {
 }
 
 
+static func causes_spinout(kind: int) -> bool:
+	return kind in [KIND.TRAP, KIND.RICOCHET, KIND.FORWARD_SEEKER, KIND.LEADER_SEEKER]
+
+
 static func release(field: Node3D, karts: Array, slot: int, on_hit: Callable) -> bool:
 	var kart = karts[slot]
 	var role := Catalog.get_role(kart.item_name)

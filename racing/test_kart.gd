@@ -149,8 +149,9 @@ func _check_player_steering_and_contacts() -> bool:
 	player.item_hop = 0.0
 	player.animate_remote(0.0)
 	Kart.resolve_contacts([player, rival], on_contact)
-	passed = _check(impacts.size() == 1 and player.speed < 18.0 and rival.speed > 2.0,
-		"Rear contact should brake the closing kart and transfer momentum to the leading kart") and passed
+	passed = _check(impacts.size() == 1 and player.speed > 0.0 and player.speed < 18.0 and rival.speed > 2.0
+		and player.item_stagger == 0.0 and rival.item_stagger == 0.0,
+		"Rear contact transfers momentum while both karts keep driving") and passed
 	var reaction := rival.get_contact_snapshot()
 	player.apply_contact_snapshot(reaction)
 	player.animate_remote(STEP)

@@ -241,7 +241,7 @@ func check_service_crossing(game: Node) -> void:
 	kart.coins = 4
 	kart.item_stagger = 0.0
 	crossing.advance(0.5, [kart], PackedVector3Array([center - Vector3(0.3, 0.0, 0.0)]))
-	check(kart.item_stagger > 0.0 and kart.coins == 1 and kart.speed == 0.0,
+	check(kart.item_stagger > 0.0 and kart.coins == 1 and kart.speed == 0.0 and kart.spinout_duration == 0.0,
 		"Crossing contact stops the kart and costs coins")
 
 
@@ -326,8 +326,8 @@ func check_wall_impact(kart: Node3D) -> void:
 	kart._travel_heading = kart.heading
 	kart.boost_time = 1.0
 	kart.step(STEP, 1.0, 0.0, false, false, false)
-	check(kart.wall_impact > 0.55 and kart.speed == 0.0 and kart.boost_time == 0.0 and kart.item_stagger > 0.0,
-		"A head-on wall hit knocks out the boost and spins the kart to a stop")
+	check(kart.wall_impact > 0.55 and kart.speed == 0.0 and kart.boost_time == 0.0 and kart.item_stagger > 0.0
+		and kart.spinout_duration == 0.0, "A head-on wall hit knocks out the boost and stops the kart without a spin")
 	stage(kart, DISTANCE, kart._corridor_radius(DISTANCE) - 0.03, 23.0)
 	kart.heading += 0.16
 	kart._travel_heading = kart.heading

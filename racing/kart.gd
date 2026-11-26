@@ -103,6 +103,9 @@ var item_requested := false
 var item_guard := 0.0
 var item_obscured := 0.0
 var item_stagger := 0.0
+var spinout_duration := 0.0
+var _spinout_remaining := 0.0
+var _stop_on_hit := false
 var item_autopilot := 0.0
 var item_hop := 0.0
 var item_cooldown := 0.0
@@ -245,6 +248,8 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_m
 	item_guard = 0.0
 	item_obscured = 0.0
 	item_stagger = 0.0
+	_stop_on_hit = false
+	apply_spinout_snapshot(0.0, 0.0)
 	item_autopilot = 0.0
 	item_hop = 0.0
 	item_cooldown = 0.0
@@ -366,25 +371,33 @@ func lose_coins() -> void:
 	_coin_loss_timer = COIN_LOSS_COOLDOWN
 
 
-func receive_item_hit(duration: float, _speed_scale: float) -> bool:
+func receive_item_hit(duration: float, speed_scale: float, spins := false) -> bool:
 	if item_guard > 0.0:
 		return false
-	return receive_obstacle_hit(duration)
+	return _receive_hit(duration, speed_scale, spins, spins)
 
 
 func receive_obstacle_hit(duration: float) -> bool:
+	return _receive_hit(duration, 0.0, true, false)
+
+
+func _receive_hit(duration: float, speed_scale: float, stops: bool, spins: bool) -> bool:
 	if finished or item_stagger > 0.0 or duration <= 0.0:
 		return false
-	if _gliding:
+	if stops and _gliding:
 		# A stopped kart cannot cross the flight gap. Return to the launch side.
 		_recover()
 	item_stagger = duration
+	_stop_on_hit = stops
+	if spins:
+		apply_spinout_snapshot(duration, duration)
 	draft_target = -1
 	_draft_charge = 0.0
 	lose_coins()
-	speed = 0.0
-	_contact_velocity = Vector3.ZERO
-	_steer_response = 0.0
+	speed = 0.0 if stops else speed * speed_scale
+	if stops:
+		_contact_velocity = Vector3.ZERO
+		_steer_response = 0.0
 	boost_time = 0.0
 	item_autopilot = 0.0
 	item_requested = false
@@ -398,6 +411,15 @@ func receive_obstacle_hit(duration: float) -> bool:
 	return true
 
 
+func apply_spinout_snapshot(remaining: float, duration: float) -> void:
+	spinout_duration = duration
+	_spinout_remaining = remaining if duration > 0.0 else 0.0
+
+
+func _stopped_by_hit() -> bool:
+	return item_stagger > 0.0 and _stop_on_hit
+
+
 func get_contact_snapshot() -> Vector4:
 	return _contact_hit
 
@@ -409,6 +431,8 @@ func apply_contact_snapshot(hit: Vector4) -> void:
 
 
 func animate_remote(dt: float, moving := true) -> void:
+	if moving:
+		_spinout_remaining = maxf(0.0, _spinout_remaining - dt)
 	var turn := angle_difference(_visual_heading, heading) / maxf(dt * 1.8, 0.001)
 	_advance_contact_reaction(dt)
 	_trick_pose = maxf(0.0, _trick_pose - dt)
@@ -558,7 +582,7 @@ static func resolve_contacts(karts: Array, impact_callback: Callable = Callable(
 
 
 func _on_magnetic_bank() -> bool:
-	return item_stagger <= 0.0 and not _airborne() and absf(_bank_angle(progress)) > deg_to_rad(4.0)
+	return not _stopped_by_hit() and not _airborne() and absf(_bank_angle(progress)) > deg_to_rad(4.0)
 
 
 func _magnetic_bump() -> void:
@@ -605,7 +629,7 @@ func _planar_velocity() -> Vector3:
 
 
 func _apply_contact_impulse(normal: Vector3, magnitude: float, strength: float) -> void:
-	if item_stagger > 0.0:
+	if _stopped_by_hit():
 		return
 	var forward := Vector3(sin(heading), 0.0, cos(heading))
 	var longitudinal := normal.dot(forward)
@@ -666,6 +690,9 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	item_guard = maxf(0.0, item_guard - dt)
 	item_obscured = maxf(0.0, item_obscured - dt)
 	item_stagger = maxf(0.0, item_stagger - dt)
+	_spinout_remaining = maxf(0.0, _spinout_remaining - dt)
+	if item_stagger <= 0.0:
+		spinout_duration = 0.0
 	item_autopilot = maxf(0.0, item_autopilot - dt)
 	item_hop = maxf(0.0, item_hop - dt)
 	item_cooldown = maxf(0.0, item_cooldown - dt)
@@ -673,7 +700,7 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 		_recover()
 		_advance_clocks(dt)
 		return
-	if item_stagger > 0.0:
+	if _stopped_by_hit():
 		# Hold the kart still during recovery. Any hop continues downward
 		# at the current route position and the race clock still runs.
 		position.y -= _air_height
@@ -728,6 +755,8 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 		speed_limit *= _bot_pace_scale()
 	if _draft_drag_time > 0.0:
 		speed_limit *= 0.88
+	if item_stagger > 0.0:
+		speed_limit *= 0.61
 	if _gliding:
 		var glide_speed := GLIDER_TRICK_SPEED if boost_time > 0.0 else lerpf(19.0, 28.0, clampf(throttle, 0.0, 1.0))
 		speed = move_toward(speed, glide_speed, dt * 7.0)
@@ -1134,6 +1163,8 @@ func _place_on_route(distance: float, lateral: float) -> void:
 
 func _recover() -> void:
 	item_stagger = 0.0
+	_stop_on_hit = false
+	apply_spinout_snapshot(0.0, 0.0)
 	lose_coins()
 	if _gliding:
 		_last_device -= 1
@@ -1766,6 +1797,12 @@ func _animate(dt: float, steer: float, moving := true) -> void:
 	_contact_roll = lerpf(_contact_roll, roll, minf(dt * 13.0, 1.0))
 	_contact_shell = Transform3D(Basis.from_euler(Vector3(base_pitch, _contact_yaw, _contact_roll + bank)), base_origin)
 	var pose := _motion_pose(dt, moving, not grounded)
+	var spinning := _spinout_remaining > 0.0
+	if spinning:
+		var phase := 1.0 - _spinout_remaining / spinout_duration
+		var yaw := TAU * smoothstep(0.0, 1.0, phase)
+		var wobble := sin(phase * TAU) * 0.17
+		pose = [0.0, yaw * (-1.0 if _grid % 2 == 0 else 1.0), wobble, 0.0, 0.0, wobble]
 	var pose_strength := lerpf(0.65, 1.13, _landing_load) if _landing_motion > 0.0 and _trick_pose <= 0.0 else 1.0
 	var motion_basis := Basis.from_euler(Vector3(pose[0], pose[1], pose[2]) * pose_strength)
 	var motion := Transform3D(motion_basis,
@@ -1779,7 +1816,7 @@ func _animate(dt: float, steer: float, moving := true) -> void:
 	_shell.transform = (chassis if grounded else _contact_shell) * motion
 	# Under load the shell moves against the axles. Airborne wheels follow the entire trick pose.
 	var axle_rest := Transform3D(Basis.from_euler(Vector3(_axle_attitude.x, 0.0, _axle_attitude.y)), Vector3.ZERO)
-	_wheel_rig.transform = axle_rest if grounded else _shell.transform
+	_wheel_rig.transform = axle_rest if grounded and not spinning else _shell.transform
 	_air_visual.transform = _shell.transform if _gliding else Transform3D.IDENTITY
 	_air_visual.update_glider(_gliding, dt)
 	var driver_roll := -_corner_load * 0.14 - _contact_hit.x * recoil * 0.38

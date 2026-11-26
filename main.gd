@@ -1004,7 +1004,7 @@ func _on_item_field_hit(_id: int, kind: int, owner: int, target: int, at: Vector
 func _apply_item_hit(owner: int, target: int, duration: float, speed_scale: float,
 		kind := -1, point := Vector3.INF) -> void:
 	var kart = karts[target]
-	var hit: bool = kart.receive_item_hit(duration, speed_scale)
+	var hit: bool = kart.receive_item_hit(duration, speed_scale, ItemRules.causes_spinout(kind))
 	if hit or kart.item_guard > 0.0:
 		item_field.show_impact(point if point.is_finite() else kart.global_position, kind, not hit)
 	if hit and battle.register_hit(owner, target):
@@ -1242,6 +1242,7 @@ func receive_snapshot(next:String, time:float, count:float, go:float, times:Dict
 				ui.notice(0, "TRICK")
 			kart.apply_airborne_snapshot(airborne)
 		kart.draft_target = row[17] if row.size() > 17 else -1
+		kart.apply_spinout_snapshot(kart.item_stagger, row[18] if row.size() > 18 else 0.0)
 		if i==local_index and not was_finished and state=="race": feedback(0,old_lap,held,reserve,kart)
 	if state!=old and state!="results":
 		audio.music_scene(&"final_lap" if state=="race" and karts[local_index].lap>=3 else StringName(state))
