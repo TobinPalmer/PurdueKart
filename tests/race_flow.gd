@@ -287,6 +287,10 @@ func run():
 			key(KEY_R, false)
 			key(KEY_BACKSPACE, false)
 		check(game.karts.size()==6 and game.cameras.size()==2,"Split-screen grid")
+		var skills := {}
+		for kart in game.karts.slice(2):
+			skills[kart.bot_skill] = true
+		check(skills.size() == 3, "Each split-screen course fields all three AI skill levels")
 		check(game.ui._minimaps.size() == 2 and game.ui._minimaps[0].local_index == 0
 			and game.ui._minimaps[1].local_index == 1, "Each split-screen minimap follows its own driver")
 		var recovering_kart = game.karts[1]

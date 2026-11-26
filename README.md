@@ -91,6 +91,10 @@ Open **Graphics** from the main menu or pause screen. **Ultra** is the default o
 
 Forward+ supports ray-marched global illumination (SDFGI), screen-space reflections and indirect lighting, contact shading, and volumetric atmosphere. Godot 4.7.2 has no hardware ray-traced rendering mode. The graphics panel marks unavailable effects for the active renderer.
 
+## AI opponents
+
+Each race mixes Rookie, Standard, and Expert CPU drivers. Rookies take less precise lines, enter drifts less often, and skip most trick opportunities. Experts drive cleaner lines and attempt tricks on more ramps. Standard drivers fall between them. The mix applies to Solo, split screen, and LAN races, including Grand Prix.
+
 ## Time Trial
 
 Choose **Solo**, select a course, then choose **Time Trial**. Complete three laps with two starting boosts and no rivals or item pickups. The results show each lap time and save a separate course best.

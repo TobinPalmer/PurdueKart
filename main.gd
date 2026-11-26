@@ -480,6 +480,9 @@ func _start_event(index: int, human_count: int) -> void:
 			kart._place_on_route(distance, -1.5 if grid_position % 2 == 0 else 1.5)
 		kart.ranked_items = not _time_trial
 		kart.pickup_seed = pickup_seed
+		if kart._bot and not in_battle:
+			# Rotate the tiers among drivers. A Grand Prix replay reuses the round seed.
+			kart.bot_skill = posmod(i - players + pickup_seed, Kart.BotSkill.size()) as Kart.BotSkill
 		kart.battle_mode = in_battle
 		kart.battle_collect_tokens = battle.rules.get_mode() == BattleRound.Match.Mode.COLLECTION
 		kart.pickups_enabled = not _time_trial and not in_battle

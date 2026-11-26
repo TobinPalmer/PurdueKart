@@ -47,6 +47,14 @@ const DRIFT_SLIP_ANGLE := 0.19
 const DRIFT_MIN_SPEED := 10.0
 const DRIFT_MIN_INPUT := 0.18
 const DRIFT_VELOCITY_TURN_RATE := 1.14
+enum BotSkill { ROOKIE, STANDARD, EXPERT }
+
+const BOT_PACE_MULTIPLIERS := [0.93, 1.0, 1.015]
+const BOT_LINE_ERROR := [0.42, 0.15, 0.0]
+const BOT_DRIFT_ENTRY := [0.37, 0.24, 0.21]
+const BOT_TRICK_HEIGHT := [0.92, 0.85, 0.55]
+const BOT_TRICK_STEER := [0.15, 0.20, 0.32]
+
 enum CourseDevice { BOOST, BOUNCE, GLIDER, HILL }
 const AIR_GRAVITY := 19.0
 const TRICK_DURATION := 0.55
@@ -129,6 +137,7 @@ var _last_device := -1
 var _air_visual: Node3D
 var _grade_pitch := 0.0
 var _bot := false
+var bot_skill: BotSkill = BotSkill.STANDARD
 var _grid := 0
 var _bot_lane := 0
 var _bot_offset := 0.0
@@ -209,6 +218,7 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_m
 	_finish_motion = 0.0
 	_grid = grid
 	_bot = bot
+	bot_skill = BotSkill.STANDARD
 	_driver_model = driver_model if driver_model >= 0 and driver_model < DriverRoster.TOTAL else posmod(grid, DriverRoster.BUILTIN_COUNT)
 	_body_model = clampi(body_model, 0, 2)
 	_wheel_model = clampi(wheel_model, 0, 2)
@@ -791,6 +801,11 @@ func _drive_bot(dt: float) -> Vector4:
 	var lateral_target := _bot_lane * lane_width * lerpf(1.0, 0.72, clampf(bend, 0.0, 1.0))
 	var outward := sin(_travel_heading - tangent) * signf(offset)
 	var edge_risk := clampf((absf(offset) + maxf(0.0, outward) * speed * 0.19 - (room - 0.85)) / 1.3, 0.0, 1.0)
+	if not battle_mode:
+		# Smooth, bounded aim error gives weaker drivers imperfect lines without
+		# jerking the steering or sending them toward a nearby rail.
+		var line_error: float = sin(progress * 0.09 + _grid * 2.39) * BOT_LINE_ERROR[bot_skill]
+		lateral_target = clampf(lateral_target + line_error, -room * 0.76, room * 0.76)
 	_bot_offset = move_toward(_bot_offset, lateral_target, dt * 3.8)
 
 	var look_ahead := clampf(4.0 + speed * 0.25 - bend * 2.2, 4.0, 11.0)
@@ -815,7 +830,8 @@ func _drive_bot(dt: float) -> Vector4:
 				var steer_scale := DRIFT_STEER_BIAS - DRIFT_MIN_TURN if desired_turn < DRIFT_STEER_BIAS else DRIFT_STEER_SCALE
 				steer = _drift_sign * clampf((desired_turn - DRIFT_STEER_BIAS) / steer_scale, -1.0, 1.0)
 		else:
-			drift = (speed > 12.0 and absf(near_turn) > 0.24 and absf(entry_turn) > 0.14
+			var entry_threshold: float = 0.24 if battle_mode else BOT_DRIFT_ENTRY[bot_skill]
+			drift = (speed > 12.0 and absf(near_turn) > entry_threshold and absf(entry_turn) > 0.14
 				and near_turn * entry_turn > 0.0 and steer * signf(near_turn) > 0.18)
 
 	var use_item := false
@@ -838,7 +854,21 @@ func _preferred_bot_lane() -> int:
 
 
 func _bot_pace_scale() -> float:
-	return (0.94 if battle_mode else 1.04) + (_grid % 5) * 0.015
+	if battle_mode:
+		return 0.94 + (_grid % 5) * 0.015
+	var skill_multiplier: float = BOT_PACE_MULTIPLIERS[bot_skill]
+	return (1.04 + (_grid % 5) * 0.015) * skill_multiplier
+
+
+func _bot_wants_trick(steer: float) -> bool:
+	if not _bot or finished:
+		return false
+	if battle_mode:
+		return _air_height > 0.85 and absf(steer) < 0.2
+	# Decide once per ramp rather than retrying a random roll every frame.
+	var opportunity := posmod(_last_device + lap + pickup_seed + _grid, BotSkill.size())
+	return (opportunity <= bot_skill and _air_height > BOT_TRICK_HEIGHT[bot_skill]
+		and absf(steer) < BOT_TRICK_STEER[bot_skill])
 
 
 func _bot_has_straight(distance: int) -> bool:
@@ -1130,7 +1160,7 @@ func _update_airborne(dt: float, before: float, trick_pressed: bool, steer: floa
 					_air_velocity = 7.4 if device.y == CourseDevice.BOUNCE else 4.8
 				_glider_trick_buffer = 0.0
 			break
-	if _airborne() and not _tricked and not _trick_failed and (trick_pressed or (_bot and _air_height > 0.85 and absf(steer) < 0.2)):
+	if _airborne() and not _tricked and not _trick_failed and (trick_pressed or _bot_wants_trick(steer)):
 		_tricked = true
 		_trick_pose = TRICK_DURATION
 		var sequence := int(_gliding)

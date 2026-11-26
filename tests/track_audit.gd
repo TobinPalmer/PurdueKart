@@ -161,6 +161,8 @@ func drive_race(game: Node, title: String) -> Dictionary:
 		var row := drivers[i]
 		var crossing: float = game.finish_times.get(i, 0.0)
 		row.finish_s = crossing
+		row.bot_skill = Kart.BotSkill.keys()[kart.bot_skill]
+		row.tricks = kart._trick_sequences.x + kart._trick_sequences.y
 		row.laps = kart.lap if kart.finished else maxi(0, kart.lap - 1)
 		if crossing > 0.0:
 			times.append(crossing)

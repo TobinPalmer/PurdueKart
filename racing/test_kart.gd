@@ -313,10 +313,38 @@ func _check_bot_tactics() -> bool:
 	return passed
 
 
+func _check_bot_skill() -> bool:
+	var route := PackedVector3Array([Vector3.ZERO, Vector3(0, 0, 150),
+		Vector3(130, 0, 150), Vector3(130, 0, 0)])
+	var kart := Kart.new()
+	root.add_child(kart)
+	kart.setup(route, 2, Color.ORANGE, true)
+	var previous_pace := 0.0
+	var tricks := []
+	var passed := true
+	for skill in Kart.BotSkill.values():
+		kart.bot_skill = skill
+		var pace := kart._bot_pace_scale()
+		passed = _check(pace > previous_pace, "Higher AI skill raises racing pace") and passed
+		previous_pace = pace
+		var attempts := 0
+		for device in Kart.BotSkill.size():
+			kart._clear_flight()
+			kart._last_device = device
+			kart._air_height = 1.1
+			kart._update_airborne(STEP, kart.progress, false, 0.0)
+			attempts += int(kart._trick_pose > 0.0)
+		tricks.append(attempts)
+	passed = _check(tricks == [1, 2, 3], "AI tiers take different numbers of clean trick opportunities") and passed
+	kart.free()
+	return passed
+
+
 func _run() -> void:
 	var passed := _check_player_steering_and_contacts()
 	passed = _check_committed_drifts() and passed
 	passed = _check_bot_tactics() and passed
+	passed = _check_bot_skill() and passed
 	var campus: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://map/campus_layout.json"))
 	for course in campus["routes"].size():
 		var course_route := PackedVector3Array()
