@@ -102,7 +102,8 @@ func _projectiles() -> void:
 		var kind: int = PROJECTILE_ITEMS[item]
 		if kind == Kind.LEADER_SEEKER:
 			_field.advance(TICK, _karts)
-			_expect(_field.is_warned(2) and not _field.is_warned(0), "Lead Signal warns the highest-progress rival")
+			_expect(_field.warning_kind(2) == Kind.LEADER_SEEKER
+				and _field.warning_kind(0) == -1, "Lead Signal warns the highest-progress rival")
 		var rows: PackedVector4Array = _field.presentation_snapshot()
 		_expect(rows.size() == 2 and int(rows[1].x) == kind, "Field kind for " + item)
 		_expect_charge(kart, item)

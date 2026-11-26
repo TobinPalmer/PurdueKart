@@ -83,7 +83,7 @@ var _effects: Array[Effect] = []
 var _route := PackedVector3Array()
 var _has_grade := false
 var _walls: Array[PackedVector2Array] = []
-var _warned_slots := {}
+var _warned_slots: Dictionary[int, int] = {}
 var _visuals: Dictionary[int, EffectVisual] = {}
 var _visual_pool: Dictionary[int, Array] = {}
 var _impacts: Array[ImpactFlash] = []
@@ -251,7 +251,7 @@ func clear_hazards(at: Vector3, radius: float, sweep_id: int) -> void:
 
 ## Complete visual state, ordered by ID. Each effect takes two Vector4s:
 ## (world x, y, z, id), (kind, yaw radians, normalized age, warned slot or -1).
-## A warning row is positioned at the locked leader until launch. Unlocked
+## A leader seeker row is positioned at the locked leader until launch. Unlocked
 ## leader shots first appear after a target is selected in advance(). The same
 ## ID identifies an effect from its first row through expiry.
 func presentation_snapshot() -> PackedVector4Array:
@@ -263,7 +263,7 @@ func presentation_snapshot() -> PackedVector4Array:
 		var point := effect.target_point if warning else effect.at
 		rows.append(Vector4(point.x, point.y, point.z, effect.id))
 		rows.append(Vector4(effect.kind, atan2(effect.direction.x, effect.direction.z),
-			effect.age / LIFETIMES[effect.kind], effect.target_slot if warning else -1))
+			effect.age / LIFETIMES[effect.kind], effect.target_slot))
 	return rows
 
 
@@ -292,7 +292,7 @@ static func validate_presentation_snapshot(rows: Variant) -> bool:
 		if absf(state.y) > PI + 0.00001 or state.z < 0.0 or state.z > 1.0:
 			return false
 		if state.w != -1.0:
-			if int(state.x) != Kind.LEADER_SEEKER or state.z > LEADER_WARNING / LIFETIMES[Kind.LEADER_SEEKER] + 0.00001:
+			if int(state.x) != Kind.LEADER_SEEKER and int(state.x) != Kind.FORWARD_SEEKER:
 				return false
 			if state.w < 0.0 or state.w >= MAX_SLOTS or state.w != floorf(state.w):
 				return false
@@ -338,6 +338,7 @@ func _advance_shot(effect: Effect, drivers: Array[Driver], limit: float, dt: flo
 			if driver.slot != effect.owner_slot and distance < nearest and effect.direction.dot(offset.normalized()) > 0.35:
 				nearest = distance
 				target = driver
+		effect.target_slot = target.slot if target != null else -1
 		if target != null:
 			_steer(effect, target.to - effect.at, 3.4 * limit)
 
@@ -591,8 +592,8 @@ static func _xz(vector: Vector3) -> Vector2:
 	return Vector2(vector.x, vector.z)
 
 
-func is_warned(slot: int) -> bool:
-	return _warned_slots.has(slot)
+func warning_kind(slot: int) -> int:
+	return _warned_slots.get(slot, -1)
 
 
 func _sync_visuals(rows: PackedVector4Array) -> void:
@@ -627,12 +628,16 @@ func _sync_visuals(rows: PackedVector4Array) -> void:
 			if visual.get_parent() == null:
 				add_child(visual)
 			_visuals[id] = visual
-		var warning_active := state.w >= 0.0
-		if warning_active:
-			_warned_slots[int(state.w)] = true
+		var target_slot := int(state.w)
+		if target_slot >= 0:
+			# The Lead Signal takes priority when both seeker types are inbound.
+			_warned_slots[target_slot] = maxi(kind, warning_kind(target_slot))
 		visual.target_position = Vector3(point.x, point.y, point.z)
 		visual.target_yaw = state.y
 		visual.target_age = state.z * LIFETIMES[kind]
+		# Allow for float32 rounding of the age in the presentation row.
+		var warning_active := kind == Kind.LEADER_SEEKER and target_slot >= 0 \
+			and visual.target_age < LEADER_WARNING - 0.000001
 		# A leader's warning is drawn at the target. Snap when its projectile
 		# appears at the launcher so the reticle never zips across the course.
 		var snap := not visual.visible or warning_active != visual.warning_active

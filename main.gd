@@ -833,7 +833,7 @@ func refresh_hud():
 				ui.show_grand_prix_clock(screen, maxi(0, remaining))
 		var field := guest_item_field if networked and lan.is_client else item_field
 		if not watching:
-			ui.show_item_status(screen, kart.item_guard, kart.item_obscured, kart.item_stagger, field.is_warned(i))
+			ui.show_item_status(screen, kart.item_guard, kart.item_obscured, kart.item_stagger, field.warning_kind(i))
 		for entry in battle_standings:
 			if entry.driver_id == i:
 				ui.show_battle_stats(screen, battle_mode, entry.points, entry.shields, battle.rules.get_time_left() / race_pace, entry.rank)

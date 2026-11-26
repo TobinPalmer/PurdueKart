@@ -22,6 +22,7 @@ signal driver_selection_requested(slot: int, driver: int)
 
 const EngineClass := preload("res://racing/engine_class.gd")
 const Campus := preload("res://map/campus.gd")
+const ItemField := preload("res://racing/item_field.gd")
 const SIZE := Vector2(1280, 720)
 const INK := Color("#12110f")
 const PAPER := Color("#fff9ed")
@@ -1092,13 +1093,16 @@ func set_item_control(player: int, value: String) -> void:
 		fields.item.caption.text = value
 
 
-func show_item_status(player: int, guard: float, obscured: float, stagger: float, warned: bool) -> void:
+func show_item_status(player: int, guard: float, obscured: float, stagger: float, warning_kind: int) -> void:
 	if player < 0 or player >= _hud.size():
 		return
 	var fields := _hud[player]
 	var indicators := PackedStringArray()
-	if warned:
-		indicators.append("LEAD SIGNAL INCOMING")
+	match warning_kind:
+		ItemField.Kind.LEADER_SEEKER:
+			indicators.append("LEAD SIGNAL INCOMING")
+		ItemField.Kind.FORWARD_SEEKER:
+			indicators.append("ROUTE FINDER INCOMING")
 	if guard > 0.0:
 		indicators.append("PROTECTED")
 	if stagger > 0.0:

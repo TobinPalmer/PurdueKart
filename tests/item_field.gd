@@ -110,9 +110,24 @@ func _seekers() -> void:
 	var offset := _kart(Vector3(4, 0, 14))
 	var behind := _kart(Vector3(0, 0, -6))
 	_field.spawn(Kind.FORWARD_SEEKER, 0, Vector3.ZERO, Vector3.BACK)
+	_field.advance(1.0 / 60.0, [null, offset, behind])
+	_expect(_field.warning_kind(1) == Kind.FORWARD_SEEKER and _field.warning_kind(2) == -1,
+		"Route Finder warns only the kart it is tracking")
 	for _tick in 30:
 		_field.advance(1.0 / 60.0, [null, offset, behind])
 	_expect(_hit_slots() == [1], "Forward seeker turns toward an off-axis target in its cone")
+	_expect(_field.warning_kind(1) == -1, "A seeker hit clears the warning")
+
+	_reset()
+	_field.spawn(Kind.FORWARD_SEEKER, 0, Vector3.ZERO, Vector3.BACK)
+	_field.spawn(Kind.LEADER_SEEKER, 0, Vector3.ZERO)
+	_field.advance(0.1, [null, offset])
+	_expect(_field.warning_kind(1) == Kind.LEADER_SEEKER, "Lead Signal takes priority over Route Finder")
+	offset.position = Vector3(0, 0, 100)
+	_field.advance(0.1, [null, offset])
+	var chase_rows: PackedVector4Array = _field.presentation_snapshot()
+	_expect(chase_rows.size() == 4 and chase_rows[1].w == -1.0 and chase_rows[3].w == 1.0,
+		"Route Finder drops its lock when the target leaves range")
 
 	_reset()
 	var rival := _kart(Vector3(0, 0, 8), 50.0)
@@ -230,7 +245,7 @@ func _snapshots() -> void:
 	_expect(not ItemField.validate_presentation_snapshot(malformed), "Unknown kind is rejected")
 	malformed = rows.duplicate()
 	malformed[1].w = 1
-	_expect(not ItemField.validate_presentation_snapshot(malformed), "Warning slot is valid only for the leader seeker")
+	_expect(not ItemField.validate_presentation_snapshot(malformed), "Traps cannot warn a driver slot")
 	malformed = rows + rows
 	_expect(not ItemField.validate_presentation_snapshot(malformed), "Duplicate IDs are rejected")
 	_expect(not ItemField.validate_presentation_snapshot([]) and not ItemField.validate_presentation_snapshot(rows.slice(0, 1)), "Wrong snapshot type and partial rows are rejected")
@@ -256,9 +271,18 @@ func _snapshots() -> void:
 	_expect(guest.apply_presentation_snapshot(_field.presentation_snapshot()), "Guest builds every visual kind, including the leader warning")
 	var seeker := _visible_seeker(guest)
 	_expect(seeker != null and seeker.get_node("Warning").visible and not seeker.get_node("Body").visible, "Warning reticle is visible during lead time")
-	_field.advance(1.1, [null, target])
+	_field.advance(ItemField.LEADER_WARNING - 0.1, [null, target])
 	_expect(guest.apply_presentation_snapshot(_field.presentation_snapshot()), "Guest accepts the launched visual phase")
 	_expect(seeker != null and seeker == _visible_seeker(guest) and not seeker.get_node("Warning").visible and seeker.get_node("Body").visible, "Leader launch reuses the warning node for the projectile")
+	_expect(guest.warning_kind(1) == Kind.LEADER_SEEKER, "The guest HUD stays warned after the reticle disappears")
+	_field.clear()
+	target.position.z = 20.0
+	_field.spawn(Kind.FORWARD_SEEKER, 0, Vector3.ZERO, Vector3.BACK)
+	_field.advance(0.1, [null, target])
+	_expect(guest.apply_presentation_snapshot(_field.presentation_snapshot())
+		and guest.warning_kind(1) == Kind.FORWARD_SEEKER, "Guest receives the Route Finder warning")
+	_expect(guest.apply_presentation_snapshot(PackedVector4Array()) and guest.warning_kind(1) == -1,
+		"An empty snapshot clears the guest warning")
 	guest.free()
 
 	_reset()
