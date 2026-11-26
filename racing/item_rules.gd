@@ -54,9 +54,11 @@ static func release(field: Node3D, karts: Array, slot: int, on_hit: Callable) ->
 				kart.item_guard = maxf(kart.item_guard, 3.4)
 				kart.boost_time = maxf(kart.boost_time, 0.85)
 			ROLE.OBSCURE:
+				if Catalog.get_role(kart.item_name) != ROLE.OBSCURE or kart.item_charges <= 0:
+					return false
 				for i in karts.size():
-					if i != slot and not karts[i].finished and karts[i].item_guard <= 0.0:
-						karts[i].item_obscured = maxf(karts[i].item_obscured, 3.25)
+					if i != slot:
+						karts[i].receive_soot()
 			ROLE.GLOBAL_SLOW:
 				for i in karts.size():
 					if i != slot:

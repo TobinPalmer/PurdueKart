@@ -88,7 +88,7 @@ const BATTLE_POOL := [
 ]
 const KIT_ITEMS := [
 	"Marker", "Bank Shot", "Turbo", "Route Finder", "Medallion", "Time Charge",
-	"Chalk Cloud", "Safety Flag",
+	"Turbo Relay", "Safety Flag",
 ]
 
 # The roles supply the same palette and cue for stacked versions of an item.

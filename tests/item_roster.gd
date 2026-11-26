@@ -41,6 +41,7 @@ func _run() -> void:
 	_status_items()
 	_charge_and_reserve()
 	_pit_kit()
+	_soot_uses()
 	_counterplay()
 	_steal_and_hop()
 	for item in Catalog.ITEMS:
@@ -188,8 +189,37 @@ func _pit_kit() -> void:
 			_expect(kart.item_name == "Pit Kit" and kart.item_charges == 7 - index, "Pit Kit spends one charge per use")
 	_expect(kart.item_name == "Grip" and kart.item_charges == 1 and kart.reserve_item_name.is_empty(),
 		"Pit Kit promotes the reserve after eight uses")
-	_expect(kart.coins == 2 and kart.item_guard > 0.0 and _karts[1].item_obscured > 0.0,
-		"Pit Kit applies its token, protection, and visibility effects")
+	_expect(kart.coins == 2 and kart.item_guard > 0.0 and kart.boost_time > 0.0
+		and _karts[1].item_obscured == 0.0, "Pit Kit provides tokens, protection, and boost without producing soot")
+
+
+func _soot_uses() -> void:
+	_reset()
+	var cpu := _karts[1]
+	var other_cpu := _karts[2]
+	var target := _karts[0]
+	cpu._bot = true
+	other_cpu._bot = true
+	_expect(not Rules.release(_field, _karts, 1, _apply_hit), "An empty CPU slot cannot release soot")
+	_expect(cpu.store_item("Turbo Trio") and cpu.store_item("Chalk Cloud")
+		and Rules.release(_field, _karts, 1, _apply_hit) and target.item_obscured == 0.0,
+		"Soot in the reserve slot does not obscure rivals")
+	cpu.consume_item()
+	_expect(target.item_obscured == 0.0 and Rules.release(_field, _karts, 1, _apply_hit)
+		and target.item_obscured == Kart.SOOT_DURATION and cpu.item_name.is_empty(),
+		"Releasing an active CPU Soot Cloud consumes it and obscures a rival")
+	target.step(0.1, 0.0, 0.0, false, false, false)
+	var remaining := target.item_obscured
+	_expect(other_cpu.store_item("Chalk Cloud") and Rules.release(_field, _karts, 2, _apply_hit)
+		and target.item_obscured == remaining, "Overlapping soot cannot extend the effect")
+	for tick in 240:
+		target.step(TICK, 0.0, 0.0, false, false, false)
+	_expect(cpu.store_item("Chalk Cloud") and Rules.release(_field, _karts, 1, _apply_hit)
+		and target.item_obscured == 0.0, "The view stays clear immediately after the cloud clears")
+	for tick in 480:
+		target.step(TICK, 0.0, 0.0, false, false, false)
+	_expect(cpu.store_item("Chalk Cloud") and Rules.release(_field, _karts, 1, _apply_hit)
+		and target.item_obscured == Kart.SOOT_DURATION, "A new held cloud works after the clear interval")
 
 
 func _counterplay() -> void:

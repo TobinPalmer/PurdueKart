@@ -45,6 +45,8 @@ const DRAFT_WIDTH := 1.6
 const DRAFT_MIN_SPEED := 10.0
 const DRAFT_CHARGE_TIME := 0.75
 const DRAFT_BOOST_TIME := 0.65
+const SOOT_DURATION := 3.25
+const SOOT_REHIT_INTERVAL := 12.0
 const DRAFT_SPEED_KICK := 2.5
 const SLIPSTREAM_DURATION := 0.92
 const ITEM_SEQUENCE := ["Turbo", "Slipstream", "Grip"]
@@ -102,6 +104,7 @@ var battle_collect_tokens := false
 var item_requested := false
 var item_guard := 0.0
 var item_obscured := 0.0
+var _soot_rehit_timer := 0.0
 var item_stagger := 0.0
 var spinout_duration := 0.0
 var _spinout_remaining := 0.0
@@ -247,6 +250,7 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_m
 	item_requested = false
 	item_guard = 0.0
 	item_obscured = 0.0
+	_soot_rehit_timer = 0.0
 	item_stagger = 0.0
 	_stop_on_hit = false
 	apply_spinout_snapshot(0.0, 0.0)
@@ -369,6 +373,13 @@ func lose_coins() -> void:
 		return
 	coins = maxi(0, coins - COIN_LOSS)
 	_coin_loss_timer = COIN_LOSS_COOLDOWN
+
+
+func receive_soot() -> void:
+	if finished or item_guard > 0.0 or _soot_rehit_timer > 0.0:
+		return
+	item_obscured = SOOT_DURATION
+	_soot_rehit_timer = SOOT_REHIT_INTERVAL
 
 
 func receive_item_hit(duration: float, speed_scale: float, spins := false) -> bool:
@@ -689,6 +700,7 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	_draft_drag_time = maxf(0.0, _draft_drag_time - dt)
 	item_guard = maxf(0.0, item_guard - dt)
 	item_obscured = maxf(0.0, item_obscured - dt)
+	_soot_rehit_timer = maxf(0.0, _soot_rehit_timer - dt)
 	item_stagger = maxf(0.0, item_stagger - dt)
 	_spinout_remaining = maxf(0.0, _spinout_remaining - dt)
 	if item_stagger <= 0.0:
