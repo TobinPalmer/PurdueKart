@@ -28,6 +28,10 @@ func _run() -> void:
 	var saved := ConfigFile.new()
 	_check(saved.load(_records_path) == OK and saved.has_section_key(section, key),
 		"Completing a new personal best saves the ghost with the race time")
+	var recorded: Dictionary = saved.get_value(section, key, {})
+	var splits: PackedFloat64Array = recorded.get("splits", PackedFloat64Array())
+	_check(splits.size() == 3 and is_equal_approx(splits[-1], game.finish_times[0]),
+		"The three saved cumulative splits include the race finish")
 	game.queue_free()
 	await create_timer(0.35).timeout
 
@@ -50,15 +54,28 @@ func _run() -> void:
 		game.elapsed = game._ghost_finish + 0.1
 		game._update_trial_ghost()
 		_check(not ghost.visible, "The ghost disappears after its finish")
+	if splits.size() == 3:
+		_cross_lap(game, 1, splits[0] - 1.0)
+		_check(game.ui._hud[0].trial_split.text == "1.00 s AHEAD",
+			"A faster split appears alongside the live clock")
+		_cross_lap(game, 2, splits[1] + 0.65)
+		_check(game.ui._hud[0].trial_split.text == "0.65 s BEHIND",
+			"The next split replaces the previous comparison")
 	var best: float = game.records.get_value(game._trial_record_section(), key)
 	game.finish_times[0] = best + 1.0
 	game._show_trial_results()
+	if splits.size() == 3:
+		var results: Array = game.ui._content.find_children("*", "Label", true, false)
+		_check(results.any(func(label): return label.text == "1.00 s AHEAD")
+			and results.any(func(label): return label.text == "0.65 s BEHIND"),
+			"Results retain the gaps from the completed lap crossings")
 	_check(game.records.get_value(game._trial_record_section(), key) == best
 		and game.records.get_value(section, key) == saved.get_value(section, key),
 		"A slower result preserves both the personal best and its ghost")
 	game.restart()
 	await create_timer(0.35).timeout
-	_check(is_instance_valid(game._ghost_kart), "Replaying repeatedly keeps the reference data intact")
+	_check(is_instance_valid(game._ghost_kart) and game.ui._hud[0].trial_split.text.is_empty(),
+		"Replay keeps the reference and clears the current split display")
 	game.open_menu()
 	game.set_engine_class(200)
 	game.start_time_trial(2)
@@ -85,11 +102,29 @@ func _run() -> void:
 	var record := tape.record(42, 0.2)
 	_check(not tape.load_reference(record, 12, 0.2), "A changed route invalidates the recording")
 	_check(tape.load_reference(record, 42, 0.2), "A matching route loads the recording")
+	_check(is_inf(tape.split_delta(0, 0.15)), "Legacy ghosts can replay without split metadata")
+	record.splits = PackedFloat64Array([0.1, 0.08, 0.2])
+	_check(tape.load_reference(record, 42, 0.2) and is_inf(tape.split_delta(0, 0.15)),
+		"Malformed split metadata does not invalidate the ghost or yield a gap")
+	record.splits = PackedFloat64Array([0.1, 0.15, 0.2])
+	_check(tape.load_reference(record, 42, 0.2) and is_equal_approx(tape.split_delta(1, 0.17), 0.02),
+		"A split delta compares elapsed time from GO rather than individual lap duration")
 	var pose := tape.pose_at(0.1)
 	_check(is_equal_approx(pose.x, 1.0) and cos(pose.w) < -0.99,
 		"The ghost interpolates position and takes the short path across the heading seam")
 	print("Time Trial ghost failures: ", _failures)
 	quit(int(_failures > 0))
+
+
+func _cross_lap(game: Node, lap: int, time: float) -> void:
+	var kart: Node3D = game.karts[0]
+	kart.lap = lap
+	kart.progress = kart.get_route_length() * lap - 0.10
+	kart._place_on_route(kart.progress, 0.0)
+	kart.speed = 20.0
+	game.state = "race"
+	game.elapsed = time - STEP
+	game._physics_process(STEP)
 
 
 func _build_game() -> Node:

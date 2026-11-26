@@ -101,7 +101,7 @@ Each race starts 12 racers across three staggered columns. CPUs use an open colu
 
 ## Time Trial
 
-Choose **Solo**, select a course, then choose **Time Trial**. Complete three laps with two starting boosts and no rivals or item pickups. The results show each lap time and save a separate course best. A translucent ghost replays the fastest recorded run on the same course and engine class. Existing best times gain a ghost when beaten.
+Choose **Solo**, select a course, then choose **Time Trial**. Complete three laps with two starting boosts and no rivals or item pickups. The results show each lap time and save a separate course best. A translucent ghost replays the fastest recorded run on the same course and engine class. Existing best times gain a ghost when beaten. When the best run has saved splits, the clock shows your cumulative gap after each lap and the results list those same gaps.
 
 ## Grand Prix
 

@@ -94,6 +94,7 @@ var _host_grand_prix := false
 var _grand_prix_seed := 0
 var _spectator_targets := PackedInt32Array([-1, -1])
 var _trial_laps := PackedFloat64Array()
+var _trial_splits := PackedFloat64Array()
 var _trial_ghost := TrialGhost.new()
 var _ghost_kart: Node3D
 var _ghost_finish := 0.0
@@ -497,6 +498,7 @@ func _start_event(index: int, human_count: int) -> void:
 		if not prior.is_empty():
 			previous_grid = prior.back()
 	_trial_laps.clear()
+	_trial_splits.clear()
 	var grid_size := 1 if _time_trial else (BATTLE_GRID_SIZE if in_battle else Kart.RACE_GRID_SIZE)
 	var driver_ids := _race_driver_models(grid_size)
 	for i in grid_size:
@@ -963,6 +965,8 @@ func _step_race(dt: float, wall_dt: float) -> void:
 			ui.notice(0 if networked else i, "TRICK")
 		if _time_trial and (kart.lap != old_lap or kart.finished):
 			_trial_laps.append(kart.last_lap / race_pace)
+			_trial_splits.append(elapsed)
+			ui.show_trial_split(_trial_ghost.split_delta(_trial_splits.size() - 1, elapsed))
 		if i < players and (not networked or i == local_index):
 			driver_feedback[i] = [old_lap, held, reserve]
 		if kart.wall_impact >= 0.22:
@@ -1184,7 +1188,7 @@ func _show_trial_results() -> void:
 	var lines := ["TIME   %.2f s" % time]
 	if time < best:
 		records.set_value(section, key, time)
-		var replay := _trial_ghost.record(_ghost_layout, time) if _trial_laps.size() == Kart.RACE_LAPS else {}
+		var replay := _trial_ghost.record(_ghost_layout, time, _trial_splits) if _trial_laps.size() == Kart.RACE_LAPS else {}
 		records.set_value(_trial_ghost_section(), key, replay)
 		if not records_path.is_empty():
 			records.save(records_path)
@@ -1192,7 +1196,12 @@ func _show_trial_results() -> void:
 	else:
 		lines.append("PERSONAL BEST   %.2f s" % best)
 	for index in _trial_laps.size():
-		lines.append("LAP %d   %.2f s" % [index + 1, _trial_laps[index]])
+		var line := "LAP %d   %.2f s" % [index + 1, _trial_laps[index]]
+		if index < _trial_splits.size():
+			var delta := _trial_ghost.split_delta(index, _trial_splits[index])
+			if is_finite(delta):
+				line += "     " + Interface.format_trial_delta(delta)
+		lines.append(line)
 	ui.show_trial_results(lines)
 
 func restart():

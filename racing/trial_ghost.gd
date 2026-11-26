@@ -8,6 +8,7 @@ var _recording := PackedVector4Array()
 var _previous := Vector4.ZERO
 var _previous_time := 0.0
 var _reference := PackedVector4Array()
+var _reference_splits := PackedFloat64Array()
 
 
 func begin(pose: Vector4) -> void:
@@ -15,6 +16,7 @@ func begin(pose: Vector4) -> void:
 	_previous = pose
 	_previous_time = 0.0
 	_reference = PackedVector4Array()
+	_reference_splits = PackedFloat64Array()
 
 
 func capture(time: float, pose: Vector4) -> void:
@@ -27,14 +29,15 @@ func capture(time: float, pose: Vector4) -> void:
 	_previous_time = time
 
 
-func record(signature: int, finish: float) -> Dictionary:
+func record(signature: int, finish: float, splits := PackedFloat64Array()) -> Dictionary:
 	if not _matches_time(_recording, finish):
 		return {}
-	return {"layout": signature, "frames": _recording}
+	return {"layout": signature, "frames": _recording, "splits": splits.duplicate()}
 
 
 func load_reference(value: Variant, signature: int, finish: float) -> bool:
 	_reference = PackedVector4Array()
+	_reference_splits = PackedFloat64Array()
 	if not value is Dictionary or value.get("layout") != signature:
 		return false
 	var frames: Variant = value.get("frames")
@@ -44,7 +47,25 @@ func load_reference(value: Variant, signature: int, finish: float) -> bool:
 		if not pose.is_finite():
 			return false
 	_reference = frames
+	var splits: Variant = value.get("splits")
+	if splits is PackedFloat64Array and _valid_splits(splits, finish):
+		_reference_splits = splits
 	return true
+
+
+func split_delta(lap_index: int, elapsed: float) -> float:
+	if lap_index < 0 or lap_index >= _reference_splits.size():
+		return INF
+	return elapsed - _reference_splits[lap_index]
+
+
+func _valid_splits(splits: PackedFloat64Array, finish: float) -> bool:
+	var previous := 0.0
+	for split in splits:
+		if not is_finite(split) or split <= previous:
+			return false
+		previous = split
+	return not splits.is_empty() and is_equal_approx(previous, finish)
 
 
 func pose_at(time: float) -> Vector4:

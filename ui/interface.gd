@@ -936,6 +936,14 @@ func _build_hud(player: int, players: int, effects: RaceEffects, time_trial: boo
 	time_heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	time.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
+	var trial_split: Label
+	if time_trial:
+		var bounds := Rect2(time_bounds.end.x - 258.0, time_bounds.end.y + 3.0, 258.0, 26.0)
+		trial_split = _text(_content, "", bounds, 17, BOOST, _heading_font)
+		trial_split.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		trial_split.add_theme_constant_override("outline_size", 6)
+		trial_split.add_theme_color_override("font_outline_color", INK)
+
 	var item_bounds := Rect2(16, top + 12, 65, 65) if split else Rect2(25, top + 20, 94, 94)
 	var reserve_size := 51.0 if split else 70.0
 	var reserve_bounds := Rect2(item_bounds.end.x + 7.0, item_bounds.position.y + 4.0, reserve_size, reserve_size)
@@ -979,7 +987,7 @@ func _build_hud(player: int, players: int, effects: RaceEffects, time_trial: boo
 	_hud.append({
 		"place": place, "lap": lap, "time": time, "item": item, "reserve": reserve, "speed": speed,
 		"place_heading": place_heading,
-		"time_heading": time_heading,
+		"time_heading": time_heading, "trial_split": trial_split,
 		"coins": coin_count,
 		"item_status": item_status,
 		"gauge_width": speed_bounds.size.x,
@@ -1376,6 +1384,20 @@ func _menu() -> void:
 
 func show_results(lines: Array) -> void:
 	_show_results(lines, "RACE RESULTS")
+
+static func format_trial_delta(delta: float) -> String:
+	if absf(delta) < 0.005:
+		return "EVEN WITH BEST"
+	return "%.2f s %s" % [absf(delta), "AHEAD" if delta < 0.0 else "BEHIND"]
+
+
+func show_trial_split(delta: float) -> void:
+	var label: Label = _hud[0].trial_split
+	if not is_finite(delta):
+		return
+	label.text = format_trial_delta(delta)
+	label.add_theme_color_override("font_color", BOOST if delta < 0.005 else GOLD)
+
 
 func show_trial_results(lines: Array) -> void:
 	_show_results(lines, "TIME TRIAL")
