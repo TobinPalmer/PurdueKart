@@ -113,6 +113,17 @@ func get_round_awards() -> Array[Dictionary]:
 ## Ties on points count back through wins, second places, and so on, then use the latest
 ## scored finish order. Before any scored race, the supplied roster breaks ties.
 func get_standings() -> Array[Dictionary]:
+	return _standings(_round_results)
+
+
+## Treat the running order as this round's finish without scoring it.
+func projected_standings(order: Array) -> Array[Dictionary]:
+	if _race_index < 0 or has_result() or not _valid_order(order, _driver_indices):
+		return []
+	return _standings(_round_results + [order])
+
+
+func _standings(orders: Array) -> Array[Dictionary]:
 	var field_size := _driver_ids.size()
 	var points := PackedInt32Array()
 	points.resize(field_size)
@@ -125,7 +136,7 @@ func get_standings() -> Array[Dictionary]:
 		finishes.append(counts)
 		latest_places[index] = index
 
-	for order in _round_results:
+	for order in orders:
 		for place in order.size():
 			var index: int = _driver_indices[order[place]]
 			points[index] += field_size - place

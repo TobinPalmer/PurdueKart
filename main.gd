@@ -805,6 +805,11 @@ func race_place(driver: int) -> int:
 			place += 1
 	return place
 
+func _race_order() -> Array:
+	var order := range(karts.size())
+	order.sort_custom(ranks_ahead)
+	return order
+
 func refresh_hud():
 	var positions := PackedVector3Array()
 	for kart in karts: positions.append(kart.position)
@@ -813,6 +818,8 @@ func refresh_hud():
 	var battle_standings: Array[Dictionary] = []
 	if battle_mode >= 0:
 		battle_standings = battle.rules.get_standings()
+	var cup_round := _championship.get_race_index()
+	var projection: Array[Dictionary] = []
 	for screen in range(cameras.size()):
 		var owner := local_index if networked else screen
 		var watching := _spectator_targets[screen] >= 0 or _can_spectate(screen)
@@ -827,10 +834,22 @@ func refresh_hud():
 		ui.show_boost_lane(screen, lane_cue)
 		if kart._airborne():
 			ui.show_flight(screen, kart._gliding)
-		if _championship.get_race_index() >= 0:
+		if cup_round >= 0:
 			var remaining := ceili(_grand_prix_deadline() - elapsed)
 			if remaining <= 45 or watching:
 				ui.show_grand_prix_clock(screen, maxi(0, remaining))
+		if cup_round > 0:
+			var rank := 0
+			var points := 0
+			if state == "race" and (watching or karts[owner].lap >= Kart.RACE_LAPS):
+				if projection.is_empty():
+					projection = _championship.projected_standings(_race_order())
+				for entry in projection:
+					if entry.driver_id == owner:
+						rank = entry.rank
+						points = entry.points
+						break
+			ui.show_cup_projection(screen, rank, points)
 		var field := guest_item_field if networked and lan.is_client else item_field
 		if not watching:
 			ui.show_item_status(screen, kart.item_guard, kart.item_obscured, kart.item_stagger, field.warning_kind(i))
@@ -1062,8 +1081,7 @@ func end_race():
 	if _time_trial:
 		_show_trial_results()
 		return
-	var order := range(karts.size())
-	order.sort_custom(ranks_ahead)
+	var order := _race_order()
 	var lines := []
 	for i in order:
 		var who:String = ("P%d · " % (i+1) if i<players else "") + _driver_name(i)

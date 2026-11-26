@@ -40,9 +40,15 @@ func _initialize() -> void:
 	check(cup.get_race_index() == 1 and cup.get_course_id() == 0 and not cup.has_result()
 		and not cup.is_complete() and not cup.advance(), "Advance opens exactly the next race")
 	check_standings(cup, [0, 1, 2], [3, 2, 1])
+	var projection := cup.projected_standings([2, 1, 0])
+	check(cup.projected_standings([2, 2, 0]).is_empty() and not cup.has_result()
+		and cup.get_round_results() == [[0, 1, 2]], "Projection validates the order without scoring a round")
+	check_standings(cup, [0, 1, 2], [3, 2, 1])
 	check(cup.record_result([2, 1, 0]) and cup.is_complete() and not cup.advance(),
 		"Scoring the final race completes the cup")
 	check_standings(cup, [2, 0, 1], [4, 4, 4])
+	check(projection == cup.get_standings() and cup.projected_standings([2, 1, 0]).is_empty(),
+		"Projection uses the official countback and does not score a finished round twice")
 	var rows := cup.get_standings()
 	rows[0].points = 99
 	rows.clear()

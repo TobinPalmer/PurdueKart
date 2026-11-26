@@ -1135,18 +1135,22 @@ func show_battle_stats(player: int, mode: int, points: int, shields: int, remain
 	fields.time.text = "%d:%02d" % [seconds / 60, seconds % 60]
 
 
-func update_hud(player: int, lap: int, speed: float, place: int, item: String, elapsed: float,
-		boost_time: float = 0.0, drifting := false, drift_charge := 0.0, reserve_item := "", charges := 0, coins := 0, draft_charge := 0.0) -> void:
-	if player < 0 or player >= _hud.size():
-		return
-	var fields := _hud[player]
+static func _ordinal(place: int) -> String:
 	var suffix := "TH"
 	if place % 100 < 11 or place % 100 > 13:
 		match place % 10:
 			1: suffix = "ST"
 			2: suffix = "ND"
 			3: suffix = "RD"
-	fields.place.text = "%d%s" % [place, suffix]
+	return "%d%s" % [place, suffix]
+
+
+func update_hud(player: int, lap: int, speed: float, place: int, item: String, elapsed: float,
+		boost_time: float = 0.0, drifting := false, drift_charge := 0.0, reserve_item := "", charges := 0, coins := 0, draft_charge := 0.0) -> void:
+	if player < 0 or player >= _hud.size():
+		return
+	var fields := _hud[player]
+	fields.place.text = _ordinal(place)
 	fields.lap.text = "%d / 3" % clampi(lap, 1, 3)
 	if fields.coins != null:
 		fields.coins.text = "%02d / %d" % [coins, Kart.MAX_COINS]
@@ -1411,8 +1415,30 @@ func show_battle_results(lines: Array, title: String) -> void:
 	_show_results(lines, title.to_upper(), "FOUNDRY PROVING LOOP", "PLAY AGAIN")
 
 func set_grand_prix_round(round_number: int, round_count: int) -> void:
+	var split := _hud.size() == 2
 	for fields in _hud:
 		fields.place_heading.text = "GP  ·  RACE %d/%d" % [round_number, round_count]
+		if round_number > 1:
+			var clock := fields.time.get_parent() as Control
+			var height := 42.0 if split else 49.0
+			var bounds := Rect2(clock.position + Vector2(0, clock.size.y + 5.0), Vector2(clock.size.x, height))
+			var panel := _box(_content, bounds, GLASS)
+			var heading := _text(panel, "PROJECTED CUP", Rect2(9, 2, bounds.size.x - 18, 16),
+				11 if split else 13, fields.tint, _label_font)
+			var value := _text(panel, "", Rect2(9, 16, bounds.size.x - 18, height - 17),
+				16 if split else 21, PAPER, _heading_font)
+			heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			panel.hide()
+			fields.cup_projection = panel
+			fields.cup_projection_value = value
+
+
+func show_cup_projection(player: int, rank: int, points: int) -> void:
+	var fields := _hud[player]
+	fields.cup_projection.visible = rank > 0
+	if rank > 0:
+		fields.cup_projection_value.text = "%s  ·  %d PTS" % [_ordinal(rank), points]
 
 
 func show_grand_prix_clock(player: int, remaining: int) -> void:
