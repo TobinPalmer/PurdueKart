@@ -1,5 +1,6 @@
 extends CanvasLayer
 
+signal engine_class_requested(cc: int)
 signal start_requested(track: int, players: int)
 signal time_trial_requested(track: int)
 signal championship_requested(track: int, players: int)
@@ -19,6 +20,7 @@ signal graphics_quality_requested(value: int)
 signal graphics_feature_requested(key: String, enabled: bool)
 signal driver_selection_requested(slot: int, driver: int)
 
+const EngineClass := preload("res://racing/engine_class.gd")
 const Campus := preload("res://map/campus.gd")
 const SIZE := Vector2(1280, 720)
 const INK := Color("#12110f")
@@ -94,6 +96,8 @@ var _address := ""
 var _handling := Vector3.ONE
 var _handling_readouts: Array[Label] = []
 var _handling_returns_to_pause := false
+var _selected_cc := EngineClass.DEFAULT_CC
+var _race_cc := EngineClass.DEFAULT_CC
 var _graphics_quality := 1
 var _graphics_features := {}
 var _graphics_supported := {}
@@ -600,6 +604,7 @@ func _render_menu(focus_name := "") -> void:
 	if _players > 0:
 		_button(_content, "BATTLE MODES", Rect2(713, 323, 245, 52), _battle_menu)
 
+	_button(_content, "%dcc  ·  ENGINE CLASS" % _selected_cc, Rect2(983, 260, 245, 48), _show_engine_classes).name = "EngineClass"
 	_button(_content, "CHOOSE DRIVER", Rect2(983, 323, 245, 52), _show_drivers.bind(0))
 
 	_box(_content, Rect2(713, 394, 515, 217), GLASS, Color("#cfb991aa"))
@@ -631,6 +636,32 @@ func _render_menu(focus_name := "") -> void:
 	var focus_target := _content.find_child(focus_name, true, false) as Button if not focus_name.is_empty() else launch
 	if focus_target and not focus_target.disabled:
 		focus_target.grab_focus()
+
+
+func set_selected_engine_class(cc: int) -> void:
+	_selected_cc = cc
+
+
+func set_race_engine_class(cc: int) -> void:
+	_race_cc = cc
+
+
+func _show_engine_classes() -> void:
+	_modal("ENGINE CLASS", hide_pause, Rect2(395, 105, 490, 510))
+	for index in EngineClass.PACE.size():
+		var cc: int = EngineClass.PACE.keys()[index]
+		var label := "%dcc   ·   %d%% speed" % [cc, roundi(EngineClass.multiplier(cc) * 100.0)]
+		var option := _button(_overlay, label, Rect2(430, 203 + 60 * index, 420, 46),
+			_pick_engine_class.bind(cc), cc == _selected_cc)
+		if cc == _selected_cc:
+			option.grab_focus()
+	_button(_overlay, "BACK", Rect2(680, 537, 170, 40), hide_pause)
+
+
+func _pick_engine_class(cc: int) -> void:
+	engine_class_requested.emit(cc)
+	hide_pause()
+	_render_menu("EngineClass")
 
 
 func set_selected_track(course: int) -> void:
@@ -896,7 +927,7 @@ func _build_hud(player: int, players: int, effects: RaceEffects, time_trial: boo
 
 	var time_bounds := Rect2(1102, top + 12, 162, 43) if split else Rect2(1053, top + 20, 202, 55)
 	var clock := _box(_content, time_bounds, translucent)
-	var time_heading := _text(clock, "TIME", Rect2(inset, heading_y, time_bounds.size.x - inset * 2, 16),
+	var time_heading := _text(clock, "%dcc   ·   TIME" % _race_cc, Rect2(inset, heading_y, time_bounds.size.x - inset * 2, 16),
 		11 if split else 13, tint, _label_font)
 	var time := _text(clock, "0:00.000", Rect2(inset, value_y, time_bounds.size.x - inset * 2, 24 if split else 29),
 		19 if split else 25, PAPER, _label_font)

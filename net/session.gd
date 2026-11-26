@@ -11,6 +11,7 @@ signal feedback_received(contacts: PackedVector4Array, recovered: bool)
 signal remote_driver_selected(driver: int)
 signal driver_grid_received(driver_ids: PackedInt32Array)
 
+const EngineClass := preload("res://racing/engine_class.gd")
 const Kart := preload("res://racing/kart.gd")
 const DriverRoster := preload("res://racing/driver_roster.gd")
 const DEFAULT_PORT := 24680
@@ -19,6 +20,7 @@ const COIN_STATE_INTERVAL := 0.10
 const RECOVERY_REPEAT_TIME := 4.0 * SNAPSHOT_INTERVAL
 const CONTROL_TIMEOUT_MS := 500
 
+var race_cc := EngineClass.DEFAULT_CC
 var is_host := false
 var is_client := false
 var connected := false
@@ -84,18 +86,20 @@ func close() -> void:
 	_remote_peer = 0
 	remote_driver = -1
 	_race_id = 0
+	race_cc = EngineClass.DEFAULT_CC
 	_reset_race_streams()
 	if peer:
 		multiplayer.multiplayer_peer = null
 		peer.close()
 
 
-func start_race(course: int, lineup: Array = [], prior_results: Array = []) -> void:
-	if not is_host or not connected:
+func start_race(course: int, lineup: Array = [], prior_results: Array = [], cc := EngineClass.DEFAULT_CC) -> void:
+	if not is_host or not connected or not EngineClass.PACE.has(cc):
 		return
+	race_cc = cc
 	_race_id += 1
 	_reset_race_streams()
-	_receive_race.rpc_id(_remote_peer, _race_id, course, lineup, prior_results)
+	_receive_race.rpc_id(_remote_peer, _race_id, course, lineup, prior_results, cc)
 
 
 func send_driver_grid(driver_ids: PackedInt32Array) -> void:
@@ -188,10 +192,11 @@ func publish(dt: float, state: String, elapsed: float, countdown: float, go_time
 
 
 @rpc("authority", "call_remote", "reliable", 0)
-func _receive_race(race_id: int, course: int, lineup: Array, prior_results: Array) -> void:
-	if not is_client or race_id <= _race_id:
+func _receive_race(race_id: int, course: int, lineup: Array, prior_results: Array, cc: int) -> void:
+	if not is_client or race_id <= _race_id or not EngineClass.PACE.has(cc):
 		return
 	_race_id = race_id
+	race_cc = cc
 	_reset_race_streams()
 	if lineup.is_empty():
 		race_started.emit(course)

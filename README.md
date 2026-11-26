@@ -30,7 +30,7 @@ Run `./tests/track_audit.sh` from the repository root. If needed, point `GODOT` 
 
 It uses keyboard events to measure acceleration, steering response and return to neutral, and the travel angle under full drift countersteer. Then six automated racers run every course through the real race loop. The report flags stalls, missing laps, missed gliders, repeated hard rail hits, absent pickups, and pace outside the expected range. Focused checks cover boost lanes, takeoff and landing, hazards, coins, launch timing, and all three battle modes.
 
-Results go to `build/qa/track-audit/report.json` with a log for each check. The command returns a nonzero status if a check fails. Set `TRACK_SEED` to try a different race seed or `TRACK_REPORT_DIR` to keep reports from separate runs. The timing ranges catch handling regressions. Controller feel and visual quality still need playtesting.
+Results go to `build/qa/track-audit/report.json` with a log for each check. The command returns a nonzero status if a check fails. Set `TRACK_SEED` to try a different race seed, `TRACK_CC` to audit another engine class, or `TRACK_REPORT_DIR` to keep reports from separate runs. The timing ranges catch handling regressions. Controller feel and visual quality still need playtesting.
 
 ## Controls
 
@@ -90,6 +90,10 @@ These three buildings are selected for full interior modeling. The first playabl
 Open **Graphics** from the main menu or pause screen. **Ultra** is the default on a fresh install and enables the supported lighting and image-quality options. **Performance** lowers 3D resolution and shadow quality. The panel has individual switches for lighting, atmospheric effects, photographic materials and sky, antialiasing, texture filtering, resolution, and geometry detail. Changes apply live and are saved on this device. Select a preset to restore its defaults.
 
 Forward+ supports ray-marched global illumination (SDFGI), screen-space reflections and indirect lighting, contact shading, and volumetric atmosphere. Godot 4.7.2 has no hardware ray-traced rendering mode. The graphics panel marks unavailable effects for the active renderer.
+
+## Engine classes
+
+Choose **Engine Class** in the main menu. 50cc runs at 70% speed, 100cc at 85%, 150cc at the original pace, 200cc at 115%, and 250cc at 130%. The choice applies to every kart, moving items, track hazards, and in-race effect timers. Race results use real elapsed time and each class keeps separate records. In LAN play, the host sets the class for both players.
 
 ## AI opponents
 

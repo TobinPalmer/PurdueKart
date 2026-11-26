@@ -4,6 +4,7 @@ set -eu
 cd "$(dirname "$0")/.."
 engine="${GODOT:-godot}"
 seed="${TRACK_SEED:-42}"
+cc="${TRACK_CC:-150}"
 output="${TRACK_REPORT_DIR:-$PWD/build/qa/track-audit}"
 mkdir -p "$output"
 output="$(cd "$output" && pwd)"
@@ -34,11 +35,12 @@ run() {
 run import --editor --import --quit
 status=0
 rm -f "$output/report.json"
-run tracks --script tests/track_audit.gd -- "$output/report.json" "$seed" || status=1
+run tracks --script tests/track_audit.gd -- "$output/report.json" "$seed" "$cc" || status=1
 if [ ! -s "$output/report.json" ]; then
 	printf '%s\n' "Track audit did not produce report.json" >&2
 	status=1
 fi
+run engine-classes --script tests/engine_classes.gd || status=1
 run course-features --script tests/course_features.gd || status=1
 run launch-boost --script tests/launch_boost.gd || status=1
 run coins --script tests/race_coins.gd || status=1

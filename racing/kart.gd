@@ -704,7 +704,7 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 		# Kart-to-kart contacts resolve after this step. Let a crash on this
 		# tick revoke the drift reward while preserving any existing boost.
 		_boost_before_drift_release = boost_time
-		boost_time = maxf(boost_time, 0.55 if release_charge < FULL_DRIFT_CHARGE else 1.2)
+		boost_time = maxf(boost_time, 0.46 if release_charge < FULL_DRIFT_CHARGE else 1.0)
 	_update_airborne(dt, entry_progress, trick_pressed, steer)
 	rotation.y = heading
 	_animate(dt, wheel_input)

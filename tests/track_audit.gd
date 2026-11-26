@@ -1,6 +1,7 @@
 extends SceneTree
 ## Fixed-step checks exercise the normal game scene and keyboard input path.
 
+const EngineClass := preload("res://racing/engine_class.gd")
 const Kart := preload("res://racing/kart.gd")
 const STEP := 1.0 / 60.0
 const RACE_TICKS := 250 * 60
@@ -13,8 +14,9 @@ func _initialize() -> void:
 
 func run() -> void:
 	var args := OS.get_cmdline_user_args()
-	if args.size() != 2 or not args[1].is_valid_int():
-		push_error("Expected a JSON report path and an integer seed")
+	if (args.size() < 2 or args.size() > 3 or not args[1].is_valid_int()
+			or (args.size() == 3 and (not args[2].is_valid_int() or not EngineClass.PACE.has(args[2].to_int())))):
+		push_error("Expected a JSON report path, integer seed, and optional engine class")
 		quit(2)
 		return
 	var game = load("res://main.tscn").instantiate()
@@ -24,6 +26,8 @@ func run() -> void:
 	game.drivers_path = ""
 	root.add_child(game)
 	game.set_physics_process(false)
+	var cc := args[2].to_int() if args.size() == 3 else EngineClass.DEFAULT_CC
+	game.set_engine_class(cc)
 	var runs := []
 	for course in game.campus.titles.size():
 		var first_failure := failures.size()
@@ -44,7 +48,7 @@ func run() -> void:
 		push_error("Could not write audit report: " + args[0])
 		quit(2)
 		return
-	report.store_string(JSON.stringify({"seed": args[1].to_int(), "tracks": runs, "failures": failures}, "\t") + "\n")
+	report.store_string(JSON.stringify({"seed": args[1].to_int(), "cc": cc, "tracks": runs, "failures": failures}, "\t") + "\n")
 	report.close()
 	print("Track audit: ", runs.size(), " courses, ", failures.size(), " failures")
 	quit(int(not failures.is_empty()))
@@ -145,14 +149,14 @@ func drive_race(game: Node, title: String) -> Dictionary:
 			"lap": kart.lap, "skipped_lap": false, "glider": false, "air_time_s": 0.0,
 			"hard_rail_hits": 0, "touching_rail": false, "coins_peak": 0, "item_pickup": false,
 			"stall_at_m": null, "invalid_state": false})
-	for tick in RACE_TICKS:
+	for tick in ceili(RACE_TICKS / game.race_pace):
 		game._physics_process(STEP)
 		if game.state == "results":
 			break
 		if game.state != "race":
 			continue
 		for i in game.karts.size():
-			sample_driver(game.karts[i], drivers[i], game.elapsed)
+			sample_driver(game.karts[i], drivers[i], game.elapsed * game.race_pace)
 
 	var times := PackedFloat64Array()
 	var has_glider: bool = game.campus.course_devices.any(func(device): return device.y == Kart.CourseDevice.GLIDER)
@@ -183,7 +187,9 @@ func drive_race(game: Node, title: String) -> Dictionary:
 	var fastest := times[0] if not times.is_empty() else 0.0
 	var slowest := times[-1] if not times.is_empty() else 0.0
 	var pace := length * Kart.RACE_LAPS / fastest if fastest > 0.0 else 0.0
-	check(pace >= 13.0 and pace <= 29.0, title, "winner's average pace outside 13–29 m/s (%.2f)" % pace)
+	var normalized_pace: float = pace / game.race_pace
+	check(normalized_pace >= 13.0 and normalized_pace <= 29.0, title,
+		"winner's class-adjusted pace outside 13–29 m/s (%.2f)" % normalized_pace)
 	print("  %.0f m/lap | %d/%d finished | %.1f–%.1fs | %.1f m/s winning pace" %
 		[length, times.size(), drivers.size(), fastest, slowest, pace])
 	return {"lap_length_m": length, "finish_count": times.size(), "fastest_finish_s": fastest,

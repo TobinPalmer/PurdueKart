@@ -46,6 +46,7 @@ func _run() -> void:
 
 
 func _host() -> bool:
+	_game.set_engine_class(250)
 	_game.ui.host_grand_prix_requested.emit(1)
 	if not _check(_game.state == "network" and _game.lan.is_host, "Host Grand Prix menu opens the server"):
 		return false
@@ -132,7 +133,7 @@ func _guest(address: String) -> bool:
 	_acknowledge()
 	if not await _guest_round(0, 1, [FIRST_ORDER]):
 		return false
-	if not _check(_game._spectator_targets[0] == -1 and _game.records.get_value("best_time_v4", "1", INF) == 1.0
+	if not _check(_game._spectator_targets[0] == -1 and _game.records.get_value("best_time_v4", "1_250cc", INF) == 1.0
 		and _game.records.get_value("best_time", "1") == 0.75,
 		"Guest receives the closed round and resets the spectator camera for the new grid"):
 		return false
@@ -166,6 +167,7 @@ func _stage_finish(order: Array, count: int) -> void:
 
 func _check_round(course: int, round_index: int, prior_results: Array) -> bool:
 	if not _check(_game.state == "grid" and _game.course == course
+		and _game.race_cc == 250 and is_equal_approx(_game.race_pace, 1.30)
 		and _game._championship.get_race_index() == round_index and _game._championship.get_lineup() == [1, 0]
 		and _game._championship.get_round_results() == prior_results and _game.finish_times.is_empty()
 		and is_zero_approx(_game.elapsed), "Grid restores only earlier rounds (%s)" % [prior_results]):
