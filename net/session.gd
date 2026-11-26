@@ -47,6 +47,7 @@ var _last_input_ticks := 0
 var _remote_axes := Vector2.ZERO
 var _remote_drift := false
 var _remote_item := false
+var _remote_item_rearward := false
 var remote_handling := Vector3.ONE
 var _remote_trick := false
 
@@ -141,8 +142,9 @@ func remote_controls() -> Array:
 	if not _controls_current():
 		_remote_axes = Vector2.ZERO
 		_remote_drift = false
-	var controls := [_remote_axes.x, _remote_axes.y, _remote_drift, _remote_item, false, _remote_trick]
+	var controls := [_remote_axes.x, _remote_axes.y, _remote_drift, _remote_item, false, _remote_trick, _remote_item_rearward]
 	_remote_item = false
+	_remote_item_rearward = false
 	_remote_trick = false
 	return controls
 
@@ -153,7 +155,8 @@ func send_controls(controls: Array, handling := Vector3.ONE) -> void:
 	_receive_controls.rpc_id(1, _race_id, Vector2(controls[0], controls[1]), bool(controls[2]), handling)
 	var trick := controls.size() > 5 and bool(controls[5])
 	if controls[3] or trick:
-		_receive_actions.rpc_id(1, _race_id, bool(controls[3]), trick)
+		var rearward := controls.size() > 6 and bool(controls[6])
+		_receive_actions.rpc_id(1, _race_id, bool(controls[3]), trick, rearward)
 
 
 func queue_contact(point: Vector3, strength: float) -> void:
@@ -249,10 +252,12 @@ func _receive_controls(race_id: int, axes: Vector2, drift: bool, handling: Vecto
 
 
 @rpc("any_peer", "call_remote", "reliable", 0)
-func _receive_actions(race_id: int, item: bool, trick: bool) -> void:
+func _receive_actions(race_id: int, item: bool, trick: bool, rearward: bool) -> void:
 	if not _accept_driver(race_id):
 		return
-	_remote_item = _remote_item or item
+	if item and not _remote_item:
+		_remote_item = true
+		_remote_item_rearward = rearward
 	_remote_trick = _remote_trick or trick
 
 
@@ -333,6 +338,7 @@ func _reset_race_streams() -> void:
 	_remote_axes = Vector2.ZERO
 	_remote_drift = false
 	_remote_item = false
+	_remote_item_rearward = false
 	_remote_trick = false
 
 

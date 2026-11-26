@@ -154,6 +154,17 @@ func check_split_keyboard():
 		and second_reserve.icon.texture == null and not second_reserve.badge.visible,
 		"Enter uses only the second player's item and moves the reserve icon and charges forward")
 	key(KEY_ENTER, false)
+	game._physics_process(1.0 / 60.0)
+	key(KEY_SLASH, true)
+	key(KEY_ENTER, true)
+	game._physics_process(1.0 / 60.0)
+	var projectiles: PackedVector4Array = game.item_field.presentation_snapshot()
+	check(projectiles.size() == 2 and second.item_charges == 2
+		and cos(angle_difference(second.heading, projectiles[1].y)) < -0.99
+		and game._rear_views[1] and not game._rear_views[0],
+		"Look Behind plus Use Item launches P2's projectile rearward")
+	key(KEY_ENTER, false)
+	key(KEY_SLASH, false)
 	for index in range(2, game.karts.size()):
 		game.karts[index]._bot = true
 

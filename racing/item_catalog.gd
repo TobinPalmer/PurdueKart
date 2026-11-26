@@ -92,6 +92,7 @@ const KIT_ITEMS := [
 ]
 
 # The roles supply the same palette and cue for stacked versions of an item.
+const REAR_AIM_ROLES := [Role.RICOCHET, Role.SEEKER, Role.RAPID_FIRE, Role.RETURN_THROW]
 const EMPTY_PRESENTATION := ["", Color("#d4cbbd"), ""]
 const PRESENTATION := {
 	Role.BOOST: ["Burst of speed", Color("#79e8ff"), ">>"],
@@ -139,7 +140,9 @@ static func get_display_name(item: String) -> String:
 
 
 static func get_description(item: String) -> String:
-	return PRESENTATION.get(get_role(item), EMPTY_PRESENTATION)[0]
+	var role := get_role(item)
+	var description: String = PRESENTATION.get(role, EMPTY_PRESENTATION)[0]
+	return description + "\nHold Look Behind to aim rearward" if role in REAR_AIM_ROLES else description
 
 
 static func get_tint(item: String) -> Color:

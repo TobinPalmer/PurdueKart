@@ -682,18 +682,22 @@ func controls(i:int, allow_actions := true) -> Array:
 		thrust = maxf(0.0, thrust)
 	if not allow_actions:
 		return [thrust, -steer, drift, false, false, false]
-	var result := [thrust, -steer, drift, item and not last_buttons[i][0], false, trick and not last_buttons[i][1]]
+	var result := [thrust, -steer, drift, item and not last_buttons[i][0], false,
+		trick and not last_buttons[i][1], _look_behind_pressed(i)]
 	last_buttons[i] = [item, trick]
 	return result
+
+func _look_behind_pressed(driver: int) -> bool:
+	var pad := driver_pads[driver]
+	return Input.is_key_pressed(REAR_VIEW_KEYS[driver]) \
+		or (pad >= 0 and Input.is_joy_button_pressed(pad, JOY_BUTTON_LEFT_SHOULDER))
+
 
 func update_camera(i:int,dt:float):
 	var target := _spectator_targets[i]
 	var kart = karts[target if target >= 0 else (local_index if networked else i)]
 	var camera := cameras[i]
-	var pad := driver_pads[i]
-	var rear_view := state == "race" and not client_overlay and target < 0 and (
-		Input.is_key_pressed(REAR_VIEW_KEYS[i])
-		or (pad >= 0 and Input.is_joy_button_pressed(pad, JOY_BUTTON_LEFT_SHOULDER)))
+	var rear_view := state == "race" and not client_overlay and target < 0 and _look_behind_pressed(i)
 	var switched_view := rear_view != _rear_views[i]
 	_rear_views[i] = rear_view
 	var collision_mask := Campus.CAMERA_COLLISION_MASK if battle.rules.get_mode() < 0 \
@@ -909,6 +913,8 @@ func _step_race(dt: float, wall_dt: float) -> void:
 	loads.resize(karts.size())
 	loads.fill(0.0)
 	var driver_feedback := {}
+	var rearward_items := PackedByteArray()
+	rearward_items.resize(karts.size())
 	var previous_positions := ItemField.capture_positions(karts)
 	for i in karts.size():
 		karts[i].pickup_place = race_place(i)
@@ -935,6 +941,8 @@ func _step_race(dt: float, wall_dt: float) -> void:
 		loads[i] = cmd[0] if i<players else clampf(kart.speed/18.0,0.3,1)
 		var was_tricking: bool = kart._trick_pose > 0.0
 		kart.step(dt,cmd[0],cmd[1],cmd[2],cmd[3],false,cmd.size() > 5 and cmd[5])
+		if i < players and cmd.size() > 6:
+			rearward_items[i] = int(cmd[3] and cmd[6])
 		if i < players and (not networked or i == local_index) and not was_tricking and kart._trick_pose > 0.0:
 			ui.notice(0 if networked else i, "TRICK")
 		if _time_trial and (kart.lap != old_lap or kart.finished):
@@ -956,7 +964,7 @@ func _step_race(dt: float, wall_dt: float) -> void:
 	item_field.advance(dt, karts, previous_positions)
 	for i in karts.size():
 		if not karts[i].finished and karts[i].item_requested:
-			ItemRules.release(item_field, karts, i, _apply_item_hit)
+			ItemRules.release(item_field, karts, i, _apply_item_hit, rearward_items[i] != 0)
 	if in_battle:
 		battle.step(dt, karts, previous_positions)
 	else:

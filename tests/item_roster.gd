@@ -38,6 +38,7 @@ func _run() -> void:
 	_ranked_pickups()
 	_projectiles()
 	_hit_reactions()
+	_rearward_aim()
 	_status_items()
 	_charge_and_reserve()
 	_pit_kit()
@@ -121,6 +122,26 @@ func _hit_reactions() -> void:
 		_expect((target.speed == 0.0 and target.progress == before) if spins
 			else (target.speed > 0.0 and target.progress > before),
 			"Expected driving input during hit from " + item)
+
+
+func _rearward_aim() -> void:
+	for item in ["Bank Shot", "Route Finder", "Rally Volley", "Return Disc", "Marker"]:
+		_reset()
+		var shooter := _karts[1]
+		_expect(shooter.store_item(item) and Rules.release(_field, _karts, 1, _apply_hit, true),
+			"Release with rearward aim: " + item)
+		var rows := _field.presentation_snapshot()
+		if rows.size() == 2:
+			_expect(rows[0].z < shooter.position.z and (item == "Marker" or cos(rows[1].y) < -0.99),
+				"Rearward action sends the item behind its driver")
+		else:
+			_expect(false, "Rearward release produces a visible item")
+		_expect_charge(shooter, item)
+		if item == "Bank Shot":
+			for frame in 15:
+				_field.advance(TICK, _karts)
+			_expect(_karts[0].spinout_duration > 0.0 and _karts[2].spinout_duration == 0.0,
+				"A rearward shell hits the trailing rival and spares the leader")
 
 
 func _status_items() -> void:

@@ -22,7 +22,7 @@ static func causes_spinout(kind: int) -> bool:
 	return kind in [KIND.TRAP, KIND.RICOCHET, KIND.FORWARD_SEEKER, KIND.LEADER_SEEKER]
 
 
-static func release(field: Node3D, karts: Array, slot: int, on_hit: Callable) -> bool:
+static func release(field: Node3D, karts: Array, slot: int, on_hit: Callable, rearward := false) -> bool:
 	var kart = karts[slot]
 	var role := Catalog.get_role(kart.item_name)
 	if role == ROLE.KIT:
@@ -30,6 +30,8 @@ static func release(field: Node3D, karts: Array, slot: int, on_hit: Callable) ->
 	if PROJECTILES.has(role):
 		var kind: int = PROJECTILES[role]
 		var forward := Vector3(sin(kart.heading), 0.0, cos(kart.heading))
+		if rearward and role in Catalog.REAR_AIM_ROLES:
+			forward = -forward
 		var at: Vector3 = kart.global_position
 		if kind in [KIND.TRAP, KIND.TIMED_BLAST]:
 			at -= forward * 2.1

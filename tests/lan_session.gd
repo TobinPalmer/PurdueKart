@@ -16,6 +16,7 @@ var _state_index := 0
 var _state_age := 0.0
 var _axes_received := false
 var _item_count := 0
+var _rearward_item_count := 0
 var _reset_count := 0
 var _trick_count := 0
 var _previous_state := ""
@@ -80,6 +81,7 @@ func _physics_process(delta: float) -> bool:
 		_axes_received = _axes_received or (is_equal_approx(input[0], 0.75) and is_equal_approx(input[1], -0.25) and input[2]
 			and _lan.remote_handling.is_equal_approx(Vector3(0.6, 1.2, 1.4)))
 		_item_count += int(input[3])
+		_rearward_item_count += int(input[3] and input[6])
 		_reset_count += int(input[4])
 		_trick_count += int(input[5])
 	if _state_age >= 0.17 and _state_index < EXPECTED_STATES.size() - 1:
@@ -97,8 +99,8 @@ func _connection_changed(success: bool, message: String) -> void:
 		_lan.start_race(1)
 		_race_announced = true
 	elif _server and not success and _state_index == EXPECTED_STATES.size() - 1:
-		if not _axes_received or _item_count != 1 or _reset_count != 0 or _trick_count != 1:
-			_fail("Expected continuous input, no reset edge, and one edge each for item and trick")
+		if not _axes_received or _item_count != 1 or _rearward_item_count != 1 or _reset_count != 0 or _trick_count != 1:
+			_fail("Expected continuous input, no reset edge, and one rearward item edge and one trick edge")
 			return
 		_pass()
 	elif not success and not _passed:
@@ -151,7 +153,7 @@ func _snapshot(state: String, elapsed: float, countdown: float, go_timer: float,
 		_state_index += 1
 		_previous_state = state
 	if state == "race":
-		_lan.send_controls([0.75, -0.25, true, not _sent_actions, not _sent_actions, not _sent_actions], Vector3(0.3, 1.2, 1.8))
+		_lan.send_controls([0.75, -0.25, true, not _sent_actions, not _sent_actions, not _sent_actions, true], Vector3(0.3, 1.2, 1.8))
 		_sent_actions = true
 	if state == "results":
 		if not is_equal_approx(finish_times.get(0, -1.0), 83.5):
