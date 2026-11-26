@@ -79,10 +79,12 @@ var _world_quality := -1
 var _world_split := false
 var _union := false
 var _course_style := 0
-const OUTPOST_LIGHT := [
+const UNION_DUSK := 5
+const COURSE_LIGHT := [
 	[Color("#b3ced2"), Color("#a8c3c8"), Color("#fff0d2"), Vector3(0.13, 0.35, 0.51), Vector3(0.67, 0.82, 0.83), 0.85],
 	[Color("#dfc6b3"), Color("#bba394"), Color("#ffd0a0"), Vector3(0.20, 0.26, 0.37), Vector3(0.86, 0.66, 0.53), 0.76],
 	[Color("#b8c6f2"), Color("#9faacb"), Color("#ffe1ca"), Vector3(0.16, 0.18, 0.38), Vector3(0.72, 0.68, 0.87), 0.70],
+	[Color("#bbc5e2"), Color("#aaaac1"), Color("#ffcb9a"), Vector3(0.14, 0.20, 0.39), Vector3(0.82, 0.60, 0.54), 0.64],
 ]
 var _registered_views: Array[WeakRef] = []
 var _view_refresh_pending := false
@@ -164,7 +166,7 @@ func set_course_lighting(course_index: int) -> void:
 	_sky_material.set_shader_parameter("sun_glow_color",
 		Vector3(0.75, 0.72, 0.67) if union else Vector3(0.91, 0.63, 0.36))
 	if _course_style >= 2:
-		var palette: Array = OUTPOST_LIGHT[_course_style - 2]
+		var palette: Array = COURSE_LIGHT[_course_style - 2]
 		_environment.ambient_light_color = palette[0]
 		_environment.fog_light_color = palette[1]
 		_environment.volumetric_fog_albedo = palette[0]
@@ -180,13 +182,15 @@ func _apply_daylight() -> void:
 		if panorama != null:
 			_panorama_material = PanoramaSkyMaterial.new()
 			_panorama_material.panorama = panorama
-	var photographic: bool = _features.photographic_sky and _panorama_material != null
+	var photographic: bool = _features.photographic_sky and _panorama_material != null and _course_style != UNION_DUSK
 	_sun.rotation_degrees = Vector3(PANORAMA_SUN_ELEVATION if photographic else (-48.0 if _union else -28.0), -48.0, 0.0)
+	if _course_style == UNION_DUSK:
+		_sun.rotation_degrees.x = -15.0
 	_sun.light_color = Color("#fff4e7") if _union else (Color("#ffead7") if photographic else Color("#ffe2c5"))
 	_sun.light_energy = (1.66 if photographic else 1.62) if _forward_plus else (0.89 if photographic else 0.77)
 	if _course_style >= 2:
-		_sun.light_color = OUTPOST_LIGHT[_course_style - 2][2]
-		_sun.light_energy *= float(OUTPOST_LIGHT[_course_style - 2][5])
+		_sun.light_color = COURSE_LIGHT[_course_style - 2][2]
+		_sun.light_energy *= float(COURSE_LIGHT[_course_style - 2][5])
 	if photographic:
 		_panorama_material.energy_multiplier = 0.73 if _union else 0.67
 		_environment.sky.sky_material = _panorama_material

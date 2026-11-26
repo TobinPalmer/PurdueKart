@@ -1,6 +1,7 @@
 extends SceneTree
 ## Integration smoke test: both local views, inputs, race clock, pause, results and replay.
 const InteriorRoutes := preload("res://map/interiors/interior_routes.gd")
+const Campus := preload("res://map/campus.gd")
 const CourseRoute := preload("res://map/course_route.gd")
 
 var game
@@ -23,6 +24,19 @@ func check_interior_routes(track: int) -> void:
 		room_lengths[room] = room_lengths.get(room, 0.0) + a.distance_to(b)
 	var expected := {InteriorRoutes.Room.WALC: 45.0} if track == 0 else (
 		{InteriorRoutes.Room.STEWART: 75.0, InteriorRoutes.Room.UNION: 55.0} if track == 1 else {})
+	if track >= Campus.FEATURED_COURSE_START:
+		var featured_room := track - Campus.FEATURED_COURSE_START + InteriorRoutes.Room.WALC
+		expected = {featured_room: [45.0, 75.0, 55.0][featured_room - InteriorRoutes.Room.WALC]}
+		var sample: int = game.campus.dynamic_sample
+		check(sample >= 0 and sample < route.size() - 1, "Bind the timed boost to a valid route segment")
+		if sample >= 0 and sample < route.size() - 1:
+			var pad := route[sample].lerp(route[sample + 1], 0.5) / CourseRoute.WORLD_SCALE
+			check(InteriorRoutes.room_at(track, pad) == featured_room, "Put the timed boost inside the featured building")
+		var obstacles = game.course_obstacles
+		check(obstacles._lane_glows.size() == 2 and obstacles._active_lane == 0, "Both timed lanes reset on a fresh grid")
+		obstacles.animate(obstacles.LANE_PHASE_DURATION)
+		check(obstacles._active_lane == 1, "Switch the active lane on the race clock")
+		obstacles.animate(0.0)
 	check(game.campus._race_shells.size() == 3, "Keep all three course-specific landmark shells")
 	for room in expected:
 		check(room_lengths.get(room, 0.0) >= expected[room], "Retain a substantial indoor race line")
@@ -216,6 +230,10 @@ func run():
 	root.add_child(game)
 	await process_frame
 	check(game.state == "menu","Initial menu")
+	check(game.campus.titles.size() == 8, "All eight courses are available")
+	check(Campus.prix_lineup(6, game.campus.titles.size()) == [6, 7, 5], "Indoor Cup starts on the selected course")
+	var last_course := game.ui._content.get_node("Course7") as Button
+	check(last_course.position.y + last_course.size.y < 437.0, "Course buttons fit above Play Mode")
 	check(game.graphics_quality == 3, "Fresh graphics settings default to Ultra")
 	game.ui._show_graphics(false)
 	game.ui._choose_graphics(1)

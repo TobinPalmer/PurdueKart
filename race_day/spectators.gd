@@ -46,14 +46,14 @@ var _travel := Vector3.ZERO
 var _active := false
 
 
-func build(route: PackedVector3Array, index: int) -> void:
+func build(route: PackedVector3Array, index: int, use_stands := true) -> void:
 	for stand in _stands:
 		remove_child(stand.root)
 		stand.root.queue_free()
 	_stands.clear()
 	_travel = Vector3.ZERO
 	_active = false
-	if route.size() < 3:
+	if not use_stands or route.size() < 3:
 		return
 	_prepare_mesh()
 	_cheer = load(CHEER_PATH) as AudioStreamWAV

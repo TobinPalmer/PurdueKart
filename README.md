@@ -50,7 +50,7 @@ Open **Handling** from the main menu or pause screen to adjust steering speed, d
 
 ## Courses and coins
 
-All courses run three laps. The courses and battle arena use a more compact scale, and the karts are smaller relative to the surrounding buildings. Bell Tower Circuit and Union Run make up the Campus Cup. Choose any of the three new courses to start the Regional Cup from that course.
+All courses run three laps. The courses and battle arena use a more compact scale, and the karts are smaller relative to the surrounding buildings. Bell Tower Circuit and Union Run make up the Campus Cup. Wabash Floodway, Foundry Shift, and Observatory Ridge make up the Regional Cup. Atrium Dash, Stewart Switchback, and Union After Hours make up the Indoor Cup. Each cup starts on the course you select.
 
 | Course | Approx. lap | Highlights |
 | --- | ---: | --- |
@@ -59,8 +59,11 @@ All courses run three laps. The courses and battle arena use a more compact scal
 | Wabash Floodway | 985 m | Spillway gates, river levees, flood control gallery |
 | Foundry Shift | 1,125 m | Crane crossing, fabrication halls, casting tunnel |
 | Observatory Ridge | 1,043 m | Radio dishes, wooded ridge, glider run |
+| Atrium Dash | 434 m | WALC reading atrium, rising east sweep, Bell Tower return |
+| Stewart Switchback | 248 m | Stewart Center gallery hairpin, Memorial Mall S-bends |
+| Union After Hours | 251 m | PMU’s stained-glass arcade at dusk, banked bend, Grant Street trick crest |
 
-Cyan edge strips mark magnetic banks. A kart-to-kart bump on the bank gives both drivers a short boost. Narrow speed strips reward lining up on the correct side of the track. Watch for marked service crossings where vehicles move across the driving line.
+Cyan edge strips mark magnetic banks. A kart-to-kart bump on the bank gives both drivers a short boost. Narrow speed strips reward lining up on the correct side of the track. Watch for marked service crossings where vehicles move across the driving line. On Indoor Cup courses, the green boost lane swaps sides every 3.5 race seconds. Drive over the lit chevrons to earn one boost per lap.
 
 Track coins give a small speed kick and raise normal top speed by 0.12 m/s each, up to 5% with ten. The HUD shows your count. Hard hits and recovery cost up to three coins, while track pickups respawn after eight seconds. A Medallion from an item box gives two coins. Time Trial also uses track coins. Battle keeps its own scoring. Records for the old layouts stay in the save file, and the compact layouts keep separate records.
 
@@ -70,9 +73,9 @@ These three buildings are selected for full interior modeling. The first playabl
 
 | Building | Race section | Material direction |
 | --- | --- | --- |
-| Wilmeth Active Learning Center (WALC) | Bell Tower Circuit enters from the west plaza, crosses the reading atrium, and turns out toward the glider approach. The existing PurdueMap model provides the surrounding shell. | Pale stone, cast concrete, glass, dark metal mullions, tile, and warm wood. |
-| Stewart Center | Union Run loops through the public foyer and past a library and gallery before returning to the south plaza. | Indiana limestone, terrazzo, oak, acoustic finishes, and bronze. |
-| Purdue Memorial Union | Union Run enters the south portal, travels the east-wing arcade past lit lounges, and exits at the north portal. | Limestone, terrazzo, quartersawn oak, brass, and leaded glass. |
+| Wilmeth Active Learning Center (WALC) | Bell Tower Circuit enters from the west plaza, crosses the reading atrium, and turns out toward the glider approach. Atrium Dash makes the same reading atrium the centerpiece of its own loop. The PurdueMap model provides the surrounding shell. | Pale stone, cast concrete, glass, dark metal mullions, tile, and warm wood. |
+| Stewart Center | Union Run loops through the public foyer and past a library and gallery before returning to the south plaza. Stewart Switchback gives that foyer its own race. | Indiana limestone, terrazzo, oak, acoustic finishes, and bronze. |
+| Purdue Memorial Union | Union Run enters the south portal, travels the east-wing arcade past lit lounges, and exits at the north portal. Union After Hours races through the arcade at dusk. | Limestone, terrazzo, quartersawn oak, brass, and leaded glass. |
 
 ## Graphics
 

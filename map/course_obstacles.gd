@@ -1,8 +1,13 @@
 extends Node3D
-## A visible service vehicle crosses a marked section on a fixed race-clock cycle.
-## The host resolves hits. Guests derive the same pose from the replicated clock.
+## Service crossings and alternating indoor boost lanes use the race clock.
+## The host resolves contacts. Guests derive the same visuals from the replicated clock.
 
 const CROSSING_PERIOD := 7.2
+const LANE_PHASE_DURATION := 3.5
+const LANE_HALF_LENGTH := 2.2
+const LANE_CENTER_GAP := 0.16
+const LANE_LIT := Color("#56f0b0")
+const LANE_UNLIT := Color("#475557")
 const BODY_COLORS := [Color("#a85829"), Color("#c7bc86"), Color("#447188"),
 	Color("#ba6029"), Color("#716bb2")]
 
@@ -12,6 +17,14 @@ var _left: Vector3
 var _right: Vector3
 var _heading := 0.0
 var _phase := 0.0
+var _lane_distance := 0.0
+var _lane_origin := Vector3.ZERO
+var _lane_forward := Vector3.FORWARD
+var _lane_side := Vector3.RIGHT
+var _lane_radius := 0.0
+var _lane_glows: Array[StandardMaterial3D] = []
+var _lane_awarded_laps := {}
+var _active_lane := -1
 
 
 func clear() -> void:
@@ -20,10 +33,21 @@ func clear() -> void:
 		node.queue_free()
 	_cart = null
 	_sign = null
+	_lane_glows.clear()
+	_lane_awarded_laps.clear()
+	_active_lane = -1
 
 
-func build(kart: Node3D, sample: int, course: int) -> void:
+func build(kart: Node3D, sample: int, course: int, dynamic_sample := -1) -> void:
 	clear()
+	if sample >= 0:
+		_build_crossing(kart, sample, course)
+	if dynamic_sample >= 0:
+		_build_lanes(kart, dynamic_sample)
+	animate(0.0)
+
+
+func _build_crossing(kart: Node3D, sample: int, course: int) -> void:
 	var at: float = kart._device_distance(sample)
 	var origin: Vector3 = kart.sample_route(at)
 	var tangent: float = kart._route_heading(at)
@@ -36,7 +60,7 @@ func build(kart: Node3D, sample: int, course: int) -> void:
 	_phase = 0.6 + float(course) * 0.85
 	_cart = Node3D.new()
 	add_child(_cart)
-	var enamel := _material(BODY_COLORS[course])
+	var enamel := _material(BODY_COLORS[posmod(course, BODY_COLORS.size())])
 	var frame := _material(Color("#252a2d"))
 	var lens := _material(Color("#ffcd6a"), 1.0)
 	_box(_cart, Vector3(0, 0.35, 0), Vector3(1.38, 0.47, 1.54), enamel)
@@ -68,30 +92,116 @@ func build(kart: Node3D, sample: int, course: int) -> void:
 	_sign.position = verge + Vector3.UP * 2.25
 	add_child(_sign)
 	_sign.look_at(_sign.global_position - forward, Vector3.UP, true)
-	animate(0.0)
+
+
+func _build_lanes(kart: Node3D, sample: int) -> void:
+	_lane_distance = kart._device_distance(sample)
+	_lane_origin = kart.sample_route(_lane_distance)
+	var heading: float = kart._route_heading(_lane_distance)
+	_lane_forward = Vector3(sin(heading), 0.0, cos(heading))
+	_lane_side = Vector3(cos(heading), 0.0, -sin(heading))
+	_lane_radius = kart._corridor_radius(_lane_distance)
+	var chassis := _material(Color("#233033"))
+	for lane in range(2):
+		var left := -_lane_radius if lane == 0 else LANE_CENTER_GAP
+		var right := -LANE_CENTER_GAP if lane == 0 else _lane_radius
+		var base := SurfaceTool.new()
+		base.begin(Mesh.PRIMITIVE_TRIANGLES)
+		_lane_quad(base, kart, Vector2(left, -LANE_HALF_LENGTH), Vector2(right, -LANE_HALF_LENGTH),
+			Vector2(right, LANE_HALF_LENGTH), Vector2(left, LANE_HALF_LENGTH), 0.045)
+		_attach_pad_mesh(base, chassis)
+		var markings := SurfaceTool.new()
+		markings.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var center := (left + right) * 0.5
+		var span := (right - left) * 0.40
+		for row: float in [-1.55, -0.40, 0.75]:
+			var rear := Vector2(center, row + 0.53)
+			var tip := Vector2(center, row + 0.81)
+			_lane_quad(markings, kart, Vector2(center - span, row), rear, tip,
+				Vector2(center - span, row + 0.28), 0.052)
+			_lane_quad(markings, kart, rear, Vector2(center + span, row),
+				Vector2(center + span, row + 0.28), tip, 0.052)
+		var glow := _material(LANE_LIT, 1.35)
+		_lane_glows.append(glow)
+		_attach_pad_mesh(markings, glow)
+
+
+func _lane_quad(surface: SurfaceTool, kart: Node3D, a: Vector2, b: Vector2,
+		c: Vector2, d: Vector2, height: float) -> void:
+	for corner: Vector2 in [a, b, c, a, c, d]:
+		var distance := _lane_distance + corner.y
+		var lateral := _lane_side * corner.x
+		var center: Vector3 = kart.sample_route(distance)
+		var bank: float = kart._bank_height(distance, lateral)
+		surface.set_normal(Vector3.UP)
+		surface.add_vertex(center + lateral + Vector3.UP * (height + bank))
+
+
+func _attach_pad_mesh(surface: SurfaceTool, material: Material) -> void:
+	var node := MeshInstance3D.new()
+	node.mesh = surface.commit()
+	node.material_override = material
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(node)
 
 
 func animate(race_time: float) -> void:
-	if not is_instance_valid(_cart):
+	if is_instance_valid(_cart):
+		var angle := TAU * race_time / CROSSING_PERIOD + _phase
+		_cart.position = _left.lerp(_right, 0.5 - 0.5 * cos(angle))
+		_cart.rotation.y = _heading if sin(angle) >= 0.0 else _heading + PI
+		_sign.modulate.a = 0.75 + 0.25 * cos(angle * 4.0)
+	if _lane_glows.is_empty():
 		return
-	var angle := TAU * race_time / CROSSING_PERIOD + _phase
-	_cart.position = _left.lerp(_right, 0.5 - 0.5 * cos(angle))
-	_cart.rotation.y = _heading if sin(angle) >= 0.0 else _heading + PI
-	_sign.modulate.a = 0.75 + 0.25 * cos(angle * 4.0)
+	var lane := posmod(floori(race_time / LANE_PHASE_DURATION), _lane_glows.size())
+	if lane == _active_lane:
+		return
+	_active_lane = lane
+	for i in _lane_glows.size():
+		_lane_glows[i].albedo_color = LANE_LIT if i == _active_lane else LANE_UNLIT
+		_lane_glows[i].emission_enabled = i == _active_lane
 
 
 func advance(race_time: float, karts: Array, previous: PackedVector3Array) -> void:
 	animate(race_time)
-	if not is_instance_valid(_cart):
+	if not is_instance_valid(_cart) and _active_lane < 0:
 		return
-	var at := _cart.position
 	for i in mini(karts.size(), previous.size()):
 		var kart = karts[i]
 		if kart.finished or kart._airborne() or kart.speed < 3.0:
 			continue
-		var nearest := Geometry3D.get_closest_point_to_segment(at, previous[i], kart.position)
-		if nearest.distance_squared_to(at) < 1.40 * 1.40:
-			kart.receive_item_hit(0.45, 0.55)
+		if is_instance_valid(_cart):
+			var at := _cart.position
+			var nearest := Geometry3D.get_closest_point_to_segment(at, previous[i], kart.position)
+			if nearest.distance_squared_to(at) < 1.40 * 1.40:
+				kart.receive_item_hit(0.45, 0.55)
+		if _active_lane >= 0:
+			_award_lane(kart, previous[i])
+
+
+func _award_lane(kart: Node3D, previous: Vector3) -> void:
+	var course_length: float = kart.get_route_length()
+	var lap_index := roundi((kart.progress - _lane_distance) / course_length)
+	var marker := lap_index * course_length + _lane_distance
+	if lap_index < 0 or absf(kart.progress - marker) > LANE_HALF_LENGTH:
+		return
+	var kart_id := kart.get_instance_id()
+	if lap_index <= int(_lane_awarded_laps.get(kart_id, -1)):
+		return
+	var previous_along := (previous - _lane_origin).dot(_lane_forward)
+	var current_along := (kart.position - _lane_origin).dot(_lane_forward)
+	if previous_along >= 0.0 or current_along < 0.0:
+		return
+	var crossing := previous.lerp(kart.position, inverse_lerp(previous_along, current_along, 0.0))
+	var offset := (crossing - _lane_origin).dot(_lane_side) * (-1.0 if _active_lane == 0 else 1.0)
+	if offset < LANE_CENTER_GAP or offset > _lane_radius:
+		return
+	var bank: float = kart._bank_height(_lane_distance, _lane_side * (crossing - _lane_origin).dot(_lane_side))
+	if absf(crossing.y - _lane_origin.y - bank) > 0.75:
+		return
+	_lane_awarded_laps[kart_id] = lap_index
+	kart.speed = maxf(kart.speed, 25.0)
+	kart.boost_time = maxf(kart.boost_time, 1.35)
 
 
 func _material(color: Color, glow := 0.0) -> StandardMaterial3D:

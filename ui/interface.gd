@@ -561,12 +561,16 @@ func _render_menu(focus_name := "") -> void:
 
 	if not _titles.is_empty():
 		var compact := _titles.size() > 2
+		var four_rows := _titles.size() > 6
+		var top := 305 if four_rows else 311
+		var row_step := 32 if four_rows else (39 if compact else 56)
+		var button_height := 30 if four_rows else (34 if compact else 50)
 		for course in _titles.size():
 			var mark := "●" if course == _track else "○"
 			var column := course % 2 if compact else 0
 			var row := floori(float(course) / 2.0) if compact else course
-			var bounds := Rect2(54 + 286 * column, 311 + (39 if compact else 56) * row,
-				278 if compact else 570, 34 if compact else 50)
+			var bounds := Rect2(54 + 286 * column, top + row_step * row,
+				278 if compact else 570, button_height)
 			var choice := _button(_content, "%s    %s" % [mark, _titles[course]],
 				bounds, _choose_track.bind(course), course == _track)
 			choice.name = "Course%d" % course

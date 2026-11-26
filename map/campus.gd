@@ -21,7 +21,10 @@ const InteriorRoutes := preload("res://map/interiors/interior_routes.gd")
 const WalcInterior := preload("res://map/interiors/walc_interior.gd")
 const StewartInterior := preload("res://map/interiors/stewart_interior.gd")
 const UnionInterior := preload("res://map/interiors/union_interior.gd")
+const FeaturedCourses := preload("res://map/interiors/featured_courses.gd")
 const CAMPUS_COURSE_COUNT := 2
+const FEATURED_COURSE_START := InteriorRoutes.FEATURED_COURSE_START
+const FEATURED_ACCENTS := [Color("#e7bc81"), Color("#a7b8d8"), Color("#78c5bf")]
 const EXTRA_COURSE_COLORS := [
 	[Color("#81c8a5"), Color("#345d60"), Color("#3e5058")],
 	[Color("#ffae73"), Color("#66362b"), Color("#48434b")],
@@ -71,6 +74,7 @@ var pickup_fractions: Array = []
 var course_banks := PackedFloat32Array()
 var lane_boosts := {}
 var crossing_sample := 0
+var dynamic_sample := -1
 var _course_data := {}
 var _previews: Array = []
 var _course_index := 0
@@ -88,12 +92,23 @@ var _race_shells: Dictionary[int, Array] = {}
 
 
 static func prix_lineup(index: int, count: int) -> Array:
-	var first := 0 if index < CAMPUS_COURSE_COUNT else CAMPUS_COURSE_COUNT
-	var size := mini(count, CAMPUS_COURSE_COUNT) if first == 0 else count - first
+	var first := 0
+	var end := CAMPUS_COURSE_COUNT
+	if index >= FEATURED_COURSE_START:
+		first = FEATURED_COURSE_START
+		end = count
+	elif index >= CAMPUS_COURSE_COUNT:
+		first = CAMPUS_COURSE_COUNT
+		end = FEATURED_COURSE_START
+	var size := mini(count, end) - first
 	var lineup := []
 	for offset in size:
 		lineup.append(first + posmod(index - first + offset, size))
 	return lineup
+
+
+static func uses_campus(course: int) -> bool:
+	return course < CAMPUS_COURSE_COUNT or course >= FEATURED_COURSE_START
 
 
 func course_previews() -> Array:
@@ -108,6 +123,8 @@ func course_previews() -> Array:
 
 
 func _route_data(index: int) -> Dictionary:
+	if index >= FEATURED_COURSE_START:
+		return FeaturedCourses.make(index - FEATURED_COURSE_START, _route_data(0), _route_data(1))
 	if index >= CAMPUS_COURSE_COUNT:
 		var data := NewCourses.make(index - CAMPUS_COURSE_COUNT)
 		var crossing: Vector2i = data.straights[[11, 9, 11][index - CAMPUS_COURSE_COUNT]]
@@ -182,7 +199,7 @@ func build(index: int) -> void:
 		_content.queue_free()
 	else:
 		_layout = JSON.parse_string(FileAccess.get_file_as_string(LAYOUT_PATH))
-		titles.assign(["Bell Tower Circuit", "Union Run"] + NewCourses.TITLES)
+		titles.assign(["Bell Tower Circuit", "Union Run"] + NewCourses.TITLES + FeaturedCourses.TITLES)
 		_prepare_plant_clearance()
 		_build_static_context()
 	_content = Node3D.new()
@@ -192,7 +209,7 @@ func build(index: int) -> void:
 	_seed.seed = 1869
 	var course_index := posmod(index, titles.size())
 	_course_index = course_index
-	_static_context.visible = course_index < CAMPUS_COURSE_COUNT
+	_static_context.visible = uses_campus(course_index)
 	_update_race_shells(course_index)
 	_course_data = _route_data(course_index)
 	route = _course_data.route
@@ -209,12 +226,18 @@ func build(index: int) -> void:
 	_course_data.route = route
 	lane_boosts = _course_data.get("lane_boosts", {})
 	crossing_sample = _course_data.crossing
+	dynamic_sample = _course_data.get("dynamic_sample", -1)
 	_build_course_ground(course_index)
 	_build_track(course_index)
 	_build_course_structures(course_index)
 	_build_signs(course_index)
-	if course_index >= CAMPUS_COURSE_COUNT:
+	if not uses_campus(course_index):
 		NewCourses.decorate(course_index - CAMPUS_COURSE_COUNT, _course_data, _content)
+		_publish_world_route()
+		return
+	_build_active_interiors(course_index)
+	if course_index >= FEATURED_COURSE_START:
+		_build_landscape(_layout, course_index, null)
 		_publish_world_route()
 		return
 	_build_verges(course_index)
@@ -227,11 +250,6 @@ func build(index: int) -> void:
 	else:
 		streetscape.build_union_shelters(_verge_frame(Vector2(140, 0)))
 	_build_landscape(_layout, course_index, streetscape)
-	if course_index == 0:
-		WalcInterior.build(_content)
-	else:
-		StewartInterior.build(_content)
-		UnionInterior.build(_content)
 	CampusExtensions.decorate(_content, course_index, route, route_widths)
 	var event := CampusEvent.new()
 	_content.add_child(event)
@@ -243,6 +261,15 @@ func build(index: int) -> void:
 		event.add_union_cues(_verge_frame(UNION_APPROACH), _verge_frame(UNION_ROCKET_EXHIBIT))
 
 	_publish_world_route()
+
+
+func _build_active_interiors(course: int) -> void:
+	if InteriorRoutes.active(course, InteriorRoutes.Room.WALC):
+		WalcInterior.build(_content)
+	if InteriorRoutes.active(course, InteriorRoutes.Room.STEWART):
+		StewartInterior.build(_content)
+	if InteriorRoutes.active(course, InteriorRoutes.Room.UNION):
+		UnionInterior.build(_content)
 
 
 func _publish_world_route() -> void:
@@ -356,13 +383,15 @@ func _build_context(layout: Dictionary) -> void:
 func _build_course_ground(course: int) -> void:
 	var tunnel: Vector4i = _course_data.underpass
 	var opening := PackedVector2Array()
-	for i in range(tunnel.x, tunnel.w + 1):
-		for side: float in [-1.0, 1.0]:
-			var point := route[i] + _track_side(i) * (route_widths[i] * side)
-			opening.append(Vector2(point.x, point.z))
-	opening = Geometry2D.convex_hull(opening)
-	opening.resize(opening.size() - 1)
-	var bounds := _point_bounds(opening)
+	var bounds := Rect2()
+	if tunnel.x >= 0:
+		for i in range(tunnel.x, tunnel.w + 1):
+			for side: float in [-1.0, 1.0]:
+				var point := route[i] + _track_side(i) * (route_widths[i] * side)
+				opening.append(Vector2(point.x, point.z))
+		opening = Geometry2D.convex_hull(opening)
+		opening.resize(opening.size() - 1)
+		bounds = _point_bounds(opening)
 	var ground := _surface()
 	var plot: Rect2 = _course_data.get("ground_bounds", Rect2(-520, -445, 1040, 940))
 	var terrain := GrassCover.rectangle(plot)
@@ -372,8 +401,10 @@ func _build_course_ground(course: int) -> void:
 	var lawn := _mesh_node(ground_mesh, _surface_material("Course ground", turf, Finish.TURF))
 	lawn.name = "Campus Ground"
 	_mesh_collision(ground_mesh, "Campus Ground Surface")
-	var exclusions: Array[PackedVector2Array] = [opening]
-	if course < CAMPUS_COURSE_COUNT:
+	var exclusions: Array[PackedVector2Array] = []
+	if not opening.is_empty():
+		exclusions.append(opening)
+	if uses_campus(course):
 		exclusions.append_array(_building_outlines)
 		for bounds_3d: AABB in InteriorRoutes.ROOMS.values():
 			exclusions.append(GrassCover.rectangle(Rect2(bounds_3d.position.x, bounds_3d.position.z,
@@ -400,7 +431,7 @@ func _build_course_ground(course: int) -> void:
 
 func _flat_outside(surface: SurfaceTool, polygon: PackedVector2Array,
 		cutout: PackedVector2Array, bounds: Rect2, height: float) -> void:
-	if not _point_bounds(polygon).intersects(bounds, true):
+	if cutout.is_empty() or not _point_bounds(polygon).intersects(bounds, true):
 		_flat_polygon(surface, polygon, height)
 		return
 	# Keep each outside half-plane, then pass the remaining intersection
@@ -779,20 +810,25 @@ func _build_landscape(layout: Dictionary, course_index: int, streetscape: Campus
 	var union := course_index == 1
 	var flowers := [Color("#ddcab0"), Color("#e6bb8a"), Color("#a68183")] if union else [
 		Color("#f0ac38"), Color("#ffcf58"), Color("#e78a52"), Color("#e6c77d"), Color("#a57cbd")]
-	var compositions := UNION_MARQUEES if union else GARDEN_TERRACES
+	var featured := course_index >= FEATURED_COURSE_START
 	var verge_centers := PackedVector3Array()
-	var gantry_center := _verge_frame(STEAM_GANTRY).origin if not union else Vector3.ZERO
-	var fountain_center := _verge_frame(FOUNTAIN_GARDEN).origin if not union else Vector3.ZERO
-	for placement: Vector2 in compositions:
-		verge_centers.append(_verge_frame(placement).origin)
-	if not union:
-		verge_centers.append(_verge_frame(Vector2(STEAM_GANTRY.x, -8.0)).origin)
-	var splice: Vector2i = CampusExtensions.SPLICES[course_index]
-	var splice_end := CampusExtensions.remap(course_index, splice.y)
+	var gantry_center := Vector3.ZERO
+	var fountain_center := Vector3.ZERO
+	var splice := Vector2i.ZERO
+	if not featured:
+		var compositions := UNION_MARQUEES if union else GARDEN_TERRACES
+		for placement: Vector2 in compositions:
+			verge_centers.append(_verge_frame(placement).origin)
+		if not union:
+			gantry_center = _verge_frame(STEAM_GANTRY).origin
+			fountain_center = _verge_frame(FOUNTAIN_GARDEN).origin
+			verge_centers.append(_verge_frame(Vector2(STEAM_GANTRY.x, -8.0)).origin)
+		splice = CampusExtensions.SPLICES[course_index]
+		splice.y = CampusExtensions.remap(course_index, splice.y)
 	for point: Array in layout["trees"]:
 		var tree := _point(point)
 		if InteriorRoutes.room_at(course_index, tree) == InteriorRoutes.Room.NONE \
-				and _extension_tree_clear(Vector2(tree.x, tree.z), splice.x, splice_end):
+				and (_route_clear(tree, 6.5) if featured else _extension_tree_clear(Vector2(tree.x, tree.z), splice.x, splice.y)):
 			_add_tree(tree, greens, trunks, branches, canopy, canopy_colors, leaf_cards, leaf_colors)
 
 	var distance := 0.0
@@ -807,7 +843,7 @@ func _build_landscape(layout: Dictionary, course_index: int, streetscape: Campus
 			var center := a + forward * (next_decor - distance)
 			var side := forward.cross(Vector3.UP)
 			# These sections have their own trackside composition.
-			if (not union and i >= 60 and i <= 73) or (union and i >= 201 and i <= 213):
+			if not featured and ((not union and i >= 60 and i <= 73) or (union and i >= 201 and i <= 213)):
 				next_decor += 15.0 if union else 10.5
 				decor_index += 1
 				continue
@@ -826,7 +862,7 @@ func _build_landscape(layout: Dictionary, course_index: int, streetscape: Campus
 						break
 				if occupied:
 					continue
-				if not union and decor_index % 6 == (0 if sign_value > 0 else 3) and _route_clear(at, 6.1):
+				if not featured and not union and decor_index % 6 == (0 if sign_value > 0 else 3) and _route_clear(at, 6.1):
 					if at.distance_squared_to(gantry_center) >= 110.0 and at.distance_squared_to(fountain_center) >= 144.0:
 						_build_banner(at, forward, decor_index, sign_value > 0)
 				if not _plantable(at, 0.85):
@@ -860,9 +896,10 @@ func _build_landscape(layout: Dictionary, course_index: int, streetscape: Campus
 					blade_colors.append(greens[(group + j) % greens.size()].lightened(0.08))
 				var tree_at := at + outward * 4.6 + forward * 1.6
 				if decor_index % 4 == 0 and _plantable(tree_at, 2.6):
-					var backdrop := streetscape.shelter_backdrop(tree_at, outward)
-					if backdrop != tree_at and _plantable(backdrop, 2.6):
-						tree_at = backdrop
+					if streetscape != null:
+						var backdrop := streetscape.shelter_backdrop(tree_at, outward)
+						if backdrop != tree_at and _plantable(backdrop, 2.6):
+							tree_at = backdrop
 					_add_tree(tree_at, greens, trunks, branches, canopy, canopy_colors, leaf_cards, leaf_colors)
 			next_decor += 15.0 if union else 10.5
 			decor_index += 1
@@ -1203,11 +1240,13 @@ func _build_track(course_index: int) -> void:
 	var cap_color := Color("#a88756") if union else Color("#ac976e")
 	var barrier_color := Color("#2c6c70") if union else Color("#867557")
 	var asphalt_color := Color("#42444c") if union else Color("#404952")
-	if course_index >= CAMPUS_COURSE_COUNT:
+	if not uses_campus(course_index):
 		var shades: Array = EXTRA_COURSE_COLORS[course_index - CAMPUS_COURSE_COUNT]
 		kerb_color = shades[0]
 		barrier_color = shades[1]
 		asphalt_color = shades[2]
+	elif course_index >= FEATURED_COURSE_START:
+		kerb_color = FEATURED_ACCENTS[course_index - FEATURED_COURSE_START]
 	_mesh_node(asphalt, _surface_material("Dressed race asphalt", asphalt_color, Finish.ASPHALT))
 	if not interior_decks.is_empty():
 		var edging := _material("Indoor lane edging", Color("#77726a"))
@@ -1255,17 +1294,22 @@ func _interior_floor_material(room: InteriorRoutes.Room) -> Material:
 
 func _build_course_structures(course: int) -> void:
 	var trench: Vector4i = _course_data.underpass
+	var masonry := _surface_material("Course retaining masonry", Color("#9a745a") if course == 0
+		else Color("#a38f70"), Finish.BRICK if course == 0 else Finish.LIMESTONE)
+	if trench.x >= 0:
+		_build_underpass(trench, masonry)
+	_build_embankments(course, masonry)
+	if flight.x >= 0:
+		_build_flight()
+	_build_course_pads()
+
+
+func _build_underpass(trench: Vector4i, masonry: Material) -> void:
 	var tunnel_edge := _surface()
 	var roof_underside := _surface()
 	var roof_ground := _surface()
-	var foundation := _surface()
-	var earthworks := _surface()
-	var bank_foot := _surface()
-	var masonry := _surface_material("Underpass retaining masonry", Color("#9a745a") if course == 0
-		else Color("#a38f70"), Finish.BRICK if course == 0 else Finish.LIMESTONE)
 	var steel := _material("Course works galvanized steel", Color("#465459"))
 	var amber := _material("Underpass fixture", Color("#ffd897"), 1.05)
-	var turquoise := _material("Flight marker teal", Color("#65eadf"), 0.7)
 	var deep := _material("Underpass underside", Color("#4e4740"))
 	for i in range(trench.x, trench.w):
 		var a := route[i]
@@ -1312,6 +1356,11 @@ func _build_course_structures(course: int) -> void:
 	_label(_course_data.tunnel_name,
 		lintel - portal_forward * 0.21, -portal_forward, 0.024)
 
+
+func _build_embankments(course: int, masonry: Material) -> void:
+	var foundation := _surface()
+	var earthworks := _surface()
+	var bank_foot := _surface()
 	for i in route.size():
 		var next := (i + 1) % route.size()
 		var a := route[i]
@@ -1348,6 +1397,11 @@ func _build_course_structures(course: int) -> void:
 	_mesh_node(earthworks.commit(), _surface_material("Crest bank grass", bank_color, Finish.TURF)).name = "Crest embankments"
 	var gravel_color := Color("#75715c") if course == 0 else Color("#8d8370")
 	_mesh_node(bank_foot.commit(), _surface_material("Crest bank gravel", gravel_color, Finish.LIMESTONE)).name = "Embankment rock toes"
+
+
+func _build_flight() -> void:
+	var steel := _material("Course works galvanized steel", Color("#465459"))
+	var turquoise := _material("Flight marker teal", Color("#65eadf"), 0.7)
 	_flight_portal(flight.x + 1, steel, turquoise, false)
 	_flight_portal(flight.y, steel, turquoise, true)
 	var channel := _surface()
@@ -1358,7 +1412,6 @@ func _build_course_structures(course: int) -> void:
 		var side_b := _track_side(i + 1) * route_widths[i + 1]
 		_quad(channel, a + side_a, a - side_a, b - side_b, b + side_b)
 	_mesh_node(channel.commit(), _surface_material("Glider crossing plaza", Color("#437478"), Finish.PAVING)).name = "Glider crossing plaza"
-	_build_course_pads()
 
 
 func _course_bank_quad(surface: SurfaceTool, inner_a: Vector3, inner_b: Vector3,
@@ -1458,8 +1511,10 @@ func _build_turn_markings(course_index: int) -> void:
 						break
 		previous = span
 	var color := Color("#f0d494") if course_index == 0 else Color("#98ded9")
-	if course_index >= CAMPUS_COURSE_COUNT:
+	if not uses_campus(course_index):
 		color = EXTRA_COURSE_COLORS[course_index - CAMPUS_COURSE_COUNT][0]
+	elif course_index >= FEATURED_COURSE_START:
+		color = FEATURED_ACCENTS[course_index - FEATURED_COURSE_START]
 	var marks := _mesh_node(surface.commit(), _surface_material("Turn approach paint", color, Finish.TRACK_PAINT, false, false, false))
 	marks.name = "Turn approach markings"
 	marks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1589,7 +1644,9 @@ func _track_markings(course_index: int) -> void:
 	for edge: float in [-1.0, 1.0]:
 		_oriented_box(start + sign_height + Vector3.UP * edge * 0.44, Vector3(11.10, 0.07, 0.59), metal, heading)
 	var face := start + sign_height - forward * 0.29
-	_label("CAMPUS CIRCUIT", face + Vector3.UP * 0.035, -forward, 0.025)
+	var featured := course_index >= FEATURED_COURSE_START
+	var title := titles[course_index].to_upper() if featured else "CAMPUS CIRCUIT"
+	_label(title, face + Vector3.UP * 0.035, -forward, 0.019 if featured else 0.025)
 	for sign_value: float in [-1.0, 1.0]:
 		for i in range(3):
 			var detail := _oriented_box(face + side * (sign_value * (4.06 + i * 0.27)), Vector3(0.13, 0.38, 0.05), metal, heading)

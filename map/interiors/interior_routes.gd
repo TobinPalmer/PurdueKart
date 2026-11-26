@@ -3,6 +3,8 @@ extends RefCounted
 
 enum Room { NONE, WALC, STEWART, UNION }
 
+const FEATURED_COURSE_START := 5
+
 const ROOMS := {
 	Room.WALC: AABB(Vector3(-8.8, -0.2, -3.85), Vector3(50.9, 6.4, 35.6)),
 	Room.STEWART: AABB(Vector3(10.9, -0.2, 147.9), Vector3(65.2, 5.6, 56.3)),
@@ -31,7 +33,15 @@ static func room_at(course: int, point: Vector3) -> Room:
 
 
 static func active(course: int, room: Room) -> bool:
-	return course == 0 if room == Room.WALC else course == 1
+	match room:
+		Room.WALC:
+			return course == 0 or course == FEATURED_COURSE_START
+		Room.STEWART:
+			return course == 1 or course == FEATURED_COURSE_START + 1
+		Room.UNION:
+			return course == 1 or course == FEATURED_COURSE_START + 2
+		_:
+			return false
 
 
 static func reroute(course: int, route: PackedVector3Array) -> void:

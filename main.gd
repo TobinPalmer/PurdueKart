@@ -320,7 +320,11 @@ var pads: Node3D
 func load_course(index:int):
 	if built_course == index: return
 	campus.build(index)
-	presentation.set_course_lighting(posmod(index,campus.titles.size()))
+	var course_index := posmod(index, campus.titles.size())
+	var lighting := course_index
+	if course_index >= Campus.FEATURED_COURSE_START:
+		lighting = [0, 1, Presentation.UNION_DUSK][course_index - Campus.FEATURED_COURSE_START]
+	presentation.set_course_lighting(lighting)
 	built_course = index
 	if is_instance_valid(pads):
 		world.remove_child(pads)
@@ -328,7 +332,7 @@ func load_course(index:int):
 	pads = Pickups.new()
 	world.add_child(pads)
 	pads.build(campus.route, campus.pickup_fractions)
-	spectators.build(campus.route,index)
+	spectators.build(campus.route, index, course_index < Campus.FEATURED_COURSE_START)
 
 func open_menu():
 	_restore_frame_limit()
@@ -486,7 +490,7 @@ func _start_event(index: int, human_count: int) -> void:
 		last_buttons.append([false, false])
 	if not in_battle:
 		coin_field.build(karts[0])
-		course_obstacles.build(karts[0], campus.crossing_sample, course)
+		course_obstacles.build(karts[0], campus.crossing_sample, course, campus.dynamic_sample)
 	if networked and lan.is_host:
 		lan.send_driver_grid(driver_ids)
 	for i in range(1 if networked else players):
