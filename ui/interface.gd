@@ -972,6 +972,10 @@ func _build_hud(player: int, players: int, effects: RaceEffects, time_trial: boo
 	notice_timer.timeout.connect(notice_panel.hide)
 	notice_panel.add_child(notice_timer)
 	notice_panel.hide()
+	var lane_panel := _box(_content, Rect2(557, top + (14 if split else 22), 166, 34), translucent, BOOST)
+	var lane_label := _text(lane_panel, "", Rect2(5, 0, 156, 34), 16 if split else 18, BOOST, _heading_font)
+	lane_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lane_panel.hide()
 	_hud.append({
 		"place": place, "lap": lap, "time": time, "item": item, "reserve": reserve, "speed": speed,
 		"place_heading": place_heading,
@@ -981,6 +985,7 @@ func _build_hud(player: int, players: int, effects: RaceEffects, time_trial: boo
 		"gauge_width": speed_bounds.size.x,
 		"gauge": gauge, "notice_panel": notice_panel, "notice_label": notice_label,
 		"notice_timer": notice_timer, "effects": effects, "pace_label": pace_label,
+		"lane_panel": lane_panel, "lane_label": lane_label,
 		"tint": tint, "finished": false
 	})
 
@@ -1096,6 +1101,14 @@ func show_item_status(player: int, guard: float, obscured: float, stagger: float
 		indicators.append(ItemCatalog.get_display_name("Chalk Cloud").to_upper())
 	fields.item_status.text = "  ·  ".join(indicators)
 	fields.effects.show_obscured(obscured)
+
+
+func show_boost_lane(player: int, cue: Vector2i) -> void:
+	var fields := _hud[player]
+	fields.lane_panel.visible = cue.x >= 0
+	if cue.x >= 0:
+		# Lane 1 lies along the kart's positive lateral axis (left in the chase view).
+		fields.lane_label.text = "◀  BOOST   %d m" % cue.y if cue.x == 1 else "BOOST   %d m  ▶" % cue.y
 
 
 func show_flight(player: int, gliding: bool) -> void:

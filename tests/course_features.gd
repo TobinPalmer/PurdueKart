@@ -235,6 +235,22 @@ func check_alternating_lanes(game: Node) -> void:
 	var kart: Node3D = game.karts[0]
 	var at: float = crossing._lane_distance
 	var offset: float = crossing._lane_radius * 0.6
+	stage(kart, at - 18.0, 0.0, 18.0)
+	crossing.animate(2.8)
+	check(crossing._active_lane == 0 and crossing.upcoming_lane(kart, 2.8) == Vector2i(1, 18),
+		"The approach cue forecasts a lane change before the kart reaches the pad")
+	game.state = "race"
+	game.elapsed = 2.8 / game.race_pace
+	game.refresh_hud()
+	var cue: Dictionary = game.ui._hud[0]
+	check(cue.lane_panel.visible and cue.lane_label.text.begins_with("◀"),
+		"The HUD points left when the upcoming boost is on the left")
+	stage(kart, at - 18.0, 0.0, 5.0)
+	game.refresh_hud()
+	check(not cue.lane_panel.visible, "The cue clears when the kart is too slow to predict arrival")
+	stage(kart, at + 1.0, 0.0, 18.0)
+	check(crossing.upcoming_lane(kart, 2.8).x == -1, "The cue clears after reaching the pad")
+	game.state = "grid"
 	for lane in range(2):
 		stage(kart, at + 0.1, offset, 17.0)
 		var previous := kart.position - 0.5 * Vector3(crossing._lane_forward)

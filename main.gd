@@ -807,6 +807,10 @@ func refresh_hud():
 		ui.update_hud(screen, mini(3, kart.lap), absf(kart.speed) * race_pace * 3.6, race_place(i), "" if watching else kart.item_name,
 			finish_times.get(i, elapsed), kart.boost_time, kart.drifting, kart.drift_charge,
 			"" if watching else kart.reserve_item_name, kart.item_charges, kart.coins)
+		var lane_cue := Vector2i(-1, 0)
+		if state == "race" and not watching and not _rear_views[screen] and not client_overlay:
+			lane_cue = course_obstacles.upcoming_lane(kart, elapsed * race_pace)
+		ui.show_boost_lane(screen, lane_cue)
 		if kart._airborne():
 			ui.show_flight(screen, kart._gliding)
 		if _championship.get_race_index() >= 0:

@@ -6,6 +6,8 @@ const CROSSING_PERIOD := 7.2
 const LANE_PHASE_DURATION := 3.5
 const LANE_HALF_LENGTH := 2.2
 const LANE_CENTER_GAP := 0.16
+const LANE_CUE_RANGE := 36.0
+const LANE_CUE_LOOKAHEAD := 2.2
 const LANE_LIT := Color("#56f0b0")
 const LANE_UNLIT := Color("#475557")
 const BODY_COLORS := [Color("#a85829"), Color("#c7bc86"), Color("#447188"),
@@ -114,7 +116,7 @@ func _build_lanes(kart: Node3D, sample: int) -> void:
 		markings.begin(Mesh.PRIMITIVE_TRIANGLES)
 		var center := (left + right) * 0.5
 		var span := (right - left) * 0.40
-		for row: float in [-1.55, -0.40, 0.75]:
+		for row: float in [-7.7, -5.2, -1.55, -0.40, 0.75]:
 			var rear := Vector2(center, row + 0.53)
 			var tip := Vector2(center, row + 0.81)
 			_lane_quad(markings, kart, Vector2(center - span, row), rear, tip,
@@ -130,7 +132,8 @@ func _lane_quad(surface: SurfaceTool, kart: Node3D, a: Vector2, b: Vector2,
 		c: Vector2, d: Vector2, height: float) -> void:
 	for corner: Vector2 in [a, b, c, a, c, d]:
 		var distance := _lane_distance + corner.y
-		var lateral := _lane_side * corner.x
+		var heading: float = kart._route_heading(distance)
+		var lateral := Vector3(cos(heading), 0.0, -sin(heading)) * corner.x
 		var center: Vector3 = kart.sample_route(distance)
 		var bank: float = kart._bank_height(distance, lateral)
 		surface.set_normal(Vector3.UP)
@@ -153,13 +156,31 @@ func animate(race_time: float) -> void:
 		_sign.modulate.a = 0.75 + 0.25 * cos(angle * 4.0)
 	if _lane_glows.is_empty():
 		return
-	var lane := posmod(floori(race_time / LANE_PHASE_DURATION), _lane_glows.size())
+	var lane := _lane_at(race_time)
 	if lane == _active_lane:
 		return
 	_active_lane = lane
 	for i in _lane_glows.size():
 		_lane_glows[i].albedo_color = LANE_LIT if i == _active_lane else LANE_UNLIT
 		_lane_glows[i].emission_enabled = i == _active_lane
+
+
+func _lane_at(race_time: float) -> int:
+	return posmod(floori(race_time / LANE_PHASE_DURATION), 2)
+
+
+## The arrow previews the lane at the driver's estimated arrival, in simulation time.
+func upcoming_lane(kart: Node3D, race_time: float) -> Vector2i:
+	if _lane_glows.is_empty() or kart.finished or kart.speed < 7.0:
+		return Vector2i(-1, 0)
+	var length: float = kart.get_route_length()
+	var distance := fposmod(_lane_distance - kart.progress, length)
+	if distance <= LANE_HALF_LENGTH or distance > LANE_CUE_RANGE or kart.progress + distance >= length * kart.RACE_LAPS:
+		return Vector2i(-1, 0)
+	var travel_time: float = distance / kart.speed
+	if travel_time > LANE_CUE_LOOKAHEAD:
+		return Vector2i(-1, 0)
+	return Vector2i(_lane_at(race_time + travel_time), ceili(distance))
 
 
 func advance(race_time: float, karts: Array, previous: PackedVector3Array) -> void:

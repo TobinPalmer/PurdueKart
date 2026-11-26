@@ -71,7 +71,7 @@ All courses run three laps. The courses and battle arena use a more compact scal
 | Stewart Switchback | 251 m | Stewart Center gallery hairpin, Memorial Mall S-bends |
 | Union After Hours | 251 m | PMU’s stained-glass arcade at dusk, banked bend, Grant Street trick crest |
 
-Cyan edge strips mark magnetic banks. A kart-to-kart bump on the bank gives both drivers a short boost. Narrow speed strips reward lining up on the correct side of the track. Watch for marked service crossings where vehicles move across the driving line. On Indoor Cup courses, the green boost lane swaps sides every 3.5 race seconds. Drive over the lit chevrons to earn one boost per lap.
+Cyan edge strips mark magnetic banks. A kart-to-kart bump on the bank gives both drivers a short boost. Narrow speed strips reward lining up on the correct side of the track. Watch for marked service crossings where vehicles move across the driving line. On Indoor Cup courses, the green boost lane swaps sides every 3.5 race seconds. The HUD arrow predicts which side will be active when you reach the pad at your current speed. Drive over the lit chevrons to earn one boost per lap.
 
 Track coins give a small speed kick and raise normal top speed by 0.12 m/s each, up to 5% with ten. The HUD shows your count. Hard hits and recovery cost up to three coins, while track pickups respawn after eight seconds. A Medallion from an item box gives two coins. Time Trial also uses track coins. Battle keeps its own scoring. Older records stay in the save file. Bell Tower Circuit, Union Run, and Stewart Switchback have separate records for their new starts.
 
