@@ -53,6 +53,7 @@ const DRAFT_BOOST_TIME := 0.65
 const SOOT_DURATION := 3.25
 const SOOT_REHIT_INTERVAL := 12.0
 const DRAFT_SPEED_KICK := 2.5
+const DRAFT_PASS_HOLD := 0.45
 const SLIPSTREAM_DURATION := 0.92
 const ITEM_SEQUENCE := ["Turbo", "Slipstream", "Grip"]
 const DRIFT_TURN_SCALE := 0.82
@@ -135,6 +136,7 @@ var slipstream_target := -1
 var slipstream_time := 0.0
 var draft_target := -1
 var draft_charge := 0.0
+var _draft_pass_time := 0.0
 
 var _route: PackedVector3Array
 var _distances := PackedFloat32Array()
@@ -280,6 +282,7 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_m
 	slipstream_time = 0.0
 	draft_target = -1
 	draft_charge = 0.0
+	_draft_pass_time = 0.0
 	_grip_time = 0.0
 	_draft_drag_time = 0.0
 	_slipstream_requested = false
@@ -423,6 +426,7 @@ func _receive_hit(duration: float, speed_scale: float, stops: bool, spins: bool)
 		apply_spinout_snapshot(duration, duration)
 	draft_target = -1
 	draft_charge = 0.0
+	_draft_pass_time = 0.0
 	lose_coins()
 	speed = 0.0 if stops else speed * speed_scale
 	if stops:
@@ -532,6 +536,7 @@ static func resolve_drafting(karts: Array, dt: float) -> void:
 	for kart in charged:
 		kart.speed = minf(BOOST_SPEED, kart.speed + DRAFT_SPEED_KICK)
 		kart.boost_time = DRAFT_BOOST_TIME
+		kart._draft_pass_time = DRAFT_BOOST_TIME + DRAFT_PASS_HOLD
 		kart.draft_charge = 0.0
 		kart.draft_target = -1
 
@@ -723,6 +728,7 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	if slipstream_time == 0.0:
 		slipstream_target = -1
 	_draft_drag_time = maxf(0.0, _draft_drag_time - dt)
+	_draft_pass_time = maxf(0.0, _draft_pass_time - dt)
 	item_guard = maxf(0.0, item_guard - dt)
 	item_obscured = maxf(0.0, item_obscured - dt)
 	_soot_rehit_timer = maxf(0.0, _soot_rehit_timer - dt)
@@ -927,6 +933,12 @@ func _drive_bot(dt: float) -> Vector4:
 	var launch_weight := 1.0 - smoothstep(4.0, START_LANE_END, progress) if launching else 0.0
 	lane_width = lerpf(lane_width, minf(START_LANE_WIDTH, room * 0.76), launch_weight)
 	var preferred := _start_lane if launching else _preferred_bot_lane()
+	var use_wake := not launching and not battle_mode and bot_skill != BotSkill.ROOKIE \
+		and not _airborne() and bend < 0.17 and room > 2.35
+	var attempting_pass := use_wake and (draft_charge > 0.32 or _draft_pass_time > 0.0)
+	if attempting_pass:
+		var pass_width := minf(2.38, room * 0.76)
+		lane_width = lerpf(lane_width, pass_width, smoothstep(0.32, 0.65, draft_charge) if _draft_pass_time <= 0.0 else 1.0)
 	var lane_costs := Vector3(absf(-1.0 - preferred), 1.0, absf(1.0 - preferred)) * lerpf(0.24, 0.8, launch_weight)
 	var following_pace := 1.0
 	var can_draft := false
@@ -947,6 +959,9 @@ func _drive_bot(dt: float) -> Vector4:
 			for lane in 3:
 				var separation := absf((lane - 1.0) * lane_width - rival_offset)
 				lane_costs[lane] += weight * maxf(0.0, 2.5 - separation)
+				if attempting_pass and gap > -3.0 and gap < 13.0:
+					# Reserve room for karts already beside us as well as the driver ahead.
+					lane_costs[lane] += 3.2 * maxf(0.0, 1.8 - separation)
 				if launching and gap > 0.0 and separation < 1.5 and (
 						(not rival._bot and gap < 17.0) or (total_time > 0.9 and gap < 8.0)):
 					# Take an open column around a slow starter before braking for it.
@@ -969,6 +984,8 @@ func _drive_bot(dt: float) -> Vector4:
 		# Smooth, bounded aim error gives weaker drivers imperfect lines without
 		# jerking the steering or sending them toward a nearby rail.
 		var line_error: float = sin(progress * 0.09 + _grid * 2.39) * BOT_LINE_ERROR[bot_skill]
+		if attempting_pass:
+			line_error *= 0.25
 		lateral_target = clampf(lateral_target + line_error * (1.0 - launch_weight), -room * 0.76, room * 0.76)
 	_bot_offset = move_toward(_bot_offset, lateral_target, dt * 3.8)
 
@@ -982,6 +999,8 @@ func _drive_bot(dt: float) -> Vector4:
 	var steer := clampf(turn * 2.45, -1.0, 1.0)
 	var rhythm := sin(progress * 0.021 + _grid * 2.13) * 0.045
 	var pace := clampf(0.99 + rhythm - maxf(absf(turn) * 0.48, bend * 0.42) - edge_risk * 0.23, 0.28, 1.0)
+	if attempting_pass and boost_time > 0.0 and _draft_pass_time > 0.0 and edge_risk < 0.05 and absf(turn) < 0.22:
+		pace = maxf(pace, 1.0 - bend * 0.55)
 	pace = minf(pace, following_pace)
 
 	var drift := false
@@ -1225,6 +1244,7 @@ func _recover() -> void:
 	slipstream_time = 0.0
 	draft_target = -1
 	draft_charge = 0.0
+	_draft_pass_time = 0.0
 	drift_charge = 0.0
 	_bot_lane = _preferred_bot_lane()
 	_bot_offset = 0.0

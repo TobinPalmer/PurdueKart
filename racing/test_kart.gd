@@ -358,6 +358,53 @@ func _check_bot_tactics() -> bool:
 	return passed
 
 
+func _check_bot_draft_pass() -> bool:
+	var route := PackedVector3Array([Vector3.ZERO, Vector3(0, 0, 160),
+		Vector3(160, 0, 160), Vector3(160, 0, 0)])
+	var bot := Kart.new()
+	var rival := Kart.new()
+	var blocker := Kart.new()
+	var pack := [bot, rival, blocker]
+	for kart in pack:
+		root.add_child(kart)
+	var passed := true
+	for skill in [Kart.BotSkill.STANDARD, Kart.BotSkill.EXPERT]:
+		bot.setup(route, 0, Color.ORANGE, true)
+		rival.setup(route, 1, Color.BLUE, false)
+		blocker.setup(route, 2, Color.SALMON, false)
+		bot.bot_skill = skill
+		blocker.finished = skill != Kart.BotSkill.EXPERT
+		_stage_kart(bot, 30.0, 0.0, 23.0)
+		_stage_kart(rival, 37.0, 0.0, 22.7)
+		_stage_kart(blocker, 30.9, -1.85, 23.6)
+		var closest := INF
+		var used_wake := false
+		var chose_open_side := false
+		var touched_rail := false
+		for tick in 120:
+			var time := float(tick + 1) * STEP
+			_stage_kart(rival, 37.0 + time * 22.7, 0.0, 22.7)
+			_stage_kart(blocker, 30.9 + time * 23.6, -1.85, 23.6)
+			bot.step(STEP, 0.0, 0.0, false, false, false)
+			Kart.resolve_drafting(pack, STEP)
+			Kart.resolve_contacts(pack)
+			used_wake = used_wake or bot.boost_time > 0.0
+			chose_open_side = chose_open_side or (bot.boost_time > 0.0 and bot._bot_lane == 1)
+			touched_rail = touched_rail or bot.wall_impact > 0.0
+			closest = minf(closest, bot.position.distance_to(rival.position))
+			if not blocker.finished:
+				closest = minf(closest, bot.position.distance_to(blocker.position))
+		passed = _check(used_wake and bot.progress > rival.progress and not touched_rail,
+			"Standard and Expert CPUs use a wake to overtake on a straight") and passed
+		if skill == Kart.BotSkill.STANDARD:
+			passed = _check(closest > 2.2, "A Standard CPU leaves room while using its passing boost") and passed
+		else:
+			passed = _check(chose_open_side and closest > 1.9, "An Expert CPU uses the open side of an obstructed pass") and passed
+	for kart in pack:
+		kart.free()
+	return passed
+
+
 func _check_bot_skill() -> bool:
 	var route := PackedVector3Array([Vector3.ZERO, Vector3(0, 0, 150),
 		Vector3(130, 0, 150), Vector3(130, 0, 0)])
@@ -390,6 +437,7 @@ func _run() -> void:
 	passed = _check_drafting() and passed
 	passed = _check_committed_drifts() and passed
 	passed = _check_bot_tactics() and passed
+	passed = _check_bot_draft_pass() and passed
 	passed = _check_bot_skill() and passed
 	var campus: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://map/campus_layout.json"))
 	for course in campus["routes"].size():
