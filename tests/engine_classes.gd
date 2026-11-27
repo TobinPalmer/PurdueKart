@@ -37,9 +37,9 @@ func run() -> void:
 		previous_distance = distance
 		game.finish_times[0] = 100.0
 		game._show_trial_results()
-		check(game.records.has_section_key("time_trial_v3", game._record_key()), "Trial stores a class-specific record")
+		check(game.records.has_section_key(game._trial_record_section(), game._record_key()), "Trial stores a class-specific record")
 		game.open_menu()
-	check(game.records.get_section_keys("time_trial_v3").size() == EngineClass.PACE.size(),
+	check(game.records.get_section_keys(game._trial_record_section()).size() == EngineClass.PACE.size(),
 		"Each class has an independent record")
 	game.queue_free()
 	await create_timer(0.3).timeout

@@ -85,7 +85,10 @@ func _run() -> void:
 	game.records.set_value("time_trial_v4", "1", 140.0)
 	game.start_time_trial(1)
 	await create_timer(0.35).timeout
-	_check(not is_instance_valid(game._ghost_kart), "A legacy best without a recording still opens Time Trial")
+	_check(not is_instance_valid(game._ghost_kart)
+		and not game.records.has_section_key(game._trial_record_section(), game._record_key())
+		and game.records.get_value("time_trial_v4", "1") == 140.0,
+		"An old course best stays saved and does not become the new layout's target")
 	game.start_time_trial(2)
 	await create_timer(0.35).timeout
 	_check(is_instance_valid(game._ghost_kart), "Returning to the same course restores its ghost")

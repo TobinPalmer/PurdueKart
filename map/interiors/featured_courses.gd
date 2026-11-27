@@ -6,12 +6,12 @@ const Devices := preload("res://map/course_features.gd")
 const TITLES := ["Atrium Dash", "Stewart Switchback", "Union After Hours"]
 const _STEP := 3.0
 const _HALF_WIDTHS := [4.55, 4.50, 4.55]
-const _STARTS := [Vector2(57, 100), Vector2(56, 208), Vector2(182, 157)]
+const _STARTS := [Vector2(65, 100), Vector2(35, 276.5), Vector2(88, 97)]
 const _LANE_TARGETS := [Vector2(8, 4.5), Vector2(25, 190), Vector2(160.55, 183)]
 const _SPEED_TARGETS := [
-	[Vector2(70, 41), Vector2(24, 100)],
-	[Vector2(9, 241)],
-	[Vector2(160.55, 151), Vector2(182, 175)],
+	[Vector2(52, 41), Vector2(57, 100)],
+	[Vector2(35, 285)],
+	[Vector2(160.55, 151), Vector2(80, 97)],
 ]
 const _PICKUPS := [
 	[0.22, 0.37, 0.54, 0.75], [0.25, 0.53, 0.70], [0.39, 0.54, 0.69, 0.89],
@@ -19,23 +19,24 @@ const _PICKUPS := [
 # Each return guide stores x, z and heading in degrees (+x is zero). The
 # existing routes supply the indoor path and both approaches to the portals.
 const _RETURN_GUIDES := [
-	[Vector3(-12.0, 89.0, -90), Vector3(-11.7, 47.0, -90),
-		Vector3(-17.0, 32.0, -135), Vector3(-28.8, 20.0, -105),
-		Vector3(-30.0, 2.0, -90), Vector3(-30.0, -20.15, -90),
-		Vector3(-21.175, -28.975, 0)],
-	[Vector3(56.0, 235.0, 90), Vector3(50.5, 240.0, 164), Vector3(40.0, 241.0, 180), Vector3(8.0, 241.0, 180),
-		Vector3(-6.5, 235.5, -136), Vector3(-16.0, 221.0, -90),
-		Vector3(-12.0, 207.5, -35), Vector3(0.0, 207.0, 16),
-		Vector3(14.0, 216.5, 19)],
-	[Vector3(165.5, 107.0, -32), Vector3(176.4, 106.0, 32), Vector3(181.8, 118.8, 90),
-		Vector3(179.8, 134.0, 90), Vector3(181.8, 153.0, 90), Vector3(181.8, 214.0, 90),
-		Vector3(176.0, 231.5, 156), Vector3(165.0, 231.0, -140)],
+	[Vector3(88.0, 40.8, 0), Vector3(117.6, 70.4, 90), Vector3(88.0, 100.0, 180),
+		Vector3(25.0, 100.0, 180), Vector3(-4.0, 71.0, -90), Vector3(-4.0, 65.0, -90),
+		Vector3(-15.0, 41.0, -135), Vector3(-49.0, 4.0, -164), Vector3(-62.0, -11.0, -90),
+		Vector3(-40.0, -33.0, 0), Vector3(-18.0, -11.0, 90)],
+	[Vector3(64.0, 243.0, 35), Vector3(78.0, 253.0, 48),
+		Vector3(86.0, 272.0, 90), Vector3(86.0, 299.0, 90), Vector3(60.5, 324.5, 180),
+		Vector3(35.0, 299.0, -90), Vector3(35.0, 254.0, -90),
+		Vector3(31.5, 240.0, -119)],
+	[Vector3(160.55, 124.0, -90), Vector3(133.55, 97.0, 180),
+		Vector3(31.0, 97.0, 180), Vector3(4.0, 124.0, 90),
+		Vector3(4.0, 211.0, 90), Vector3(31.0, 238.0, 0),
+		Vector3(79.0, 243.0, 0), Vector3(135.55, 243.0, 0), Vector3(160.55, 218.0, -90)],
 ]
 
 
 static func make(slot: int, bell: Dictionary, union: Dictionary) -> Dictionary:
 	var source: PackedVector3Array = bell.route if slot == 0 else union.route
-	var bounds: Vector2i = [Vector2i(0, 79), Vector2i(33, 47), Vector2i(90, 110)][slot]
+	var bounds: Vector2i = [Vector2i(4, 30), Vector2i(33, 47), Vector2i(91, 103)][slot]
 	var guides := source.slice(bounds.x, bounds.y + 1)
 	var tangents := PackedVector3Array()
 	for index in range(bounds.x, bounds.y + 1):
@@ -73,13 +74,13 @@ static func make(slot: int, bell: Dictionary, union: Dictionary) -> Dictionary:
 	var banks: Array[Vector3] = []
 	if slot == 0:
 		grades.append(_raise_grade(route, Vector2(49, 41), Vector2(97, 41), 1.35))
-		_add_bank(banks, route, Vector2(103, 42), Vector2(114, 64), 7.0)
+		_add_bank(banks, route, Vector2(94, 41), Vector2(115, 82), 7.0)
 	elif slot == 1:
-		_add_bank(banks, route, Vector2(-9, 232), Vector2(-15, 215), 7.0)
+		_add_bank(banks, route, Vector2(84, 308), Vector2(37, 308), 7.0)
 	else:
-		_add_bank(banks, route, Vector2(162, 112), Vector2(181.8, 119), 8.0)
-		grades.append(_raise_grade(route, Vector2(181.8, 184), Vector2(181.8, 207), 1.05))
-		devices.append(Vector2i(_nearest_segment(route, Vector2(181.8, 195)), Devices.Device.HILL))
+		_add_bank(banks, route, Vector2(12, 105), Vector2(4, 132), 8.0)
+		grades.append(_raise_grade(route, Vector2(80, 243), Vector2(119, 243), 1.05))
+		devices.append(Vector2i(_nearest_segment(route, Vector2(101, 243)), Devices.Device.HILL))
 	devices.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.x < b.x)
 	return {"route": route, "widths": widths, "devices": devices,
 		"flight": Vector2i(-1, -1), "underpass": Vector4i(-1, -1, -1, -1),
@@ -94,8 +95,13 @@ static func _sample_loop(guides: PackedVector3Array, tangents: PackedVector3Arra
 		var next := (index + 1) % guides.size()
 		var start := guides[index]
 		var finish := guides[next]
-		var reach := start.distance_to(finish) / 3.0
-		var steps := maxi(1, ceili(start.distance_to(finish) / _STEP))
+		var distance := start.distance_to(finish)
+		var turn := tangents[index].angle_to(tangents[next])
+		# Match the handles of a cubic circular arc when the guide tangents
+		# describe a constant-radius turn. Straight spans keep their usual third.
+		var arc_weight := cos(turn * 0.25)
+		var reach := distance / (3.0 * arc_weight * arc_weight)
+		var steps := maxi(1, ceili(distance / _STEP))
 		for step in steps:
 			var phase := float(step) / steps
 			var point := start.bezier_interpolate(start + tangents[index] * reach,

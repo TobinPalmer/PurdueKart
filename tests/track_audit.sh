@@ -42,6 +42,7 @@ if [ ! -s "$output/report.json" ]; then
 fi
 run engine-classes --script tests/engine_classes.gd || status=1
 run course-features --script tests/course_features.gd || status=1
+run full-speed-corners --script tests/full_speed_corners.gd || status=1
 run launch-boost --script tests/launch_boost.gd || status=1
 run coins --script tests/race_coins.gd || status=1
 run battle --script tests/battle_flow.gd || status=1

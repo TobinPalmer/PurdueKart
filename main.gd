@@ -19,7 +19,6 @@ const CourseObstacles := preload("res://map/course_obstacles.gd")
 const ItemRules := preload("res://racing/item_rules.gd")
 const BattleRound := preload("res://racing/battle_round.gd")
 const BATTLE_GRID_SIZE := 6
-const NEW_START_RECORDS := [0, 1, Campus.FEATURED_COURSE_START + 1]
 const PAINT := [Color("#ffbd32"), Color("#38d8df"), Color("#fe605c"), Color("#9579ef"),
 	Color("#9bdd6d"), Color("#e8e8e3"), Color("#ff8c44"), Color("#5b91f2"),
 	Color("#f48fc7"), Color("#5dd498"), Color("#bd795c"), Color("#788291")]
@@ -428,13 +427,11 @@ func set_engine_class(cc: int) -> void:
 
 
 func _race_record_section() -> String:
-	if course in NEW_START_RECORDS:
-		return "best_time_v5"
-	return "best_time_v3"
+	return "best_time_v6"
 
 
 func _trial_record_section() -> String:
-	return "time_trial_v4" if course in NEW_START_RECORDS else "time_trial_v3"
+	return "time_trial_v5"
 
 
 func _record_key() -> String:

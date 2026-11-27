@@ -8,13 +8,15 @@ const _BELL_REMAP := [34, 38, 43, 48, 53, 64, 70, 77, 90, 102, 116, 131, 147, 15
 # Control locations are in Godot metres. The last component is the heading in the XZ plane.
 const _GUIDES := [
 	[Vector3(108, 45, 44), Vector3(114, 66, 101), Vector3(98, 94, 149),
-		Vector3(66, 100, 180), Vector3(-7, 100, 180), Vector3(-20, 110, 90),
-		Vector3(-8, 120, 0), Vector3(17, 116, -4), Vector3(72, 116, 0), Vector3(119, 115, -5),
+		Vector3(66, 100, 180), Vector3(-16, 100, 180), Vector3(-33.7, 107.3, 135),
+		Vector3(-41, 125, 90), Vector3(-33.7, 142.7, 45), Vector3(-16, 150, 0),
+		Vector3(1, 137, -40), Vector3(34, 116, 0), Vector3(72, 116, 0), Vector3(119, 115, -5),
 		Vector3(130, 99, -90), Vector3(130, 70, -90), Vector3(138, 47, -42)],
-	[Vector3(-18, 103, 160), Vector3(-43, 119, 125), Vector3(-52, 147, 94),
-		Vector3(-53, 184, 88), Vector3(-40, 207, 25), Vector3(-25, 206, -52),
-		Vector3(-20, 176, -98), Vector3(-25, 146, -92), Vector3(-26, 129, -90),
-		Vector3(-14.6, 117.7, 0)],
+	[Vector3(-18, 94, 180), Vector3(-47, 103, 135), Vector3(-64, 143, 96),
+		Vector3(-65, 182, 90), Vector3(-57.7, 199.7, 45), Vector3(-40, 207, 0),
+		Vector3(-22.3, 199.7, -45), Vector3(-15, 182, -90),
+		Vector3(-34, 154, -128), Vector3(-43, 130, -90), Vector3(-36.9, 115.4, -45),
+		Vector3(-22.3, 109.3, 0), Vector3(-7.7, 115.4, 45)],
 ]
 # These keys use the expanded indices. A positive bank lowers the positive side
 # of the course, toward the inside of a left turn.

@@ -8,10 +8,12 @@ const WABASH_SERVICE_LINE := Vector3i(43, 48, 52)
 const WABASH_SERVICE_LANE := Vector2(3.0, 0.65)
 const _ORIGIN := Vector2(925.0, -50.0)
 const _SAMPLE_STEP := 4.5
+const _MIN_APEX_RADIUS := 33.0
+const _WABASH_FINAL_RADIUS := 39.0
 const _KNOTS := [
 	[Vector2(0, 0), Vector2(145, 0), Vector2(200, 35), Vector2(200, 155),
 		Vector2(150, 195), Vector2(105, 150), Vector2(35, 150), Vector2(-10, 229),
-		Vector2(-130, 229), Vector2(-191, 162), Vector2(-170, 90), Vector2(-115, 55),
+		Vector2(-130, 229), Vector2(-191, 162), Vector2(-170, 90), Vector2(-115, 75),
 		Vector2(-115, 0)],
 	[Vector2(0, 0), Vector2(134, 0), Vector2(191, -52), Vector2(191, -135),
 		Vector2(145, -187), Vector2(86, -187), Vector2(48, -115), Vector2(-70, -115),
@@ -41,17 +43,28 @@ static func make(slot: int) -> Dictionary:
 	var route := PackedVector3Array([_point(points[0])])
 	var incoming := PackedVector2Array()
 	var outgoing := PackedVector2Array()
+	var arc_angles := PackedFloat32Array()
 	for k in points.size():
 		var previous: Vector2 = points[posmod(k - 1, points.size())]
 		var here: Vector2 = points[k]
 		var after: Vector2 = points[(k + 1) % points.size()]
 		var trim := minf(31.0, minf(here.distance_to(previous), here.distance_to(after)) * 0.33) if k > 0 else 0.0
+		var angle := (here - previous).angle_to(after - here)
+		var half_angle := absf(angle) * 0.5
+		var min_radius := _WABASH_FINAL_RADIUS if slot == 0 and k == points.size() - 1 else _MIN_APEX_RADIUS
+		# A quadratic pinches in the middle. Replace tight ones with tangent arcs
+		# and use more of each approach if the older trim cannot fit the radius.
+		var use_arc := k > 0 and half_angle > 0.001 and trim * pow(cos(half_angle), 2.0) < min_radius * sin(half_angle)
+		if use_arc:
+			trim = maxf(trim, min_radius * tan(half_angle))
 		incoming.append(here.move_toward(previous, trim))
 		outgoing.append(here.move_toward(after, trim))
+		arc_angles.append(angle if use_arc else 0.0)
 
 	var straights: Array[Vector2i] = []
 	var corners: Array[Vector3i] = []
 	var bank_spans: Array[Vector3] = []
+	var widened_corners: Array[Vector2i] = []
 	for k in points.size():
 		var next := (k + 1) % points.size()
 		var first := route.size() - 1
@@ -65,12 +78,18 @@ static func make(slot: int) -> Dictionary:
 			break
 		var turn_in := route.size() - 1
 		var knot: Vector2 = points[next]
-		var steps := maxi(3, ceili((incoming[next].distance_to(knot) + outgoing[next].distance_to(knot)) / _SAMPLE_STEP))
-		for step in range(1, steps + 1):
-			var phase := float(step) / steps
-			var left := incoming[next].lerp(knot, phase)
-			var right := knot.lerp(outgoing[next], phase)
-			route.append(_point(left.lerp(right, phase)))
+		var angle := arc_angles[next]
+		if angle != 0.0:
+			_append_arc(route, incoming[next], knot, outgoing[next], angle)
+			if next not in _BANK_CORNERS[slot]:
+				widened_corners.append(Vector2i(turn_in, route.size() - 1))
+		else:
+			var steps := maxi(3, ceili((incoming[next].distance_to(knot) + outgoing[next].distance_to(knot)) / _SAMPLE_STEP))
+			for step in range(1, steps + 1):
+				var phase := float(step) / steps
+				var left := incoming[next].lerp(knot, phase)
+				var right := knot.lerp(outgoing[next], phase)
+				route.append(_point(left.lerp(right, phase)))
 		var side := int(signf((knot - incoming[next]).cross(outgoing[next] - knot)))
 		if side != 0:
 			corners.append(Vector3i(turn_in, route.size() - 2, side))
@@ -107,6 +126,9 @@ static func make(slot: int) -> Dictionary:
 		var peak := (before + after) / 2
 		for i in range(before - 2, after + 2):
 			widths[i] += _envelope(i, before - 2, peak, peak + 1, after + 2, 0.55, 0.55)
+	for bend in widened_corners:
+		for i in range(bend.x - 2, bend.y + 2):
+			widths[i] += _envelope(i, bend.x - 2, bend.x + 2, bend.y - 2, bend.y + 2, 0.5, 0.5)
 
 	var devices: Array[Vector2i] = [Vector2i(flight.x, 2), Vector2i(bounce, 1), Vector2i(crest, 3)]
 	for k: int in _BOOST_STRAIGHTS[slot]:
@@ -135,6 +157,16 @@ static func decorate(slot: int, data: Dictionary, parent: Node3D) -> void:
 
 static func _point(source: Vector2) -> Vector3:
 	return Vector3(source.x + _ORIGIN.x, 0.0, source.y + _ORIGIN.y)
+
+
+static func _append_arc(route: PackedVector3Array, entry: Vector2, knot: Vector2, exit: Vector2, angle: float) -> void:
+	var tangent := entry.direction_to(knot)
+	var radius := entry.distance_to(knot) / tan(absf(angle) * 0.5)
+	var center := entry + Vector2(-tangent.y, tangent.x) * signf(angle) * radius
+	var steps := maxi(4, ceili(absf(angle) * radius / _SAMPLE_STEP))
+	for step in range(1, steps):
+		route.append(_point(center + (entry - center).rotated(angle * float(step) / steps)))
+	route.append(_point(exit))
 
 
 static func _sample(span: Vector2i, fraction: float) -> int:

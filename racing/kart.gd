@@ -873,6 +873,10 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 		if was_drifting:
 			var slip_heading := heading - _drift_sign * DRIFT_SLIP_ANGLE
 			var traction := lerpf(DRIFT_VELOCITY_TURN_RATE, 0.86, smoothstep(16.0, BOOST_SPEED, speed)) * handling.y
+			if player_steering:
+				# Let the front tires tighten a committed drift under full steering.
+				# Neutral input and countersteer still hold a wider line.
+				traction = lerpf(traction, turn_rate, smoothstep(0.35, 1.0, wheel_input * _drift_sign))
 			# Countersteer widens the arc; neither the chassis nor its momentum can
 			# straighten while the drift is held. Preserve momentum on entry only.
 			var slip_turn := angle_difference(_travel_heading, slip_heading) * _drift_sign

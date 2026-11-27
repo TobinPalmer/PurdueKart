@@ -13,14 +13,16 @@ const ROOMS := {
 const LANDMARKS := {"walc": Room.WALC, "stewart_center": Room.STEWART, "purdue_memorial_union": Room.UNION}
 
 const _WALC_GUIDES := [
-	Vector3(-12.35, -7.5, 90), Vector3(-4.5, 4.5, 0), Vector3(17.0, 4.5, 0),
-	Vector3(30.5, 15.5, 90), Vector3(30.5, 28.0, 90), Vector3(34.0, 36.8, 38),
+	Vector3(-18.0, -11.5, 90), Vector3(-13.3, -0.2, 45), Vector3(-2.0, 4.5, 0),
+	Vector3(12.0, 4.5, 0), Vector3(25.1, 9.9, 45), Vector3(30.5, 23.0, 90),
+	Vector3(35.8, 35.7, 45),
 ]
 const _STEWART_GUIDES := [
-	Vector3(0.0, 240.0, 64), Vector3(14.0, 241.0, -12), Vector3(25.0, 216.0, -90),
-	Vector3(25.0, 190.0, -90), Vector3(29.0, 167.0, -44),
-	Vector3(40.0, 162.0, 0), Vector3(51.0, 168.0, 51),
-	Vector3(56.0, 186.0, 90), Vector3(56.0, 224.0, 90),
+	Vector3(-13.6, 238.8, 45), Vector3(2.2, 243.5, 0), Vector3(18.2, 237.7, -45),
+	Vector3(25.0, 222.0, -90), Vector3(25.0, 205.0, -90),
+	Vector3(20.5, 179.0, -90), Vector3(26.4, 164.9, -45), Vector3(40.5, 159.0, 0),
+	Vector3(54.6, 164.9, 45), Vector3(60.5, 179.0, 90), Vector3(56.0, 205.0, 90),
+	Vector3(56.0, 224.0, 90),
 ]
 
 
@@ -46,9 +48,26 @@ static func active(course: int, room: Room) -> bool:
 
 static func reroute(course: int, route: PackedVector3Array) -> void:
 	if course == 0:
+		# Open the atrium entry on the outdoor side of the west portal.
+		for offset in range(1, 16):
+			var index := route.size() - offset
+			route[index].x -= 5.65 * smoothstep(-57.0, -20.15, route[index].z)
+		route[0].x = -18.0
+		# Leave room for the exit arc before the straight flight ramp.
+		route[21].x = 48.5
+		route[22].x = 50.2
 		_replace(route, 0, 21, _WALC_GUIDES)
 	else:
+		# Use the plaza beyond Stewart to open the turn between approaches.
+		for i in range(10, 27):
+			var z := route[i].z
+			route[i].x -= 18.0 * smoothstep(180.0, 228.0, z)
+			route[i].z -= 8.0 * smoothstep(193.0, 230.8, z)
 		_replace(route, 26, 50, _STEWART_GUIDES)
+		# Start the Union entrance bend earlier and carry its exit farther
+		# along the straight, keeping the portals and the interior aligned.
+		_replace(route, 62, 88, [Vector3(151.4, 236.4, -43)])
+		_replace(route, 108, 123, [Vector3(152.9, 103.3, -136)])
 
 
 static func grade(course: int, route: PackedVector3Array) -> void:

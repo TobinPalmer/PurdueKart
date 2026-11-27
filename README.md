@@ -28,7 +28,7 @@ godot4 --path .
 
 Run `./tests/track_audit.sh` from the repository root. If needed, point `GODOT` at your Godot 4.7.2 executable. The audit runs headless, takes a few minutes, and leaves your settings and records untouched.
 
-It uses keyboard events to measure acceleration, steering response and return to neutral, and the travel angle under full drift countersteer. Then twelve automated racers run every course through the real race loop. The report flags stalls, missing laps, missed gliders, repeated hard rail hits, absent pickups, and pace outside the expected range. Focused checks cover boost lanes, takeoff and landing, hazards, coins, launch timing, and all three battle modes.
+It uses keyboard events to measure acceleration, steering response and return to neutral, and the travel angle under full drift countersteer. Then twelve automated racers run every course through the real race loop. The report flags stalls, missing laps, missed gliders, repeated hard rail hits, absent pickups, and pace outside the expected range. A corner check enters each detected bend at normal top speed and looks for a clean, full-throttle drift line. Focused checks also cover boost lanes, takeoff and landing, hazards, coins, launch timing, and all three battle modes.
 
 Results go to `build/qa/track-audit/report.json` with a log for each check. The command returns a nonzero status if a check fails. Set `TRACK_SEED` to try a different race seed, `TRACK_CC` to audit another engine class, or `TRACK_REPORT_DIR` to keep reports from separate runs. The timing ranges catch handling regressions. Controller feel and visual quality still need playtesting.
 
@@ -77,7 +77,7 @@ All courses run three laps. The courses and battle arena use a more compact scal
 
 Cyan edge strips mark magnetic banks. A kart-to-kart bump on the bank gives both drivers a short boost. Narrow speed strips reward lining up on the correct side of the track. On Wabash Floodway, follow the gold-striped service lane inside the bend before the flood control gallery for an extra boost. Watch for marked service crossings where vehicles move across the driving line. On Indoor Cup courses, the green boost lane swaps sides every 3.5 race seconds. The HUD arrow predicts which side will be active when you reach the pad at your current speed. Drive over the lit chevrons to earn one boost per lap.
 
-Track coins give a small speed kick and raise normal top speed by 0.12 m/s each, up to 5% with ten. The HUD shows your count. Hard hits and recovery cost up to three coins, while track pickups respawn after eight seconds. A Medallion from an item box gives two coins. Time Trial also uses track coins. Battle keeps its own scoring. Older records stay in the save file. Bell Tower Circuit, Union Run, and Stewart Switchback have separate records for their new starts.
+Track coins give a small speed kick and raise normal top speed by 0.12 m/s each, up to 5% with ten. The HUD shows your count. Hard hits and recovery cost up to three coins, while track pickups respawn after eight seconds. A Medallion from an item box gives two coins. Time Trial also uses track coins. Battle keeps its own scoring. The widened courses use new records. Older times and ghosts stay in the save file.
 
 ### Campus interior projects
 
