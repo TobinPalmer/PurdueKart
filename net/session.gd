@@ -15,12 +15,14 @@ const EngineClass := preload("res://racing/engine_class.gd")
 const Kart := preload("res://racing/kart.gd")
 const DriverRoster := preload("res://racing/driver_roster.gd")
 const DEFAULT_PORT := 24680
+const JOIN_TIMEOUT_MS := 8000
 const SNAPSHOT_INTERVAL := 1.0 / 24.0
 const COIN_STATE_INTERVAL := 0.10
 const RECOVERY_REPEAT_TIME := 4.0 * SNAPSHOT_INTERVAL
 const CONTROL_TIMEOUT_MS := 500
 const ROWS_PER_PACKET := 4
 const MAX_SNAPSHOT_PARTS := 6
+const MAX_PENDING_SNAPSHOTS := 4
 const MAX_CONTACTS_PER_SNAPSHOT := 24
 
 var race_cc := EngineClass.DEFAULT_CC
@@ -31,11 +33,11 @@ var local_driver := DriverRoster.BUILTIN_COUNT
 var remote_driver := -1
 
 var _remote_peer := 0
+var _join_deadline_ms := 0
 var _race_id := 0
 var _snapshot_sequence := 0
 var _snapshot_timer := 0.0
-var _part_sequence := 0
-var _snapshot_parts: Array = []
+var _snapshot_parts: Dictionary[int, Array] = {}
 var _published_state := ""
 var _coin_send_timer := 0.0
 var _sent_coin_availability := PackedByteArray()
@@ -54,11 +56,18 @@ var _remote_trick := false
 
 
 func _ready() -> void:
+	set_process(false)
 	multiplayer.peer_connected.connect(_on_peer_connected)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 	multiplayer.connected_to_server.connect(_on_connected_to_server)
 	multiplayer.connection_failed.connect(_on_connection_failed)
 	multiplayer.server_disconnected.connect(_on_server_disconnected)
+
+
+func _process(_delta: float) -> void:
+	if _join_deadline_ms > 0 and Time.get_ticks_msec() >= _join_deadline_ms:
+		close()
+		connection_changed.emit(false, "Host did not respond. Check the address and try again.")
 
 
 func host_game(port: int = DEFAULT_PORT) -> Error:
@@ -81,12 +90,16 @@ func join_game(address: String, port: int = DEFAULT_PORT) -> Error:
 	var error := peer.create_client(address.strip_edges(), port, 3)
 	if error == OK:
 		is_client = true
+		_join_deadline_ms = Time.get_ticks_msec() + JOIN_TIMEOUT_MS
+		set_process(true)
 		multiplayer.multiplayer_peer = peer
 	return error
 
 
 func close() -> void:
 	var peer := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	_join_deadline_ms = 0
+	set_process(false)
 	is_host = false
 	is_client = false
 	connected = false
@@ -277,25 +290,31 @@ func _receive_transition(race_id: int, sequence: int, state: String, elapsed: fl
 
 @rpc("authority", "call_remote", "unreliable", 2)
 func _receive_snapshot_part(race_id: int, sequence: int, index: int, count: int, payload: Variant) -> void:
-	if not is_client or race_id != _race_id or sequence <= _snapshot_sequence or sequence < _part_sequence:
+	if not is_client or race_id != _race_id or sequence <= _snapshot_sequence:
 		return
 	if count < 2 or count > MAX_SNAPSHOT_PARTS or index < 0 or index >= count:
 		return
-	if sequence > _part_sequence:
-		_part_sequence = sequence
-		_snapshot_parts.clear()
-		_snapshot_parts.resize(count)
-	if count != _snapshot_parts.size():
+	# A part of the next frame can arrive before this frame's final part.
+	if not _snapshot_parts.has(sequence):
+		if _snapshot_parts.size() >= MAX_PENDING_SNAPSHOTS:
+			var oldest: int = _snapshot_parts.keys().min()
+			if sequence < oldest:
+				return
+			_snapshot_parts.erase(oldest)
+		var pending := []
+		pending.resize(count)
+		_snapshot_parts[sequence] = pending
+	var parts := _snapshot_parts[sequence]
+	if count != parts.size():
 		return
-	_snapshot_parts[index] = payload
-	if _snapshot_parts.has(null):
+	parts[index] = payload
+	if parts.has(null):
 		return
-	var header: Array = _snapshot_parts[0]
-	var effects: PackedVector4Array = _snapshot_parts.back()
+	var header: Array = parts[0]
+	var effects: PackedVector4Array = parts.back()
 	var rows := []
 	for part in range(1, count - 1):
-		rows.append_array(_snapshot_parts[part])
-	_snapshot_parts.clear()
+		rows.append_array(parts[part])
 	if not _apply_snapshot(race_id, sequence, header[0], header[1], header[2], header[3], header[4], rows, effects):
 		return
 	if header[0] != "race":
@@ -313,6 +332,9 @@ func _apply_snapshot(race_id: int, sequence: int, state: String, elapsed: float,
 	if not is_client or race_id != _race_id or sequence <= _snapshot_sequence:
 		return false
 	_snapshot_sequence = sequence
+	for pending in _snapshot_parts.keys():
+		if pending <= sequence:
+			_snapshot_parts.erase(pending)
 	item_field_received.emit(effects)
 	snapshot_received.emit(state, elapsed, countdown, go_timer, finish_times, rows)
 	return true
@@ -333,7 +355,6 @@ func _accept_driver(race_id: int) -> bool:
 
 func _reset_race_streams() -> void:
 	_snapshot_sequence = 0
-	_part_sequence = 0
 	_snapshot_parts.clear()
 	_snapshot_timer = 0.0
 	_published_state = ""
@@ -370,6 +391,8 @@ func _on_peer_disconnected(peer_id: int) -> void:
 
 func _on_connected_to_server() -> void:
 	if is_client:
+		_join_deadline_ms = 0
+		set_process(false)
 		connected = true
 		_receive_driver_selection.rpc_id(1, local_driver)
 		connection_changed.emit(true, "Connected to host")
