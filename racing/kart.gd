@@ -56,7 +56,7 @@ const DRAFT_CHARGE_DECAY := 2.5
 const DRAFT_MIN_SPEED := 10.0
 const DRAFT_CHARGE_TIME := 0.75
 const DRAFT_BOOST_TIME := 0.65
-const SOOT_DURATION := 3.25
+const SOOT_DURATION := 8.0
 const SOOT_REHIT_INTERVAL := 12.0
 const DRAFT_SPEED_KICK := 2.5
 const DRAFT_PASS_HOLD := 0.45
@@ -128,7 +128,11 @@ var coins := 0
 var _coin_loss_timer := 0.0
 var pickups_enabled := true
 var pickup_fractions := PICKUP_FRACTIONS
-var boost_time := 0.0
+var boost_time := 0.0:
+	set(value):
+		boost_time = value
+		if value > 0.0:
+			item_obscured = 0.0
 var lap_time := 0.0
 var best_lap := 0.0
 var last_lap := 0.0
@@ -410,7 +414,7 @@ func lose_coins() -> void:
 
 
 func receive_soot() -> void:
-	if finished or item_guard > 0.0 or _soot_rehit_timer > 0.0:
+	if finished or item_guard > 0.0 or boost_time > 0.0 or _soot_rehit_timer > 0.0:
 		return
 	item_obscured = SOOT_DURATION
 	_soot_rehit_timer = SOOT_REHIT_INTERVAL
@@ -485,10 +489,10 @@ func animate_remote(dt: float, moving := true) -> void:
 	_animate(dt, clampf(turn, -1.0, 1.0), moving)
 
 
-func animate_stopped(dt: float) -> void:
+func animate_stopped(dt: float, rev := 0.0) -> void:
 	_trick_pose = maxf(0.0, _trick_pose - dt)
 	_advance_contact_reaction(dt)
-	_animate(dt, 0.0, false)
+	_animate(dt, 0.0, false, rev)
 
 
 func tire_feedback() -> Vector4:
@@ -732,7 +736,7 @@ func _progressive_steer(input: float, dt: float) -> float:
 
 
 func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: bool, reset_pressed: bool,
-		trick_pressed := false) -> void:
+		trick_pressed := false, wall_dt := 0.0) -> void:
 	item_requested = false
 	if _length <= 0.0 or dt <= 0.0:
 		return
@@ -748,8 +752,9 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	_draft_drag_time = maxf(0.0, _draft_drag_time - dt)
 	_draft_pass_time = maxf(0.0, _draft_pass_time - dt)
 	item_guard = maxf(0.0, item_guard - dt)
-	item_obscured = maxf(0.0, item_obscured - dt)
-	_soot_rehit_timer = maxf(0.0, _soot_rehit_timer - dt)
+	var soot_dt := wall_dt if wall_dt > 0.0 else dt
+	item_obscured = maxf(0.0, item_obscured - soot_dt)
+	_soot_rehit_timer = maxf(0.0, _soot_rehit_timer - soot_dt)
 	item_stagger = maxf(0.0, item_stagger - dt)
 	_spinout_remaining = maxf(0.0, _spinout_remaining - dt)
 	if item_stagger <= 0.0:
@@ -1384,6 +1389,8 @@ func _update_airborne(dt: float, before: float, trick_pressed: bool, steer: floa
 					_gliding = true
 					_glide_start = trigger
 					_recovery_progress = before
+					if speed < 21.0:
+						item_obscured = 0.0
 					speed = maxf(speed, 21.0)
 					trick_pressed = trick_pressed or _glider_trick_buffer > 0.0
 				else:
@@ -1393,6 +1400,7 @@ func _update_airborne(dt: float, before: float, trick_pressed: bool, steer: floa
 	if _airborne() and not _tricked and not _trick_failed and item_stagger <= 0.0 and (trick_pressed or _bot_wants_trick(steer)):
 		_tricked = true
 		_trick_pose = TRICK_DURATION
+		item_obscured = 0.0
 		var sequence := int(_gliding)
 		_trick_style = posmod(_grid + _trick_sequences[sequence], KartMotion.GROUND.size())
 		_trick_sequences[sequence] += 1
@@ -1872,7 +1880,7 @@ func _motion_pose(dt: float, moving: bool, airborne: bool) -> Array:
 	return KartMotion.NEUTRAL
 
 
-func _animate(dt: float, steer: float, moving := true) -> void:
+func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 	_visual_age += dt
 	var grounded := _wheels_grounded()
 	var shoulder_side := _sample_chassis_feedback(dt, moving, grounded)
@@ -1915,7 +1923,8 @@ func _animate(dt: float, steer: float, moving := true) -> void:
 		MOTION_PIVOT - motion_basis * MOTION_PIVOT + Vector3.UP * (float(pose[3]) * pose_strength))
 	var curb_ripple := _shoulder_load * sin(progress * TAU / 0.61)
 	var chassis_roll := _axle_attitude.y + _corner_load * 0.11 - _contact_hit.x * recoil * 0.30 - shoulder_side * curb_ripple * 0.028
-	var chassis_pitch := _axle_attitude.x + _contact_hit.y * recoil * 0.25 - _longitudinal_load * 0.085
+	var rev_pitch := rev * (0.027 + 0.014 * sin(_visual_age * 38.0))
+	var chassis_pitch := _axle_attitude.x + _contact_hit.y * recoil * 0.25 - _longitudinal_load * 0.085 - rev_pitch
 	var compression := absf(_corner_load) * 0.026 + absf(_longitudinal_load) * 0.012
 	var chassis := Transform3D(Basis.from_euler(Vector3(chassis_pitch, _contact_yaw, chassis_roll)),
 		base_origin + Vector3.UP * (curb_ripple * 0.023 - compression))

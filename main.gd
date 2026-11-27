@@ -556,9 +556,8 @@ func _start_event(index: int, human_count: int) -> void:
 		if i < players and (not networked or i == local_index):
 			kart.handling = handling
 		if not in_battle and not _time_trial:
-			# Start a fresh field with players chasing the pack. A cup keeps each
-			# driver's finishing position when it moves on to its next course.
-			var slot := posmod(i - players, grid_size) if previous_grid.is_empty() else previous_grid.find(i)
+			# A cup uses the previous round's finishing order after the opening grid.
+			var slot := i if previous_grid.is_empty() else previous_grid.find(i)
 			kart.place_on_starting_grid(slot)
 		kart.ranked_items = not _time_trial
 		kart.pickup_seed = pickup_seed
@@ -940,13 +939,12 @@ func refresh_hud():
 				ui.show_battle_stats(screen, battle_mode, entry.points, entry.shields, battle.rules.get_time_left() / race_pace, entry.rank)
 				break
 
-func _sample_launch_inputs() -> void:
-	for i in players:
-		var throttle: float = lan.remote_throttle() if networked and i == 1 else controls(i, false)[0]
-		if throttle < LAUNCH_THROTTLE:
-			_launch_press[i] = -1.0
-		elif _launch_press[i] < 0.0:
-			_launch_press[i] = countdown
+func _sample_launch_input(driver: int, throttle: float) -> float:
+	if throttle < LAUNCH_THROTTLE:
+		_launch_press[driver] = -1.0
+	elif _launch_press[driver] < 0.0:
+		_launch_press[driver] = countdown
+	return throttle if ceili(_launch_press[driver]) == 2 else 0.0
 
 
 func _apply_launch_boosts() -> void:
@@ -973,8 +971,14 @@ func _physics_process(dt):
 	spectators.update_listener(karts[local_index].position if racing else Vector3.ZERO, racing)
 	if networked and lan.connected and state in ["grid","race","paused","results"]:
 		if lan.is_client:
+			var rev := 0.0
 			if state in ["grid","race","paused"]:
-				lan.send_controls([0,0,false,false,false] if client_overlay else controls(0, state == "race"), handling)
+				var local_controls := [0,0,false,false,false] if client_overlay else controls(0, state == "race")
+				lan.send_controls(local_controls, handling)
+				if state == "grid":
+					rev = _sample_launch_input(local_index, local_controls[0])
+					if client_overlay: audio.engine(0,false)
+					else: audio.drive(karts, [local_index], [0.0, rev])
 			if state == "race":
 				if client_overlay: audio.engine(0,false)
 				else: audio.drive(karts,[local_index])
@@ -983,7 +987,10 @@ func _physics_process(dt):
 				kart.position = kart.position.lerp(rows[i][0], 1-exp(-25*dt))
 				kart.heading = lerp_angle(kart.heading, rows[i][1], 1-exp(-25*dt))
 				kart.rotation.y = kart.heading
-				kart.animate_remote(dt * race_pace, state == "race")
+				if state == "grid":
+					kart.animate_stopped(dt, rev if i == local_index else 0.0)
+				else:
+					kart.animate_remote(dt * race_pace, state == "race")
 			course_obstacles.animate(elapsed * race_pace)
 			Kart.update_item_visuals(karts)
 			update_camera(0,dt)
@@ -996,13 +1003,18 @@ func _physics_process(dt):
 		cameras[0].position = center + Vector3(36 * cos(menu_angle), 29, 36 * sin(menu_angle)) * CourseRoute.WORLD_SCALE
 		cameras[0].look_at(center)
 	elif state == "grid":
-		for kart in karts:
-			kart.animate_stopped(dt)
-		audio.drive(karts,[0,1] if players==2 and not networked else [0])
 		# The guest starts sending controls after it has built this race's grid.
-		if networked and lan.is_host and not lan.remote_grid_ready():
+		var ready := not networked or lan.remote_grid_ready()
+		var revs := [0.0, 0.0]
+		if ready:
+			for i in players:
+				var throttle: float = lan.remote_throttle() if networked and i == 1 else controls(i, false)[0]
+				revs[i] = _sample_launch_input(i, throttle)
+		for i in karts.size():
+			karts[i].animate_stopped(dt, revs[i] if i < players else 0.0)
+		audio.drive(karts, [0,1] if players == 2 and not networked else [0], revs)
+		if not ready:
 			return
-		_sample_launch_inputs()
 		var prev := ceili(countdown)
 		countdown -= dt
 		if countdown <= 0:
@@ -1049,7 +1061,7 @@ func _step_race(dt: float, wall_dt: float) -> void:
 		var kart = karts[i]
 		if finish_times.has(i):
 			if not in_battle and kart.finished:
-				kart.step(dt, 0.0, 0.0, false, false, false)
+				kart.step(dt, 0.0, 0.0, false, false, false, false, wall_dt)
 			else:
 				kart.animate_stopped(dt)
 			continue
@@ -1066,7 +1078,7 @@ func _step_race(dt: float, wall_dt: float) -> void:
 		var old_progress: float = kart.progress
 		loads[i] = cmd[0] if i<players else clampf(kart.speed/18.0,0.3,1)
 		var was_tricking: bool = kart._trick_pose > 0.0
-		kart.step(dt,cmd[0],cmd[1],cmd[2],cmd[3],false,cmd.size() > 5 and cmd[5])
+		kart.step(dt,cmd[0],cmd[1],cmd[2],cmd[3],false,cmd.size() > 5 and cmd[5],wall_dt)
 		if i < players and cmd.size() > 6:
 			rearward_items[i] = int(cmd[3] and cmd[6])
 		if i < players and (not networked or i == local_index) and not was_tricking and kart._trick_pose > 0.0:

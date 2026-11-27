@@ -44,7 +44,7 @@ Results go to `build/qa/track-audit/report.json` with a log for each check. The 
 | Air trick | Space (or Q) | Shift (or Ctrl) | RB / R1 |
 | Pause | Escape | Escape | Start |
 
-For the strongest launch boost, press and hold accelerate just after **2** appears. Keep holding through **GO**. Holding from **3** makes the kart bog down briefly off the line.
+For the strongest launch boost, press and hold accelerate just after **2** appears. The engine revs and the kart rocks slightly when the press is timed correctly. Keep holding through **GO**. Holding from **3** makes the kart bog down briefly off the line.
 
 Solo and split-screen races pause when the game window loses focus. Resume them from the pause menu.
 
@@ -54,7 +54,7 @@ The arrow keys also drive in Solo and LAN. To slide, turn while holding the drif
 
 Drive over track pads to boost, bounce, or deploy your glider. Tap Space (Shift for Player 2, RB / R1 on controller) as you take off or while airborne for a boost on a clean landing. On a glider ramp, a tap just before takeoff starts the trick animation and gives a speed burst as the glider opens. Shell-style projectiles and dropped markers spin the kart to a stop. Other item hits slow you down. Service-vehicle collisions and hard head-on wall impacts can bring you to a stop. Follow another kart’s wake to fill the **Slipstream** meter and earn a passing boost. The wake is wider farther back, where it charges more slowly. Briefly weaving out of the wake drains the meter gradually.
 
-Collect track pickups to hold up to two items. The first row is at least 60 m beyond the starting line. Use Item spends one charge from the active slot. Hold **Look Behind** while using Bank Shot, Route Finder, Rally Volley, or Return Disc to fire rearward. Their multi-charge variants can also fire rearward. The driver holds the active item in their right hand. When its charges run out, the **Next** item moves into its place. The front three mostly get defense, traps, and short boosts. Drivers farther back are more likely to draw strong catch-up items. Use Safety Flag to block hits or Bell Burst to clear nearby hazards. A CPU can spend a held Soot Cloud after the opening stretch to splatter a rival’s view. The lower part of the road stays visible, and the soot fades in place. Each driver gets a break before another cloud can obscure their view. Press **M** to toggle the soundtrack. Each course saves its best race time locally.
+Collect track pickups to hold up to two items. The first row is at least 60 m beyond the starting line. Use Item spends one charge from the active slot. Hold **Look Behind** while using Bank Shot, Route Finder, Rally Volley, or Return Disc to fire rearward. Their multi-charge variants can also fire rearward. The driver holds the active item in their right hand. When its charges run out, the **Next** item moves into its place. The front three mostly get defense, traps, and short boosts. Drivers farther back are more likely to draw strong catch-up items. Use Safety Flag to block hits or Bell Burst to clear nearby hazards. A CPU can spend a held Soot Cloud after the opening stretch to splatter a rival’s view. The lower part of the road stays visible. A boost or successful trick clears the soot early. Otherwise it fades in place over eight race seconds. Each driver gets a break before another cloud can obscure their view. Press **M** to toggle the soundtrack. Each course saves its best race time locally.
 
 Open **Handling** from the main menu or pause screen to adjust steering speed, drift turn speed, and how much speed you retain in a slide. Each setting runs from 60% to 140% and saves on your device. Steering at the new 100% feels like the former 80%. In LAN play, the host applies each driver’s settings to their own kart.
 
@@ -101,7 +101,7 @@ Choose **Engine Class** in the main menu. 50cc runs at 70% speed, 100cc at 85%, 
 
 ## AI opponents
 
-Each race starts 12 racers in two diagonal rows of six. CPUs look for an open line around slower starters before settling into their race lines. The field has a mix of Rookie, Standard, and Expert CPUs. Expert CPUs earn a modest boost at GO, the same boost players can earn with launch timing. Rookies take less precise lines, enter drifts less often, and skip most trick opportunities. Experts drive cleaner lines and attempt tricks on more ramps. Standard drivers fall between them. Standard and Expert CPUs look for a clear passing line when a slipstream boost is nearly ready. The mix applies to Solo, split screen, and LAN races, including Grand Prix.
+Each race starts 12 racers in two diagonal rows of six. Human drivers take the front spots on a fresh grid. CPUs look for an open line around slower starters before settling into their race lines. The field has a mix of Rookie, Standard, and Expert CPUs. Expert CPUs earn a modest boost at GO, the same boost players can earn with launch timing. Rookies take less precise lines, enter drifts less often, and skip most trick opportunities. Experts drive cleaner lines and attempt tricks on more ramps. Standard drivers fall between them. Standard and Expert CPUs look for a clear passing line when a slipstream boost is nearly ready. The mix applies to Solo, split screen, and LAN races, including Grand Prix.
 
 ## Time Trial
 

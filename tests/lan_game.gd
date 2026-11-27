@@ -340,6 +340,9 @@ func _client() -> void:
 		_fail("Client did not see 2 on the replay grid")
 		return
 	_set_key(KEY_W, true)
+	if not await _wait_until(func(): return _game.state == "grid" and _game.audio._voices[1].throttle > 0.0):
+		_fail("The guest did not get its countdown rev before GO")
+		return
 	if not await _wait_until(func(): return _game.state == "race" and _check_lan_driver_models()):
 		_fail("Replay did not reach the race with both selected drivers")
 		return

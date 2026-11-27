@@ -200,8 +200,8 @@ func _check_round(course: int, round_index: int, prior_results: Array) -> bool:
 		and is_zero_approx(_game.elapsed), "Grid restores only earlier rounds (%s)" % [prior_results]):
 		return false
 	if prior_results.is_empty():
-		return _check(_game.race_place(0) == 11 and _game.race_place(1) == 12,
-			"The first Grand Prix grid puts both human drivers at the back")
+		return _check(_game.race_place(0) == 1 and _game.race_place(1) == 2,
+			"The first Grand Prix grid puts both human drivers at the front")
 	if not _check(not _game.ui._hud[0].cup_projection.visible, "Grid hides any previous projection"):
 		return false
 	for grid_slot in FIRST_ORDER.size():

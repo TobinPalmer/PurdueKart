@@ -21,6 +21,12 @@ func _run() -> void:
 	_key(KEY_W, true)
 	_advance_until(game, 2, 1.77)
 	_key(KEY_UP, true)
+	var start_position: Vector3 = game.karts[1].position
+	game._physics_process(STEP)
+	_check(game.audio._voices[0].throttle == 0.0 and game.audio._voices[1].throttle > 0.0,
+		"Only the correctly timed driver hears the countdown rev")
+	_check(game.karts[1]._shell.rotation.x < game.karts[1]._axle_attitude.x - 0.01
+		and game.karts[1].position == start_position, "The chassis rocks without moving off the grid")
 	_advance_until(game, 1)
 	_check(game.karts[1].speed == 0.0 and game.karts[1].boost_time == 0.0,
 		"Racers stay stationary before GO")
@@ -61,6 +67,7 @@ func _run() -> void:
 	game._physics_process(STEP)
 	_key(KEY_UP, false)
 	_advance_until(game, 1)
+	_check(game.audio._voices[1].throttle == 0.0, "Releasing throttle cancels the countdown rev")
 	_key(KEY_W, true)
 	_advance_until(game, 0)
 	_check(game.karts[0].boost_time == 0.0 and game.karts[1].boost_time == 0.0,
@@ -89,11 +96,10 @@ func _check_grid_traffic(game: Node, player_count: int, race_seed: int, seconds:
 		seed(race_seed)
 		game.start_race(course, player_count)
 		var title: String = game.campus.titles[course]
-		for i in game.karts.size():
+		for i: int in game.karts.size():
 			var kart = game.karts[i]
-			var slot := posmod(i - player_count, game.karts.size())
-			var column := slot % 6
-			var distance := -1.5 - 11.1 * floorf(slot / 6.0) - 2.15 * column
+			var column := i % 6
+			var distance := -1.5 - 11.1 * floorf(i / 6.0) - 2.15 * column
 			var opening := minf(3.05, kart._corridor_radius(distance) * 0.92)
 			_check(is_equal_approx(kart.progress, distance)
 				and is_equal_approx(kart._bot_offset, opening * (1.0 - column * 0.4)),
@@ -101,10 +107,8 @@ func _check_grid_traffic(game: Node, player_count: int, race_seed: int, seconds:
 			_check(absf(kart._bot_offset) < kart._corridor_radius(kart.progress), title + " grid stays inside the road")
 			for j in range(i + 1, game.karts.size()):
 				_check(Kart._contact_displacement(kart, game.karts[j]).is_zero_approx(), title + " grid slots do not overlap")
-		for i in game.karts.size():
-			game.karts[i].place_on_starting_grid(i)
 		_advance_until(game, 0)
-		# Simulate a later round with stalled players on the front of the grid.
+		# The CPUs must pass human drivers who leave the controls alone.
 		for frame in roundi(seconds / STEP):
 			game._physics_process(STEP)
 		var slowest_progress := INF

@@ -43,6 +43,7 @@ func _run() -> void:
 	_charge_and_reserve()
 	_pit_kit()
 	_soot_uses()
+	_soot_clears_on_boost_or_trick()
 	_counterplay()
 	_steal_and_hop()
 	for item in Catalog.ITEMS:
@@ -241,7 +242,10 @@ func _soot_uses() -> void:
 	var remaining := target.item_obscured
 	_expect(other_cpu.store_item("Chalk Cloud") and Rules.release(_field, _karts, 2, _apply_hit)
 		and target.item_obscured == remaining, "Overlapping soot cannot extend the effect")
-	for tick in 240:
+	for tick in 444:
+		target.step(TICK * 1.30, 0.0, 0.0, false, false, false, false, TICK)
+	_expect(target.item_obscured > 0.0, "Uncleared soot lasts almost eight seconds in a faster engine class")
+	for tick in 36:
 		target.step(TICK, 0.0, 0.0, false, false, false)
 	_expect(cpu.store_item("Chalk Cloud") and Rules.release(_field, _karts, 1, _apply_hit)
 		and target.item_obscured == 0.0, "The view stays clear immediately after the cloud clears")
@@ -260,6 +264,21 @@ func _soot_uses() -> void:
 		human.consume_item()
 	_expect(human.store_item("Chalk Cloud") and not Rules.release(_field, _karts, 0, _apply_hit)
 		and _karts[1].item_obscured == 0.0, "A human cannot release a Soot Cloud")
+
+
+func _soot_clears_on_boost_or_trick() -> void:
+	_reset()
+	var target := _karts[0]
+	target.receive_soot()
+	_expect(target.store_item("Turbo Trio") and _press(0)
+		and target.boost_time > 0.0 and target.item_obscured == 0.0,
+		"An item boost immediately clears soot")
+	var airborne := _karts[1]
+	airborne.receive_soot()
+	airborne._air_height = 1.0
+	airborne.step(TICK, 0.0, 0.0, false, false, false, true)
+	_expect(airborne._tricked and airborne.boost_time == 0.0 and airborne.item_obscured == 0.0,
+		"An aerial trick clears soot before the landing boost")
 
 
 func _counterplay() -> void:
