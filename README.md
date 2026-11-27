@@ -46,7 +46,7 @@ Results go to `build/qa/track-audit/report.json` with a log for each check. The 
 
 For the strongest launch boost, press and hold accelerate just after **2** appears. The engine revs and the kart rocks slightly when the press is timed correctly. Keep holding through **GO**. Holding from **3** makes the kart bog down briefly off the line.
 
-Solo and split-screen races pause when the game window loses focus. Resume them from the pause menu.
+Solo and split-screen races pause when the game window loses focus. The countdown resumes when you return to the window. During the race, resume from the pause menu.
 
 The driver picker shows each driver's weight class. Heavier drivers move less when karts bump.
 

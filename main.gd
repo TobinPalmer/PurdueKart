@@ -71,6 +71,7 @@ var finish_times := {}
 var race_world: World3D
 var state := "menu"
 var previous_state := ""
+var _resume_grid_on_focus := false
 var course := 0
 var selected_cc := EngineClass.DEFAULT_CC
 var race_cc := EngineClass.DEFAULT_CC
@@ -107,6 +108,7 @@ var _ghost_layout := 0
 func _ready():
 	Input.joy_connection_changed.connect(_on_pad_connection_changed)
 	get_window().focus_exited.connect(_on_window_focus_exited)
+	get_window().focus_entered.connect(_on_window_focus_entered)
 	if not records_path.is_empty() and FileAccess.file_exists(records_path): records.load(records_path)
 	add_child(screens)
 	screens.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -633,9 +635,15 @@ func _input(event):
 
 func _on_window_focus_exited() -> void:
 	if not networked and state in ["grid", "race"]:
-		_pause_race()
+		_pause_race(state == "grid")
 
-func _pause_race() -> void:
+func _on_window_focus_entered() -> void:
+	if _resume_grid_on_focus and state == "paused":
+		resume_race()
+	_resume_grid_on_focus = false
+
+func _pause_race(resume_grid_on_focus := false) -> void:
+	_resume_grid_on_focus = resume_grid_on_focus
 	previous_state = state
 	state = "paused"
 	_pending_presses.fill(0)
@@ -646,6 +654,7 @@ func _pause_race() -> void:
 	audio.engine(0,false)
 
 func resume_race():
+	_resume_grid_on_focus = false
 	if networked and lan.is_client:
 		client_overlay = false
 		ui.hide_pause()

@@ -18,6 +18,19 @@ func _run() -> void:
 	game.set_physics_process(false)
 
 	game.start_race(0, 2)
+	root.focus_exited.emit()
+	game._physics_process(STEP)
+	_check(game.state == "paused" and game.countdown == 3.0,
+		"The countdown waits while the local game loses focus")
+	root.focus_entered.emit()
+	game._physics_process(STEP)
+	_check(game.state == "grid" and game.countdown < 3.0,
+		"Returning to the game resumes a focus-paused countdown")
+	game._pause_race()
+	root.focus_exited.emit()
+	root.focus_entered.emit()
+	_check(game.state == "paused", "Focus changes preserve a manual pause during the countdown")
+	game.resume_race()
 	_key(KEY_W, true)
 	_advance_until(game, 2, 1.77)
 	_key(KEY_UP, true)
