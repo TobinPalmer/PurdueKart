@@ -26,6 +26,13 @@ const MODELS := [
 ]
 const BUILTIN_NAMES := ["Gold Rush", "Riptide", "Redline", "Afterglow", "Limewire", "Silver Arrow"]
 const TOTAL := 18
+enum Weight { LIGHT, MIDDLE, HEAVY }
+const WEIGHTS := [
+	Weight.MIDDLE, Weight.MIDDLE, Weight.LIGHT, Weight.LIGHT, Weight.HEAVY, Weight.HEAVY,
+	Weight.LIGHT, Weight.MIDDLE, Weight.HEAVY, Weight.MIDDLE, Weight.HEAVY, Weight.LIGHT,
+	Weight.HEAVY, Weight.MIDDLE, Weight.LIGHT, Weight.HEAVY, Weight.LIGHT, Weight.MIDDLE,
+]
+const CONTACT_MASS := [0.82, 1.0, 1.22]
 
 
 static func name_for(driver: int) -> String:
@@ -40,3 +47,11 @@ static func model_for(driver: int) -> PackedScene:
 
 static func club_for(driver: int) -> String:
 	return CLUBS[clampi(driver - BUILTIN_COUNT, 0, CLUBS.size() - 1)] if driver >= BUILTIN_COUNT else "Campus Circuit"
+
+
+static func contact_mass_for(driver: int) -> float:
+	return CONTACT_MASS[WEIGHTS[driver]]
+
+
+static func weight_name_for(driver: int) -> String:
+	return ["Lightweight", "Middleweight", "Heavyweight"][WEIGHTS[driver]]

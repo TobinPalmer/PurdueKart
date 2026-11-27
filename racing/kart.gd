@@ -18,8 +18,12 @@ const BODYWORK := [
 
 const RACE_LAPS := 3
 const RACE_GRID_SIZE := 12
-const START_LANE_WIDTH := 2.1
-const START_LANE_END := 16.0
+const START_FRONT_DISTANCE := -1.5
+const START_SLOTS_PER_ROW := 6
+const START_SLOT_SPACING := 2.15
+const START_ROW_SPACING := 11.1
+const START_LANE_WIDTH := 3.05
+const START_LANE_END := 20.0
 const TOP_SPEED := 24.0
 const MAX_COINS := 10
 const COIN_SPEED := 0.12
@@ -33,6 +37,7 @@ const RAIL_MARKER_DEPTH := 0.11
 const MAX_SWEEP_STEP := 0.55
 const CONTACT_HALF_WIDTH := 0.86
 const CONTACT_HALF_LENGTH := 1.18
+const CONTACT_CORNER_CUT := 0.32
 const CONTACT_DURATION := 0.48
 const RAIL_STOP_THRESHOLD := 0.72
 const RAIL_STOP_DURATION := 0.60
@@ -165,13 +170,14 @@ var bot_skill: BotSkill = BotSkill.STANDARD
 var _grid := 0
 var _bot_lane := 0
 var _start_lane := 0
+var _start_offset := 0.0
 var _bot_offset := 0.0
 var _drift_sign := 0.0
-var _boost_before_drift_release := -1.0
 var _travel_heading := 0.0
 var _steer_response := 0.0
 var _contact_velocity := Vector3.ZERO
 var _contact_hit := Vector4.ZERO
+var launch_bog_time := 0.0
 var _grip_time := 0.0
 var _draft_drag_time := 0.0
 var _slipstream_requested := false
@@ -250,6 +256,7 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_m
 	_bot_lane = _preferred_bot_lane()
 	_start_lane = _bot_lane
 	_bot_offset = _bot_lane * 1.5
+	_start_offset = _bot_offset
 	speed = 0.0
 	lap = 1
 	finished = false
@@ -290,10 +297,10 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_m
 	_item_count = 0
 	drift_charge = 0.0
 	_drift_sign = 0.0
-	_boost_before_drift_release = -1.0
 	_steer_response = 0.0
 	_contact_velocity = Vector3.ZERO
 	_contact_hit = Vector4.ZERO
+	launch_bog_time = 0.0
 	_recovery_progress = -1.5 - floorf(grid * 0.5) * 3.6
 	progress = _recovery_progress
 	_place_on_route(progress, _bot_offset)
@@ -301,12 +308,16 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_m
 
 
 func place_on_starting_grid(slot: int) -> void:
-	var column := slot % 3
-	_start_lane = [-1, 1, 0][column]
+	# Each row steps diagonally across the straight, opening six lines off the grid.
+	var column := slot % START_SLOTS_PER_ROW
+	var row := floori(float(slot) / START_SLOTS_PER_ROW)
+	progress = START_FRONT_DISTANCE - row * START_ROW_SPACING - column * START_SLOT_SPACING
+	var across := 1.0 - 2.0 * float(column) / (START_SLOTS_PER_ROW - 1)
+	_start_lane = roundi(across)
 	_bot_lane = _start_lane
-	progress = -1.5 - floorf(slot / 3.0) * 4.8 - [0.0, 0.9, 2.4][column]
 	_recovery_progress = progress
-	_bot_offset = _start_lane * minf(START_LANE_WIDTH, _corridor_radius(progress) * 0.76)
+	_start_offset = across * minf(START_LANE_WIDTH, _corridor_radius(progress) * 0.92)
+	_bot_offset = _start_offset
 	_place_on_route(progress, _bot_offset)
 
 
@@ -604,17 +615,30 @@ static func resolve_contacts(karts: Array, impact_callback: Callable = Callable(
 				continue
 			var planar_normal := displacement.normalized()
 			var normal := Vector3(planar_normal.x, 0.0, planar_normal.y)
-			var separation := normal * minf(displacement.length() * 0.44, 0.25)
-			a._constrain_contact(-separation)
-			b._constrain_contact(separation)
+			var mass_a := DriverRoster.contact_mass_for(a.get_driver_model())
+			var mass_b := DriverRoster.contact_mass_for(b.get_driver_model())
+			var share_a := 2.0 * mass_b / (mass_a + mass_b)
+			var share_b := 2.0 - share_a
+			var separation := normal * minf(displacement.length() * 0.49, 0.32)
+			a._constrain_contact(-separation * share_a)
+			b._constrain_contact(separation * share_b)
 			var relative_velocity: Vector3 = a._planar_velocity() - b._planar_velocity()
 			var closing := relative_velocity.dot(normal)
 			if closing < 1.8:
 				continue
-			var impulse := minf(closing * 0.24, 4.2)
-			var strength := clampf(closing * 0.052, 0.0, 1.0)
-			a._apply_contact_impulse(-normal, impulse, strength)
-			b._apply_contact_impulse(normal, impulse, strength)
+			var impulse := minf(closing * 0.20, 3.3)
+			var strength := minf(0.64, 0.09 + closing * 0.035)
+			var impulse_axis := normal
+			if a.speed > 4.0 and b.speed > 4.0 and absf(angle_difference(a._travel_heading, b._travel_heading)) > 2.5:
+				var forward := Vector3(sin(a._travel_heading), 0.0, cos(a._travel_heading))
+				if absf(normal.dot(forward)) > 0.85:
+					# Give opposing centerline karts a way around one another.
+					var lateral := Vector3(normal.z, 0.0, -normal.x)
+					if (b.position - a.position).dot(lateral) < -0.025:
+						lateral = -lateral
+					impulse_axis = (normal * 0.24 + lateral).normalized()
+			a._apply_contact_impulse(-impulse_axis, impulse * share_a, minf(strength * share_a, 0.72))
+			b._apply_contact_impulse(impulse_axis, impulse * share_b, minf(strength * share_b, 0.72))
 			if closing > 2.6 and a._on_magnetic_bank() and b._on_magnetic_bank():
 				a._magnetic_bump()
 				b._magnetic_bump()
@@ -634,21 +658,26 @@ func _magnetic_bump() -> void:
 	boost_time = maxf(boost_time, 0.42)
 
 
-## The chassis poses define the centers and axes. The separating axis test
-## approximates the visible bumpers and wheel track in the horizontal plane.
+## Use the driving pose for separation so animation recoil cannot trigger another hit.
+## Inset the bumper corners so an offset rear hit slides karts away from each other.
 static func _contact_displacement(a: Node3D, b: Node3D) -> Vector2:
-	var a_pose: Vector3 = a._contact_pose()
-	var b_pose: Vector3 = b._contact_pose()
-	var center_delta := Vector2(b_pose.x - a_pose.x, b_pose.y - a_pose.y)
-	var forward_a := Vector2(sin(a_pose.z), cos(a_pose.z))
-	var forward_b := Vector2(sin(b_pose.z), cos(b_pose.z))
+	var centers: Vector3 = b.position - a.position
+	var center_delta := Vector2(centers.x, centers.z)
+	var forward_a := Vector2(sin(a.heading), cos(a.heading))
+	var forward_b := Vector2(sin(b.heading), cos(b.heading))
 	var right_a := Vector2(forward_a.y, -forward_a.x)
 	var right_b := Vector2(forward_b.y, -forward_b.x)
 	var minimum := INF
 	var normal := Vector2.ZERO
-	for axis: Vector2 in [right_a, forward_a, right_b, forward_b]:
-		var support := CONTACT_HALF_WIDTH * (absf(axis.dot(right_a)) * a.scale.x + absf(axis.dot(right_b)) * b.scale.x)
-		support += CONTACT_HALF_LENGTH * (absf(axis.dot(forward_a)) * a.scale.z + absf(axis.dot(forward_b)) * b.scale.z)
+	for axis: Vector2 in [right_a, forward_a, right_b, forward_b,
+			(right_a + forward_a).normalized(), (right_a - forward_a).normalized(),
+			(right_b + forward_b).normalized(), (right_b - forward_b).normalized()]:
+		var a_width := absf(axis.dot(right_a)) * a.scale.x
+		var b_width := absf(axis.dot(right_b)) * b.scale.x
+		var a_length := absf(axis.dot(forward_a)) * a.scale.z
+		var b_length := absf(axis.dot(forward_b)) * b.scale.z
+		var support := CONTACT_HALF_WIDTH * (a_width + b_width) + CONTACT_HALF_LENGTH * (a_length + b_length)
+		support -= CONTACT_CORNER_CUT * (minf(a_width, a_length) + minf(b_width, b_length))
 		var along := center_delta.dot(axis)
 		var penetration := support - absf(along)
 		if penetration <= 0.0:
@@ -657,12 +686,6 @@ static func _contact_displacement(a: Node3D, b: Node3D) -> Vector2:
 			minimum = penetration
 			normal = -axis if along < 0.0 else axis
 	return normal * minimum
-
-
-func _contact_pose() -> Vector3:
-	var chassis := _contact_shell * Vector3(0.0, 0.38, 0.0)
-	var center := position + Basis(Vector3.UP, heading) * (chassis * scale)
-	return Vector3(center.x, center.z, heading + _contact_yaw)
 
 
 func _planar_velocity() -> Vector3:
@@ -674,22 +697,16 @@ func _apply_contact_impulse(normal: Vector3, magnitude: float, strength: float) 
 		return
 	var forward := Vector3(sin(heading), 0.0, cos(heading))
 	var longitudinal := normal.dot(forward)
+	# A glance mostly moves the kart sideways. Keep a rear-end collision readable
+	# without letting a series of contacts take away the driver's momentum.
+	var speed_change := longitudinal * magnitude
 	if speed >= 0.0:
-		speed = clampf(speed + longitudinal * magnitude, 0.0, maxf(speed, BOOST_SPEED))
+		speed = clampf(speed + speed_change, speed * 0.89, maxf(speed, BOOST_SPEED))
 	else:
-		speed = clampf(speed + longitudinal * magnitude, -6.0, 0.0)
-	_contact_velocity = (_contact_velocity + (normal - forward * longitudinal) * magnitude).limit_length(4.4)
+		speed = clampf(speed + speed_change, -6.0, speed * 0.89)
+	_contact_velocity = (_contact_velocity + (normal - forward * longitudinal) * magnitude).limit_length(3.6)
 	var lateral := normal.dot(Vector3(forward.z, 0.0, -forward.x))
 	_begin_contact_reaction(Vector2(lateral, longitudinal), strength)
-	if strength >= 0.2:
-		drifting = false
-		drift_charge = 0.0
-		_trick_failed = _airborne()
-		_trick_pose = 0.0
-		_glider_trick_buffer = 0.0
-		if _boost_before_drift_release >= 0.0:
-			boost_time = _boost_before_drift_release
-			_boost_before_drift_release = -1.0
 
 
 func _begin_contact_reaction(axis: Vector2, strength: float) -> void:
@@ -716,13 +733,13 @@ func _progressive_steer(input: float, dt: float) -> float:
 func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: bool, reset_pressed: bool,
 		trick_pressed := false) -> void:
 	item_requested = false
-	_boost_before_drift_release = -1.0
 	if _length <= 0.0 or dt <= 0.0:
 		return
 	wall_impact = 0.0
 	_coin_loss_timer = maxf(0.0, _coin_loss_timer - dt)
 	_advance_contact_reaction(dt)
 	_magnetic_cooldown = maxf(0.0, _magnetic_cooldown - dt)
+	launch_bog_time = maxf(0.0, launch_bog_time - dt)
 	_contact_velocity *= exp(-dt * 7.0)
 	slipstream_time = maxf(0.0, slipstream_time - dt)
 	if slipstream_time == 0.0:
@@ -812,8 +829,14 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 		var boost_floor := 0.0
 		if boost_time > 0.0 and (not _bot or finished) and item_autopilot <= 0.0:
 			boost_floor = 1.0
+		var acceleration := 25.0 if boost_time > 0.0 else 13.0
+		if launch_bog_time > 0.0 and boost_time <= 0.0:
+			acceleration *= 0.16
+		if _bot and not battle_mode and total_time < 2.2 and boost_time <= 0.0:
+			# Different reactions off the line stretch the pack before it converges.
+			acceleration *= lerpf(0.78, 1.0, float(bot_skill) / BotSkill.EXPERT)
 		speed = move_toward(speed, speed_limit * maxf(throttle, boost_floor),
-			dt * (25.0 if boost_time > 0.0 else 13.0))
+			dt * acceleration)
 	else:
 		speed = move_toward(speed, 0.0, dt * 7.0)
 
@@ -863,9 +886,6 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	if drifting:
 		_charge_corner(entry_progress, entry_heading)
 	elif release_charge >= MIN_DRIFT_CHARGE and not touched_rail:
-		# Kart-to-kart contacts resolve after this step. Let a crash on this
-		# tick revoke the drift reward while preserving any existing boost.
-		_boost_before_drift_release = boost_time
 		boost_time = maxf(boost_time, 0.46 if release_charge < FULL_DRIFT_CHARGE else 1.0)
 	_update_airborne(dt, entry_progress, trick_pressed, steer)
 	rotation.y = heading
@@ -927,19 +947,27 @@ func _drive_bot(dt: float) -> Vector4:
 	var bend := maxf(absf(near_turn), absf(entry_turn) * 0.85)
 	var offset := _route_offset(position, progress, tangent)
 	var room := _corridor_radius()
-	var lane_width := minf(4.5 if battle_collect_tokens else 1.8, room * 0.76)
+	var lane_width := minf(4.5 if battle_collect_tokens else (1.8 if battle_mode else 2.65), room * 0.76)
 	# Preserve spacing from the grid while the pack is still accelerating.
-	var launching := not battle_mode and lap == 1 and progress < START_LANE_END and total_time < 4.0
-	var launch_weight := 1.0 - smoothstep(4.0, START_LANE_END, progress) if launching else 0.0
-	lane_width = lerpf(lane_width, minf(START_LANE_WIDTH, room * 0.76), launch_weight)
+	var launching := not battle_mode and lap == 1 and progress < START_LANE_END and total_time < 5.0
+	var launch_weight := 1.0 - smoothstep(7.0, START_LANE_END, progress) if launching else 0.0
+	lane_width = lerpf(lane_width, minf(START_LANE_WIDTH, room * 0.88), launch_weight)
 	var preferred := _start_lane if launching else _preferred_bot_lane()
 	var use_wake := not launching and not battle_mode and bot_skill != BotSkill.ROOKIE \
 		and not _airborne() and bend < 0.17 and room > 2.35
+	if use_wake and draft_target >= 0:
+		lane_width = minf(1.8, room * 0.76)
 	var attempting_pass := use_wake and (draft_charge > 0.32 or _draft_pass_time > 0.0)
+	var drafting := use_wake and (draft_target >= 0 or attempting_pass)
 	if attempting_pass:
 		var pass_width := minf(2.38, room * 0.76)
 		lane_width = lerpf(lane_width, pass_width, smoothstep(0.32, 0.65, draft_charge) if _draft_pass_time <= 0.0 else 1.0)
-	var lane_costs := Vector3(absf(-1.0 - preferred), 1.0, absf(1.0 - preferred)) * lerpf(0.24, 0.8, launch_weight)
+	var lane_offsets := Vector3(-lane_width, 0.0, lane_width)
+	lane_offsets[_start_lane + 1] = lerpf(lane_offsets[_start_lane + 1],
+		clampf(_start_offset, -room * 0.92, room * 0.92), launch_weight)
+	lane_offsets *= lerpf(1.0, 0.72, clampf(bend, 0.0, 1.0))
+	var lane_costs := Vector3(absf(-1.0 - preferred), float(absi(preferred)), absf(1.0 - preferred)) * 0.24
+	lane_costs[preferred + 1] -= launch_weight * 2.1
 	var following_pace := 1.0
 	var can_draft := false
 	var clear_ahead := true
@@ -957,19 +985,25 @@ func _drive_bot(dt: float) -> Vector4:
 		if gap < traffic_range or (launching and gap < 18.0):
 			var weight := clampf(1.2 - absf(gap) / traffic_range, 0.0, 1.0)
 			for lane in 3:
-				var separation := absf((lane - 1.0) * lane_width - rival_offset)
+				var separation := absf(lane_offsets[lane] - rival_offset)
 				lane_costs[lane] += weight * maxf(0.0, 2.5 - separation)
+				if not battle_mode and not use_wake and absf(gap) < 6.0:
+					lane_costs[lane] += (1.0 - absf(gap) / 6.0) * maxf(0.0, 2.1 - separation)
+				if not battle_mode and gap > 0.0 and gap < 14.0 and rival._stopped_by_hit():
+					lane_costs[lane] += 3.5 * maxf(0.0, 1.6 - separation)
 				if attempting_pass and gap > -3.0 and gap < 13.0:
 					# Reserve room for karts already beside us as well as the driver ahead.
 					lane_costs[lane] += 3.2 * maxf(0.0, 1.8 - separation)
 				if launching and gap > 0.0 and separation < 1.5 and (
-						(not rival._bot and gap < 17.0) or (total_time > 0.9 and gap < 8.0)):
+						(not rival._bot and gap < 17.0) or (total_time > 0.7 and gap < 8.0)):
 					# Take an open column around a slow starter before braking for it.
 					lane_costs[lane] += clampf((9.0 - rival.speed) * 1.15, 0.0, 10.0)
 		if gap > 0.0 and absf(offset - rival_offset) < lerpf(1.9, 1.5, launch_weight):
 			clear_ahead = false
-			if gap < 8.0:
-				var following_speed := maxf(5.0, rival.speed + (gap - 3.6) * 1.5)
+			var leaving_headway: bool = not battle_mode and not drafting and (not launching or rival.speed >= 10.0)
+			if gap < (9.0 if leaving_headway else 8.0):
+				var headway := 4.7 if leaving_headway else 3.6
+				var following_speed := maxf(5.0, rival.speed + (gap - headway) * 1.5)
 				following_pace = minf(following_pace, following_speed / (TOP_SPEED * _bot_pace_scale()))
 
 	# Favor the current line until another has enough room to justify moving.
@@ -977,7 +1011,7 @@ func _drive_bot(dt: float) -> Vector4:
 	for lane in 3:
 		if lane_costs[lane] < lane_costs[_bot_lane + 1]:
 			_bot_lane = lane - 1
-	var lateral_target := _bot_lane * lane_width * lerpf(1.0, 0.72, clampf(bend, 0.0, 1.0))
+	var lateral_target := lane_offsets[_bot_lane + 1]
 	var outward := sin(_travel_heading - tangent) * signf(offset)
 	var edge_risk := clampf((absf(offset) + maxf(0.0, outward) * speed * 0.19 - (room - 0.85)) / 1.3, 0.0, 1.0)
 	if not battle_mode:
@@ -986,7 +1020,8 @@ func _drive_bot(dt: float) -> Vector4:
 		var line_error: float = sin(progress * 0.09 + _grid * 2.39) * BOT_LINE_ERROR[bot_skill]
 		if attempting_pass:
 			line_error *= 0.25
-		lateral_target = clampf(lateral_target + line_error * (1.0 - launch_weight), -room * 0.76, room * 0.76)
+		var line_limit := room * lerpf(0.76, 0.92, launch_weight)
+		lateral_target = clampf(lateral_target + line_error * (1.0 - launch_weight), -line_limit, line_limit)
 	_bot_offset = move_toward(_bot_offset, lateral_target, dt * 3.8)
 
 	var look_ahead := clampf(4.0 + speed * 0.25 - bend * 2.2, 4.0, 11.0)
@@ -1127,17 +1162,22 @@ func _move_in_corridor(dt: float) -> bool:
 	var touched_rail := false
 	for i in passes:
 		var motion := Vector3(sin(_travel_heading), 0.0, cos(_travel_heading)) * signf(speed)
-		var candidate := position + (motion * absf(speed) + _contact_velocity) * substep
+		var drive_candidate := position + motion * absf(speed) * substep
+		var candidate := drive_candidate + _contact_velocity * substep
 		projection = _track_projection(candidate, projection.w)
 		var center := Vector3(projection.x, projection.y, projection.z)
 		var lateral := Vector3(candidate.x - center.x, 0.0, candidate.z - center.z)
 		var edge := _corridor_radius(projection.w)
 		if lateral.length_squared() > edge * edge:
-			touched_rail = true
 			var normal := lateral.normalized()
-			var into_wall := maxf(0.0, motion.dot(normal))
 			position = center + normal * edge
 			_contact_velocity = _contact_velocity.slide(normal)
+			var drive_offset := Vector2(drive_candidate.x - center.x, drive_candidate.z - center.z)
+			# Absorb a sideways shove at the curb without treating it as a driven crash.
+			if drive_offset.length_squared() <= edge * edge:
+				continue
+			touched_rail = true
+			var into_wall := maxf(0.0, motion.dot(normal))
 			drifting = false
 			drift_charge = 0.0
 			if into_wall > 0.0 and _air_height < 0.7:
@@ -1894,9 +1934,11 @@ func _animate(dt: float, steer: float, moving := true) -> void:
 	_steering_wheel.rotation.y = lerpf(_steering_wheel.rotation.y, steer * -0.62, minf(dt * 12.0, 1.0))
 	for pivot in _steering:
 		pivot.rotation.y = lerpf(pivot.rotation.y, steer * 0.44, minf(dt * 13.0, 1.0))
+	var burnout := moving and grounded and launch_bog_time > 0.0
 	for tire in _tires:
 		if moving:
-			tire.rotation.x = wrapf(tire.rotation.x + speed * dt / (0.326 * scale.x), -PI, PI)
+			var wheel_speed := 11.0 if burnout and tire.get_parent().position.z < 0.0 else speed
+			tire.rotation.x = wrapf(tire.rotation.x + wheel_speed * dt / (0.326 * scale.x), -PI, PI)
 	for flame in _boost_flames:
 		flame.visible = moving and boost_time > 0.0
 		flame.scale.z = 0.87 + 0.22 * sin(_visual_age * 48.0)
@@ -1911,4 +1953,4 @@ func _animate(dt: float, steer: float, moving := true) -> void:
 	if moving and grounded and wall_impact == 0.0 and _shoulder_load > 0.2 and age < 0.085:
 		effects.y = absf(_contact_hit.x) * _contact_hit.z
 	_skids.drive(dt, _wheel_rig.global_transform, moving and grounded and drifting and absf(speed) > 6.0,
-		drift_charge, spark_tint, effects if moving and grounded else Vector3.ZERO)
+		drift_charge, spark_tint, effects if moving and grounded else Vector3.ZERO, burnout)

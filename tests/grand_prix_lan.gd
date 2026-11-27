@@ -56,6 +56,15 @@ func _host() -> bool:
 		return false
 	for i in range(2, _game.karts.size()):
 		_game.karts[i]._bot = false
+	if not await _wait_for(func(): return _game.state == "race", "Host launches the first race"):
+		return false
+	var host_kart = _game.karts[0]
+	host_kart.progress = 100.0
+	host_kart._place_on_route(host_kart.progress, 0.0)
+	for i in range(2, _game.karts.size()):
+		var kart = _game.karts[i]
+		kart.progress = 45.0 + i * 3.0
+		kart._place_on_route(kart.progress, 0.0)
 	if not await _wait_for(func(): return _game.karts.size() == 12 and _game.karts[1].speed > 5.0,
 			"Guest acceleration moves its own kart on the host"):
 		return false
@@ -191,14 +200,15 @@ func _check_round(course: int, round_index: int, prior_results: Array) -> bool:
 		and is_zero_approx(_game.elapsed), "Grid restores only earlier rounds (%s)" % [prior_results]):
 		return false
 	if prior_results.is_empty():
-		return true
+		return _check(_game.race_place(0) == 11 and _game.race_place(1) == 12,
+			"The first Grand Prix grid puts both human drivers at the back")
 	if not _check(not _game.ui._hud[0].cup_projection.visible, "Grid hides any previous projection"):
 		return false
 	for grid_slot in FIRST_ORDER.size():
 		var kart = _game.karts[FIRST_ORDER[grid_slot]]
-		var column := grid_slot % 3
-		var distance: float = -1.5 - floorf(grid_slot / 3.0) * 4.8 - [0.0, 0.9, 2.4][column]
-		var expected_side: float = [-1, 1, 0][column] * minf(Kart.START_LANE_WIDTH, kart._corridor_radius(distance) * 0.76)
+		var column := grid_slot % 6
+		var distance := -1.5 - 11.1 * floorf(grid_slot / 6.0) - 2.15 * column
+		var expected_side := (1.0 - column * 0.4) * minf(3.05, kart._corridor_radius(distance) * 0.92)
 		var offset: Vector3 = kart.position - kart.sample_route(distance)
 		var side := offset.dot(Vector3(cos(kart.heading), 0.0, -sin(kart.heading)))
 		if not _check(is_equal_approx(kart.progress, distance) and is_equal_approx(side, expected_side),

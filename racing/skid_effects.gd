@@ -39,9 +39,9 @@ var _rail_timer := 0.0
 var _serial := 0
 
 
-func drive(dt: float, ground: Transform3D, skidding: bool, charge: float, tint: Color, contact: Vector3) -> void:
+func drive(dt: float, ground: Transform3D, skidding: bool, charge: float, tint: Color, contact: Vector3, burnout: bool) -> void:
 	# Contact holds signed shoulder load, rail impact strength, and a one-tick landing strength.
-	if not skidding and contact.is_zero_approx() and _marks == null:
+	if not skidding and not burnout and contact.is_zero_approx() and _marks == null:
 		return
 	if _marks == null:
 		_build_batches()
@@ -78,6 +78,10 @@ func drive(dt: float, ground: Transform3D, skidding: bool, charge: float, tint: 
 			_emit_puff(right, lateral, forward)
 	else:
 		_has_contacts = false
+		if burnout and _puff_timer <= 0.0:
+			_puff_timer = PUFF_INTERVAL
+			_emit_puff(left, -lateral, forward, 0.8)
+			_emit_puff(right, lateral, forward, 0.8)
 
 	var outside := left if contact.x < 0.0 else right
 	var outward := lateral * signf(contact.x)

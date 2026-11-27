@@ -82,12 +82,19 @@ func _host() -> void:
 	_game.karts[1].add_coins(6)
 	_game.coin_field._set_available(0, false)
 	_game.coin_field._cooldowns[0] = 30.0
-	# Isolate input routing from momentum transferred by the AI field.
+	# Keep the initial grid intact until GO, then give the input fixture clear road.
 	for i in range(2, _game.karts.size()):
 		_game.karts[i]._bot = false
 	if not await _wait_until(func(): return _game.state == "race"):
 		_fail("The host never reached the race after joining")
 		return
+	var host_kart = _game.karts[0]
+	host_kart.progress = -40.0
+	host_kart._place_on_route(host_kart.progress, 0.0)
+	for i in range(2, _game.karts.size()):
+		var kart = _game.karts[i]
+		kart.progress = 45.0 + i * 3.0
+		kart._place_on_route(kart.progress, 0.0)
 	await physics_frame
 	if _game.audio.starting_cues != ["3", "2", "1", "GO"]:
 		_fail("Host countdown cues: %s" % str(_game.audio.starting_cues))
@@ -95,8 +102,8 @@ func _host() -> void:
 	if _game.karts[1].speed <= 0:
 		_fail("The client missed the first driving tick despite holding the accelerator")
 		return
-	if _game.karts[1].boost_time > 0.0:
-		_fail("Holding the accelerator from 3 triggered a launch boost")
+	if _game.karts[1].boost_time > 0.0 or _game.karts[1].launch_bog_time <= 0.0:
+		_fail("Holding the accelerator from 3 should bog down the guest")
 		return
 	if not await _wait_until(func(): return _game.karts[1].speed > 8.0 and _game.karts[1].progress > 1.0):
 		_fail("Remote input did not move the kart in the authoritative host simulation")
@@ -166,9 +173,15 @@ func _host() -> void:
 	if not await _wait_until(func(): return _game.state == "race"):
 		_fail("The replay countdown did not reach GO")
 		return
-	if _game.karts[1].boost_time <= 0.0 or _game.karts[1].speed < 7.4 or _game.karts[0].boost_time > 0.0:
+	if _game.karts[1].boost_time <= 0.0 or _game.karts[1].speed < 5.0 or _game.karts[0].boost_time > 0.0:
 		_fail("The host did not award the timed launch to only the guest")
 		return
+	# Leave the guest's boosted path clear until the stale-feedback assertion.
+	for kart in _game.karts:
+		if kart == _game.karts[1]:
+			continue
+		kart.progress = 45.0 + kart._grid * 3.0
+		kart._place_on_route(kart.progress, 0.0)
 	if not await _wait_until(func(): return not _game.lan.connected and _game.state == "network"):
 		_fail("Client exit did not update host connection state")
 		return
@@ -316,7 +329,7 @@ func _client() -> void:
 		_fail("Replay did not reach the race with both selected drivers")
 		return
 	_set_key(KEY_W, false)
-	if _game.karts[1].boost_time <= 0.0 or _game.karts[1].speed < 7.4:
+	if _game.karts[1].boost_time <= 0.0 or _game.karts[1].speed < 5.0 or _game.karts[1].launch_bog_time > 0.0:
 		_fail("The client did not receive its authoritative launch boost")
 		return
 	if _game.karts[1].coins != 0 or not _game.coin_field.is_available(0):

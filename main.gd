@@ -35,6 +35,8 @@ const STEER_DEAD_ZONE := 0.12
 const SPLIT_SCREEN_FPS := 60
 const LAUNCH_BOOST_SPEED := 7.5
 const LAUNCH_BOOST_TIME := 0.48
+const LAUNCH_IDEAL_PRESS := 1.76
+const LAUNCH_BOG_TIME := 0.42
 const LAUNCH_THROTTLE := 0.5
 const PRIX_RACE_LIMIT := 240.0
 const PRIX_FIRST_FINISH_WINDOW := 45.0
@@ -59,6 +61,7 @@ var screens := VBoxContainer.new()
 var cameras: Array[Camera3D] = []
 var _rear_views: Array[bool] = []
 var karts: Array = []
+var _grid_paint: MeshInstance3D
 var last_buttons: Array = []
 var driver_pads: Array[int] = [-1, -1]
 var _using_pad: Array[bool] = [false, false]
@@ -73,8 +76,7 @@ var race_pace := 1.0
 var players := 1
 var elapsed := 0.0
 var countdown := 0.0
-var _launch_held: Array[bool] = [false, false]
-var _launch_ready: Array[bool] = [false, false]
+var _launch_press: Array[float] = [-1.0, -1.0]
 var go_timer := 0.0
 var hud_timer := 0.0
 var menu_angle := 0.0
@@ -320,6 +322,10 @@ func add_view():
 	_rear_views.append(false)
 
 func clear_karts():
+	if is_instance_valid(_grid_paint):
+		world.remove_child(_grid_paint)
+		_grid_paint.queue_free()
+		_grid_paint = null
 	if is_instance_valid(_ghost_kart):
 		world.remove_child(_ghost_kart)
 		_ghost_kart.queue_free()
@@ -333,6 +339,31 @@ func clear_karts():
 		kart.queue_free()
 	karts.clear()
 	last_buttons.clear()
+
+func _paint_starting_grid() -> void:
+	var paint := StandardMaterial3D.new()
+	paint.albedo_color = Color("#cbb990")
+	paint.roughness = 0.9
+	paint.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mesh := ImmediateMesh.new()
+	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES, paint)
+	for kart: Kart in karts:
+		# Paint two slashes at the front corners of each bay.
+		for side: float in [-1.0, 1.0]:
+			for point: Vector2 in [Vector2(0.61, 0.64), Vector2(1.05, 0.64), Vector2(1.20, 0.35),
+					Vector2(0.61, 0.64), Vector2(1.20, 0.35), Vector2(0.76, 0.35)]:
+				var at := kart.transform.origin + kart.transform.basis.orthonormalized() * Vector3(side * point.x, 0.0, point.y)
+				var surface := kart._track_projection(at, kart.progress)
+				var offset := Vector3(at.x - surface.x, 0.0, at.z - surface.z)
+				at.y = surface.y - 0.02 + kart._bank_height(surface.w, offset)
+				mesh.surface_set_normal(Vector3.UP)
+				mesh.surface_add_vertex(at)
+	mesh.surface_end()
+	_grid_paint = MeshInstance3D.new()
+	_grid_paint.name = &"StartingGridPaint"
+	_grid_paint.mesh = mesh
+	_grid_paint.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	world.add_child(_grid_paint)
 
 var built_course := -1
 var pads: Node3D
@@ -517,7 +548,9 @@ func _start_event(index: int, human_count: int) -> void:
 		if i < players and (not networked or i == local_index):
 			kart.handling = handling
 		if not in_battle and not _time_trial:
-			var slot := i if previous_grid.is_empty() else previous_grid.find(i)
+			# Start a fresh field with players chasing the pack. A cup keeps each
+			# driver's finishing position when it moves on to its next course.
+			var slot := posmod(i - players, grid_size) if previous_grid.is_empty() else previous_grid.find(i)
 			kart.place_on_starting_grid(slot)
 		kart.ranked_items = not _time_trial
 		kart.pickup_seed = pickup_seed
@@ -532,6 +565,8 @@ func _start_event(index: int, human_count: int) -> void:
 			kart.store_item("Turbo")
 		karts.append(kart)
 		last_buttons.append([false, false])
+	if not in_battle and not _time_trial:
+		_paint_starting_grid()
 	if _time_trial:
 		_prepare_trial_ghost()
 	if not in_battle:
@@ -545,8 +580,7 @@ func _start_event(index: int, human_count: int) -> void:
 	finish_times.clear()
 	elapsed = 0
 	countdown = 3
-	_launch_held.fill(false)
-	_launch_ready.fill(false)
+	_launch_press.fill(-1.0)
 	hud_timer = 0
 	state = "grid"
 	rows.clear()
@@ -859,25 +893,29 @@ func refresh_hud():
 				break
 
 func _sample_launch_inputs() -> void:
-	var in_window := ceili(countdown) == 2
 	for i in players:
 		var throttle: float = lan.remote_throttle() if networked and i == 1 else controls(i, false)[0]
-		var held := throttle >= LAUNCH_THROTTLE
-		if not held:
-			_launch_ready[i] = false
-		elif not _launch_held[i]:
-			_launch_ready[i] = in_window
-		_launch_held[i] = held
+		if throttle < LAUNCH_THROTTLE:
+			_launch_press[i] = -1.0
+		elif _launch_press[i] < 0.0:
+			_launch_press[i] = countdown
 
 
 func _apply_launch_boosts() -> void:
 	for i in karts.size():
 		var kart = karts[i]
 		var expert: bool = i >= players and kart._bot and not kart.battle_mode and kart.bot_skill == Kart.BotSkill.EXPERT
-		if not expert and (i >= players or not _launch_ready[i]):
+		var pressed := _launch_press[i] if i < players else -1.0
+		if pressed > 2.0 and not kart.battle_mode:
+			kart.launch_bog_time = LAUNCH_BOG_TIME
+			if not networked or i == local_index:
+				ui.notice(0 if networked else i, "EARLY START")
+		if not expert and ceili(pressed) != 2:
 			continue
-		kart.speed = LAUNCH_BOOST_SPEED
-		kart.boost_time = LAUNCH_BOOST_TIME
+		var distance := absf(pressed - LAUNCH_IDEAL_PRESS)
+		var quality := 1.0 if expert or kart.battle_mode else 1.0 - smoothstep(0.055, 0.68, distance)
+		kart.speed = LAUNCH_BOOST_SPEED * lerpf(0.48, 1.0, quality)
+		kart.boost_time = LAUNCH_BOOST_TIME * lerpf(0.42, 1.0, quality)
 		if i < players and (not networked or i == local_index):
 			ui.notice(0 if networked else i, "LAUNCH BOOST")
 
@@ -1354,6 +1392,7 @@ func receive_snapshot(next:String, time:float, count:float, go:float, times:Dict
 			kart.apply_airborne_snapshot(airborne)
 		kart.draft_target = row[17] if row.size() > 17 else -1
 		kart.draft_charge = row[19] if row.size() > 19 else 0.0
+		kart.launch_bog_time = row[20] if row.size() > 20 else 0.0
 		kart.apply_spinout_snapshot(kart.item_stagger, row[18] if row.size() > 18 else 0.0)
 		if i==local_index and not was_finished and state=="race": feedback(0,old_lap,held,reserve,kart)
 	if state!=old and state!="results":
@@ -1364,8 +1403,11 @@ func receive_snapshot(next:String, time:float, count:float, go:float, times:Dict
 		end_race()
 	elif state != "results":
 		ui.banner("HOST PAUSED" if state=="paused" else (str(ceili(count)) if state=="grid" else ("GO!" if go>0 else "")))
-		if old == "grid" and state == "race" and karts[local_index].boost_time > 0.0:
-			ui.notice(0, "LAUNCH BOOST")
+		if old == "grid" and state == "race":
+			if karts[local_index].boost_time > 0.0:
+				ui.notice(0, "LAUNCH BOOST")
+			elif karts[local_index].launch_bog_time > 0.0:
+				ui.notice(0, "EARLY START")
 		if state=="paused": audio.engine(0,false)
 		refresh_hud()
 

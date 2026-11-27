@@ -19,14 +19,14 @@ func _run() -> void:
 
 	game.start_race(0, 2)
 	_key(KEY_W, true)
-	_advance_until(game, 2)
+	_advance_until(game, 2, 1.77)
 	_key(KEY_UP, true)
 	_advance_until(game, 1)
 	_check(game.karts[1].speed == 0.0 and game.karts[1].boost_time == 0.0,
 		"Racers stay stationary before GO")
 	_advance_until(game, 0)
-	_check(game.karts[0].boost_time == 0.0 and game.karts[0].speed == 0.0,
-		"Holding accelerate during 3 does not earn a boost")
+	_check(game.karts[0].boost_time == 0.0 and game.karts[0].speed == 0.0 and game.karts[0].launch_bog_time > 0.0,
+		"Holding accelerate during 3 triggers a brief launch bog")
 	_check(game.karts[1].boost_time > 0.0 and is_equal_approx(game.karts[1].speed, 7.5),
 		"Only the player who starts holding accelerate during 2 boosts at GO")
 	for kart in game.karts.slice(2):
@@ -35,6 +35,23 @@ func _run() -> void:
 		if expert:
 			_check(is_equal_approx(kart.speed, 7.5) and is_equal_approx(kart.boost_time, 0.48),
 				"Experts use the same modest launch boost as players")
+	for frame in 12:
+		game.karts[0].step(STEP, 1.0, 0.0, false, false, false)
+	_check(game.karts[0].speed > 0.0 and game.karts[0].speed < 1.0 and game.karts[0].item_stagger == 0.0
+		and not game.karts[0]._skids._puffs.is_empty(),
+		"An early starter spins its tires and pulls away at reduced acceleration without losing input")
+	_key(KEY_W, false)
+	_key(KEY_UP, false)
+
+	game.restart()
+	_advance_until(game, 2)
+	_key(KEY_W, true)
+	_advance_until(game, 2, 1.30)
+	_key(KEY_UP, true)
+	_advance_until(game, 0)
+	_check(game.karts[0].boost_time > game.karts[1].boost_time and game.karts[1].boost_time > 0.0
+		and game.karts[0].speed > game.karts[1].speed and game.karts[0].boost_time < 0.48,
+		"Less precise presses within 2 still earn an individually timed boost")
 	_key(KEY_W, false)
 	_key(KEY_UP, false)
 
@@ -51,7 +68,7 @@ func _run() -> void:
 	_key(KEY_W, false)
 
 	game.start_time_trial(0)
-	_advance_until(game, 2)
+	_advance_until(game, 2, 1.77)
 	_key(KEY_W, true)
 	_advance_until(game, 0)
 	_check(game.karts[0].boost_time > 0.0 and is_equal_approx(game.karts[0].speed, 7.5)
@@ -74,11 +91,20 @@ func _check_grid_traffic(game: Node, player_count: int, race_seed: int, seconds:
 		var title: String = game.campus.titles[course]
 		for i in game.karts.size():
 			var kart = game.karts[i]
+			var slot := posmod(i - player_count, game.karts.size())
+			var column := slot % 6
+			var distance := -1.5 - 11.1 * floorf(slot / 6.0) - 2.15 * column
+			var opening := minf(3.05, kart._corridor_radius(distance) * 0.92)
+			_check(is_equal_approx(kart.progress, distance)
+				and is_equal_approx(kart._bot_offset, opening * (1.0 - column * 0.4)),
+				title + " starts in two diagonal rows of six")
 			_check(absf(kart._bot_offset) < kart._corridor_radius(kart.progress), title + " grid stays inside the road")
 			for j in range(i + 1, game.karts.size()):
 				_check(Kart._contact_displacement(kart, game.karts[j]).is_zero_approx(), title + " grid slots do not overlap")
+		for i in game.karts.size():
+			game.karts[i].place_on_starting_grid(i)
 		_advance_until(game, 0)
-		# The front players deliberately stay off the throttle.
+		# Simulate a later round with stalled players on the front of the grid.
 		for frame in roundi(seconds / STEP):
 			game._physics_process(STEP)
 		var slowest_progress := INF
@@ -89,9 +115,9 @@ func _check_grid_traffic(game: Node, player_count: int, race_seed: int, seconds:
 		print("%s with %d stopped players: last CPU %.1f m past the line" % [title, player_count, slowest_progress])
 
 
-func _advance_until(game: Node, display: int) -> void:
+func _advance_until(game: Node, display: int, timing := INF) -> void:
 	for frame in 200:
-		if (display == 0 and game.state == "race") or (display > 0 and ceili(game.countdown) == display):
+		if (display == 0 and game.state == "race") or (display > 0 and ceili(game.countdown) == display and game.countdown <= timing):
 			return
 		game._physics_process(STEP)
 	_check(false, "Countdown did not reach %d" % display)

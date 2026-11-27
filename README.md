@@ -44,9 +44,11 @@ Results go to `build/qa/track-audit/report.json` with a log for each check. The 
 | Air trick | Space (or Q) | Shift (or Ctrl) | RB / R1 |
 | Pause | Escape | Escape | Start |
 
-For a launch boost, press and hold accelerate when **2** appears on the starting countdown. Keep holding through **GO**.
+For the strongest launch boost, press and hold accelerate just after **2** appears. Keep holding through **GO**. Holding from **3** makes the kart bog down briefly off the line.
 
-The arrow keys also drive in Solo and LAN. To slide, turn while holding the drift button or while pressing accelerate and brake together. Steer into the drift to tighten the arc or countersteer to widen it. Holding a drift always curves your travel in the chosen direction, even under full countersteer; release it to drive straight. Release the drift before starting one in the opposite direction. Only clean cornering builds charge. Release drift when **Boost Ready** appears, or hold for **Full Charge** and a longer boost. A rail hit or a hard kart impact wipes the charge.
+The driver picker shows each driver's weight class. Heavier drivers move less when karts bump.
+
+The arrow keys also drive in Solo and LAN. To slide, turn while holding the drift button or while pressing accelerate and brake together. Steer into the drift to tighten the arc or countersteer to widen it. Holding a drift always curves your travel in the chosen direction, even under full countersteer; release it to drive straight. Release the drift before starting one in the opposite direction. Only clean cornering builds charge. Release drift when **Boost Ready** appears, or hold for **Full Charge** and a longer boost. Rail hits and spinouts can wipe the charge. Ordinary kart bumps let you keep steering and hold your drift.
 
 Drive over track pads to boost, bounce, or deploy your glider. Tap Space (Shift for Player 2, RB / R1 on controller) as you take off or while airborne for a boost on a clean landing. On a glider ramp, a tap just before takeoff starts the trick animation and gives a speed burst as the glider opens. Shell-style projectiles and dropped markers spin the kart to a stop. Other item hits slow you down. Service-vehicle collisions and hard head-on wall impacts can bring you to a stop. Follow another kart’s wake to fill the **Slipstream** meter and earn a passing boost. The wake is wider farther back, where it charges more slowly. Briefly weaving out of the wake drains the meter gradually.
 

@@ -700,10 +700,11 @@ func _show_drivers(slot: int) -> void:
 		choice.add_theme_font_size_override("font_size", 17)
 		if i == driver:
 			choice.grab_focus()
-	_box(_overlay, Rect2(770, 218, 294, 304), Color("#27221be8"), FRAME)
+	_box(_overlay, Rect2(770, 218, 294, 321), Color("#27221be8"), FRAME)
 	_render_driver_preview(driver)
 	_text(_overlay, DriverRoster.name_for(driver), Rect2(786, 434, 262, 36), 24, PAPER, _heading_font)
 	_text(_overlay, DriverRoster.club_for(driver), Rect2(787, 475, 258, 30), 17, GOLD, _label_font)
+	_text(_overlay, DriverRoster.weight_name_for(driver), Rect2(787, 505, 258, 24), 15, GOLD, _label_font)
 	_button(_overlay, "BACK", Rect2(894, 568, 170, 44), hide_pause)
 
 

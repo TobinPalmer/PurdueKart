@@ -158,10 +158,13 @@ func _check_player_steering_and_contacts() -> bool:
 		"A fully airborne kart should clear grounded body contact") and passed
 	player.item_hop = 0.0
 	player.animate_remote(0.0)
+	player.drifting = true
+	player.drift_charge = 0.4
 	Kart.resolve_contacts([player, rival], on_contact)
-	passed = _check(impacts.size() == 1 and player.speed > 0.0 and player.speed < 18.0 and rival.speed > 2.0
-		and player.item_stagger == 0.0 and rival.item_stagger == 0.0,
-		"Rear contact transfers momentum while both karts keep driving") and passed
+	passed = _check(impacts.size() == 1 and player.speed > 16.0 and player.speed < 18.0 and rival.speed > 2.0
+		and player.item_stagger == 0.0 and rival.item_stagger == 0.0
+		and player.drifting and is_equal_approx(player.drift_charge, 0.4),
+		"Rear contact transfers momentum without stopping either kart or erasing a drift") and passed
 	var reaction := rival.get_contact_snapshot()
 	player.apply_contact_snapshot(reaction)
 	player.animate_remote(STEP)
@@ -182,6 +185,51 @@ func _check_player_steering_and_contacts() -> bool:
 	rival.animate_remote(STEP)
 	passed = _check(impacts.size() == 2 and rival._contact_velocity.x > 2.0 and rival._shell.rotation.z < -0.02,
 		"T-boning a kart should move it sideways and roll its chassis about the contact axis") and passed
+	_stage_kart(rival, 75.0, rival._corridor_radius() - 0.01, 17.0)
+	rival._apply_contact_impulse(Vector3.RIGHT, 3.3, 0.64)
+	rival.step(STEP, 1.0, -1.0, false, false, false)
+	passed = _check(rival.wall_impact == 0.0 and rival.item_stagger == 0.0
+		and rival.heading < 0.0 and rival.speed > 17.0,
+		"A side shove into the curb should preserve steering and acceleration") and passed
+	player.scale = Vector3.ONE * Kart.RACE_BODY_SCALE
+	rival.scale = player.scale
+	_stage_kart(player, 82.0, -1.2, 0.0)
+	_stage_kart(rival, 84.15, 0.0, 0.0)
+	for frame in 105:
+		player.step(STEP, 1.0, 0.0, false, false, false)
+		rival.step(STEP, 0.0, 0.0, false, false, false)
+		Kart.resolve_contacts([player, rival])
+	passed = _check(player.progress > rival.progress + 4.0 and player.speed > 12.0
+		and not player._stopped_by_hit() and not rival._stopped_by_hit(),
+		"An offset bumper hit should let a launching kart glide past a stopped neighbor") and passed
+
+	var shoved: Array[float] = []
+	for models in [[4, 2], [2, 4]]:
+		player.setup(route, 0, Color.ORANGE, false, 0, 0, models[0])
+		rival.setup(route, 1, Color.BLUE, false, 0, 0, models[1])
+		_stage_kart(player, 90.0, -1.55, 16.0)
+		_stage_kart(rival, 90.0, 0.0, 16.0)
+		player.heading = PI * 0.5
+		player._travel_heading = player.heading
+		Kart.resolve_contacts([player, rival])
+		shoved.append(rival._contact_velocity.x)
+	passed = _check(shoved[1] > 1.5 and shoved[0] > shoved[1] * 1.35 and is_equal_approx(rival.speed, 16.0),
+		"Light drivers should move farther sideways than heavy drivers without losing their forward speed") and passed
+
+	player.setup(route, 0, Color.ORANGE, false)
+	rival.setup(route, 1, Color.BLUE, false)
+	_stage_kart(player, 60.0, 0.0, 23.0)
+	_stage_kart(rival, 63.0, 0.0, 13.0)
+	rival.heading = PI
+	rival._travel_heading = PI
+	var slowest := INF
+	for frame in 22:
+		player.step(STEP, 1.0, 0.0, false, false, false)
+		rival.step(STEP, 1.0, 0.0, false, false, false)
+		Kart.resolve_contacts([player, rival])
+		slowest = minf(slowest, rival.speed)
+	passed = _check(slowest > 7.0 and player.progress > rival.progress + 2.0
+		and not rival._stopped_by_hit(), "Head-on karts should deflect and pass without locking together (slowest %.1f m/s)" % slowest) and passed
 	player.free()
 	rival.free()
 	return passed
@@ -248,7 +296,7 @@ func _check_committed_drifts() -> bool:
 	passed = _check(clean_charge >= Kart.MIN_DRIFT_CHARGE and kart.boost_time > 0.0,
 		"A clean slide through a genuine corner should still reward release (charge %.2f)" % clean_charge) and passed
 	kart._apply_contact_impulse(Vector3.RIGHT, 2.0, 0.5)
-	passed = _check(kart.boost_time == 0.0, "A kart impact on the release tick should revoke the drift reward") and passed
+	passed = _check(kart.boost_time > 0.0, "A kart bump on the release tick should preserve the drift reward") and passed
 
 	kart.setup(straight, 0, Color.ORANGE, false)
 	_stage_kart(kart, 35.0, kart._corridor_radius() - 0.02, 17.0)

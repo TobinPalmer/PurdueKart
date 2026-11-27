@@ -185,11 +185,14 @@ func publish(dt: float, state: String, elapsed: float, countdown: float, go_time
 	_snapshot_sequence += 1
 	var rows := []
 	for kart in karts:
-		rows.append([kart.position, kart.heading, kart.speed, kart.progress, kart.lap, kart.finished,
+		var row := [kart.position, kart.heading, kart.speed, kart.progress, kart.lap, kart.finished,
 			kart.item_name, kart.boost_time, kart.drifting, kart.slipstream_target, kart.slipstream_time,
 			kart.drift_charge, kart.reserve_item_name, kart.item_charges,
 			Vector4(kart.item_guard, kart.item_obscured, kart.item_stagger, kart.item_hop),
-			kart.get_contact_snapshot(), kart.airborne_snapshot(), kart.draft_target, kart.spinout_duration, kart.draft_charge])
+			kart.get_contact_snapshot(), kart.airborne_snapshot(), kart.draft_target, kart.spinout_duration, kart.draft_charge]
+		if kart.launch_bog_time > 0.0:
+			row.append(kart.launch_bog_time)
+		rows.append(row)
 	if transition:
 		clear_feedback()
 		_receive_transition.rpc_id(_remote_peer, _race_id, _snapshot_sequence, state, elapsed, countdown, go_timer, finish_times, rows, effects)
