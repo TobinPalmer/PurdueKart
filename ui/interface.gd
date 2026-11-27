@@ -548,6 +548,8 @@ func show_menu(titles: Array) -> void:
 	_local_index = -1
 	_titles = titles.duplicate()
 	_track = clampi(_track, 0, maxi(0, _titles.size() - 1))
+	if not Campus.is_course_selectable(_track):
+		_track = 0
 	_render_menu()
 
 
@@ -567,15 +569,17 @@ func _render_menu(focus_name := "") -> void:
 	_text(_content, "SELECT COURSE", Rect2(67, 271, 186, 26), 15, INK, _label_font)
 
 	if not _titles.is_empty():
-		var compact := _titles.size() > 2
-		var four_rows := _titles.size() > 6
+		var courses := range(_titles.size()).filter(Campus.is_course_selectable)
+		var compact := courses.size() > 2
+		var four_rows := courses.size() > 6
 		var top := 305 if four_rows else 311
 		var row_step := 32 if four_rows else (39 if compact else 56)
 		var button_height := 30 if four_rows else (34 if compact else 50)
-		for course in _titles.size():
+		for slot in courses.size():
+			var course: int = courses[slot]
 			var mark := "●" if course == _track else "○"
-			var column := course % 2 if compact else 0
-			var row := floori(float(course) / 2.0) if compact else course
+			var column := slot % 2 if compact else 0
+			var row := floori(float(slot) / 2.0) if compact else slot
 			var bounds := Rect2(54 + 286 * column, top + row_step * row,
 				278 if compact else 570, button_height)
 			var choice := _button(_content, "%s    %s" % [mark, _titles[course]],

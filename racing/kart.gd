@@ -780,7 +780,7 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 		steer = input.x
 		throttle = input.y
 		drift = false
-		item_pressed = absf(steer) < 0.27 and speed > 12.0
+		item_pressed = false
 	if item_autopilot > 0.0 and not finished:
 		var line := _drive_bot(dt)
 		steer = line.x

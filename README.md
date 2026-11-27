@@ -60,7 +60,7 @@ Open **Handling** from the main menu or pause screen to adjust steering speed, d
 
 ## Courses and coins
 
-All courses run three laps. The courses and battle arena use a more compact scale, and the karts are smaller relative to the surrounding buildings. Bell Tower Circuit and Union Run make up the Campus Cup. Wabash Floodway, Foundry Shift, and Observatory Ridge make up the Regional Cup. Atrium Dash, Stewart Switchback, and Union After Hours make up the Indoor Cup. Each cup starts on the course you select.
+All courses run three laps. The courses and battle arena use a more compact scale, and the karts are smaller relative to the surrounding buildings. Bell Tower Circuit and Union Run make up the Campus Cup. Foundry Shift and Observatory Ridge make up the Regional Cup while Wabash Floodway is temporarily hidden. Atrium Dash, Stewart Switchback, and Union After Hours make up the Indoor Cup. Each cup starts on the course you select.
 
 | Course | Approx. lap | Highlights |
 | --- | ---: | --- |
@@ -99,7 +99,7 @@ Choose **Engine Class** in the main menu. 50cc runs at 70% speed, 100cc at 85%, 
 
 ## AI opponents
 
-Each race starts 12 racers across three staggered columns. CPUs use an open column to get around slower starters before settling into their race lines. The field has a mix of Rookie, Standard, and Expert CPUs. Expert CPUs earn a modest boost at GO, the same boost players can earn with launch timing. Rookies take less precise lines, enter drifts less often, and skip most trick opportunities. Experts drive cleaner lines and attempt tricks on more ramps. Standard drivers fall between them. Standard and Expert CPUs look for a clear passing line when a slipstream boost is nearly ready. The mix applies to Solo, split screen, and LAN races, including Grand Prix.
+Each race starts 12 racers in two diagonal rows of six. CPUs look for an open line around slower starters before settling into their race lines. The field has a mix of Rookie, Standard, and Expert CPUs. Expert CPUs earn a modest boost at GO, the same boost players can earn with launch timing. Rookies take less precise lines, enter drifts less often, and skip most trick opportunities. Experts drive cleaner lines and attempt tricks on more ramps. Standard drivers fall between them. Standard and Expert CPUs look for a clear passing line when a slipstream boost is nearly ready. The mix applies to Solo, split screen, and LAN races, including Grand Prix.
 
 ## Time Trial
 

@@ -25,6 +25,7 @@ const FeaturedCourses := preload("res://map/interiors/featured_courses.gd")
 # Authored outdoor sections with room for six rows and a straight launch.
 const CAMPUS_START_SAMPLES := [70, 147]
 const CAMPUS_COURSE_COUNT := 2
+const HIDDEN_COURSES := [CAMPUS_COURSE_COUNT]  # Wabash Floodway
 const CAMPUS_PICKUP_FRACTIONS := [[0.18, 0.41, 0.77], [0.23, 0.48, 0.76]]
 const FEATURED_COURSE_START := InteriorRoutes.FEATURED_COURSE_START
 const FEATURED_ACCENTS := [Color("#e7bc81"), Color("#a7b8d8"), Color("#78c5bf")]
@@ -94,6 +95,10 @@ var _road_half_widths := PackedFloat64Array()
 var _race_shells: Dictionary[int, Array] = {}
 
 
+static func is_course_selectable(index: int) -> bool:
+	return index not in HIDDEN_COURSES
+
+
 static func prix_lineup(index: int, count: int) -> Array:
 	var first := 0
 	var end := CAMPUS_COURSE_COUNT
@@ -106,7 +111,9 @@ static func prix_lineup(index: int, count: int) -> Array:
 	var size := mini(count, end) - first
 	var lineup := []
 	for offset in size:
-		lineup.append(first + posmod(index - first + offset, size))
+		var course := first + posmod(index - first + offset, size)
+		if is_course_selectable(course):
+			lineup.append(course)
 	return lineup
 
 

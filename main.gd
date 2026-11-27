@@ -392,6 +392,9 @@ func open_menu():
 	if not lineup.is_empty():
 		course = lineup[0]
 		ui.set_selected_track(course)
+	if not Campus.is_course_selectable(course):
+		course = 0
+		ui.set_selected_track(course)
 	_championship.reset()
 	_host_grand_prix = false
 	battle.reset()
@@ -997,7 +1000,7 @@ func _step_race(dt: float, wall_dt: float) -> void:
 	for i in range(karts.size()):
 		var kart = karts[i]
 		if finish_times.has(i):
-			if in_prix and kart.finished:
+			if not in_battle and kart.finished:
 				kart.step(dt, 0.0, 0.0, false, false, false)
 			else:
 				kart.animate_stopped(dt)
@@ -1030,10 +1033,9 @@ func _step_race(dt: float, wall_dt: float) -> void:
 			_contact_feedback(kart.position, kart.wall_impact)
 		if kart.finished:
 			finish_times[i] = _grand_prix_finish_time(kart, old_progress, wall_dt) if in_prix else elapsed
-			if in_prix:
-				kart.item_name = ""
-				kart.reserve_item_name = ""
-				kart.item_charges = 0
+			kart.item_name = ""
+			kart.reserve_item_name = ""
+			kart.item_charges = 0
 	Kart.resolve_contacts(karts,_contact_feedback)
 	Kart.resolve_items(karts)
 	course_obstacles.advance(elapsed * race_pace, karts, previous_positions)

@@ -238,8 +238,10 @@ func run():
 	root.add_child(game)
 	await process_frame
 	check(game.state == "menu","Initial menu")
-	check(game.campus.titles.size() == 8, "All eight courses are available")
+	check(game.campus.titles.size() == 8 and not game.ui._content.has_node("Course2")
+		and game.ui._content.has_node("Course3"), "Wabash is hidden without changing course IDs")
 	check(Campus.prix_lineup(6, game.campus.titles.size()) == [6, 7, 5], "Indoor Cup starts on the selected course")
+	check(Campus.prix_lineup(4, game.campus.titles.size()) == [4, 3], "Regional Cup skips Wabash Floodway")
 	var last_course := game.ui._content.get_node("Course7") as Button
 	check(last_course.position.y + last_course.size.y < 437.0, "Course buttons fit above Play Mode")
 	check(game.graphics_quality == 3, "Fresh graphics settings default to Ultra")
@@ -377,6 +379,29 @@ func run():
 	game.open_menu()
 	check(not game._time_trial and game.pads.visible, "Leaving Time Trial restores race pickups")
 	game.records_path = ""
+	game.start_race(2, 2)
+	for kart in game.karts:
+		kart._bot = false
+	var guest = game.karts[1]
+	var rival = game.karts[2]
+	var finish_line: float = guest.get_route_length() * 3.0
+	for kart in [guest, rival]:
+		kart.lap = 3
+		kart.progress = finish_line - 0.05
+		kart._place_on_route(kart.progress, -1.5 if kart == guest else 1.5)
+		kart.speed = 16.0
+		kart.store_item("Turbo")
+	game.state = "race"
+	game._physics_process(1.0 / 60.0)
+	var classified: Dictionary = game.finish_times.duplicate()
+	for frame in 45:
+		game._physics_process(1.0 / 60.0)
+	check(game.state == "race" and classified.size() == 2 and game.finish_times == classified
+		and guest.progress > finish_line + 8.0 and rival.progress > finish_line + 8.0
+		and guest.item_name.is_empty() and rival.item_name.is_empty(),
+		"Finished players and CPUs clear the stripe while the remaining player races")
+	game.open_menu()
+	check(game.course == 0 and game.ui._track == 0, "Returning from hidden Wabash selects a visible course")
 	game.start_championship(1, 1)
 	var solo = game.karts[0]
 	solo.lap = 3
@@ -460,14 +485,14 @@ func run():
 	game.open_menu()
 	check(game._championship.get_race_index() == -1 and game.ui._track == 1, "Leaving Grand Prix restores the starting course selection")
 	game.start_championship(3, 1)
-	check(game._championship.get_lineup() == [3, 4, 2], "The Regional Cup starts on the selected course")
-	for round in 3:
+	check(game._championship.get_lineup() == [3, 4], "The Regional Cup starts on the selected visible course")
+	for round in 2:
 		game.finish_times[0] = 150.0
 		game.end_race()
-		if round < 2:
+		if round == 0:
 			game.advance_championship()
-	check(game._championship.is_complete() and game.course == 2
-		and game._championship.get_round_results().size() == 3, "The Regional Cup scores all three new courses")
+	check(game._championship.is_complete() and game.course == 4
+		and game._championship.get_round_results().size() == 2, "The Regional Cup scores both visible courses")
 	game.open_menu()
 	check(game.course == 3 and game.course_obstacles.get_child_count() == 0,
 		"Leaving the Regional Cup restores its course and clears the service crossing")
