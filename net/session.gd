@@ -43,6 +43,7 @@ var _sent_coin_counts := PackedByteArray()
 var _pending_contacts := PackedVector4Array()
 var _recovery_time := -1.0
 var _played_recovery_time := -1.0
+var _has_remote_controls := false
 var _last_input_ticks := 0
 var _remote_axes := Vector2.ZERO
 var _remote_drift := false
@@ -130,8 +131,12 @@ func publish_coins(dt: float, available: PackedByteArray, karts: Array) -> void:
 	_receive_coin_state.rpc_id(_remote_peer, _race_id, available, counts)
 
 
+func remote_grid_ready() -> bool:
+	return _has_remote_controls
+
+
 func _controls_current() -> bool:
-	return connected and Time.get_ticks_msec() - _last_input_ticks <= CONTROL_TIMEOUT_MS
+	return connected and _has_remote_controls and Time.get_ticks_msec() - _last_input_ticks <= CONTROL_TIMEOUT_MS
 
 
 func remote_throttle() -> float:
@@ -251,6 +256,7 @@ func _receive_controls(race_id: int, axes: Vector2, drift: bool, handling: Vecto
 	_remote_axes = axes.clamp(Vector2(-1.0, -1.0), Vector2(1.0, 1.0))
 	_remote_drift = drift
 	remote_handling = handling.clampf(Kart.MIN_HANDLING_SCALE, Kart.MAX_HANDLING_SCALE)
+	_has_remote_controls = true
 	_last_input_ticks = Time.get_ticks_msec()
 
 
@@ -337,6 +343,7 @@ func _reset_race_streams() -> void:
 	remote_handling = Vector3.ONE
 	clear_feedback()
 	_played_recovery_time = -1.0
+	_has_remote_controls = false
 	_last_input_ticks = 0
 	_remote_axes = Vector2.ZERO
 	_remote_drift = false

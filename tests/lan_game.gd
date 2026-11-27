@@ -65,6 +65,13 @@ func _host() -> void:
 		_fail("LAN host could not open its game port")
 		return
 	print("LAN game host listening")
+	if not await _wait_until(func(): return _game.state == "grid"):
+		_fail("The host never built its grid")
+		return
+	await create_timer(0.65).timeout
+	if _game.state != "grid" or not is_equal_approx(_game.countdown, 3.0) or _game.lan.remote_grid_ready():
+		_fail("The host counted down before the guest could drive")
+		return
 	if not await _wait_until(func(): return _game.state == "race" or (_game.state == "grid" and _game.lan.remote_controls()[0] > 0.9)):
 		_fail("The host never reached the starting grid")
 		return
@@ -128,6 +135,9 @@ func _host() -> void:
 	await create_timer(0.8).timeout
 	if _game.state != "paused" or _game.elapsed != paused_time or _game.karts[1].position != paused_position:
 		_fail("Host pause did not freeze the authoritative clock and driver")
+		return
+	if not await _wait_until(func(): return _game.lan.remote_controls()[1] < -0.9):
+		_fail("The host did not receive the guest's new steering while paused")
 		return
 	_game.ui.resume_requested.emit()
 	if not await _wait_until(func(): return _game.karts[1].position.distance_to(paused_position) > 1.0):
@@ -233,6 +243,7 @@ func _force_contacts() -> bool:
 func _client() -> void:
 	_game.set_driver_selection(0, GUEST_DRIVER)
 	_game.set_handling(GUEST_HANDLING)
+	_game.set_physics_process(false)
 	_game.ui.join_requested.emit("127.0.0.1")
 	if not await _wait_until(func(): return _game.state == "grid"):
 		_fail("Client did not receive the starting grid")
@@ -247,6 +258,8 @@ func _client() -> void:
 		return
 	var start_position: Vector3 = _game.karts[1].position
 	_set_key(KEY_W, true)
+	await create_timer(3.2).timeout
+	_game.set_physics_process(true)
 	if not await _wait_until(func(): return _game.karts[1].speed > 5.0 and _game.karts[1].position.distance_to(start_position) > 1.0):
 		_fail("The client did not render authoritative movement")
 		return
@@ -265,6 +278,7 @@ func _client() -> void:
 	_game.audio.contacts.clear()
 	_game.audio.played_contacts = 0
 	var paused_time: float = _game.elapsed
+	_set_key(KEY_D, true)
 	await create_timer(0.2).timeout
 	if _game.state != "paused" or _game.elapsed != paused_time:
 		_fail("The remote clock advanced while the host was paused")
@@ -272,6 +286,7 @@ func _client() -> void:
 	if not await _wait_until(func(): return _game.state == "race" and _game.elapsed > paused_time + 0.22):
 		_fail("The client did not resume from the host pause")
 		return
+	_set_key(KEY_D, false)
 	_set_key(KEY_W, false)
 	if not await _wait_until(func(): return _game.audio.contacts.size() >= 2):
 		_fail("The guest did not receive both the wall and kart impacts")

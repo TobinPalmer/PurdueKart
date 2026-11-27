@@ -204,7 +204,11 @@ func check_held_item() -> void:
 
 func check_brake_drift_controls() -> void:
 	game.start_race(0, 1)
+	var pads: Array[int] = [9]
+	game._assign_pads(pads)
+	check(game.ui._hud[0].item.caption.text == "X", "Assigning a controller shows its item button")
 	key(KEY_UP, true)
+	check(game.ui._hud[0].item.caption.text == "E", "Solo arrow keys restore the keyboard item prompt")
 	key(KEY_RIGHT, true)
 	var grip: Array = game.controls(0)
 	check(grip[0] == 1.0 and grip[1] == -1.0 and not grip[2],
@@ -219,6 +223,15 @@ func check_brake_drift_controls() -> void:
 	var brake: Array = game.controls(0)
 	check(brake[0] == -1.0 and not brake[2], "Brake alone slows the kart without requesting a slide")
 	key(KEY_DOWN, false)
+	var rear := InputEventJoypadButton.new()
+	rear.button_index = JOY_BUTTON_LEFT_SHOULDER
+	rear.device = pads[0]
+	rear.pressed = true
+	game._track_driver_input(rear)
+	check(game.ui._hud[0].item.caption.text == "X", "Controller rear view restores the controller item prompt")
+	key(KEY_C, true)
+	check(game.ui._hud[0].item.caption.text == "E", "Keyboard rear view restores the keyboard item prompt")
+	key(KEY_C, false)
 	game.open_menu()
 
 func run():
@@ -373,6 +386,12 @@ func run():
 			break
 	check(game.state == "results" and game._trial_laps.size() == 3
 		and game.records.has_section_key("time_trial_v4", "1"), "Time Trial records all three splits and a separate best")
+	var lap_total := 0.0
+	for lap_time in game._trial_laps:
+		lap_total += lap_time
+	check(is_equal_approx(lap_total, game.finish_times.get(0, INF))
+		and is_equal_approx(game._trial_laps[0], game._trial_splits[0]),
+		"Time Trial lap times include the opening run-up and add up to the recorded time")
 	game.ui.restart_requested.emit()
 	check(game._time_trial and game.karts.size() == 1 and game._trial_laps.is_empty(),
 		"Time Trial replay resets the timer and splits while retaining the mode")
@@ -387,13 +406,15 @@ func run():
 	var finish_line: float = guest.get_route_length() * 3.0
 	for kart in [guest, rival]:
 		kart.lap = 3
-		kart.progress = finish_line - 0.05
+		kart.progress = finish_line - (0.19 if kart == guest else 0.05)
 		kart._place_on_route(kart.progress, -1.5 if kart == guest else 1.5)
 		kart.speed = 16.0
 		kart.store_item("Turbo")
 	game.state = "race"
 	game._physics_process(1.0 / 60.0)
 	var classified: Dictionary = game.finish_times.duplicate()
+	check(classified.has(1) and classified.has(2) and classified[2] < classified[1]
+		and game.race_place(2) == 1, "Quick Race ranks same-tick finishers by when they cross the stripe")
 	for frame in 45:
 		game._physics_process(1.0 / 60.0)
 	check(game.state == "race" and classified.size() == 2 and game.finish_times == classified
@@ -432,8 +453,8 @@ func run():
 	game.elapsed = 91.0
 	game.karts[0].progress = line + 0.1
 	game.karts[1].progress = line + 0.3
-	check(game._grand_prix_finish_time(game.karts[1], line - 0.1, 1.0 / 60.0)
-		< game._grand_prix_finish_time(game.karts[0], line - 0.3, 1.0 / 60.0),
+	check(game._finish_crossing_time(game.karts[1], line - 0.1, 1.0 / 60.0)
+		< game._finish_crossing_time(game.karts[0], line - 0.3, 1.0 / 60.0),
 		"Grand Prix orders same-tick crossings by crossing time and not driver ID")
 	game.finish_times = {0: 91.0}
 	game.elapsed = 100.0

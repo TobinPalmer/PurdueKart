@@ -28,6 +28,7 @@ const DRIVER_KEYS = [
 	[KEY_W, KEY_S, KEY_A, KEY_D, KEY_SPACE, KEY_E],
 	[KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_SHIFT, KEY_ENTER],
 ]
+const ARROW_KEYS := [KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT]
 const ITEM_BUTTON := JOY_BUTTON_X
 const TRICK_KEYS := [KEY_Q, KEY_CTRL]
 const REAR_VIEW_KEYS := [KEY_C, KEY_SLASH]
@@ -673,12 +674,15 @@ func _assign_pads(devices:Array[int]) -> void:
 func _track_driver_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		for i in cameras.size():
-			if (event.keycode in DRIVER_KEYS[i] or event.keycode == TRICK_KEYS[i]) and _using_pad[i]:
+			var key: Key = event.keycode
+			if _using_pad[i] and (key in DRIVER_KEYS[i] or key == TRICK_KEYS[i] or key == REAR_VIEW_KEYS[i]
+					or (_uses_arrow_keys(i) and key in ARROW_KEYS)):
 				_using_pad[i] = false
 				_update_item_control(i)
 		return
 	if event is InputEventJoypadButton:
-		if not event.pressed or event.button_index not in [JOY_BUTTON_A, ITEM_BUTTON, JOY_BUTTON_Y, JOY_BUTTON_RIGHT_SHOULDER]:
+		if not event.pressed or event.button_index not in [JOY_BUTTON_A, ITEM_BUTTON, JOY_BUTTON_Y,
+				JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER]:
 			return
 	elif event is InputEventJoypadMotion:
 		if event.axis not in [JOY_AXIS_LEFT_X, JOY_AXIS_TRIGGER_LEFT, JOY_AXIS_TRIGGER_RIGHT] or absf(event.axis_value) < 0.2:
@@ -689,6 +693,9 @@ func _track_driver_input(event: InputEvent) -> void:
 	if driver >= 0 and driver < cameras.size() and not _using_pad[driver]:
 		_using_pad[driver] = true
 		_update_item_control(driver)
+
+func _uses_arrow_keys(driver: int) -> bool:
+	return driver == 0 and (players == 1 or networked)
 
 func _update_item_control(driver: int) -> void:
 	# LAN peers both use local control slot 0, including the client racing as P2.
@@ -707,7 +714,7 @@ func _pad_item_label(device_name: String) -> String:
 
 func controls(i:int, allow_actions := true) -> Array:
 	var keys: Array = DRIVER_KEYS[i]
-	var arrows := i == 0 and (players == 1 or networked)
+	var arrows := _uses_arrow_keys(i)
 	var accelerate := float(Input.is_key_pressed(keys[0]) or (arrows and Input.is_key_pressed(KEY_UP)))
 	var brake := float(Input.is_key_pressed(keys[1]) or (arrows and Input.is_key_pressed(KEY_DOWN)))
 	var left := Input.is_key_pressed(keys[2]) or (arrows and Input.is_key_pressed(KEY_LEFT))
@@ -928,7 +935,7 @@ func _physics_process(dt):
 	spectators.update_listener(karts[local_index].position if racing else Vector3.ZERO, racing)
 	if networked and lan.connected and state in ["grid","race","paused","results"]:
 		if lan.is_client:
-			if state in ["grid","race"]:
+			if state in ["grid","race","paused"]:
 				lan.send_controls([0,0,false,false,false] if client_overlay else controls(0, state == "race"), handling)
 			if state == "race":
 				if client_overlay: audio.engine(0,false)
@@ -951,10 +958,13 @@ func _physics_process(dt):
 		cameras[0].position = center + Vector3(36 * cos(menu_angle), 29, 36 * sin(menu_angle)) * CourseRoute.WORLD_SCALE
 		cameras[0].look_at(center)
 	elif state == "grid":
-		_sample_launch_inputs()
 		for kart in karts:
 			kart.animate_stopped(dt)
 		audio.drive(karts,[0,1] if players==2 and not networked else [0])
+		# The guest starts sending controls after it has built this race's grid.
+		if networked and lan.is_host and not lan.remote_grid_ready():
+			return
+		_sample_launch_inputs()
 		var prev := ceili(countdown)
 		countdown -= dt
 		if countdown <= 0:
@@ -1024,7 +1034,8 @@ func _step_race(dt: float, wall_dt: float) -> void:
 		if i < players and (not networked or i == local_index) and not was_tricking and kart._trick_pose > 0.0:
 			ui.notice(0 if networked else i, "TRICK")
 		if _time_trial and (kart.lap != old_lap or kart.finished):
-			_trial_laps.append(kart.last_lap / race_pace)
+			var previous_split := 0.0 if _trial_splits.is_empty() else _trial_splits[-1]
+			_trial_laps.append(elapsed - previous_split)
 			_trial_splits.append(elapsed)
 			ui.show_trial_split(_trial_ghost.split_delta(_trial_splits.size() - 1, elapsed))
 		if i < players and (not networked or i == local_index):
@@ -1032,7 +1043,7 @@ func _step_race(dt: float, wall_dt: float) -> void:
 		if kart.wall_impact >= 0.22:
 			_contact_feedback(kart.position, kart.wall_impact)
 		if kart.finished:
-			finish_times[i] = _grand_prix_finish_time(kart, old_progress, wall_dt) if in_prix else elapsed
+			finish_times[i] = elapsed if _time_trial or in_battle else _finish_crossing_time(kart, old_progress, wall_dt)
 			kart.item_name = ""
 			kart.reserve_item_name = ""
 			kart.item_charges = 0
@@ -1078,7 +1089,7 @@ func _step_race(dt: float, wall_dt: float) -> void:
 		end_race()
 
 
-func _grand_prix_finish_time(kart, before: float, dt: float) -> float:
+func _finish_crossing_time(kart, before: float, dt: float) -> float:
 	var line: float = kart.get_route_length() * Kart.RACE_LAPS
 	var traveled: float = kart.progress - before
 	if traveled <= 0.0 or before >= line:
