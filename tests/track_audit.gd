@@ -34,7 +34,14 @@ func run() -> void:
 		var title: String = game.campus.titles[course]
 		print("Auditing ", title, " (seed ", args[1], ")")
 		seed(args[1].to_int())
-		game.start_championship(course, 2)
+		# Use Grand Prix rules so all 12 karts can finish. A private lineup
+		# audits the course by ID even when it is hidden from public cups.
+		if not game._championship.start([course, course], range(Kart.RACE_GRID_SIZE), game.campus.titles.size()):
+			check(false, title, "could not create the audit race")
+			continue
+		game._grand_prix_seed = maxi(1, randi())
+		game._start_grand_prix_round(2)
+		check(game.course == course, title, "the audit opened a different course")
 		var controls := probe_controls(game, title)
 		game.restart()
 		var race := drive_race(game, title)
