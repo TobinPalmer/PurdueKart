@@ -32,6 +32,7 @@ const ARROW_KEYS := [KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT]
 const ITEM_BUTTON := JOY_BUTTON_X
 const TRICK_KEYS := [KEY_Q, KEY_CTRL]
 const REAR_VIEW_KEYS := [KEY_C, KEY_SLASH]
+enum Press { ITEM = 1, TRICK = 2, REARWARD = 4 }
 const STEER_DEAD_ZONE := 0.12
 const SPLIT_SCREEN_FPS := 60
 const LAUNCH_BOOST_SPEED := 7.5
@@ -64,6 +65,7 @@ var _rear_views: Array[bool] = []
 var karts: Array = []
 var _grid_paint: MeshInstance3D
 var last_buttons: Array = []
+var _pending_presses: Array[int] = [0, 0]
 var driver_pads: Array[int] = [-1, -1]
 var _using_pad: Array[bool] = [false, false]
 var finish_times := {}
@@ -105,6 +107,7 @@ var _ghost_layout := 0
 
 func _ready():
 	Input.joy_connection_changed.connect(_on_pad_connection_changed)
+	get_window().focus_exited.connect(_on_window_focus_exited)
 	if not records_path.is_empty() and FileAccess.file_exists(records_path): records.load(records_path)
 	add_child(screens)
 	screens.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -340,6 +343,7 @@ func clear_karts():
 		kart.queue_free()
 	karts.clear()
 	last_buttons.clear()
+	_pending_presses.fill(0)
 
 func _paint_starting_grid() -> void:
 	var paint := StandardMaterial3D.new()
@@ -618,21 +622,32 @@ func _input(event):
 		if state == "race" and _spectator_input(event):
 			get_viewport().set_input_as_handled()
 			return
+		if state == "race":
+			_buffer_race_press(event)
 	if event.is_action_pressed("ui_cancel") or (event is InputEventJoypadButton and event.button_index == JOY_BUTTON_START and event.pressed):
 		if networked and lan.is_client and state in ["grid","race","paused"]:
 			client_overlay = not client_overlay
+			_pending_presses.fill(0)
 			if client_overlay: ui.show_pause()
 			else: ui.hide_pause()
 			return
 		if state in ["grid","race"]:
-			previous_state = state
-			state = "paused"
-			if networked: lan.clear_feedback()
-			ui.show_pause()
-			audio.cue(&"pause")
-			audio.music_scene(&"paused")
-			audio.engine(0,false)
+			_pause_race()
 		elif state == "paused": resume_race()
+
+func _on_window_focus_exited() -> void:
+	if not networked and state in ["grid", "race"]:
+		_pause_race()
+
+func _pause_race() -> void:
+	previous_state = state
+	state = "paused"
+	_pending_presses.fill(0)
+	if networked: lan.clear_feedback()
+	ui.show_pause()
+	audio.cue(&"pause")
+	audio.music_scene(&"paused")
+	audio.engine(0,false)
 
 func resume_race():
 	if networked and lan.is_client:
@@ -697,6 +712,25 @@ func _track_driver_input(event: InputEvent) -> void:
 func _uses_arrow_keys(driver: int) -> bool:
 	return driver == 0 and (players == 1 or networked)
 
+func _buffer_race_press(event: InputEvent) -> void:
+	if not event.is_pressed() or event.is_echo():
+		return
+	for driver in cameras.size():
+		var item := false
+		var trick := false
+		if event is InputEventKey:
+			item = event.keycode == DRIVER_KEYS[driver][5]
+			trick = event.keycode == DRIVER_KEYS[driver][4] or event.keycode == TRICK_KEYS[driver]
+		elif event is InputEventJoypadButton and event.device == driver_pads[driver]:
+			item = event.button_index == ITEM_BUTTON
+			trick = event.button_index == JOY_BUTTON_RIGHT_SHOULDER
+		if item and not (_pending_presses[driver] & Press.ITEM):
+			_pending_presses[driver] |= Press.ITEM
+			if _look_behind_pressed(driver):
+				_pending_presses[driver] |= Press.REARWARD
+		if trick:
+			_pending_presses[driver] |= Press.TRICK
+
 func _update_item_control(driver: int) -> void:
 	# LAN peers both use local control slot 0, including the client racing as P2.
 	var label := OS.get_keycode_string(DRIVER_KEYS[driver][5]).to_upper()
@@ -740,8 +774,12 @@ func controls(i:int, allow_actions := true) -> Array:
 		thrust = maxf(0.0, thrust)
 	if not allow_actions:
 		return [thrust, -steer, drift, false, false, false]
-	var result := [thrust, -steer, drift, item and not last_buttons[i][0], false,
-		trick and not last_buttons[i][1], _look_behind_pressed(i)]
+	var pending := _pending_presses[i]
+	_pending_presses[i] = 0
+	var buffered_item := bool(pending & Press.ITEM)
+	var rearward := bool(pending & Press.REARWARD) if buffered_item else _look_behind_pressed(i)
+	var result := [thrust, -steer, drift, buffered_item or (item and not last_buttons[i][0]), false,
+		bool(pending & Press.TRICK) or (trick and not last_buttons[i][1]), rearward]
 	last_buttons[i] = [item, trick]
 	return result
 
@@ -1146,7 +1184,7 @@ func end_race():
 	var lines := []
 	for i in order:
 		var who:String = ("P%d · " % (i+1) if i<players else "") + _driver_name(i)
-		var score := "%.2f s" % float(finish_times[i]) if finish_times.has(i) else "Racing · Lap %d" % karts[i].lap
+		var score := "%.2f s" % float(finish_times[i]) if finish_times.has(i) else "Unfinished · Lap %d" % karts[i].lap
 		if finish_times.has(i) and i < players and (not networked or i == local_index):
 			var record_key := _record_key()
 			var record_section := _race_record_section()

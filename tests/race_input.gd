@@ -1,0 +1,82 @@
+extends SceneTree
+
+const STEP := 1.0 / 60.0
+var _failures := 0
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	var game = load("res://main.tscn").instantiate()
+	game.records_path = ""
+	game.graphics_path = ""
+	game.handling_path = ""
+	game.drivers_path = ""
+	root.add_child(game)
+	game.set_physics_process(false)
+	game.start_race(0, 2)
+	game.state = "race"
+
+	_key(KEY_C, true)
+	_tap(KEY_E)
+	_key(KEY_C, false)
+	_tap(KEY_CTRL)
+	var first: Array = game.controls(0)
+	var second: Array = game.controls(1)
+	_check(first[3] and first[6] and not first[5], "A quick rearward item tap preserves its direction")
+	_check(second[5] and not second[3], "A quick Player 2 trick tap reaches only its own driver")
+	first = game.controls(0)
+	second = game.controls(1)
+	_check(not first[3] and not second[5], "Buffered presses fire only once")
+
+	game.karts[0].store_item("Turbo")
+	_tap(KEY_E)
+	game._physics_process(STEP)
+	_check(game.karts[0].item_name.is_empty() and game.karts[0].boost_time > 0.0,
+		"A complete tap between ticks uses the held item in the actual race loop")
+
+	_tap(KEY_E)
+	var race_time: float = game.elapsed
+	root.focus_exited.emit()
+	game._physics_process(STEP)
+	_check(game.state == "paused" and game.elapsed == race_time, "Losing focus pauses a local race")
+	game.resume_race()
+	first = game.controls(0)
+	_check(game.state == "race" and not first[3], "Resuming clears an item tap from before the pause")
+
+	game.networked = true
+	root.focus_exited.emit()
+	_check(game.state == "race", "Losing focus leaves the other LAN driver's race running")
+	game.networked = false
+
+	game.finish_times = {0: 45.0, 1: 46.0}
+	game.end_race()
+	var results: Array[Node] = game.ui._content.find_children("*", "Label", true, false)
+	_check(results.any(func(label: Label): return label.text == "Unfinished · Lap 1")
+		and not results.any(func(label: Label): return label.text.begins_with("Racing ·")),
+		"Results label karts still on the course as unfinished")
+	game.queue_free()
+	await create_timer(0.3).timeout
+	print("Race input and results verification failures: ", _failures)
+	quit(int(_failures > 0))
+
+
+func _tap(code: Key) -> void:
+	_key(code, true)
+	_key(code, false)
+
+
+func _key(code: Key, pressed: bool) -> void:
+	var event := InputEventKey.new()
+	event.keycode = code
+	event.pressed = pressed
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+
+func _check(ok: bool, message: String) -> void:
+	if not ok:
+		_failures += 1
+		push_error(message)

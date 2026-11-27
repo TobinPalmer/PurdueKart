@@ -46,6 +46,8 @@ Results go to `build/qa/track-audit/report.json` with a log for each check. The 
 
 For the strongest launch boost, press and hold accelerate just after **2** appears. Keep holding through **GO**. Holding from **3** makes the kart bog down briefly off the line.
 
+Solo and split-screen races pause when the game window loses focus. Resume them from the pause menu.
+
 The driver picker shows each driver's weight class. Heavier drivers move less when karts bump.
 
 The arrow keys also drive in Solo and LAN. To slide, turn while holding the drift button or while pressing accelerate and brake together. Steer into the drift to tighten the arc or countersteer to widen it. Holding a drift always curves your travel in the chosen direction, even under full countersteer; release it to drive straight. Release the drift before starting one in the opposite direction. Only clean cornering builds charge. Release drift when **Boost Ready** appears, or hold for **Full Charge** and a longer boost. Rail hits and spinouts can wipe the charge. Ordinary kart bumps let you keep steering and hold your drift.
