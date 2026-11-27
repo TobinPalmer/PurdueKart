@@ -177,8 +177,9 @@ func upcoming_lane(kart: Node3D, race_time: float) -> Vector2i:
 	if _lane_glows.is_empty() or kart.finished or kart.speed < 7.0:
 		return Vector2i(-1, 0)
 	var length: float = kart.get_route_length()
-	var distance := fposmod(_lane_distance - kart.progress, length)
-	if distance <= LANE_HALF_LENGTH or distance > LANE_CUE_RANGE or kart.progress + distance >= length * kart.RACE_LAPS:
+	# The boost can trigger as soon as the kart enters the lit surface.
+	var distance := fposmod(_lane_distance - kart.progress, length) - LANE_HALF_LENGTH
+	if distance <= 0.0 or distance > LANE_CUE_RANGE or kart.progress + distance >= length * kart.RACE_LAPS:
 		return Vector2i(-1, 0)
 	var travel_time: float = distance / kart.speed
 	if travel_time > LANE_CUE_LOOKAHEAD:

@@ -1685,14 +1685,7 @@ func _track_markings(course_index: int) -> void:
 	var forward := (route[(first + 1) % route.size()] - start).normalized()
 	var side := forward.cross(Vector3.UP)
 	var heading := atan2(forward.x, forward.z)
-	var checker_white := _material("white checker", Color("#fff9e9"))
-	var checker_black := _material("black checker", Color("#171818"))
-	for row in 2:
-		for col in 12:
-			var at := start + side * ((col - 5.5) * 0.73) + forward * ((row - 0.5) * 0.69)
-			var color := checker_white if (row + col) % 2 == 0 else checker_black
-			var tile := _box(at + Vector3.UP * 0.014, Vector3(0.732, 0.019, 0.69), color)
-			tile.rotation.y = heading
+	_finish_stripe(first)
 	var steel := _material("Gantry graphite", Color("#204e54") if union else Color("#332a24"))
 	var metal := _material("Gantry trim", Color("#c09765") if union else Color("#b78b43"))
 	var light := _material("Gantry amber", Color("#f4b84d"), 0.25)
@@ -1716,6 +1709,31 @@ func _track_markings(course_index: int) -> void:
 	for i in range(5):
 		_oriented_box(start + side * ((i - 2) * 0.48) + Vector3.UP * 3.98, Vector3(0.28, 0.23, 0.53), steel, heading)
 		_oriented_box(start + side * ((i - 2) * 0.48) + Vector3.UP * 3.98 - forward * 0.29, Vector3(0.16, 0.11, 0.025), light, heading)
+
+
+func _finish_stripe(first: int) -> void:
+	var paint := [_surface(), _surface()]
+	var near := _finish_stripe_edges(first, -0.69)
+	for row in 2:
+		var far := _finish_stripe_edges(first, row * 0.69)
+		for column in 12:
+			var left := float(column) / 12.0
+			var right := float(column + 1) / 12.0
+			_quad(paint[(row + column) % 2], near[0].lerp(near[1], left), near[0].lerp(near[1], right),
+				far[0].lerp(far[1], right), far[0].lerp(far[1], left))
+		near = far
+	_mesh_node(paint[0].commit(), _material("white checker", Color("#fff9e9")))
+	_mesh_node(paint[1].commit(), _material("black checker", Color("#171818")))
+
+
+func _finish_stripe_edges(first: int, distance: float) -> PackedVector3Array:
+	var other := posmod(first + (-1 if distance < 0.0 else 1), route.size())
+	var span := route[other] - route[first]
+	var weight := clampf(absf(distance) / maxf(span.slide(Vector3.UP).length(), 0.001), 0.0, 1.0)
+	var center := route[first].lerp(route[other], weight) + Vector3.UP * 0.025
+	var side := (_road_side(first) * (route_widths[first] - 0.13)).lerp(
+		_road_side(other) * (route_widths[other] - 0.13), weight)
+	return PackedVector3Array([center + side, center - side])
 
 
 func _oriented_box(at: Vector3, size: Vector3, material: Material, heading: float) -> MeshInstance3D:

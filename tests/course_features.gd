@@ -48,6 +48,9 @@ func run() -> void:
 		check_pickup_stations(game)
 		if course == Campus.CAMPUS_COURSE_COUNT:
 			check_floodway_service_line(game)
+		if course == 4:
+			await physics_frame
+			check_finish_stripe(game.campus)
 		await process_frame
 	game.start_battle(0, 1)
 	check_course(game, game.battle.arena.route, game.battle.arena.route_widths, game.battle.arena.course_devices)
@@ -56,6 +59,36 @@ func run() -> void:
 	await create_timer(0.35).timeout
 	print("Course feature check failures: ", failures)
 	quit(int(failures > 0))
+
+
+func check_finish_stripe(campus: Node3D) -> void:
+	var start: Vector3 = campus.route[0]
+	var forward: Vector3 = (campus.route[1] - start).slide(Vector3.UP).normalized()
+	var across := forward.cross(Vector3.UP)
+	var width: float = campus.route_widths[0]
+	var max_offset := 0.0
+	var min_clearance := INF
+	var sampled := false
+	for tile in campus._content.get_children():
+		if not tile is MeshInstance3D or not tile.material_override \
+				or tile.material_override.resource_name not in ["white checker", "black checker"]:
+			continue
+		var vertices: PackedVector3Array = tile.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		for vertex in vertices:
+			if tile.mesh is BoxMesh and vertex.y < 0.0:
+				continue
+			var point: Vector3 = tile.to_global(vertex)
+			var offset := absf((point - start).dot(across))
+			max_offset = maxf(max_offset, offset)
+			if offset >= width - 0.45:
+				continue
+			var hit := campus.get_world_3d().direct_space_state.intersect_ray(
+				PhysicsRayQueryParameters3D.create(point + Vector3.UP, point + Vector3.DOWN, 1))
+			if hit.has("position"):
+				sampled = true
+				min_clearance = minf(min_clearance, point.y - hit.position.y)
+	check(sampled and min_clearance > 0.005, "The rising Observatory finish stripe stays above the asphalt")
+	check(max_offset > width - 0.2, "The Observatory finish stripe reaches both shoulders")
 
 
 func check_launch_straight(kart: Node3D, course_name: String) -> void:
@@ -277,8 +310,10 @@ func check_alternating_lanes(game: Node) -> void:
 	var offset: float = crossing._lane_radius * 0.6
 	stage(kart, at - 18.0, 0.0, 18.0)
 	crossing.animate(2.8)
-	check(crossing._active_lane == 0 and crossing.upcoming_lane(kart, 2.8) == Vector2i(1, 18),
+	check(crossing._active_lane == 0 and crossing.upcoming_lane(kart, 2.8) == Vector2i(1, 16),
 		"The approach cue forecasts a lane change before the kart reaches the pad")
+	check(crossing.upcoming_lane(kart, 2.55) == Vector2i(0, 16),
+		"The cue forecasts at the leading edge before a phase change in the middle of the pad")
 	game.state = "race"
 	game.elapsed = 2.8 / game.race_pace
 	game.refresh_hud()
