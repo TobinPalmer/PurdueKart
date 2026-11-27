@@ -1,0 +1,47 @@
+extends RefCounted
+## Chassis and paint IDs are saved locally and sent to the LAN host.
+
+const TEAM_KART := -1
+const TEAM_PAINT := 0
+const TEAM_CHASSIS_COUNT := 6
+const BOILERMAKER := TEAM_CHASSIS_COUNT
+const NAMES := ["Gold Rush", "Riptide", "Redline", "Afterglow", "Limewire", "Silver Arrow", "Boilermaker Xtra Special"]
+const TEAM_COLORS := [Color("#ffbd32"), Color("#38d8df"), Color("#fe605c"), Color("#9579ef"),
+	Color("#9bdd6d"), Color("#e8e8e3"), Color("#ff8c44"), Color("#5b91f2"),
+	Color("#f48fc7"), Color("#5dd498"), Color("#bd795c"), Color("#788291")]
+const PAINT_NAMES := ["Team Paint", "Boiler Gold", "Coal Black", "Signal Red", "Track Teal", "Porcelain White"]
+const PAINTS := [Color.TRANSPARENT, Color("#d6a743"), Color("#303238"), Color("#bb4638"), Color("#287e81"), Color("#e2dbc9")]
+# Top speed, acceleration, steering, drift grip. A balanced setup uses 1.0.
+const CHASSIS_STATS := [
+	Vector4(1.01, 1.00, 1.00, 0.99), # Gold Rush
+	Vector4(0.97, 1.07, 1.04, 0.98), # Riptide
+	Vector4(1.025, 0.96, 0.99, 1.025), # Redline
+	Vector4(1.00, 0.98, 1.01, 1.07), # Afterglow
+	Vector4(0.96, 1.04, 1.07, 1.02), # Limewire
+	Vector4(1.04, 0.92, 0.97, 1.045), # Silver Arrow
+	Vector4(1.02, 0.98, 0.98, 1.06), # Boilermaker Xtra Special
+]
+const WEIGHT_STATS := [Vector4(0.985, 1.035, 1.02, 1.01), Vector4.ONE, Vector4(1.015, 0.965, 0.98, 0.99)]
+const DriverRoster := preload("res://racing/driver_roster.gd")
+
+
+static func valid_chassis(chassis: int) -> bool:
+	return chassis >= TEAM_KART and chassis < NAMES.size()
+
+
+static func valid_paint(paint: int) -> bool:
+	return paint >= TEAM_PAINT and paint < PAINT_NAMES.size()
+
+
+static func name_for(chassis: int) -> String:
+	return "Team Kart" if chassis == TEAM_KART else NAMES[chassis]
+
+
+static func paint_for(paint: int, fallback: Color) -> Color:
+	return fallback if paint == TEAM_PAINT else PAINTS[paint]
+
+
+static func stats_for(chassis: int, driver: int) -> Vector4:
+	if chassis == TEAM_KART:
+		return Vector4.ONE
+	return CHASSIS_STATS[chassis] * WEIGHT_STATS[DriverRoster.WEIGHTS[driver]]

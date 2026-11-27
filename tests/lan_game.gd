@@ -2,10 +2,16 @@ extends SceneTree
 ## Run one host and one client in separate processes with tests/lan_game.sh.
 
 const Race = preload("res://main.tscn")
+const DriverRoster := preload("res://racing/driver_roster.gd")
+const KartCatalog := preload("res://racing/kart_catalog.gd")
 const TIMEOUT_MS := 45000
 const CONTACT_PROGRESS := 10.0
 const HOST_DRIVER := 10
-const GUEST_DRIVER := 17
+const GUEST_DRIVER := DriverRoster.PETE
+const HOST_CHASSIS := 4
+const GUEST_CHASSIS := KartCatalog.BOILERMAKER
+const HOST_PAINT := 3
+const GUEST_PAINT := 2
 const GUEST_HANDLING := Vector3(0.8, 1.2, 1.3)
 
 var _game
@@ -60,6 +66,8 @@ func _run() -> void:
 
 func _host() -> void:
 	_game.set_driver_selection(0, HOST_DRIVER)
+	_game.set_kart_selection(0, HOST_CHASSIS)
+	_game.set_paint_selection(0, HOST_PAINT)
 	_game.ui.host_requested.emit(1)
 	if not _game.lan.is_host:
 		_fail("LAN host could not open its game port")
@@ -242,6 +250,8 @@ func _force_contacts() -> bool:
 
 func _client() -> void:
 	_game.set_driver_selection(0, GUEST_DRIVER)
+	_game.set_kart_selection(0, GUEST_CHASSIS)
+	_game.set_paint_selection(0, GUEST_PAINT)
 	_game.set_handling(GUEST_HANDLING)
 	_game.set_physics_process(false)
 	_game.ui.join_requested.emit("127.0.0.1")
@@ -387,7 +397,11 @@ func _client() -> void:
 
 func _check_lan_driver_models() -> bool:
 	return (_game.karts.size() == 12 and _game.karts[0].get_driver_model() == HOST_DRIVER
-		and _game.karts[1].get_driver_model() == GUEST_DRIVER)
+		and _game.karts[1].get_driver_model() == GUEST_DRIVER
+		and _game.karts[0].get_chassis() == HOST_CHASSIS and _game.karts[1].get_chassis() == GUEST_CHASSIS
+		and _game.karts[0]._chassis_color == KartCatalog.PAINTS[HOST_PAINT]
+		and _game.karts[1]._chassis_color == KartCatalog.PAINTS[GUEST_PAINT]
+		and _game.karts[1]._chassis_stats == KartCatalog.stats_for(GUEST_CHASSIS, GUEST_DRIVER))
 
 
 func _check_no_guest_reset() -> bool:

@@ -19,10 +19,9 @@ const CourseObstacles := preload("res://map/course_obstacles.gd")
 const ItemRules := preload("res://racing/item_rules.gd")
 const BattleRound := preload("res://racing/battle_round.gd")
 const BATTLE_GRID_SIZE := 6
-const PAINT := [Color("#ffbd32"), Color("#38d8df"), Color("#fe605c"), Color("#9579ef"),
-	Color("#9bdd6d"), Color("#e8e8e3"), Color("#ff8c44"), Color("#5b91f2"),
-	Color("#f48fc7"), Color("#5dd498"), Color("#bd795c"), Color("#788291")]
 const DriverRoster := preload("res://racing/driver_roster.gd")
+const KartCatalog := preload("res://racing/kart_catalog.gd")
+const PAINT := KartCatalog.TEAM_COLORS
 const DRIVER_KEYS = [
 	[KEY_W, KEY_S, KEY_A, KEY_D, KEY_SPACE, KEY_E],
 	[KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_SHIFT, KEY_ENTER],
@@ -87,6 +86,8 @@ var records := ConfigFile.new()
 var records_path := "user://course_records.cfg"
 var drivers_path := "user://drivers.cfg"
 var _selected_drivers := PackedInt32Array([DriverRoster.BUILTIN_COUNT, DriverRoster.BUILTIN_COUNT + 1])
+var _selected_karts := PackedInt32Array([KartCatalog.TEAM_KART, KartCatalog.TEAM_KART])
+var _selected_paints := PackedInt32Array([KartCatalog.TEAM_PAINT, KartCatalog.TEAM_PAINT])
 var handling_path := "user://handling.cfg"
 var handling := Vector3.ONE
 var graphics_path := "user://graphics.cfg"
@@ -144,8 +145,10 @@ func _ready():
 	lan.feedback_received.connect(_play_lan_feedback)
 	add_child(audio)
 	add_child(ui)
-	ui.set_driver_selection(_selected_drivers)
+	ui.set_racer_selection(_selected_drivers, _selected_karts, _selected_paints)
 	ui.driver_selection_requested.connect(set_driver_selection)
+	ui.kart_selection_requested.connect(set_kart_selection)
+	ui.paint_selection_requested.connect(set_paint_selection)
 	_update_graphics_menu()
 	ui.set_handling(handling)
 	ui.handling_requested.connect(set_handling)
@@ -197,23 +200,52 @@ func _load_driver_selection() -> void:
 	if drivers_path.is_empty() or saved.load(drivers_path) != OK:
 		return
 	for slot in _selected_drivers.size():
-		var driver: Variant = saved.get_value("drivers", "player_%d" % (slot + 1), _selected_drivers[slot])
+		var key := "player_%d" % (slot + 1)
+		var driver: Variant = saved.get_value("drivers", key, _selected_drivers[slot])
 		if driver is int and driver >= 0 and driver < DriverRoster.TOTAL:
 			_selected_drivers[slot] = driver
+		var kart: Variant = saved.get_value("chassis", key, KartCatalog.TEAM_KART)
+		if kart is int and KartCatalog.valid_chassis(kart):
+			_selected_karts[slot] = kart
+		var paint: Variant = saved.get_value("paint", key, KartCatalog.TEAM_PAINT)
+		if paint is int and KartCatalog.valid_paint(paint):
+			_selected_paints[slot] = paint
 
 
 func set_driver_selection(slot: int, driver: int) -> void:
 	if state != "menu" or slot < 0 or slot >= _selected_drivers.size() or driver < 0 or driver >= DriverRoster.TOTAL:
 		return
 	_selected_drivers[slot] = driver
-	ui.set_driver_selection(_selected_drivers)
+	_save_racer_selection()
+
+
+func set_kart_selection(slot: int, chassis: int) -> void:
+	if state != "menu" or slot < 0 or slot >= _selected_karts.size() or not KartCatalog.valid_chassis(chassis):
+		return
+	_selected_karts[slot] = chassis
+	_save_racer_selection()
+
+
+func set_paint_selection(slot: int, paint: int) -> void:
+	if state != "menu" or slot < 0 or slot >= _selected_paints.size() or not KartCatalog.valid_paint(paint):
+		return
+	_selected_paints[slot] = paint
+	_save_racer_selection()
+
+
+func _save_racer_selection() -> void:
+	ui.set_racer_selection(_selected_drivers, _selected_karts, _selected_paints)
 	if drivers_path.is_empty():
 		return
 	var saved := ConfigFile.new()
+	saved.load(drivers_path)
 	for index in _selected_drivers.size():
-		saved.set_value("drivers", "player_%d" % (index + 1), _selected_drivers[index])
+		var key := "player_%d" % (index + 1)
+		saved.set_value("drivers", key, _selected_drivers[index])
+		saved.set_value("chassis", key, _selected_karts[index])
+		saved.set_value("paint", key, _selected_paints[index])
 	if saved.save(drivers_path) != OK:
-		push_warning("Could not save the driver selection")
+		push_warning("Could not save the racer selection")
 
 
 func _race_driver_models(grid_size: int) -> PackedInt32Array:
@@ -236,13 +268,24 @@ func _race_driver_models(grid_size: int) -> PackedInt32Array:
 
 func _refresh_lan_driver_grid(_identity: int) -> void:
 	var driver_ids := _race_driver_models(Kart.RACE_GRID_SIZE)
-	_apply_driver_grid(driver_ids)
-	lan.send_driver_grid(driver_ids)
+	var loadouts := _race_loadouts()
+	_apply_driver_grid(driver_ids, loadouts)
+	lan.send_driver_grid(driver_ids, loadouts)
 
 
-func _apply_driver_grid(driver_ids: PackedInt32Array) -> void:
+func _race_loadouts() -> Vector4i:
+	if networked and lan.is_host:
+		return Vector4i(_selected_karts[0], _selected_paints[0], lan.remote_loadout.x, lan.remote_loadout.y)
+	if networked:
+		return Vector4i(KartCatalog.TEAM_KART, KartCatalog.TEAM_PAINT, _selected_karts[0], _selected_paints[0])
+	return Vector4i(_selected_karts[0], _selected_paints[0], _selected_karts[1], _selected_paints[1])
+
+
+func _apply_driver_grid(driver_ids: PackedInt32Array, loadouts: Vector4i) -> void:
 	for i in mini(karts.size(), driver_ids.size()):
 		karts[i].set_driver_model(driver_ids[i])
+		if i < players:
+			karts[i].set_chassis(loadouts[2 * i], KartCatalog.paint_for(loadouts[2 * i + 1], PAINT[i]))
 
 
 func _driver_name(index: int) -> String:
@@ -539,12 +582,15 @@ func _start_event(index: int, human_count: int) -> void:
 	_trial_splits.clear()
 	var grid_size := 1 if _time_trial else (BATTLE_GRID_SIZE if in_battle else Kart.RACE_GRID_SIZE)
 	var driver_ids := _race_driver_models(grid_size)
+	var loadouts := _race_loadouts()
 	for i in grid_size:
 		var kart = Kart.new()
 		kart.scale = Vector3.ONE * Kart.RACE_BODY_SCALE
 		world.add_child(kart)
 		kart.road_half_width = width
-		kart.setup(route, i, PAINT[i], i >= players, 0, 0, driver_ids[i])
+		var chassis := loadouts[2 * i] if i < players else KartCatalog.TEAM_KART
+		var paint: Color = KartCatalog.paint_for(loadouts[2 * i + 1], PAINT[i]) if i < players else PAINT[i]
+		kart.setup(route, i, paint, i >= players, 0, 0, driver_ids[i], chassis)
 		var landing: int = -1 if in_battle else campus.flight.y
 		var glide_span: float = battle.arena.glide_span if in_battle else 40.0 * CourseRoute.WORLD_SCALE
 		if in_battle:
@@ -579,7 +625,7 @@ func _start_event(index: int, human_count: int) -> void:
 		coin_field.build(karts[0])
 		course_obstacles.build(karts[0], campus.crossing_sample, course, campus.dynamic_sample)
 	if networked and lan.is_host:
-		lan.send_driver_grid(driver_ids)
+		lan.send_driver_grid(driver_ids, loadouts)
 	for i in range(1 if networked else players):
 		add_view()
 		update_camera(i,1.0)
@@ -1010,7 +1056,7 @@ func _physics_process(dt):
 		cameras[0].look_at(center)
 	elif state == "grid":
 		# The guest starts sending controls after it has built this race's grid.
-		var ready := not networked or lan.remote_grid_ready()
+		var ready: bool = not networked or (lan.remote_driver >= 0 and lan.remote_grid_ready())
 		var revs := [0.0, 0.0]
 		if ready:
 			for i in players:
@@ -1377,6 +1423,7 @@ func join_lan(address:String):
 	state = "network"
 	ui.show_network_status("Connecting to " + address)
 	lan.local_driver = _selected_drivers[0]
+	lan.local_loadout = Vector2i(_selected_karts[0], _selected_paints[0])
 	var err:Error = lan.join_game(address)
 	if err != OK: ui.show_network_error("Could not join: " + error_string(err))
 

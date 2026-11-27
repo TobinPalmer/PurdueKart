@@ -6,6 +6,7 @@ const HeldItem := preload("res://racing/held_item.gd")
 const AirborneVisual = preload("res://racing/airborne_visual.gd")
 const KartMotion = preload("res://racing/kart_motion.gd")
 const DriverRoster = preload("res://racing/driver_roster.gd")
+const KartCatalog := preload("res://racing/kart_catalog.gd")
 const BODYWORK := [
 	preload("res://art/karts/gold-rush.glb"),
 	preload("res://art/karts/riptide.glb"),
@@ -13,6 +14,7 @@ const BODYWORK := [
 	preload("res://art/karts/afterglow.glb"),
 	preload("res://art/karts/limewire.glb"),
 	preload("res://art/karts/silver-arrow.glb"),
+	preload("res://art/karts/boilermaker-xtra-special.glb"),
 ]
 ## Arcade kart. Distances are in meters along a closed route.
 
@@ -226,9 +228,13 @@ var _skids: Node3D
 var _draft_streaks: Array[MeshInstance3D] = []
 var _body_model := 0
 var _wheel_model := 0
+var _chassis := KartCatalog.TEAM_KART
+var _chassis_color := Color.WHITE
+var _chassis_stats := Vector4.ONE
 
 
-func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_model := 0, wheel_model := 0, driver_model := -1) -> void:
+func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_model := 0, wheel_model := 0,
+		driver_model := -1, chassis := KartCatalog.TEAM_KART) -> void:
 	_route = route.duplicate()
 	if _route.size() > 2 and _route[0].distance_to(_route[-1]) < 0.01:
 		_route.resize(_route.size() - 1)
@@ -256,6 +262,8 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_m
 	_bot = bot
 	bot_skill = BotSkill.STANDARD
 	_driver_model = driver_model if driver_model >= 0 and driver_model < DriverRoster.TOTAL else posmod(grid, DriverRoster.BUILTIN_COUNT)
+	_chassis = chassis if KartCatalog.valid_chassis(chassis) else KartCatalog.TEAM_KART
+	_chassis_stats = KartCatalog.stats_for(_chassis, _driver_model)
 	_body_model = clampi(body_model, 0, 2)
 	_wheel_model = clampi(wheel_model, 0, 2)
 	_bot_lane = _preferred_bot_lane()
@@ -816,7 +824,7 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	elif not drifting:
 		drift_charge = 0.0
 
-	var speed_limit := BOOST_SPEED if boost_time > 0.0 else TOP_SPEED + coins * COIN_SPEED
+	var speed_limit := BOOST_SPEED if boost_time > 0.0 else TOP_SPEED * _chassis_stats.x + coins * COIN_SPEED
 	if _bot or finished:
 		speed_limit *= _bot_pace_scale()
 	var speed_modifier := (0.88 if _draft_drag_time > 0.0 else 1.0) * (0.61 if item_stagger > 0.0 else 1.0)
@@ -826,14 +834,14 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 		speed = move_toward(speed, glide_speed * speed_modifier, dt * 7.0)
 	elif drifting:
 		# A slide spends entry speed. Throttle can only drive the kart again once it grips.
-		speed = move_toward(speed, 0.0, dt * lerpf(2.8, 0.85, clampf(throttle, 0.0, 1.0)) / handling.z)
+		speed = move_toward(speed, 0.0, dt * lerpf(2.8, 0.85, clampf(throttle, 0.0, 1.0)) / (handling.z * _chassis_stats.w))
 	elif speed < 0.0 or throttle < 0.0:
 		speed = move_toward(speed, 0.0 if throttle > -0.1 else -6.0, dt * (31.0 if speed > 0.0 else 11.0))
 	elif throttle > 0.05 or boost_time > 0.0:
 		var boost_floor := 0.0
 		if boost_time > 0.0 and (not _bot or finished) and item_autopilot <= 0.0:
 			boost_floor = 1.0
-		var acceleration := 25.0 if boost_time > 0.0 else 13.0
+		var acceleration := 25.0 if boost_time > 0.0 else 13.0 * _chassis_stats.y
 		if launch_bog_time > 0.0 and boost_time <= 0.0:
 			acceleration *= 0.16
 		if _bot and not battle_mode and total_time < 2.2 and boost_time <= 0.0:
@@ -844,7 +852,7 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	else:
 		speed = move_toward(speed, 0.0, dt * 7.0)
 
-	var turn_rate := lerpf(0.6, 1.85, clampf(absf(speed) / 12.0, 0.0, 1.0))
+	var turn_rate := lerpf(0.6, 1.85, clampf(absf(speed) / 12.0, 0.0, 1.0)) * (_chassis_stats.w if drifting else _chassis_stats.z)
 	var player_steering := not _bot and not finished and item_autopilot <= 0.0
 	var turn_input := _progressive_steer(steer, dt) if player_steering else steer
 	var wheel_input := turn_input
@@ -872,7 +880,7 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	if drifting:
 		if was_drifting:
 			var slip_heading := heading - _drift_sign * DRIFT_SLIP_ANGLE
-			var traction := lerpf(DRIFT_VELOCITY_TURN_RATE, 0.86, smoothstep(16.0, BOOST_SPEED, speed)) * handling.y
+			var traction := lerpf(DRIFT_VELOCITY_TURN_RATE, 0.86, smoothstep(16.0, BOOST_SPEED, speed)) * handling.y * _chassis_stats.w
 			if player_steering:
 				# Let the front tires tighten a committed drift under full steering.
 				# Neutral input and countersteer still hold a wider line.
@@ -1493,6 +1501,7 @@ func _panel(parent: Node3D, center: Vector3, sections: Array[Vector4], material:
 
 
 func _build_body(color: Color) -> void:
+	_chassis_color = color
 	if is_instance_valid(_shell):
 		remove_child(_shell)
 		_shell.queue_free()
@@ -1549,7 +1558,8 @@ func _build_body(color: Color) -> void:
 
 
 func _mount_bodywork(paint: Material, trim: Material, shade: Material) -> void:
-	var model: Node3D = BODYWORK[_grid % BODYWORK.size()].instantiate()
+	var index := _grid % KartCatalog.TEAM_CHASSIS_COUNT if _chassis == KartCatalog.TEAM_KART else _chassis
+	var model: Node3D = BODYWORK[index].instantiate()
 	model.name = "Bodywork"
 	_shell.add_child(model)
 	var meshes := model.find_children("*", "MeshInstance3D", true, false)
@@ -1675,10 +1685,23 @@ func get_driver_model() -> int:
 	return _driver_model
 
 
+func get_chassis() -> int:
+	return _chassis
+
+
+func set_chassis(chassis: int, color: Color) -> void:
+	if not KartCatalog.valid_chassis(chassis) or (chassis == _chassis and color == _chassis_color):
+		return
+	_chassis = chassis
+	_chassis_stats = KartCatalog.stats_for(_chassis, _driver_model)
+	_build_body(color)
+
+
 func set_driver_model(model: int) -> void:
 	if model == _driver_model or model < 0 or model >= DriverRoster.TOTAL:
 		return
 	_driver_model = model
+	_chassis_stats = KartCatalog.stats_for(_chassis, _driver_model)
 	if is_instance_valid(_shell):
 		_mount_driver()
 

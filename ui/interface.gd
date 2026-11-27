@@ -19,6 +19,8 @@ signal handling_requested(value: Vector3)
 signal graphics_quality_requested(value: int)
 signal graphics_feature_requested(key: String, enabled: bool)
 signal driver_selection_requested(slot: int, driver: int)
+signal kart_selection_requested(slot: int, chassis: int)
+signal paint_selection_requested(slot: int, paint: int)
 
 const EngineClass := preload("res://racing/engine_class.gd")
 const Campus := preload("res://map/campus.gd")
@@ -35,6 +37,8 @@ const BLUE := Color("#9bd5eb")
 const BOOST := Color("#7df3e5")
 const Kart := preload("res://racing/kart.gd")
 const DriverRoster := preload("res://racing/driver_roster.gd")
+const KartCatalog := preload("res://racing/kart_catalog.gd")
+const RacerSelect := preload("res://ui/racer_select.gd")
 const ItemCatalog := preload("res://racing/item_catalog.gd")
 const HeldItem := preload("res://racing/held_item.gd")
 const GRAPHICS_NAMES := ["Performance", "Balanced", "High", "Ultra"]
@@ -92,6 +96,8 @@ var _hud: Array[Dictionary] = []
 var _track := 0
 var _players := 1
 var _selected_drivers := PackedInt32Array([DriverRoster.BUILTIN_COUNT, DriverRoster.BUILTIN_COUNT + 1])
+var _selected_karts := PackedInt32Array([KartCatalog.TEAM_KART, KartCatalog.TEAM_KART])
+var _selected_paints := PackedInt32Array([KartCatalog.TEAM_PAINT, KartCatalog.TEAM_PAINT])
 var _local_index := -1
 var _address := ""
 var _handling := Vector3.ONE
@@ -621,7 +627,7 @@ func _render_menu(focus_name := "") -> void:
 		_button(_content, "BATTLE MODES", Rect2(713, 323, 245, 52), _battle_menu)
 
 	_button(_content, "%dcc  ·  ENGINE CLASS" % _selected_cc, Rect2(983, 260, 245, 48), _show_engine_classes).name = "EngineClass"
-	_button(_content, "CHOOSE DRIVER", Rect2(983, 323, 245, 52), _show_drivers.bind(0))
+	_button(_content, "CUSTOMIZE RACER", Rect2(983, 323, 245, 52), _show_drivers.bind(0)).name = "CustomizeRacer"
 
 	_box(_content, Rect2(713, 394, 515, 217), GLASS, Color("#cfb991aa"))
 	_track_band(_content, Rect2(714, 395, 228, 34))
@@ -694,76 +700,14 @@ func _choose_players(players: int) -> void:
 	_render_menu("Players%d" % players)
 
 
-func set_driver_selection(selected: PackedInt32Array) -> void:
-	_selected_drivers = selected.duplicate()
+func set_racer_selection(drivers: PackedInt32Array, chassis: PackedInt32Array, paints: PackedInt32Array) -> void:
+	_selected_drivers = drivers.duplicate()
+	_selected_karts = chassis.duplicate()
+	_selected_paints = paints.duplicate()
 
 
 func _show_drivers(slot: int) -> void:
-	_modal("CHOOSE DRIVER", hide_pause, Rect2(179, 62, 922, 596))
-	if _players == 2:
-		for player in 2:
-			_button(_overlay, "PLAYER %d" % (player + 1), Rect2(216 + 155 * player, 158, 144, 42),
-				_show_drivers.bind(player), player == slot)
-	var driver := _selected_drivers[slot]
-	for i in DriverRoster.TOTAL:
-		var column := i % 3
-		var row := floori(float(i) / 3.0)
-		var choice := _button(_overlay, DriverRoster.name_for(i), Rect2(216 + 180 * column, 219 + 52 * row, 170, 43),
-			_choose_driver.bind(slot, i), i == driver)
-		choice.add_theme_font_size_override("font_size", 17)
-		if i == driver:
-			choice.grab_focus()
-	_box(_overlay, Rect2(770, 218, 294, 321), Color("#27221be8"), FRAME)
-	_render_driver_preview(driver)
-	_text(_overlay, DriverRoster.name_for(driver), Rect2(786, 434, 262, 36), 24, PAPER, _heading_font)
-	_text(_overlay, DriverRoster.club_for(driver), Rect2(787, 475, 258, 30), 17, GOLD, _label_font)
-	_text(_overlay, DriverRoster.weight_name_for(driver), Rect2(787, 505, 258, 24), 15, GOLD, _label_font)
-	_button(_overlay, "BACK", Rect2(894, 568, 170, 44), hide_pause)
-
-
-func _choose_driver(slot: int, driver: int) -> void:
-	if _selected_drivers[slot] == driver:
-		return
-	driver_selection_requested.emit(slot, driver)
-	_show_drivers(slot)
-
-
-func _render_driver_preview(driver: int) -> void:
-	var container := SubViewportContainer.new()
-	container.position = Vector2(771, 219)
-	container.size = Vector2(292, 211)
-	container.stretch = true
-	container.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_overlay.add_child(container)
-	var viewport := SubViewport.new()
-	viewport.own_world_3d = true
-	viewport.transparent_bg = true
-	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
-	viewport.msaa_3d = Viewport.MSAA_2X
-	container.add_child(viewport)
-	var stage := Node3D.new()
-	viewport.add_child(stage)
-	var light := DirectionalLight3D.new()
-	light.rotation_degrees = Vector3(-42.0, 154.0, 0.0)
-	light.light_energy = 1.25
-	stage.add_child(light)
-	var fill := DirectionalLight3D.new()
-	fill.rotation_degrees = Vector3(-34.0, -54.0, 0.0)
-	fill.light_energy = 0.58
-	fill.light_color = Color("#a9c8ff")
-	stage.add_child(fill)
-	var racer := Kart.new()
-	stage.add_child(racer)
-	racer.setup(PackedVector3Array([Vector3.ZERO, Vector3(0, 0, 20), Vector3(20, 0, 20),
-		Vector3(20, 0, 0)]), posmod(driver, 6), Color("#cfb991"), false, 0, 0, driver)
-	racer.position = Vector3.ZERO
-	racer.rotation.y = -0.33
-	var camera := Camera3D.new()
-	camera.position = Vector3(1.6, 1.26, 3.6)
-	camera.fov = 40.0
-	stage.add_child(camera)
-	camera.look_at(Vector3(0.0, 0.72, 0.0))
-	camera.make_current()
+	RacerSelect.new().populate(self, slot)
 
 
 func _start() -> void:

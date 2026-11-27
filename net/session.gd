@@ -9,11 +9,12 @@ signal item_field_received(effects: PackedVector4Array)
 signal coin_state_received(available: PackedByteArray, counts: PackedByteArray)
 signal feedback_received(contacts: PackedVector4Array, recovered: bool)
 signal remote_driver_selected(driver: int)
-signal driver_grid_received(driver_ids: PackedInt32Array)
+signal driver_grid_received(driver_ids: PackedInt32Array, loadouts: Vector4i)
 
 const EngineClass := preload("res://racing/engine_class.gd")
 const Kart := preload("res://racing/kart.gd")
 const DriverRoster := preload("res://racing/driver_roster.gd")
+const KartCatalog := preload("res://racing/kart_catalog.gd")
 const DEFAULT_PORT := 24680
 const JOIN_TIMEOUT_MS := 8000
 const SNAPSHOT_INTERVAL := 1.0 / 24.0
@@ -31,6 +32,8 @@ var is_client := false
 var connected := false
 var local_driver := DriverRoster.BUILTIN_COUNT
 var remote_driver := -1
+var local_loadout := Vector2i(KartCatalog.TEAM_KART, KartCatalog.TEAM_PAINT)
+var remote_loadout := Vector2i(KartCatalog.TEAM_KART, KartCatalog.TEAM_PAINT)
 
 var _remote_peer := 0
 var _join_deadline_ms := 0
@@ -105,6 +108,7 @@ func close() -> void:
 	connected = false
 	_remote_peer = 0
 	remote_driver = -1
+	remote_loadout = Vector2i(KartCatalog.TEAM_KART, KartCatalog.TEAM_PAINT)
 	_race_id = 0
 	race_cc = EngineClass.DEFAULT_CC
 	_reset_race_streams()
@@ -122,9 +126,9 @@ func start_race(course: int, lineup: Array = [], prior_results: Array = [], cc :
 	_receive_race.rpc_id(_remote_peer, _race_id, course, lineup, prior_results, cc)
 
 
-func send_driver_grid(driver_ids: PackedInt32Array) -> void:
+func send_driver_grid(driver_ids: PackedInt32Array, loadouts: Vector4i) -> void:
 	if is_host and connected and _race_id > 0:
-		_receive_driver_grid.rpc_id(_remote_peer, _race_id, driver_ids)
+		_receive_driver_grid.rpc_id(_remote_peer, _race_id, driver_ids, loadouts)
 
 
 func publish_coins(dt: float, available: PackedByteArray, karts: Array) -> void:
@@ -247,13 +251,16 @@ func _receive_race(race_id: int, course: int, lineup: Array, prior_results: Arra
 
 
 @rpc("authority", "call_remote", "reliable", 0)
-func _receive_driver_grid(race_id: int, driver_ids: PackedInt32Array) -> void:
+func _receive_driver_grid(race_id: int, driver_ids: PackedInt32Array, loadouts: Vector4i) -> void:
 	if not is_client or race_id != _race_id or driver_ids.size() != Kart.RACE_GRID_SIZE:
 		return
+	for slot in 2:
+		if not KartCatalog.valid_chassis(loadouts[2 * slot]) or not KartCatalog.valid_paint(loadouts[2 * slot + 1]):
+			return
 	for driver in driver_ids:
 		if driver < 0 or driver >= DriverRoster.TOTAL:
 			return
-	driver_grid_received.emit(driver_ids)
+	driver_grid_received.emit(driver_ids, loadouts)
 
 
 @rpc("authority", "call_remote", "reliable", 0)
@@ -341,11 +348,13 @@ func _apply_snapshot(race_id: int, sequence: int, state: String, elapsed: float,
 
 
 @rpc("any_peer", "call_remote", "reliable", 0)
-func _receive_driver_selection(driver: int) -> void:
+func _receive_driver_selection(driver: int, loadout: Vector2i) -> void:
 	if (not is_host or not connected or multiplayer.get_remote_sender_id() != _remote_peer
-			or remote_driver >= 0 or driver < 0 or driver >= DriverRoster.TOTAL):
+			or remote_driver >= 0 or driver < 0 or driver >= DriverRoster.TOTAL
+			or not KartCatalog.valid_chassis(loadout.x) or not KartCatalog.valid_paint(loadout.y)):
 		return
 	remote_driver = driver
+	remote_loadout = loadout
 	remote_driver_selected.emit(driver)
 
 
@@ -384,6 +393,7 @@ func _on_peer_disconnected(peer_id: int) -> void:
 	if is_host and peer_id == _remote_peer:
 		_remote_peer = 0
 		remote_driver = -1
+		remote_loadout = Vector2i(KartCatalog.TEAM_KART, KartCatalog.TEAM_PAINT)
 		connected = false
 		_reset_race_streams()
 		connection_changed.emit(false, "Player 2 disconnected")
@@ -394,7 +404,7 @@ func _on_connected_to_server() -> void:
 		_join_deadline_ms = 0
 		set_process(false)
 		connected = true
-		_receive_driver_selection.rpc_id(1, local_driver)
+		_receive_driver_selection.rpc_id(1, local_driver, local_loadout)
 		connection_changed.emit(true, "Connected to host")
 
 

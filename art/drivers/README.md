@@ -16,3 +16,11 @@ blender --background --python art/drivers/source/author_roster.py
 
 The models and their materials were made for this project. They have no external
 asset dependencies.
+
+Purdue Pete is a new seated interpretation of the Purdue mascot. The hard hat,
+face, and workwear were modeled in Blender for Campus Circuit. Open the
+[editable scene](source/purdue-pete.blend) or regenerate the scene and game model:
+
+```sh
+blender --background --python art/drivers/source/author_purdue_pete.py
+```

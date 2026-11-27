@@ -48,7 +48,9 @@ For the strongest launch boost, press and hold accelerate just after **2** appea
 
 Solo and split-screen races pause when the game window loses focus. The countdown resumes when you return to the window. During the race, resume from the pause menu.
 
-The driver picker shows each driver's weight class. Heavier drivers move less when karts bump.
+Use **Customize Racer** to choose a driver, chassis, and paint. The live preview shows the equipped combination and its speed, acceleration, steering, and drift stats. Split-screen players can save separate setups. In LAN play each computer chooses its own racer.
+
+Lightweight drivers accelerate and turn more readily in a tuned chassis. Heavyweight drivers favor top speed and move less when karts bump. **Team Kart** uses stock driving stats. Purdue Pete is a middleweight driver, and the **Boilermaker Xtra Special** favors a steady drift and slightly higher top speed.
 
 The arrow keys also drive in Solo and LAN. To slide, turn while holding the drift button or while pressing accelerate and brake together. Steer into the drift to tighten the arc or countersteer to widen it. Holding a drift always curves your travel in the chosen direction, even under full countersteer; release it to drive straight. Release the drift before starting one in the opposite direction. Only clean cornering builds charge. Release drift when **Boost Ready** appears, or hold for **Full Charge** and a longer boost. Rail hits and spinouts can wipe the charge. Ordinary kart bumps let you keep steering and hold your drift.
 
