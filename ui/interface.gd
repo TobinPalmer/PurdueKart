@@ -118,6 +118,8 @@ var _backdrop_material := ShaderMaterial.new()
 class RaceEffects extends Control:
 	const COLORS = [Color("#f7d57e"), Color("#fcf2d8"), Color("#7df3e5"), Color("#fc946e")]
 	const SOOT_SHADER := preload("res://ui/soot_cloud.gdshader")
+	const SOOT_IMPACT_TIME := 0.15
+	const SOOT_FADE_TIME := 0.62
 	var boost := 0.0
 	var obscured := 0.0
 	var _strength := 0.0
@@ -126,6 +128,7 @@ class RaceEffects extends Control:
 	var _soot: ColorRect
 	var _soot_material: ShaderMaterial
 	var _soot_coverage := 0.0
+	var _soot_opacity := 0.0
 
 	func celebrate() -> void:
 		_burst = 0.0
@@ -139,6 +142,7 @@ class RaceEffects extends Control:
 	func show_obscured(value: float) -> void:
 		if is_equal_approx(obscured, value):
 			return
+		var new_hit := obscured <= 0.0 and value > 0.0
 		obscured = maxf(0.0, value)
 		if obscured > 0.0 and _soot == null:
 			_soot_material = ShaderMaterial.new()
@@ -149,6 +153,9 @@ class RaceEffects extends Control:
 			add_child(_soot)
 			_soot.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 			_soot.hide()
+		if new_hit:
+			_soot_coverage = 0.0
+			_soot_opacity = 1.0
 		set_process(true)
 
 	func _process(delta: float) -> void:
@@ -158,15 +165,17 @@ class RaceEffects extends Control:
 			_burst += delta
 			if _burst > 2.6:
 				_burst = -1.0
-		var soot_target := smoothstep(0.0, 0.95, obscured)
-		if _soot != null and _soot_coverage != soot_target:
-			_soot_coverage = lerpf(_soot_coverage, soot_target, 1.0 - exp(-delta * (13.0 if soot_target > _soot_coverage else 20.0)))
-			if absf(_soot_coverage - soot_target) < 0.002:
-				_soot_coverage = soot_target
+		var soot_target := smoothstep(0.0, SOOT_FADE_TIME, obscured)
+		if _soot != null:
+			if obscured > 0.0:
+				_soot_coverage = move_toward(_soot_coverage, 1.0, delta / SOOT_IMPACT_TIME)
+			_soot_opacity = move_toward(_soot_opacity, soot_target, delta * 7.0)
 			_soot_material.set_shader_parameter("coverage", _soot_coverage)
-			_soot.visible = _soot_coverage > 0.0
+			_soot_material.set_shader_parameter("opacity", _soot_opacity)
+			_soot.visible = _soot_coverage > 0.0 and _soot_opacity > 0.0
 		queue_redraw()
-		set_process(_strength > 0.0 or _burst >= 0.0 or _soot_coverage != soot_target)
+		set_process(_strength > 0.0 or _burst >= 0.0 or _soot_opacity != soot_target
+			or (obscured > 0.0 and _soot_coverage < 1.0))
 
 	func _draw() -> void:
 		var center := size * Vector2(0.5, 0.45)
