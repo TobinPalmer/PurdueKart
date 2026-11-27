@@ -789,7 +789,7 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 		drift = false
 	boost_time = maxf(0.0, boost_time - dt)
 	_grip_time = maxf(0.0, _grip_time - dt)
-	if item_pressed and not item_name.is_empty():
+	if item_pressed and not item_name.is_empty() and item_cooldown <= 0.0:
 		match item_name:
 			"Slipstream":
 				_slipstream_requested = true
@@ -801,7 +801,7 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 				boost_time = maxf(boost_time, 1.9)
 				consume_item()
 			_:
-				item_requested = not finished and item_cooldown <= 0.0
+				item_requested = not finished
 	var was_drifting := drifting
 	var can_slide := speed > DRIFT_MIN_SPEED and throttle >= 0.0 and _grip_time <= 0.0 and not finished and on_road and not _airborne()
 	drifting = drift and can_slide and (was_drifting or absf(steer) > DRIFT_MIN_INPUT)

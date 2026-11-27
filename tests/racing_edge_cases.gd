@@ -94,6 +94,7 @@ func _stage(kart: Kart, distance: float, speed: float) -> void:
 	kart._place_on_route(distance, 0.0)
 	kart.speed = speed
 	kart.boost_time = 0.0
+	kart.item_cooldown = 0.0
 
 
 func _check(ok: bool, message: String) -> void:

@@ -136,14 +136,31 @@ func configure_route(route: PackedVector3Array, rail_half_width: float = 4.75,
 ## point, such as ahead of the bumper for a shot or behind it for a trap.
 ## Returns a positive ID on success or 0 if the effect could not be spawned.
 func spawn(kind: int, owner_slot: int, at: Vector3, forward: Vector3 = Vector3.FORWARD) -> int:
-	if _presentation_only or not _valid_kind(kind) or not _valid_point(at):
-		return 0
-	if owner_slot < 0 or owner_slot >= MAX_SLOTS or _effects.size() >= MAX_EFFECTS or _next_id > MAX_ID:
+	if not _can_spawn(owner_slot, at) or not _valid_kind(kind) or _effects.size() >= MAX_EFFECTS:
 		return 0
 	var direction := Vector3(forward.x, 0.0, forward.z)
 	var moving := kind <= Kind.LEADER_SEEKER or kind == Kind.RETURN_DISC
 	if moving and (not _valid_point(direction) or direction.length_squared() < AIM_EPSILON):
 		return 0
+	return _spawn(kind, owner_slot, at, direction.normalized() if moving else Vector3.FORWARD, moving)
+
+
+func spawn_sweep(owner_slot: int, at: Vector3) -> int:
+	if not _can_spawn(owner_slot, at):
+		return 0
+	# Clearing hazards first lets the sweep use the space it opens.
+	clear_hazards(at, SWEEP_RADIUS, -1)
+	if _effects.size() >= MAX_EFFECTS:
+		return 0
+	return _spawn(Kind.RADIUS_SWEEP, owner_slot, at, Vector3.FORWARD, false)
+
+
+func _can_spawn(owner_slot: int, at: Vector3) -> bool:
+	return not _presentation_only and _valid_point(at) and owner_slot >= 0 \
+		and owner_slot < MAX_SLOTS and _next_id <= MAX_ID
+
+
+func _spawn(kind: int, owner_slot: int, at: Vector3, direction: Vector3, moving: bool) -> int:
 	var effect := Effect.new()
 	effect.id = _next_id
 	effect.kind = kind
@@ -151,10 +168,18 @@ func spawn(kind: int, owner_slot: int, at: Vector3, forward: Vector3 = Vector3.F
 	effect.at = at
 	if moving and _has_grade:
 		effect.surface_offset = at.y - _course_height(at)
-	effect.direction = direction.normalized() if moving else Vector3.FORWARD
+	effect.direction = direction
 	_next_id += 1
 	_effects.append(effect)
 	return effect.id
+
+
+func clamp_release_point(from: Vector3, to: Vector3) -> Vector3:
+	var crossing := _wall_crossing(from, to)
+	if crossing.x == 0.0 and crossing.y == 0.0:
+		return to
+	# Start just inside the rail so the next movement step sees the collision.
+	return from.lerp(to, maxf(0.0, crossing.z - WALL_NUDGE / from.distance_to(to)))
 
 
 ## Slots are stable array indices. Active slots are Node3D karts with `finished`
