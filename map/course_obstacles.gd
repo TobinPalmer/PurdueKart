@@ -3,6 +3,7 @@ extends Node3D
 ## The host resolves contacts. Guests derive the same visuals from the replicated clock.
 
 const CROSSING_PERIOD := 7.2
+const CROSSING_HIT_RADIUS := 1.40
 const LANE_PHASE_DURATION := 3.5
 const LANE_HALF_LENGTH := 2.2
 const LANE_CENTER_GAP := 0.16
@@ -19,6 +20,7 @@ var _left: Vector3
 var _right: Vector3
 var _heading := 0.0
 var _phase := 0.0
+var _crossing_contacts := {}
 var _lane_distance := 0.0
 var _lane_origin := Vector3.ZERO
 var _lane_forward := Vector3.FORWARD
@@ -35,6 +37,7 @@ func clear() -> void:
 		node.queue_free()
 	_cart = null
 	_sign = null
+	_crossing_contacts.clear()
 	_lane_glows.clear()
 	_lane_awarded_laps.clear()
 	_active_lane = -1
@@ -184,45 +187,66 @@ func upcoming_lane(kart: Node3D, race_time: float) -> Vector2i:
 
 
 func advance(race_time: float, karts: Array, previous: PackedVector3Array) -> void:
+	var has_cart := is_instance_valid(_cart)
+	var previous_cart := _cart.position if has_cart else Vector3.ZERO
 	animate(race_time)
-	if not is_instance_valid(_cart) and _active_lane < 0:
+	if not has_cart and _active_lane < 0:
 		return
+	var contacts := {}
+	var hit_radius_squared := CROSSING_HIT_RADIUS * CROSSING_HIT_RADIUS
 	for i in mini(karts.size(), previous.size()):
 		var kart = karts[i]
-		if kart.finished or kart._airborne() or kart.speed < 3.0:
+		if kart.finished or kart._airborne():
 			continue
-		if is_instance_valid(_cart):
-			var at := _cart.position
-			var nearest := Geometry3D.get_closest_point_to_segment(at, previous[i], kart.position)
-			if nearest.distance_squared_to(at) < 1.40 * 1.40:
-				kart.receive_obstacle_hit(0.72)
-		if _active_lane >= 0:
+		if has_cart:
+			# Check both objects at the same point in their movement.
+			var from := previous[i] - previous_cart
+			var to: Vector3 = kart.position - _cart.position
+			var kart_id: int = kart.get_instance_id()
+			var touching := to.length_squared() < hit_radius_squared
+			if touching:
+				contacts[kart_id] = true
+			if not _crossing_contacts.has(kart_id) or from.length_squared() >= hit_radius_squared:
+				var nearest := Geometry3D.get_closest_point_to_segment(Vector3.ZERO, from, to)
+				if nearest.length_squared() < hit_radius_squared:
+					kart.receive_obstacle_hit(0.72)
+		if _active_lane >= 0 and kart.speed >= 3.0:
 			_award_lane(kart, previous[i])
+	_crossing_contacts = contacts
 
 
 func _award_lane(kart: Node3D, previous: Vector3) -> void:
 	var course_length: float = kart.get_route_length()
 	var lap_index := roundi((kart.progress - _lane_distance) / course_length)
 	var marker := lap_index * course_length + _lane_distance
-	if lap_index < 0 or absf(kart.progress - marker) > LANE_HALF_LENGTH:
+	var progress_from_pad: float = kart.progress - marker
+	var forward_travel := (kart.position - previous).dot(_lane_forward)
+	if lap_index < 0 or forward_travel <= 0.0 or progress_from_pad < -LANE_HALF_LENGTH \
+			or progress_from_pad > LANE_HALF_LENGTH + forward_travel:
 		return
 	var kart_id := kart.get_instance_id()
 	if lap_index <= int(_lane_awarded_laps.get(kart_id, -1)):
 		return
-	var previous_along := (previous - _lane_origin).dot(_lane_forward)
-	var current_along := (kart.position - _lane_origin).dot(_lane_forward)
-	if previous_along >= 0.0 or current_along < 0.0:
-		return
-	var crossing := previous.lerp(kart.position, inverse_lerp(previous_along, current_along, 0.0))
-	var offset := (crossing - _lane_origin).dot(_lane_side) * (-1.0 if _active_lane == 0 else 1.0)
-	if offset < LANE_CENTER_GAP or offset > _lane_radius:
-		return
-	var bank: float = kart._bank_height(_lane_distance, _lane_side * (crossing - _lane_origin).dot(_lane_side))
-	if absf(crossing.y - _lane_origin.y - bank) > 0.75:
+	var lane_sign := -1.0 if _active_lane == 0 else 1.0
+	var from := _lane_contact_point(kart, previous, lane_sign)
+	var to := _lane_contact_point(kart, kart.position, lane_sign)
+	var pad := AABB(Vector3(LANE_CENTER_GAP, -0.75, -LANE_HALF_LENGTH),
+		Vector3(_lane_radius - LANE_CENTER_GAP, 1.50, LANE_HALF_LENGTH * 2.0))
+	if not pad.has_point(from) and pad.intersects_segment(from, to) == null:
 		return
 	_lane_awarded_laps[kart_id] = lap_index
 	kart.speed = maxf(kart.speed, 25.0)
 	kart.boost_time = maxf(kart.boost_time, 1.35)
+
+
+func _lane_contact_point(kart: Node3D, point: Vector3, lane_sign: float) -> Vector3:
+	var delta := point - _lane_origin
+	var along := delta.dot(_lane_forward)
+	var offset := delta.dot(_lane_side)
+	var distance := _lane_distance + clampf(along, -LANE_HALF_LENGTH, LANE_HALF_LENGTH)
+	var center: Vector3 = kart.sample_route(distance)
+	var bank: float = kart._bank_height(distance, _lane_side * offset)
+	return Vector3(offset * lane_sign, point.y - center.y - bank, along)
 
 
 func _material(color: Color, glow := 0.0) -> StandardMaterial3D:

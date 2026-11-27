@@ -51,6 +51,7 @@ const DRAFT_RANGE := 17.0
 const DRAFT_FULL_CHARGE_RANGE := 9.0
 const DRAFT_NEAR_WIDTH := 1.4
 const DRAFT_FAR_WIDTH := 2.55
+const DRAFT_HEIGHT_RANGE := 1.8
 const DRAFT_CHARGE_DECAY := 2.5
 const DRAFT_MIN_SPEED := 10.0
 const DRAFT_CHARGE_TIME := 0.75
@@ -568,7 +569,7 @@ func _draft_gap(rival) -> float:
 	var depth := -offset.dot(forward)
 	var sideways := Vector3(forward.z, 0.0, -forward.x)
 	var width := lerpf(DRAFT_NEAR_WIDTH, DRAFT_FAR_WIDTH, clampf(depth / DRAFT_RANGE, 0.0, 1.0))
-	if depth <= 2.0 or depth >= DRAFT_RANGE or absf(offset.dot(sideways)) > width or absf(offset.y) > 1.8:
+	if depth <= 2.0 or depth >= DRAFT_RANGE or absf(offset.dot(sideways)) > width or absf(offset.y) > DRAFT_HEIGHT_RANGE:
 		return INF
 	return gap if absf(angle_difference(heading, rival.heading)) < 0.52 else INF
 
@@ -813,13 +814,11 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	var speed_limit := BOOST_SPEED if boost_time > 0.0 else TOP_SPEED + coins * COIN_SPEED
 	if _bot or finished:
 		speed_limit *= _bot_pace_scale()
-	if _draft_drag_time > 0.0:
-		speed_limit *= 0.88
-	if item_stagger > 0.0:
-		speed_limit *= 0.61
+	var speed_modifier := (0.88 if _draft_drag_time > 0.0 else 1.0) * (0.61 if item_stagger > 0.0 else 1.0)
+	speed_limit *= speed_modifier
 	if _gliding:
 		var glide_speed := GLIDER_TRICK_SPEED if boost_time > 0.0 else lerpf(19.0, 28.0, clampf(throttle, 0.0, 1.0))
-		speed = move_toward(speed, glide_speed, dt * 7.0)
+		speed = move_toward(speed, glide_speed * speed_modifier, dt * 7.0)
 	elif drifting:
 		# A slide spends entry speed. Throttle can only drive the kart again once it grips.
 		speed = move_toward(speed, 0.0, dt * lerpf(2.8, 0.85, clampf(throttle, 0.0, 1.0)) / handling.z)
@@ -925,6 +924,8 @@ func _slipstream_gap(rival) -> float:
 	if gap <= 1.45 or gap >= SLIPSTREAM_RANGE:
 		return INF
 	var displacement: Vector3 = rival.position - position
+	if absf(displacement.y) > DRAFT_HEIGHT_RANGE:
+		return INF
 	var forward := Vector3(sin(heading), 0.0, cos(heading))
 	return gap if displacement.length() < SLIPSTREAM_RANGE and forward.dot(displacement.normalized()) > 0.68 else INF
 

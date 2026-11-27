@@ -44,6 +44,10 @@ static func release(field: Node3D, karts: Array, slot: int, on_hit: Callable, re
 		var at: Vector3 = kart.global_position
 		if kind in [KIND.TRAP, KIND.TIMED_BLAST]:
 			at -= forward * 2.1
+			if kart._airborne():
+				var surface: Vector4 = kart._track_projection(at, kart.progress)
+				var lateral := Vector3(at.x - surface.x, 0.0, at.z - surface.z)
+				at.y = surface.y + kart._bank_height(surface.w, lateral)
 		elif kind != KIND.RADIUS_SWEEP:
 			at += forward * 1.8
 		var id: int = field.spawn(kind, slot, at, forward)
