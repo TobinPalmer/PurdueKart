@@ -17,6 +17,7 @@ const ItemField := preload("res://racing/item_field.gd")
 const CoinField := preload("res://racing/coin_field.gd")
 const CourseObstacles := preload("res://map/course_obstacles.gd")
 const ItemRules := preload("res://racing/item_rules.gd")
+const RaceSparks := preload("res://racing/race_sparks.gd")
 const BattleRound := preload("res://racing/battle_round.gd")
 const BATTLE_GRID_SIZE := 6
 const DriverRoster := preload("res://racing/driver_roster.gd")
@@ -51,6 +52,7 @@ var coin_field := CoinField.new()
 var course_obstacles := CourseObstacles.new()
 var item_field := ItemField.new()
 var guest_item_field := ItemField.new(true)
+var _race_sparks := RaceSparks.new()
 var battle := BattleRound.new()
 var world := Node3D.new()
 var campus = Campus.new()
@@ -101,6 +103,8 @@ var _grand_prix_seed := 0
 var _spectator_targets := PackedInt32Array([-1, -1])
 var _trial_laps := PackedFloat64Array()
 var _trial_splits := PackedFloat64Array()
+var _final_lap_announced := false
+var _shell_warning: Array[bool] = [false, false]
 var _trial_ghost := TrialGhost.new()
 var _ghost_kart: Node3D
 var _ghost_finish := 0.0
@@ -123,8 +127,10 @@ func _ready():
 	world.add_child(coin_field)
 	world.add_child(course_obstacles)
 	world.add_child(guest_item_field)
+	world.add_child(_race_sparks)
 	world.add_child(battle)
 	item_field.hit.connect(_on_item_field_hit)
+	coin_field.collected.connect(func(slot: int, point: Vector3): _race_cue(Session.RaceCue.COIN, slot, point))
 	var sun := DirectionalLight3D.new()
 	world.add_child(sun)
 	var env := Environment.new()
@@ -143,6 +149,7 @@ func _ready():
 	lan.item_field_received.connect(guest_item_field.apply_presentation_snapshot)
 	lan.coin_state_received.connect(_apply_coin_state)
 	lan.feedback_received.connect(_play_lan_feedback)
+	lan.race_cue_received.connect(_play_race_cue)
 	add_child(audio)
 	add_child(ui)
 	ui.set_racer_selection(_selected_drivers, _selected_karts, _selected_paints)
@@ -382,6 +389,9 @@ func clear_karts():
 	course_obstacles.clear()
 	item_field.clear()
 	guest_item_field.clear()
+	_race_sparks.clear()
+	_final_lap_announced = false
+	_shell_warning.fill(false)
 	for kart in karts:
 		world.remove_child(kart)
 		kart.queue_free()
@@ -615,6 +625,8 @@ func _start_event(index: int, human_count: int) -> void:
 		if _time_trial:
 			kart.store_item("Turbo")
 			kart.store_item("Turbo")
+		kart.item_collected.connect(_on_item_collected.bind(i))
+		kart.item_activated.connect(_on_item_activated.bind(i))
 		karts.append(kart)
 		last_buttons.append([false, false])
 	if not in_battle and not _time_trial:
@@ -708,7 +720,7 @@ func resume_race():
 	if state != "paused": return
 	state = previous_state
 	audio.cue(&"resume")
-	audio.music_scene(&"final_lap" if karts[0].lap>=3 else StringName(state))
+	audio.music_scene(_race_music_scene())
 	ui.hide_pause()
 
 func _on_pad_connection_changed(_device:int, _connected:bool) -> void:
@@ -985,7 +997,12 @@ func refresh_hud():
 			ui.show_cup_projection(screen, rank, points)
 		var field := guest_item_field if networked and lan.is_client else item_field
 		if not watching:
-			ui.show_item_status(screen, kart.item_guard, kart.item_obscured, kart.item_stagger, field.warning_kind(i))
+			var warning := field.warning_kind(i)
+			ui.show_item_status(screen, kart.item_guard, kart.item_obscured, kart.item_stagger, warning)
+			var shell_locked := warning == ItemField.Kind.LEADER_SEEKER
+			if state == "race" and shell_locked and not _shell_warning[screen]:
+				audio.cue(&"item_warning")
+			_shell_warning[screen] = shell_locked
 		for entry in battle_standings:
 			if entry.driver_id == i:
 				ui.show_battle_stats(screen, battle_mode, entry.points, entry.shields, battle.rules.get_time_left() / race_pace, entry.rank)
@@ -1124,8 +1141,6 @@ func _step_race(dt: float, wall_dt: float) -> void:
 			cmd = lan.remote_controls()
 			kart.handling = lan.remote_handling
 		elif i < players: cmd = controls(i)
-		var held:String = kart.item_name
-		var reserve: String = kart.reserve_item_name
 		var old_lap:int = kart.lap
 		var old_progress: float = kart.progress
 		loads[i] = cmd[0] if i<players else clampf(kart.speed/18.0,0.3,1)
@@ -1133,15 +1148,15 @@ func _step_race(dt: float, wall_dt: float) -> void:
 		kart.step(dt,cmd[0],cmd[1],cmd[2],cmd[3],false,cmd.size() > 5 and cmd[5],wall_dt)
 		if i < players and cmd.size() > 6:
 			rearward_items[i] = int(cmd[3] and cmd[6])
-		if i < players and (not networked or i == local_index) and not was_tricking and kart._trick_pose > 0.0:
-			ui.notice(0 if networked else i, "TRICK")
+		if not was_tricking and kart._trick_pose > 0.0:
+			_trick_feedback(i, kart.position)
 		if _time_trial and (kart.lap != old_lap or kart.finished):
 			var previous_split := 0.0 if _trial_splits.is_empty() else _trial_splits[-1]
 			_trial_laps.append(elapsed - previous_split)
 			_trial_splits.append(elapsed)
 			ui.show_trial_split(_trial_ghost.split_delta(_trial_splits.size() - 1, elapsed))
 		if i < players and (not networked or i == local_index):
-			driver_feedback[i] = [old_lap, held, reserve]
+			driver_feedback[i] = old_lap
 		if kart.wall_impact >= 0.22:
 			_contact_feedback(kart.position, kart.wall_impact)
 		if kart.finished:
@@ -1182,7 +1197,7 @@ func _step_race(dt: float, wall_dt: float) -> void:
 		_trial_ghost.capture(elapsed, _trial_pose())
 		_update_trial_ghost()
 	for i in driver_feedback:
-		feedback(i, driver_feedback[i][0], driver_feedback[i][1], driver_feedback[i][2], karts[i])
+		_lap_feedback(i, driver_feedback[i], karts[i])
 	for i in range(cameras.size()): update_camera(i,wall_dt)
 	audio.drive(karts,[0,1] if players==2 and not networked else [0],loads)
 	hud_timer -= wall_dt
@@ -1223,7 +1238,9 @@ func _apply_item_hit(owner: int, target: int, duration: float, speed_scale: floa
 	var hit: bool = kart.receive_item_hit(duration, speed_scale, ItemRules.causes_spinout(kind),
 		kind == ItemField.Kind.LEADER_SEEKER)
 	if hit or kart.item_guard > 0.0:
-		item_field.show_impact(point if point.is_finite() else kart.global_position, kind, not hit)
+		var at: Vector3 = point if point.is_finite() else kart.global_position
+		item_field.show_impact(at, kind, not hit)
+		_race_cue(Session.RaceCue.ITEM_IMPACT, target, at, "", kind if hit else -2)
 	if hit and battle.register_hit(owner, target):
 		kart.finished = true
 		kart.speed = 0.0
@@ -1232,6 +1249,55 @@ func _apply_item_hit(owner: int, target: int, duration: float, speed_scale: floa
 func _contact_feedback(point: Vector3, strength: float) -> void:
 	audio.contact(point, strength)
 	if networked: lan.queue_contact(point, strength)
+
+
+func _on_item_collected(item: String, slot: int) -> void:
+	_race_cue(Session.RaceCue.ITEM_READY, slot, karts[slot].position, item)
+
+
+func _on_item_activated(item: String, slot: int) -> void:
+	_race_cue(Session.RaceCue.ITEM_USED, slot, karts[slot].position, item)
+
+
+func _race_cue(cue: int, slot: int, point: Vector3, item := "", impact := -1) -> void:
+	_play_race_cue(cue, slot, point, item, impact)
+	if networked:
+		lan.send_race_cue(cue, slot, point, item, impact)
+
+
+func _play_race_cue(cue: int, slot: int, point: Vector3, item: String, impact: int) -> void:
+	if state != "race" or slot >= karts.size():
+		return
+	var screen := _local_screen_for(slot)
+	match cue:
+		Session.RaceCue.ITEM_READY:
+			_race_sparks.burst(point + Vector3.UP * 0.8, Kart.ItemCatalog.get_tint(item), 15)
+			if screen >= 0:
+				audio.item_ready(item)
+				ui.notice(screen, "%s READY" % Kart.ItemCatalog.get_display_name(item).to_upper())
+		Session.RaceCue.ITEM_USED:
+			_race_sparks.burst(point + Vector3.UP * 0.56, Kart.ItemCatalog.get_tint(item), 8, 0.8)
+			audio.item_used(item, point, screen >= 0)
+		Session.RaceCue.ITEM_IMPACT:
+			audio.item_impact(impact, point, screen >= 0)
+		Session.RaceCue.COIN:
+			_race_sparks.burst(point, Color("#ffd268"), 8, 0.8)
+			if screen >= 0:
+				audio.cue(&"coin")
+
+
+func _local_screen_for(slot: int) -> int:
+	if networked:
+		return 0 if slot == local_index else -1
+	return slot if slot < players else -1
+
+
+func _trick_feedback(slot: int, point: Vector3) -> void:
+	_race_sparks.burst(point + Vector3.UP * 0.9, Color("#8fe8ed"), 13, 1.15)
+	var screen := _local_screen_for(slot)
+	if screen >= 0:
+		ui.notice(screen, "TRICK")
+		audio.cue(&"trick")
 
 func _play_lan_feedback(contacts: PackedVector4Array, recovered: bool) -> void:
 	if not networked or not lan.is_client or state != "race": return
@@ -1483,8 +1549,6 @@ func receive_snapshot(next:String, time:float, count:float, go:float, times:Dict
 		var kart = karts[i]
 		var row:Array = rows[i]
 		var old_lap:int = kart.lap
-		var held:String = kart.item_name
-		var reserve: String = kart.reserve_item_name
 		var was_finished:bool = kart.finished
 		kart.speed = row[2]
 		kart.progress = row[3]
@@ -1510,16 +1574,17 @@ func receive_snapshot(next:String, time:float, count:float, go:float, times:Dict
 			kart.apply_contact_snapshot(row[15])
 		if row.size() > 16:
 			var airborne: Vector3 = row[16]
-			if i == local_index and state == "race" and kart._trick_pose <= 0.0 and airborne.z > 0.0:
-				ui.notice(0, "TRICK")
+			if state == "race" and kart._trick_pose <= 0.0 and airborne.z > 0.0:
+				_trick_feedback(i, row[0])
 			kart.apply_airborne_snapshot(airborne)
 		kart.draft_target = row[17] if row.size() > 17 else -1
 		kart.draft_charge = row[19] if row.size() > 19 else 0.0
 		kart.launch_bog_time = row[20] if row.size() > 20 else 0.0
 		kart.apply_spinout_snapshot(kart.item_stagger, row[18] if row.size() > 18 else 0.0)
-		if i==local_index and not was_finished and state=="race": feedback(0,old_lap,held,reserve,kart)
+		if i == local_index and not was_finished and state == "race":
+			_lap_feedback(0, old_lap, kart)
 	if state!=old and state!="results":
-		audio.music_scene(&"final_lap" if state=="race" and karts[local_index].lap>=3 else StringName(state))
+		audio.music_scene(_race_music_scene())
 		if old=="grid" and state=="race": audio.cue(&"go")
 		if state=="race" and not client_overlay: audio.drive(karts,[local_index])
 	if old != "results" and state=="results":
@@ -1534,20 +1599,20 @@ func receive_snapshot(next:String, time:float, count:float, go:float, times:Dict
 		if state=="paused": audio.engine(0,false)
 		refresh_hud()
 
-func feedback(screen:int, old_lap:int, held:String, reserve: String, kart):
+func _race_music_scene() -> StringName:
+	return &"final_lap" if state == "race" and _final_lap_announced else StringName(state)
+
+
+func _lap_feedback(screen: int, old_lap: int, kart) -> void:
 	if kart.finished:
 		ui.notice(screen,"FINISHED")
-	elif old_lap != kart.lap:
-		ui.notice(screen,"FINAL LAP" if kart.lap==3 else "LAP %d" % kart.lap)
-		audio.cue(&"final_lap" if kart.lap==3 else &"lap")
-		if kart.lap==3: audio.music_scene(&"final_lap")
-	elif held != kart.item_name or reserve != kart.reserve_item_name:
-		var used: bool = not held.is_empty() and (held != kart.item_name or not reserve.is_empty())
-		var acquired: String = kart.reserve_item_name if not kart.reserve_item_name.is_empty() else kart.item_name
-		var display := Kart.ItemCatalog.get_display_name(held if used else acquired)
-		ui.notice(screen, (display if used else "%s READY" % display).to_upper())
-		match held if used else "":
-			"Turbo": audio.cue(&"turbo")
-			"Grip": audio.cue(&"grip")
-			"Slipstream": audio.cue(&"slipstream")
-			_: audio.cue(&"pickup")
+	elif old_lap < kart.lap:
+		if kart.lap == Kart.RACE_LAPS:
+			ui.notice(screen, "FINAL LAP")
+			if not _final_lap_announced:
+				_final_lap_announced = true
+				audio.cue(&"final_lap")
+				audio.music_scene(&"final_lap")
+		else:
+			ui.notice(screen, "LAP %d" % kart.lap)
+			audio.cue(&"lap")

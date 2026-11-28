@@ -10,6 +10,8 @@ const PUFF_LIFETIME := 0.52
 const MARK_LIFETIME := 2.8
 const RAIL_INTERVAL := 0.20
 const RAIL_TINT := Color("#efbd79")
+const BOOST_TINT := Color("#43c7f7")
+const BOOST_CORE := Color("#ffd679")
 const MARK_SHADER := preload("res://racing/skid_mark.gdshader")
 const SMOKE_SHADER := preload("res://racing/drift_smoke.gdshader")
 
@@ -36,12 +38,14 @@ var _time := 0.0
 var _spray_timer := 0.0
 var _puff_timer := 0.0
 var _rail_timer := 0.0
+var _jet_timer := 0.0
 var _serial := 0
 
 
-func drive(dt: float, ground: Transform3D, skidding: bool, charge: float, tint: Color, contact: Vector3, burnout: bool) -> void:
+func drive(dt: float, ground: Transform3D, skidding: bool, charge: float, tint: Color, contact: Vector3,
+		burnout: bool, boosting := false) -> void:
 	# Contact holds signed shoulder load, rail impact strength, and a one-tick landing strength.
-	if not skidding and not burnout and contact.is_zero_approx() and _marks == null:
+	if not skidding and not burnout and not boosting and contact.is_zero_approx() and _marks == null:
 		return
 	if _marks == null:
 		_build_batches()
@@ -49,6 +53,7 @@ func drive(dt: float, ground: Transform3D, skidding: bool, charge: float, tint: 
 	_spray_timer -= dt
 	_puff_timer -= dt
 	_rail_timer -= dt
+	_jet_timer -= dt
 
 	var lateral := ground.basis.x.normalized()
 	var forward := ground.basis.z.normalized()
@@ -56,6 +61,11 @@ func drive(dt: float, ground: Transform3D, skidding: bool, charge: float, tint: 
 	var left := ground * Vector3(-0.79, -0.024, -0.81)
 	var right := ground * Vector3(0.79, -0.024, -0.81)
 
+	if boosting and _jet_timer <= 0.0:
+		_jet_timer = 0.045
+		var tail := ground * Vector3(0.0, 0.34, -1.28)
+		_emit_sparks(tail - lateral * 0.19, -lateral * 0.25, forward, 0.0, BOOST_TINT)
+		_emit_sparks(tail + lateral * 0.19, lateral * 0.25, forward, 0.0, BOOST_CORE)
 	if skidding:
 		var travel := maxf(_left.distance_squared_to(left), _right.distance_squared_to(right))
 		if not _has_contacts:

@@ -4,6 +4,10 @@ extends Node
 const SILENT := -72.0
 const MAX_KARTS := 6
 const MAX_CUES := 10
+const FINAL_LAP_RATE := 1.12
+const ItemCatalog := preload("res://racing/item_catalog.gd")
+const ItemRole := ItemCatalog.Role
+const ItemKind := preload("res://racing/item_field.gd").Kind
 const LEGACY_CUES := {
 	440: &"countdown", 660: &"turbo", 784: &"lap",
 	880: &"go", 990: &"pickup", 1047: &"finish",
@@ -37,7 +41,42 @@ const CUES := {
 	&"menu_confirm": preload("res://sound/menu_confirm.wav"),
 	&"pause": preload("res://sound/pause.wav"),
 	&"resume": preload("res://sound/resume.wav"),
+	&"coin": preload("res://sound/items/coin.wav"),
+	&"trick": preload("res://sound/items/trick.wav"),
+	&"item_warning": preload("res://sound/items/warning.wav"),
 }
+const ITEM_USES := {
+	ItemRole.BOOST: preload("res://sound/boost.wav"),
+	ItemRole.BOOST_RELAY: preload("res://sound/items/boost_relay.wav"),
+	ItemRole.SLIPSTREAM: preload("res://sound/slipstream.wav"),
+	ItemRole.GRIP: preload("res://sound/grip.wav"),
+	ItemRole.TRAP: preload("res://sound/items/drop.wav"),
+	ItemRole.RICOCHET: preload("res://sound/items/shell.wav"),
+	ItemRole.SEEKER: preload("res://sound/items/seeker.wav"),
+	ItemRole.LEADER_SEEKER: preload("res://sound/items/spiny.wav"),
+	ItemRole.BLAST: preload("res://sound/items/fuse.wav"),
+	ItemRole.AUTOPILOT: preload("res://sound/items/rocket.wav"),
+	ItemRole.OBSCURE: preload("res://sound/items/ink.wav"),
+	ItemRole.GLOBAL_SLOW: preload("res://sound/items/lightning.wav"),
+	ItemRole.IMMUNITY: preload("res://sound/items/star.wav"),
+	ItemRole.RAPID_FIRE: preload("res://sound/items/fire.wav"),
+	ItemRole.RETURN_THROW: preload("res://sound/items/boomerang.wav"),
+	ItemRole.BITE: preload("res://sound/items/snap.wav"),
+	ItemRole.SWEEP: preload("res://sound/items/horn.wav"),
+	ItemRole.KIT: preload("res://sound/items/kit.wav"),
+	ItemRole.TOKEN: CUES[&"coin"],
+	ItemRole.STEAL: preload("res://sound/items/ghost.wav"),
+	ItemRole.HOP: preload("res://sound/items/hop.wav"),
+}
+const ITEM_IMPACTS := {
+	ItemKind.STRAIGHT: preload("res://sound/items/scorch.wav"),
+	ItemKind.LEADER_SEEKER: preload("res://sound/items/blast.wav"),
+	ItemKind.TRAP: preload("res://sound/items/slip.wav"),
+	ItemKind.TIMED_BLAST: preload("res://sound/items/blast.wav"),
+	ItemKind.RADIUS_SWEEP: preload("res://sound/items/horn.wav"),
+}
+const ITEM_IMPACT := preload("res://sound/items/impact.wav")
+const ITEM_GUARD := preload("res://sound/items/guard.wav")
 const CONTACTS := [
 	preload("res://sound/contact_0.wav"),
 	preload("res://sound/contact_1.wav"),
@@ -56,6 +95,7 @@ const CUE_LEVELS := {
 	&"lap": -16.0, &"final_lap": -12.0, &"pickup": -18.0, &"grip": -17.0, &"slipstream": -15.0,
 	&"boost": -15.0, &"turbo": -15.0, &"recover": -17.0,
 	&"menu_move": -23.0, &"menu_confirm": -18.0, &"pause": -19.0, &"resume": -19.0,
+	&"coin": -15.0, &"trick": -13.5, &"item_warning": -11.0,
 }
 
 
@@ -85,6 +125,7 @@ var music_enabled := true
 var _score := AudioStreamSynchronized.new()
 var _landing_sound: AudioStreamWAV
 var _scene: StringName = &"menu"
+var _final_lap_score := false
 var _duck := 0.0
 var _speed := 0.0
 var _mix := Vector3(-3, -14, -38)
@@ -97,6 +138,7 @@ var _contact_index := 0
 var _last_contact := -1.0
 var _last_boost := -1.0
 var _last_menu_cue := -1.0
+var _item_variant := 0
 var _focused_button: Button
 var _time := 0.0
 var _listener_positions := PackedVector3Array()
@@ -193,8 +235,14 @@ func _build_landing_sound() -> AudioStreamWAV:
 
 
 func music_scene(scene: StringName) -> void:
-	if SCENE_MIXES.has(scene):
-		_scene = scene
+	if not SCENE_MIXES.has(scene):
+		return
+	# A shared score keeps its tempo when either split-screen driver reaches the final lap.
+	if scene == &"race" and _final_lap_score:
+		scene = &"final_lap"
+	_scene = scene
+	if scene != &"paused":
+		_final_lap_score = scene == &"final_lap"
 
 
 func engine(speed: float, active: bool) -> void:
@@ -320,6 +368,44 @@ func cue(event: Variant, strength: float = 1.0) -> void:
 	_play_cue(CUES[key], float(CUE_LEVELS[key]) + linear_to_db(clampf(strength, 0.08, 1.0)))
 	if key in [&"go", &"finish", &"final_lap"]:
 		_duck = 6.0
+	elif key == &"item_warning":
+		_duck = maxf(_duck, 2.0)
+
+
+func item_ready(item: String) -> void:
+	if not item.is_empty():
+		cue(&"pickup")
+
+
+func item_used(item: String, point: Vector3, local: bool) -> void:
+	var role := ItemCatalog.get_role(item)
+	var stream: AudioStream = ITEM_USES.get(role)
+	if stream == null:
+		return
+	if role == ItemRole.BOOST:
+		# A moving kart can register the same boost when the engine mix updates next.
+		if _time - _last_boost < 0.12:
+			return
+		_last_boost = _time
+	_play_item(stream, point, local, -12.0)
+
+
+func item_impact(kind: int, point: Vector3, local: bool) -> void:
+	var stream: AudioStream = ITEM_GUARD if kind == -2 else ITEM_IMPACTS.get(kind, ITEM_IMPACT)
+	_play_item(stream, point, local, -10.0 if kind in [ItemKind.LEADER_SEEKER, ItemKind.TIMED_BLAST] else -13.0)
+
+
+func _play_item(stream: AudioStream, point: Vector3, local: bool, level: float) -> void:
+	var placement := _spatial_mix(point)
+	if not local and placement.y <= -34.0:
+		return
+	# Reserve distance attenuation for rivals and keep the local driver's cues audible.
+	var gain := -3.0 if _listener_ids.size() > 1 else 0.0
+	if not local:
+		gain = placement.y + 3.0
+	var variation := 0.97 + _item_variant * 0.028
+	_item_variant = (_item_variant + 1) % 3
+	_play_positioned(stream, placement.x, level + gain, variation)
 
 
 func contact(point: Vector3, strength: float) -> void:
@@ -382,6 +468,8 @@ func _update_music(delta: float) -> void:
 		_score.set_sync_stream_volume(i, _mix[i])
 	_duck = move_toward(_duck, 0.0, 7.5 * delta)
 	_music.volume_db = lerpf(_music.volume_db, -1.0 - _duck if music_enabled else SILENT, 1.0 - exp(-11.0 * delta))
+	var tempo := FINAL_LAP_RATE if _final_lap_score else 1.0
+	_music.pitch_scale = move_toward(_music.pitch_scale, tempo, 0.25 * delta)
 	if music_enabled and not _music.playing:
 		_music.play()
 	elif not music_enabled and _music.volume_db < -69.0:

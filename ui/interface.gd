@@ -131,6 +131,7 @@ class RaceEffects extends Control:
 	var _strength := 0.0
 	var _clock := 0.0
 	var _burst := -1.0
+	var _lap_flash := 0.0
 	var _soot: ColorRect
 	var _soot_material: ShaderMaterial
 	var _soot_coverage := 0.0
@@ -138,6 +139,10 @@ class RaceEffects extends Control:
 
 	func celebrate() -> void:
 		_burst = 0.0
+		set_process(true)
+
+	func announce_final_lap() -> void:
+		_lap_flash = 1.0
 		set_process(true)
 
 	func show_boost(value: float) -> void:
@@ -166,6 +171,7 @@ class RaceEffects extends Control:
 
 	func _process(delta: float) -> void:
 		_clock += delta
+		_lap_flash = move_toward(_lap_flash, 0.0, delta / 0.9)
 		_strength = move_toward(_strength, clampf(boost * 6.0, 0.0, 1.0), delta * 6.0)
 		if _burst >= 0.0:
 			_burst += delta
@@ -180,11 +186,21 @@ class RaceEffects extends Control:
 			_soot_material.set_shader_parameter("opacity", _soot_opacity)
 			_soot.visible = _soot_coverage > 0.0 and _soot_opacity > 0.0
 		queue_redraw()
-		set_process(_strength > 0.0 or _burst >= 0.0 or _soot_opacity != soot_target
+		set_process(_strength > 0.0 or _burst >= 0.0 or _lap_flash > 0.0 or _soot_opacity != soot_target
 			or (obscured > 0.0 and _soot_coverage < 1.0))
 
 	func _draw() -> void:
 		var center := size * Vector2(0.5, 0.45)
+		if _lap_flash > 0.0:
+			var travel := smoothstep(0.0, 1.0, 1.0 - _lap_flash)
+			var fade := sin(PI * pow(_lap_flash, 0.62))
+			for side: float in [-1.0, 1.0]:
+				var anchor := Vector2(size.x * 0.5 + side * (185.0 + 110.0 * travel), size.y - 48.0)
+				for i in 9:
+					var offset := Vector2(side * (i * 13.0 + travel * i * 3.0), (i % 3 - 1.0) * 12.0)
+					var tint: Color = COLORS[i % COLORS.size()]
+					tint.a = fade * (1.0 - i * 0.084)
+					draw_line(anchor + offset, anchor + offset + Vector2(side * (13.0 - i), -4.0), tint, 2.5, true)
 		if _strength > 0.0:
 			for index in 20:
 				var angle := index * TAU / 20.0 + sin(index * 27.7) * 0.17
@@ -926,8 +942,9 @@ func _build_hud(player: int, players: int, effects: RaceEffects, time_trial: boo
 	pace_label.add_theme_constant_override("outline_size", 6)
 	pace_label.add_theme_color_override("font_outline_color", INK)
 
-	var notice_bounds := Rect2(496, bottom - 47, 288, 34) if split else Rect2(484, bottom - 76, 312, 53)
+	var notice_bounds := Rect2(450, bottom - 47, 380, 34) if split else Rect2(430, bottom - 76, 420, 53)
 	var notice_panel := _box(_content, notice_bounds, translucent)
+	notice_panel.pivot_offset = notice_bounds.size / 2.0
 	_rect(notice_panel, Rect2(0, 0, notice_bounds.size.x, 3), tint)
 	var notice_label := _text(notice_panel, "", Rect2(10, 3, notice_bounds.size.x - 20, notice_bounds.size.y - 5),
 		19 if split else 22, tint, _heading_font)
@@ -1148,12 +1165,29 @@ func notice(screen_index: int, value: String) -> void:
 	if screen_index < 0 or screen_index >= _hud.size():
 		return
 	var fields := _hud[screen_index]
+	var panel: Control = fields.notice_panel
+	if panel.visible and fields.notice_label.text == "FINAL LAP" and fields.notice_timer.time_left > 0.65 \
+			and not value.is_empty() and value != "FINISHED":
+		return
+	var prior: Variant = panel.get_meta("notice_tween", false)
+	if prior is Tween and prior.is_valid():
+		prior.kill()
 	if value.is_empty():
 		fields.notice_timer.stop()
-		fields.notice_panel.hide()
+		panel.hide()
 		return
 	fields.notice_label.text = value
-	fields.notice_panel.show()
+	var final_lap := value == "FINAL LAP"
+	fields.notice_label.add_theme_color_override("font_color", GOLD if final_lap else fields.tint)
+	panel.scale = Vector2.ONE * (0.80 if final_lap else 0.93)
+	panel.modulate.a = 0.65
+	panel.show()
+	var reveal := panel.create_tween().set_parallel()
+	panel.set_meta("notice_tween", reveal)
+	reveal.tween_property(panel, "scale", Vector2.ONE, 0.34 if final_lap else 0.20).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	reveal.tween_property(panel, "modulate:a", 1.0, 0.14)
+	if final_lap:
+		fields.effects.announce_final_lap()
 	if value == "FINISHED":
 		fields.finished = true
 		fields.pace_label.text = ""

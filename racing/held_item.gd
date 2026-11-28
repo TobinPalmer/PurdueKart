@@ -7,11 +7,19 @@ const ATLAS := preload("res://art/ui/campus-item-icons.png")
 const ICON_SIZE := 96
 const COLUMNS := 7
 const STACK_CELLS := {"Turbo Trio": 21, "Marker Trio": 22, "Bank Trio": 23, "Finder Trio": 24}
+const PICKUP_TIME := 0.36
 static var _icons: Dictionary = {}
+static var _gleam_mesh: BoxMesh
 
 var _item := ""
 var _model_count := 0
 var _model: Node3D
+var _pose_time := 0.0
+var _orbit_anchor: Node3D
+var _orbit_angle := 0.0
+var _orbit_spacing := TAU / 3.0
+var _orbit_spacing_from := TAU / 3.0
+var _gleam: Node3D
 
 static func icon_for(role: ItemCatalog.Role, item := "") -> AtlasTexture:
 	if role == ItemCatalog.Role.NONE:
@@ -28,27 +36,92 @@ static func icon_for(role: ItemCatalog.Role, item := "") -> AtlasTexture:
 
 func _ready() -> void:
 	hide()
+	set_process(false)
 
 
-func show_item(item: String, charges := 1) -> void:
+func _process(delta: float) -> void:
+	_pose_time += delta
+	# A quick overshoot on equip gives way to a small sway in the driver's hand.
+	var entry := minf(_pose_time / 0.30, 1.0)
+	var spring := (1.0 - entry) * (1.0 - entry) * cos(entry * TAU * 0.75)
+	_model.scale = Vector3.ONE * (1.0 - spring * 0.32)
+	_model.position.y = sin(_pose_time * 5.0) * 0.025 - spring * 0.04
+	_model.rotation.y = PI + sin(_pose_time * 3.8) * 0.16
+	_model.rotation.z = sin(_pose_time * 5.0) * 0.10 + spring * 0.22
+	if is_instance_valid(_orbit_anchor) and STACK_CELLS.has(_item):
+		_orbit_angle = fposmod(_orbit_angle + delta * 2.7, TAU)
+		_orbit_spacing = lerpf(_orbit_spacing_from, TAU / _model_count, smoothstep(0.0, 0.24, _pose_time))
+		for i in _model_count:
+			var prop := _model.get_child(i) as Node3D
+			var angle := _orbit_angle + _orbit_spacing * i
+			var height := 0.92 + sin(angle) * 0.15 + sin(_pose_time * 6.0 + angle) * 0.09
+			prop.global_position = _orbit_anchor.to_global(Vector3(cos(angle) * 1.29, height, sin(angle) * 1.65))
+	if is_instance_valid(_gleam):
+		var progress := _pose_time / PICKUP_TIME
+		if progress >= 1.0:
+			_gleam.queue_free()
+			_gleam = null
+			return
+		var reach := lerpf(0.24, 0.94, ease(progress, 0.42))
+		var brightness := maxf(0.01, sin(progress * PI) * (1.0 - progress * 0.5))
+		for i in _gleam.get_child_count():
+			var spark := _gleam.get_child(i) as MeshInstance3D
+			var angle := spark.rotation.z
+			spark.position = Vector3(cos(angle) * reach, sin(angle) * reach, 0.14)
+			spark.scale = Vector3.ONE * brightness
+
+
+func show_item(item: String, charges := 1, orbit_anchor: Node3D = null) -> void:
 	var role := ItemCatalog.get_role(item)
 	var count := clampi(charges, 1, 3) if STACK_CELLS.has(item) else 1
+	_orbit_anchor = orbit_anchor
 	if item == _item and count == _model_count:
 		return
+	var new_item := item != _item
 	_item = item
 	_model_count = count
 	if is_instance_valid(_model):
 		remove_child(_model)
 		_model.queue_free()
 		_model = null
+		_gleam = null
 	visible = role != ItemCatalog.Role.NONE
+	set_process(visible)
 	if visible:
+		_pose_time = 0.0
+		if new_item:
+			_orbit_angle = 0.0
+			_orbit_spacing = TAU / count
+		_orbit_spacing_from = _orbit_spacing
 		_model = Node3D.new()
-		_model.rotation.y = PI
 		add_child(_model)
-		if count == 1:
+		if is_instance_valid(_orbit_anchor) and STACK_CELLS.has(item):
+			for i in count:
+				ItemModel.mount(_model, role, Vector3.ZERO, 0.53)
+		elif count == 1:
 			ItemModel.mount(_model, role, Vector3(0.0, 0.20, 0.0), 0.40)
-			return
-		for i in count:
-			var offset := float(i) - float(count - 1) * 0.5
-			ItemModel.mount(_model, role, Vector3(offset * 0.15, 0.20 + absf(offset) * 0.08, -absf(offset) * 0.09), 0.26)
+		else:
+			for i in count:
+				var offset := float(i) - float(count - 1) * 0.5
+				ItemModel.mount(_model, role, Vector3(offset * 0.15, 0.20 + absf(offset) * 0.08, -absf(offset) * 0.09), 0.26)
+		if new_item:
+			_add_pickup_gleam(_model.get_child(0) as Node3D)
+		_process(0.0)
+
+
+func _add_pickup_gleam(prop: Node3D) -> void:
+	if _gleam_mesh == null:
+		var material := StandardMaterial3D.new()
+		material.albedo_color = Color("#fff0ba")
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_gleam_mesh = BoxMesh.new()
+		_gleam_mesh.size = Vector3(0.26, 0.06, 0.06)
+		_gleam_mesh.material = material
+	_gleam = Node3D.new()
+	prop.add_child(_gleam)
+	for i in 5:
+		var spark := MeshInstance3D.new()
+		spark.mesh = _gleam_mesh
+		spark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		spark.rotation.z = (float(i) + 0.25) * TAU / 5.0
+		_gleam.add_child(spark)

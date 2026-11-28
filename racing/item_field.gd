@@ -66,6 +66,8 @@ class Strike:
 class EffectVisual extends Node3D:
 	var kind: int
 	var body: Node3D
+	var accent: Node3D
+	var wake: Node3D
 	var warning: Node3D
 	var footprint: Node3D
 	var trim: Node3D
@@ -698,9 +700,19 @@ func _process(delta: float) -> void:
 func _animate_visual(visual: EffectVisual) -> void:
 	var age := visual.age
 	var body := visual.body
+	if visual.wake != null:
+		var stretch := smoothstep(0.0, 0.10, age)
+		visual.wake.scale = Vector3(1.0, 1.0, 0.45 + 0.55 * stretch)
+		for i in visual.wake.get_child_count():
+			var fleck := visual.wake.get_child(i) as Node3D
+			var blink := sin(age * 40.0 - float(i) * 1.8)
+			fleck.position.x = blink * float(i + 1) * 0.033
+			fleck.scale = Vector3.ONE * (0.85 + blink * 0.15)
 	match visual.kind:
 		Kind.STRAIGHT:
-			body.rotation.z = sin(age * TAU * 7.0) * 0.09
+			body.rotation.z = age * TAU * 2.4
+			var flicker := sin(age * TAU * 8.0) * 0.13
+			body.scale = Vector3(1.0 - flicker * 0.6, 1.0 - flicker * 0.6, 1.0 + flicker)
 		Kind.RICOCHET:
 			body.rotation.y = age * TAU * 7.0
 			body.position.y = sin(age * TAU * 5.0) * 0.055
@@ -714,16 +726,23 @@ func _animate_visual(visual: EffectVisual) -> void:
 				visual.warning.scale = Vector3.ONE * (1.0 + 0.1 * sin(tension * tension * TAU * 4.0))
 			else:
 				body.rotation.z = sin(age * TAU * 3.0) * 0.23
+				body.rotation.y = maxf(age - LEADER_WARNING, 0.0) * TAU * 2.0
 		Kind.TRAP:
-			visual.trim.rotation.y = age * 3.3
-			visual.trim.position.y = 0.03 + sin(age * TAU * 2.1) * 0.035
-			body.scale = Vector3.ONE * (1.0 + 0.15 * sin(PI * clampf(age / TRAP_ARM_TIME, 0.0, 1.0)))
+			var landing := clampf(age / TRAP_ARM_TIME, 0.0, 1.0)
+			var bounce := sin(PI * landing)
+			visual.accent.position.y = 0.36 + 0.24 * bounce
+			visual.accent.rotation.z = sin(age * 6.0) * (0.10 + 0.24 * bounce)
+			visual.accent.rotation.y = landing * PI * 0.66 + sin(age * 2.0) * 0.12
+			var glow := 0.92 + sin(age * TAU * 0.85) * 0.08
+			visual.trim.scale = Vector3(glow, 0.6, glow)
 		Kind.TIMED_BLAST:
 			visual.footprint.scale = Vector3(BLAST_RADIUS, 0.38, BLAST_RADIUS)
 			if visual.body.visible:
 				var tension := clampf(age / BLAST_FUSE, 0.0, 1.0)
 				var flash := 0.5 + 0.5 * sin(tension * tension * TAU * 7.0)
 				body.scale = Vector3.ONE * (1.0 + flash * tension * 0.13)
+				body.rotation.z = sin(age * 19.0) * tension * 0.18
+				visual.accent.scale = Vector3.ONE * (0.55 + flash * 0.70)
 				visual.trim.scale = Vector3(0.62 + 0.32 * tension, 1.0, 0.62 + 0.32 * tension)
 			else:
 				var discharge := clampf((age - BLAST_FUSE) / (LIFETIMES[Kind.TIMED_BLAST] - BLAST_FUSE), 0.0, 1.0)
@@ -731,10 +750,13 @@ func _animate_visual(visual: EffectVisual) -> void:
 		Kind.RADIUS_SWEEP:
 			var radius := _sweep_radius(age)
 			body.scale = Vector3(radius, 0.7, radius)
-			visual.trim.rotation.y = age * TAU * 0.65
+			visual.trim.rotation.y = age * TAU * 1.05
+			var echo := lerpf(0.24, 1.0, age / LIFETIMES[Kind.RADIUS_SWEEP])
+			visual.accent.scale = Vector3(echo, 0.6, echo)
 		Kind.RETURN_DISC:
 			body.rotation.y = age * TAU * 5.0
-			body.rotation.z = sin(age * TAU * 3.0) * 0.17
+			body.rotation.x = 0.26 + sin(age * TAU * 3.0) * 0.10
+			body.rotation.z = sin(age * TAU * 3.0) * 0.24
 
 
 func _build_impact_mesh() -> void:
@@ -795,10 +817,13 @@ func _build_visual(kind: int) -> EffectVisual:
 	match kind:
 		Kind.STRAIGHT:
 			ItemModel.mount(body, ItemModel.Role.RAPID_FIRE, Vector3(0, 0.44, 0), 1.05, true)
+			_add_wake(visual, Color("#ff9951"), 0.44)
 		Kind.RICOCHET:
 			ItemModel.mount(body, ItemModel.Role.RICOCHET, Vector3(0, 0.39, 0), 1.12)
+			_add_wake(visual, Color("#a8dd94"), 0.30)
 		Kind.FORWARD_SEEKER:
 			ItemModel.mount(body, ItemModel.Role.SEEKER, Vector3(0, 0.44, 0), 1.12)
+			_add_wake(visual, Color("#f59586"), 0.42)
 		Kind.LEADER_SEEKER:
 			ItemModel.mount(body, ItemModel.Role.LEADER_SEEKER, Vector3(0, 0.55, 0), 1.38)
 			var red := _signal_material(Color("#ff594a"))
@@ -813,11 +838,13 @@ func _build_visual(kind: int) -> EffectVisual:
 					Vector3(0.41, 0.15, 0.21), red)
 				stripe.rotation.y = angle
 		Kind.TRAP:
-			ItemModel.mount(body, ItemModel.Role.TRAP, Vector3(0, 0.36, 0), 1.18)
+			visual.accent = ItemModel.mount(body, ItemModel.Role.TRAP, Vector3(0, 0.36, 0), 1.18)
 			visual.trim = _ring(body, Vector3(0, 0.035, 0), 0.59, 0.63, _signal_material(Color("#efbb50")))
 		Kind.TIMED_BLAST:
 			var amber := _signal_material(Color("#ffb06c"))
 			ItemModel.mount(body, ItemModel.Role.BLAST, Vector3(0, 0.41, 0))
+			visual.accent = _box(body, Vector3(0.12, 1.0, 0), Vector3.ONE * 0.11, amber)
+			visual.accent.rotation.z = PI * 0.25
 			var footprint := Node3D.new()
 			footprint.name = "Footprint"
 			visual.add_child(footprint)
@@ -827,7 +854,7 @@ func _build_visual(kind: int) -> EffectVisual:
 		Kind.RADIUS_SWEEP:
 			var turquoise := _signal_material(Color("#81f4e6"))
 			_ring(body, Vector3(0, 0.1, 0), 0.97, 1.0, turquoise)
-			_ring(body, Vector3(0, 0.08, 0), 0.78, 0.81, _signal_material(Color("#5787ed")))
+			visual.accent = _ring(body, Vector3(0, 0.08, 0), 0.78, 0.81, _signal_material(Color("#5787ed")))
 			visual.trim = Node3D.new()
 			body.add_child(visual.trim)
 			for side: float in [-1.0, 1.0]:
@@ -835,6 +862,19 @@ func _build_visual(kind: int) -> EffectVisual:
 		Kind.RETURN_DISC:
 			ItemModel.mount(body, ItemModel.Role.RETURN_THROW, Vector3(0, 0.60, 0), 1.05)
 	return visual
+
+
+static func _add_wake(visual: EffectVisual, tint: Color, height: float) -> void:
+	var wake := Node3D.new()
+	wake.position.y = height
+	visual.add_child(wake)
+	visual.wake = wake
+	var material := _signal_material(tint)
+	for i in 3:
+		var length := 0.21 - float(i) * 0.048
+		var fleck := _box(wake, Vector3(0, float(i) * 0.055, -0.60 - float(i) * 0.23),
+			Vector3(length * 0.38, length * 0.38, length), material)
+		fleck.rotation.z = PI * 0.25
 
 
 static func _signal_material(color: Color) -> StandardMaterial3D:

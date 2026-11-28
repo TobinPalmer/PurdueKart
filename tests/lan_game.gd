@@ -4,6 +4,7 @@ extends SceneTree
 const Race = preload("res://main.tscn")
 const DriverRoster := preload("res://racing/driver_roster.gd")
 const KartCatalog := preload("res://racing/kart_catalog.gd")
+const ItemRules := preload("res://racing/item_rules.gd")
 const TIMEOUT_MS := 45000
 const CONTACT_PROGRESS := 10.0
 const HOST_DRIVER := 10
@@ -21,6 +22,7 @@ class RaceAudio extends "res://audio.gd":
 	var recoveries: Array[float] = []
 	var contacts: Array[Vector4] = []
 	var played_contacts := 0
+	var item_uses: Array[String] = []
 
 	func cue(event: Variant, strength: float = 1.0) -> void:
 		if event == &"countdown":
@@ -36,6 +38,11 @@ class RaceAudio extends "res://audio.gd":
 		super.contact(point, strength)
 		contacts.append(Vector4(point.x, point.y, point.z, strength))
 		played_contacts += int(_contact_index != previous)
+
+	func item_used(item: String, point: Vector3, local: bool) -> void:
+		if local:
+			item_uses.append(item)
+		super.item_used(item, point, local)
 
 
 func _initialize() -> void:
@@ -153,6 +160,10 @@ func _host() -> void:
 		return
 	if not await _wait_until(func(): return _game.lan.remote_controls()[0] == 0.0):
 		_fail("The client did not release the accelerator after resuming")
+		return
+	var guest_kart = _game.karts[1]
+	if not guest_kart.store_item("Bell Burst") or not ItemRules.release(_game.item_field, _game.karts, 1, _game._apply_item_hit):
+		_fail("The host could not stage a guest Super Horn")
 		return
 	_set_key(KEY_R, true)
 	await create_timer(0.22).timeout
@@ -298,6 +309,9 @@ func _client() -> void:
 		return
 	_set_key(KEY_D, false)
 	_set_key(KEY_W, false)
+	if not await _wait_until(func(): return "Bell Burst" in _game.audio.item_uses):
+		_fail("The authoritative Super Horn did not play as the guest's local item cue")
+		return
 	if not await _wait_until(func(): return _game.audio.contacts.size() >= 2):
 		_fail("The guest did not receive both the wall and kart impacts")
 		return

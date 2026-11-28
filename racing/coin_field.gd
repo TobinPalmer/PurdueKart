@@ -1,6 +1,8 @@
 extends Node3D
 ## Shared race pickups. The host owns collection and respawns; all screens draw the same field.
 
+signal collected(slot: int, point: Vector3)
+
 const Kart := preload("res://racing/kart.gd")
 const RESPAWN_SECONDS := 8.0
 const GROUP_SPACING := 72.0
@@ -124,6 +126,7 @@ func advance(dt: float, karts: Array, previous: PackedVector3Array) -> void:
 				kart.speed = minf(cruising_limit, kart.speed + 0.30)
 			_cooldowns[index] = RESPAWN_SECONDS
 			_set_available(index, false)
+			collected.emit(collector, center)
 
 
 static func _pickup_entry(start: Vector3, finish: Vector3, center: Vector3) -> float:

@@ -36,7 +36,9 @@ static func _release_role(item: String, charges: int) -> int:
 
 static func release(field: Node3D, karts: Array, slot: int, on_hit: Callable, rearward := false) -> bool:
 	var kart = karts[slot]
-	var role := _release_role(kart.item_name, kart.item_charges)
+	var item: String = kart.item_name
+	var previous_charges: int = kart.item_charges
+	var role := _release_role(item, previous_charges)
 	if PROJECTILES.has(role):
 		var kind: int = PROJECTILES[role]
 		var forward := Vector3(sin(kart.heading), 0.0, cos(kart.heading))
@@ -102,6 +104,7 @@ static func release(field: Node3D, karts: Array, slot: int, on_hit: Callable, re
 				kart.item_charges = maxi(1, charges)
 				kart.item_guard = maxf(kart.item_guard, 2.0)
 				kart.item_cooldown = 0.55
+				kart.item_activated.emit(item)
 				return true
 			ROLE.TOKEN:
 				kart.add_coins(1 if kart.battle_mode else 2)
@@ -114,6 +117,7 @@ static func release(field: Node3D, karts: Array, slot: int, on_hit: Callable, re
 			_:
 				return false
 	kart.use_item_charge()
+	kart.item_activated.emit(Catalog.kit_item(Catalog.get_charges(item) - previous_charges) if Catalog.get_role(item) == ROLE.KIT else item)
 	return true
 
 

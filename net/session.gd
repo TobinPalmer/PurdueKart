@@ -8,6 +8,7 @@ signal snapshot_received(state: String, elapsed: float, countdown: float, go_tim
 signal item_field_received(effects: PackedVector4Array)
 signal coin_state_received(available: PackedByteArray, counts: PackedByteArray)
 signal feedback_received(contacts: PackedVector4Array, recovered: bool)
+signal race_cue_received(cue: int, slot: int, point: Vector3, item: String, impact: int)
 signal remote_driver_selected(driver: int)
 signal driver_grid_received(driver_ids: PackedInt32Array, loadouts: Vector4i)
 
@@ -25,6 +26,7 @@ const ROWS_PER_PACKET := 4
 const MAX_SNAPSHOT_PARTS := 6
 const MAX_PENDING_SNAPSHOTS := 4
 const MAX_CONTACTS_PER_SNAPSHOT := 24
+enum RaceCue { ITEM_READY, ITEM_USED, ITEM_IMPACT, COIN }
 
 var race_cc := EngineClass.DEFAULT_CC
 var is_host := false
@@ -190,6 +192,11 @@ func queue_recovery(elapsed: float) -> void:
 	_recovery_time = elapsed
 
 
+func send_race_cue(cue: int, slot: int, point: Vector3, item: String, impact: int) -> void:
+	if is_host and connected and _race_id > 0 and _published_state == "race":
+		_receive_race_cue.rpc_id(_remote_peer, _race_id, cue, slot, point, item, impact)
+
+
 func clear_feedback() -> void:
 	_pending_contacts.clear()
 	_recovery_time = -1.0
@@ -267,6 +274,17 @@ func _receive_driver_grid(race_id: int, driver_ids: PackedInt32Array, loadouts: 
 func _receive_coin_state(race_id: int, available: PackedByteArray, counts: PackedByteArray) -> void:
 	if is_client and race_id == _race_id:
 		coin_state_received.emit(available, counts)
+
+
+@rpc("authority", "call_remote", "reliable", 0)
+func _receive_race_cue(race_id: int, cue: int, slot: int, point: Vector3, item: String, impact: int) -> void:
+	if not is_client or race_id != _race_id or cue < 0 or cue >= RaceCue.size():
+		return
+	if slot < 0 or slot >= Kart.RACE_GRID_SIZE or not point.is_finite():
+		return
+	if (cue == RaceCue.ITEM_READY or cue == RaceCue.ITEM_USED) and not Kart.ItemCatalog.ITEMS.has(item):
+		return
+	race_cue_received.emit(cue, slot, point, item, impact)
 
 
 @rpc("any_peer", "call_remote", "unreliable_ordered", 1)

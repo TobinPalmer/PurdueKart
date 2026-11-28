@@ -1,5 +1,8 @@
 extends Node3D
 
+signal item_collected(item: String)
+signal item_activated(item: String)
+
 const SkidEffects = preload("res://racing/skid_effects.gd")
 const ItemCatalog = preload("res://racing/item_catalog.gd")
 const HeldItem := preload("res://racing/held_item.gd")
@@ -387,6 +390,7 @@ func give_item() -> bool:
 	if not store_item(item):
 		return false
 	_item_count += 1
+	item_collected.emit(item)
 	return true
 
 
@@ -536,6 +540,7 @@ static func resolve_items(karts: Array) -> void:
 			kart.slipstream_target = target
 			kart.slipstream_time = SLIPSTREAM_DURATION
 			kart.consume_item()
+			kart.item_activated.emit("Slipstream")
 
 
 static func resolve_drafting(karts: Array, dt: float) -> void:
@@ -609,10 +614,10 @@ func _update_held_item() -> void:
 			return
 		_held_item = HeldItem.new()
 		_carry_socket.add_child(_held_item)
-	_held_item.show_item("" if finished else item_name, item_charges)
-	if _held_item.visible:
+	if not item_name.is_empty() and not finished:
 		# Let the socket follow the arm while the prop stays upright with the driver.
 		_held_item.global_basis = _driver.global_basis.orthonormalized().scaled_local(scale)
+	_held_item.show_item("" if finished else item_name, item_charges, _shell)
 
 
 static func resolve_contacts(karts: Array, impact_callback: Callable = Callable()) -> void:
@@ -815,10 +820,12 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 				_grip_time = 3.0
 				boost_time = maxf(boost_time, 0.55)
 				consume_item()
+				item_activated.emit("Grip")
 			"Turbo":
 				boost_time = maxf(boost_time, 1.9)
 				mushroom_used = true
 				consume_item()
+				item_activated.emit("Turbo")
 			_:
 				item_requested = not finished
 	var was_drifting := drifting
@@ -1762,8 +1769,15 @@ func _mount_driver() -> void:
 
 func _animate_driver_arms(held: bool, steer: float, dt: float) -> void:
 	var response := 1.0 - exp(-dt * 15.0)
-	_wheel_arm.rotation.z = lerpf(_wheel_arm.rotation.z, steer * 0.13, response)
+	var trick_reach := sin(PI * _trick_pose / TRICK_DURATION) if _trick_pose > 0.0 else 0.0
+	var wheel_pose := Vector3(-0.64, -0.22, -0.36) * trick_reach
+	wheel_pose.z += steer * 0.13
+	_wheel_arm.rotation = _wheel_arm.rotation.lerp(wheel_pose, response)
 	var pose := Vector3(-0.57, 1.02, 0.26) if held else Vector3(0.0, 0.0, steer * 0.13)
+	if not held and _finish_motion > 0.0:
+		var phase := 1.0 - _finish_motion / FINISH_MOTION
+		var lift := sin(phase * PI)
+		pose = Vector3(-1.3, 0.84, 0.36 + 0.28 * sin(phase * TAU * 3.0)) * lift
 	_carry_arm.rotation = _carry_arm.rotation.lerp(pose, response)
 
 
@@ -1982,9 +1996,14 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 		if moving:
 			var wheel_speed := 11.0 if burnout and tire.get_parent().position.z < 0.0 else speed
 			tire.rotation.x = wrapf(tire.rotation.x + wheel_speed * dt / (0.326 * scale.x), -PI, PI)
-	for flame in _boost_flames:
-		flame.visible = moving and boost_time > 0.0
-		flame.scale.z = 0.87 + 0.22 * sin(_visual_age * 48.0)
+	var boosting := moving and boost_time > 0.0
+	for i in _boost_flames.size():
+		var flame := _boost_flames[i]
+		flame.visible = boosting
+		if boosting:
+			var flicker := sin(_visual_age * 48.0 + i * 1.8)
+			var width := 1.08 + flicker * 0.16
+			flame.scale = Vector3(width, width, 1.16 + flicker * 0.26)
 	var spark_tint := DRIFT_TINT
 	if drift_charge >= FULL_DRIFT_CHARGE:
 		spark_tint = FULL_DRIFT_TINT
@@ -1996,4 +2015,4 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 	if moving and grounded and wall_impact == 0.0 and _shoulder_load > 0.2 and age < 0.085:
 		effects.y = absf(_contact_hit.x) * _contact_hit.z
 	_skids.drive(dt, _wheel_rig.global_transform, moving and grounded and drifting and absf(speed) > 6.0,
-		drift_charge, spark_tint, effects if moving and grounded else Vector3.ZERO, burnout)
+		drift_charge, spark_tint, effects if moving and grounded else Vector3.ZERO, burnout, boosting)
