@@ -5,7 +5,10 @@ const TEAM_KART := -1
 const TEAM_PAINT := 0
 const TEAM_CHASSIS_COUNT := 6
 const BOILERMAKER := TEAM_CHASSIS_COUNT
-const NAMES := ["Gold Rush", "Riptide", "Redline", "Afterglow", "Limewire", "Silver Arrow", "Boilermaker Xtra Special"]
+const NAMES := [
+	"Standard Kart", "Pipe Frame", "P-Wing", "Mach 8", "Biddybuggy", "Circuit Special",
+	"Boilermaker Xtra Special",
+]
 const TEAM_COLORS := [Color("#ffbd32"), Color("#38d8df"), Color("#fe605c"), Color("#9579ef"),
 	Color("#9bdd6d"), Color("#e8e8e3"), Color("#ff8c44"), Color("#5b91f2"),
 	Color("#f48fc7"), Color("#5dd498"), Color("#bd795c"), Color("#788291")]
@@ -13,12 +16,12 @@ const PAINT_NAMES := ["Team Paint", "Boiler Gold", "Coal Black", "Signal Red", "
 const PAINTS := [Color.TRANSPARENT, Color("#d6a743"), Color("#303238"), Color("#bb4638"), Color("#287e81"), Color("#e2dbc9")]
 # Top speed, acceleration, steering, drift grip. A balanced setup uses 1.0.
 const CHASSIS_STATS := [
-	Vector4(1.01, 1.00, 1.00, 0.99), # Gold Rush
-	Vector4(0.97, 1.07, 1.04, 0.98), # Riptide
-	Vector4(1.025, 0.96, 0.99, 1.025), # Redline
-	Vector4(1.00, 0.98, 1.01, 1.07), # Afterglow
-	Vector4(0.96, 1.04, 1.07, 1.02), # Limewire
-	Vector4(1.04, 0.92, 0.97, 1.045), # Silver Arrow
+	Vector4.ONE, # Standard Kart
+	Vector4(0.97, 1.04, 1.04, 1.025), # Pipe Frame
+	Vector4(1.025, 0.95, 0.99, 1.025), # P-Wing
+	Vector4(1.00, 0.98, 0.99, 1.07), # Mach 8
+	Vector4(0.96, 1.07, 1.07, 1.04), # Biddybuggy
+	Vector4(1.04, 0.92, 0.97, 1.045), # Circuit Special
 	Vector4(1.02, 0.98, 0.98, 1.06), # Boilermaker Xtra Special
 ]
 const WEIGHT_STATS := [Vector4(0.985, 1.035, 1.02, 1.01), Vector4.ONE, Vector4(1.015, 0.965, 0.98, 0.99)]
