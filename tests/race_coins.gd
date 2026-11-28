@@ -25,6 +25,9 @@ func _check() -> void:
 	field.build(kart)
 	var start := field._positions[0] - Vector3.UP * CoinField.FLOAT_HEIGHT
 	var full := field.availability()
+	kart.position = Vector3(0, 0, 40)
+	field.advance(STEP, [kart], PackedVector3Array([Vector3(0, 0, 20)]))
+	_expect(kart.coins == 0 and field.is_available(0), "Following the center line misses the first ground coin pair")
 	kart.position = start + Vector3(0, 0, 1.5)
 	rival.position = start + Vector3(0, 6, 1.5)
 	var approach := PackedVector3Array([start - Vector3(0, 0, 1.5), rival.position])

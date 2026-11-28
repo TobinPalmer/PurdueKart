@@ -173,6 +173,9 @@ func _host() -> void:
 		return
 	if not await _force_contacts():
 		return
+	if not host_kart.store_item("Safety Flag") or not ItemRules.release(_game.item_field, _game.karts, 0, _game._apply_item_hit):
+		_fail("The host could not activate a Super Star for the remote visual check")
+		return
 	# Wait for the guest to acknowledge the contacts and disabled reset key.
 	if not await _wait_until(func(): return _game.lan._remote_item):
 		_fail("Client failed to acknowledge the contact and recovery cues")
@@ -334,6 +337,10 @@ func _client() -> void:
 		return
 	if _game.audio.contacts.size() != 2:
 		_fail("Guest received a duplicate or paused contact")
+		return
+	var host_driver = _game.karts[0]
+	if not await _wait_until(func(): return host_driver.star_time > 0.0 and not host_driver._star_original_materials.is_empty()):
+		_fail("The guest did not apply the authoritative Super Star timer and rainbow material")
 		return
 	_open_client_menu()
 	if not _game.client_overlay or _game.state != "race":

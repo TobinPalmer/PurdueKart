@@ -8,6 +8,7 @@ const ItemCatalog = preload("res://racing/item_catalog.gd")
 const HeldItem := preload("res://racing/held_item.gd")
 const AirborneVisual = preload("res://racing/airborne_visual.gd")
 const KartMotion = preload("res://racing/kart_motion.gd")
+const StarShader := preload("res://racing/star_rainbow.gdshader")
 const DriverRoster = preload("res://racing/driver_roster.gd")
 const KartCatalog := preload("res://racing/kart_catalog.gd")
 const BODYWORK := [
@@ -101,8 +102,10 @@ const READY_DRIFT_TINT := Color("#7df3e5")
 const FULL_DRIFT_TINT := Color("#e7a8ff")
 
 static var _unit_sphere: SphereMesh
+static var _star_material: ShaderMaterial
 
 var _held_item: Node3D
+var _star_original_materials: Dictionary[MeshInstance3D, Material] = {}
 var handling := Vector3.ONE  # Steering turns, drift turns, and drift speed retention.
 var road_half_width := 4.75
 var speed := 0.0
@@ -120,6 +123,8 @@ var battle_mode := false
 var battle_collect_tokens := false
 var item_requested := false
 var item_guard := 0.0
+var item_use_time := 0.0
+var star_time := 0.0
 var mushroom_used := false
 var plant_time := 0.0
 var plant_bite_cooldown := 0.0
@@ -284,6 +289,8 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_m
 	item_charges = 0
 	item_requested = false
 	item_guard = 0.0
+	item_use_time = 0.0
+	star_time = 0.0
 	mushroom_used = false
 	plant_time = 0.0
 	plant_bite_cooldown = 0.0
@@ -409,6 +416,7 @@ func consume_item() -> void:
 	item_name = reserve_item_name
 	reserve_item_name = ""
 	item_charges = ItemCatalog.get_charges(item_name)
+	item_use_time = 0.0
 
 
 func use_item_charge() -> void:
@@ -416,6 +424,17 @@ func use_item_charge() -> void:
 		item_charges -= 1
 	else:
 		consume_item()
+
+
+func item_timers_snapshot() -> Vector4:
+	return Vector4(item_use_time, star_time, plant_time, item_autopilot)
+
+
+func apply_item_timers_snapshot(timers: Vector4) -> void:
+	item_use_time = timers.x
+	star_time = timers.y
+	plant_time = timers.z
+	item_autopilot = timers.w
 
 
 func add_coins(amount: int) -> void:
@@ -770,6 +789,12 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	_draft_drag_time = maxf(0.0, _draft_drag_time - dt)
 	_draft_pass_time = maxf(0.0, _draft_pass_time - dt)
 	item_guard = maxf(0.0, item_guard - dt)
+	star_time = maxf(0.0, star_time - dt)
+	if item_use_time > 0.0:
+		item_use_time = maxf(0.0, item_use_time - dt)
+		if item_use_time <= 0.0:
+			consume_item()
+			item_pressed = false
 	var soot_dt := wall_dt if wall_dt > 0.0 else dt
 	item_obscured = maxf(0.0, item_obscured - soot_dt)
 	_soot_rehit_timer = maxf(0.0, _soot_rehit_timer - soot_dt)
@@ -1514,6 +1539,7 @@ func _panel(parent: Node3D, center: Vector3, sections: Array[Vector4], material:
 
 
 func _build_body(color: Color) -> void:
+	_set_star_visual(false)
 	_chassis_color = color
 	if is_instance_valid(_shell):
 		remove_child(_shell)
@@ -1720,6 +1746,7 @@ func set_driver_model(model: int) -> void:
 
 
 func _mount_driver() -> void:
+	_set_star_visual(false)
 	if is_instance_valid(_driver) and _driver.get_parent() == _shell:
 		_shell.remove_child(_driver)
 		_driver.queue_free()
@@ -1927,7 +1954,33 @@ func _motion_pose(dt: float, moving: bool, airborne: bool) -> Array:
 	return KartMotion.NEUTRAL
 
 
+func _exit_tree() -> void:
+	_set_star_visual(false)
+
+
+func _set_star_visual(active: bool) -> void:
+	var already_active := not _star_original_materials.is_empty()
+	if active == already_active:
+		return
+	if not active:
+		for part in _star_original_materials:
+			part.material_override = _star_original_materials[part]
+		_star_original_materials.clear()
+		return
+	if _star_material == null:
+		_star_material = ShaderMaterial.new()
+		_star_material.shader = StarShader
+	for rig in [_shell, _wheel_rig, _air_visual]:
+		for child in rig.find_children("*", "MeshInstance3D", true, false):
+			var part := child as MeshInstance3D
+			if _skids.is_ancestor_of(part) or _carry_socket.is_ancestor_of(part):
+				continue
+			_star_original_materials[part] = part.material_override
+			part.material_override = _star_material
+
+
 func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
+	_set_star_visual(star_time > 0.0 and not finished)
 	_visual_age += dt
 	var grounded := _wheels_grounded()
 	var shoulder_side := _sample_chassis_feedback(dt, moving, grounded)

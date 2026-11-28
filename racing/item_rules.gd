@@ -69,8 +69,9 @@ static func release(field: Node3D, karts: Array, slot: int, on_hit: Callable, re
 				kart.boost_time = maxf(kart.boost_time, 3.6)
 				kart.item_cooldown = 3.6
 			ROLE.IMMUNITY:
-				kart.item_guard = maxf(kart.item_guard, 3.4)
-				kart.boost_time = maxf(kart.boost_time, 0.85)
+				kart.star_time = 3.4
+				kart.item_guard = maxf(kart.item_guard, kart.star_time)
+				kart.boost_time = maxf(kart.boost_time, kart.star_time)
 			ROLE.OBSCURE:
 				if kart._bot and not kart.battle_mode and Catalog.get_role(kart.item_name) == ROLE.OBSCURE \
 						and (kart.total_time < SOOT_EARLIEST_USE or kart.progress < 0.0):
@@ -94,20 +95,23 @@ static func release(field: Node3D, karts: Array, slot: int, on_hit: Callable, re
 				var target := _nearest_rival(karts, slot, INF, false, true)
 				var stolen := "Turbo"
 				var charges := 1
+				var remaining := 0.0
 				if target >= 0:
 					var rival = karts[target]
 					stolen = rival.item_name
 					charges = rival.item_charges
+					remaining = rival.item_use_time
 					rival.consume_item()
 					rival.item_requested = false
 				kart.item_name = stolen
 				kart.item_charges = maxi(1, charges)
+				kart.item_use_time = remaining
 				kart.item_guard = maxf(kart.item_guard, 2.0)
 				kart.item_cooldown = 0.55
 				kart.item_activated.emit(item)
 				return true
 			ROLE.TOKEN:
-				kart.add_coins(1 if kart.battle_mode else 2)
+				kart.add_coins(1)
 				kart.boost_time = maxf(kart.boost_time, 0.35)
 			ROLE.HOP:
 				if not kart.battle_mode:
@@ -116,7 +120,10 @@ static func release(field: Node3D, karts: Array, slot: int, on_hit: Callable, re
 				kart.item_guard = maxf(kart.item_guard, 0.65)
 			_:
 				return false
-	kart.use_item_charge()
+	if kart.item_use_time <= 0.0:
+		kart.item_use_time = Catalog.USE_WINDOWS.get(role, 0.0)
+	if role != ROLE.BOOST_RELAY:
+		kart.use_item_charge()
 	kart.item_activated.emit(Catalog.kit_item(Catalog.get_charges(item) - previous_charges) if Catalog.get_role(item) == ROLE.KIT else item)
 	return true
 

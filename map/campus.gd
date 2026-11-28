@@ -2,6 +2,7 @@ extends Node3D
 
 const SCALE_METERS := 0.65
 const HALF_WIDTH := 4.4
+const GROUND_HEIGHT := -0.08
 const CAMERA_LAYER := 1 << 1
 const CAMERA_COLLISION_MASK := 1 | CAMERA_LAYER
 const LAYOUT_PATH := "res://map/campus_layout.json"
@@ -435,7 +436,7 @@ func _build_course_ground(course: int) -> void:
 	var ground := _surface()
 	var plot: Rect2 = _course_data.get("ground_bounds", Rect2(-520, -445, 1040, 940))
 	var terrain := GrassCover.rectangle(plot)
-	_flat_outside(ground, terrain, opening, bounds, -0.08)
+	_flat_outside(ground, terrain, opening, bounds, GROUND_HEIGHT)
 	var ground_mesh := ground.commit()
 	var turf: Color = _course_data.get("ground_color", Color("#3b6334"))
 	var lawn := _mesh_node(ground_mesh, _surface_material("Course ground", turf, Finish.TURF))
@@ -466,7 +467,7 @@ func _build_course_ground(course: int) -> void:
 	var grass_edges := PackedVector3Array()
 	for i in route.size():
 		grass_edges.append(_track_side(i) * (route_widths[i] + 0.34))
-	GrassCover.build(_content, route, grass_edges, plot, -0.077, turf, exclusions)
+	GrassCover.build(_content, route, grass_edges, plot, GROUND_HEIGHT + 0.003, turf, exclusions)
 
 
 func _flat_outside(surface: SurfaceTool, polygon: PackedVector2Array,
@@ -851,6 +852,7 @@ func _build_landscape(layout: Dictionary, course_index: int, streetscape: Campus
 	var flowers := [Color("#ddcab0"), Color("#e6bb8a"), Color("#a68183")] if union else [
 		Color("#f0ac38"), Color("#ffcf58"), Color("#e78a52"), Color("#e6c77d"), Color("#a57cbd")]
 	var featured := course_index >= FEATURED_COURSE_START
+	var verge_widths := _landscape_verge_widths()
 	var verge_centers := PackedVector3Array()
 	var gantry_center := Vector3.ZERO
 	var fountain_center := Vector3.ZERO
@@ -866,7 +868,7 @@ func _build_landscape(layout: Dictionary, course_index: int, streetscape: Campus
 		splice = CampusExtensions.SPLICES[course_index]
 		splice.y = CampusExtensions.remap(course_index, splice.y)
 	for point: Array in layout["trees"]:
-		var tree := _point(point)
+		var tree := _point(point, GROUND_HEIGHT)
 		if InteriorRoutes.room_at(course_index, tree) == InteriorRoutes.Room.NONE \
 				and (_route_clear(tree, 6.5) if featured else _extension_tree_clear(Vector2(tree.x, tree.z), splice.x, splice.y)):
 			_add_tree(tree, greens, trunks, branches, canopy, canopy_colors, leaf_cards, leaf_colors)
@@ -878,9 +880,10 @@ func _build_landscape(layout: Dictionary, course_index: int, streetscape: Campus
 		var a := route[i]
 		var b := route[(i + 1) % route.size()]
 		var length := a.distance_to(b)
-		var forward := (b - a).normalized()
+		var forward := (b - a).slide(Vector3.UP).normalized()
 		while next_decor < distance + length:
-			var center := a + forward * (next_decor - distance)
+			var center := a.lerp(b, (next_decor - distance) / length)
+			center.y = GROUND_HEIGHT
 			var side := forward.cross(Vector3.UP)
 			# These sections have their own trackside composition.
 			if not featured and ((not union and i >= 60 and i <= 73) or (union and i >= 201 and i <= 213)):
@@ -905,13 +908,13 @@ func _build_landscape(layout: Dictionary, course_index: int, streetscape: Campus
 				if not featured and not union and decor_index % 6 == (0 if sign_value > 0 else 3) and _route_clear(at, 6.1):
 					if at.distance_squared_to(gantry_center) >= 110.0 and at.distance_squared_to(fountain_center) >= 144.0:
 						_build_banner(at, forward, decor_index, sign_value > 0)
-				if not _plantable(at, 0.85):
+				if not _landscape_clear(at, verge_widths, 2.25) or not _plantable(at, 0.85):
 					at += outward * 2.5
-				if not _plantable(at, 0.85):
+				if not _landscape_clear(at, verge_widths, 2.25) or not _plantable(at, 0.85):
 					continue
 				var group := (decor_index + (2 if sign_value < 0 else 0)) % greens.size()
 				var basis := Basis.looking_at(forward)
-				beds.append(Transform3D(basis.scaled(Vector3(2.15, 0.20, 4.5)), at))
+				beds.append(Transform3D(basis.scaled_local(Vector3(2.15, 0.20, 4.5)), at))
 				for j in range(5):
 					var along := (j - 2) * 0.71
 					var plant := at + forward * along + outward * _seed.randf_range(-0.40, 0.40)
@@ -935,10 +938,10 @@ func _build_landscape(layout: Dictionary, course_index: int, streetscape: Campus
 					blades.append(Transform3D(rotation_basis, plant))
 					blade_colors.append(greens[(group + j) % greens.size()].lightened(0.08))
 				var tree_at := at + outward * 4.6 + forward * 1.6
-				if decor_index % 4 == 0 and _plantable(tree_at, 2.6):
+				if decor_index % 4 == 0 and _landscape_clear(tree_at, verge_widths, 2.6) and _plantable(tree_at, 2.6):
 					if streetscape != null:
 						var backdrop := streetscape.shelter_backdrop(tree_at, outward)
-						if backdrop != tree_at and _plantable(backdrop, 2.6):
+						if backdrop != tree_at and _landscape_clear(backdrop, verge_widths, 2.6) and _plantable(backdrop, 2.6):
 							tree_at = backdrop
 					_add_tree(tree_at, greens, trunks, branches, canopy, canopy_colors, leaf_cards, leaf_colors)
 			next_decor += 15.0 if union else 10.5
@@ -966,6 +969,31 @@ func _build_landscape(layout: Dictionary, course_index: int, streetscape: Campus
 	_plant_batch(crown, _material("Garden mulch", Color("#584535")), beds)
 	_plant_batch(_grass_blades(), leaves, blades, blade_colors)
 	_build_leaf_cards(leaf_cards, leaf_colors)
+
+
+func _landscape_verge_widths() -> PackedFloat32Array:
+	var widths := PackedFloat32Array()
+	for i in route.size():
+		var width := route_widths[i]
+		for span: Vector2i in _course_data.rolling_grades:
+			if i >= span.x and i <= span.y:
+				width += maxf(0.0, _embankment_toe_offset(route[i].y))
+				break
+		widths.append(width * _track_side(i).length())
+	return widths
+
+
+func _landscape_clear(at: Vector3, widths: PackedFloat32Array, radius: float) -> bool:
+	var point := Vector2(at.x, at.z)
+	for i in route.size():
+		var next := (i + 1) % route.size()
+		var a := Vector2(route[i].x, route[i].z)
+		var b := Vector2(route[next].x, route[next].z)
+		var nearest := Geometry2D.get_closest_point_to_segment(point, a, b)
+		var clearance := maxf(widths[i], widths[next]) + radius
+		if point.distance_squared_to(nearest) < clearance * clearance:
+			return false
+	return true
 
 
 func _prepare_plant_clearance() -> void:
@@ -1444,8 +1472,8 @@ func _build_embankments(course: int, masonry: Material) -> void:
 				# The gravel toe and grass slope taper away with the road grade.
 				var ledge_a := top_a + outward_a * (0.18 + a.y * 0.44) + Vector3.DOWN * (a.y * 0.40)
 				var ledge_b := top_b + outward_b * (0.18 + b.y * 0.44) + Vector3.DOWN * (b.y * 0.40)
-				var foot_a := bottom_a + outward_a * (0.40 + a.y * 0.86)
-				var foot_b := bottom_b + outward_b * (0.40 + b.y * 0.86)
+				var foot_a := bottom_a + outward_a * _embankment_toe_offset(a.y)
+				var foot_b := bottom_b + outward_b * _embankment_toe_offset(b.y)
 				_course_bank_quad(earthworks, top_a, top_b, ledge_a, ledge_b, side)
 				_course_bank_quad(bank_foot, ledge_a, ledge_b, foot_a, foot_b, side)
 				continue
@@ -1458,6 +1486,10 @@ func _build_embankments(course: int, masonry: Material) -> void:
 	_mesh_node(earthworks.commit(), _surface_material("Crest bank grass", bank_color, Finish.TURF)).name = "Crest embankments"
 	var gravel_color := Color("#75715c") if course == 0 else Color("#8d8370")
 	_mesh_node(bank_foot.commit(), _surface_material("Crest bank gravel", gravel_color, Finish.LIMESTONE)).name = "Embankment rock toes"
+
+
+func _embankment_toe_offset(height: float) -> float:
+	return 0.40 + height * 0.86
 
 
 func _build_flight() -> void:
@@ -1682,7 +1714,7 @@ func _track_markings(course_index: int) -> void:
 	var union := course_index == 1
 	var first: int = _course_data.get("start_sample", 0)
 	var start := route[first]
-	var forward := (route[(first + 1) % route.size()] - start).normalized()
+	var forward := (route[(first + 1) % route.size()] - start).slide(Vector3.UP).normalized()
 	var side := forward.cross(Vector3.UP)
 	var heading := atan2(forward.x, forward.z)
 	_finish_stripe(first)
@@ -1751,15 +1783,14 @@ func _label(text: String, at: Vector3, facing: Vector3, size: float) -> void:
 	label.modulate = Color("#fff3cc")
 	label.double_sided = false
 	_content.add_child(label)
-	label.position = at
-	label.look_at(at + facing, Vector3.UP, true)
+	label.transform = Transform3D(Basis.looking_at(facing.slide(Vector3.UP), Vector3.UP, true), at)
 
 
 func _build_signs(course_index: int) -> void:
 	var sign := _material("campus signs", Color("#28251e"))
 	var first: int = _course_data.get("start_sample", 0)
 	var start := route[first]
-	var forward := (route[(first + 1) % route.size()] - start).normalized()
+	var forward := (route[(first + 1) % route.size()] - start).slide(Vector3.UP).normalized()
 	var right := forward.cross(Vector3.UP)
 	var position := start + right * 6.5 + forward * 7.6
 	var board := _box(position + Vector3.UP * 1.3, Vector3(4.8, 0.84, 0.15), sign)

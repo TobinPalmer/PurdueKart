@@ -4,10 +4,10 @@ extends Node3D
 signal collected(slot: int, point: Vector3)
 
 const Kart := preload("res://racing/kart.gd")
-const RESPAWN_SECONDS := 8.0
-const GROUP_SPACING := 72.0
+const RESPAWN_SECONDS := 24.0
+const GROUP_SPACING := 100.0
 const COIN_SPACING := 4.3
-const REACH := 1.04
+const REACH := 0.85
 const FLOAT_HEIGHT := 0.57
 
 var _positions := PackedVector3Array()
@@ -40,8 +40,8 @@ func build(kart: Node3D) -> void:
 	var group := 0
 	var distance := 27.0
 	while distance + 20.0 < length:
-		var lane: float = [0.0, -0.70, 0.70, -0.40, 0.40][group % 5]
-		for coin in 4:
+		var lane: float = -0.72 if group % 2 == 0 else 0.72
+		for coin in 2:
 			var at := distance + coin * COIN_SPACING
 			if not _can_place(kart, at):
 				continue

@@ -290,6 +290,7 @@ class Minimap extends Control:
 
 	var route: PackedVector2Array
 	var karts: PackedVector2Array
+	var blue_shells: PackedVector2Array
 	var local_index := 0
 	var human_count := 1
 	var _bounds: Rect2
@@ -379,6 +380,10 @@ class Minimap extends Control:
 			if index != local_index:
 				_draw_marker(markers[index], RIVAL_RADIUS, _driver_tint(index))
 		_draw_marker(local, LOCAL_RADIUS, _driver_tint(local_index))
+		for shell in blue_shells:
+			var point := _fit_point(shell)
+			draw_arc(point, 9.0, 0.0, TAU, 24, MARKER_OUTLINE, 5.0, true)
+			draw_arc(point, 9.0, 0.0, TAU, 24, Color("#69baff"), 2.5, true)
 
 
 class StripeArtwork extends Control:
@@ -1010,14 +1015,19 @@ func _item_slot(bounds: Rect2, tint: Color, active: bool, split: bool) -> Dictio
 	var count := _text(badge, "", Rect2(0, 0, badge_width, badge_height), 11 if split else 14, PAPER, _heading_font)
 	count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	badge.hide()
+	var timer_badge := _box(panel, Rect2(4, 4, badge_width, badge_height), INK, edge)
+	var timer := _text(timer_badge, "", Rect2(0, 0, badge_width, badge_height), 11 if split else 14, GOLD, _heading_font)
+	timer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	timer_badge.hide()
 	var caption := _text(panel, "ITEM" if active else "NEXT", Rect2(4, bounds.size.y - 18, bounds.size.x - 8, 13),
 		10 if split else 11, tint if active else MUTED, _label_font)
 	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	return {"panel": panel, "icon": icon, "badge": badge, "count": count, "caption": caption,
+		"timer_badge": timer_badge, "timer": timer,
 		"id": "", "tween": null}
 
 
-func _update_item_slot(slot: Dictionary, item: String, charges: int) -> void:
+func _update_item_slot(slot: Dictionary, item: String, charges: int, use_time := 0.0) -> void:
 	if slot.id != item:
 		slot.id = item
 		var role := ItemCatalog.get_role(item)
@@ -1035,6 +1045,9 @@ func _update_item_slot(slot: Dictionary, item: String, charges: int) -> void:
 	slot.badge.visible = charges > 1 and slot.icon.texture != null
 	if slot.badge.visible:
 		slot.count.text = "×%d" % charges
+	slot.timer_badge.visible = use_time > 0.0 and slot.icon.texture != null
+	if slot.timer_badge.visible:
+		slot.timer.text = "%ds" % ceili(use_time)
 
 
 func set_course(route: Variant) -> void:
@@ -1043,10 +1056,12 @@ func set_course(route: Variant) -> void:
 		minimap.set_route(_race_route)
 
 
-func set_positions(positions: Variant) -> void:
+func set_positions(positions: Variant, blue_shells := PackedVector3Array()) -> void:
 	var points := _map_points(positions)
+	var shells := _map_points(blue_shells)
 	for minimap in _minimaps:
 		minimap.karts = points
+		minimap.blue_shells = shells
 		minimap.queue_redraw()
 
 
@@ -1068,18 +1083,25 @@ func set_item_control(player: int, value: String) -> void:
 		fields.item.caption.text = value
 
 
-func show_item_status(player: int, guard: float, obscured: float, stagger: float, warning_kind: int) -> void:
+func show_item_status(player: int, guard: float, obscured: float, stagger: float, warning_kind: int,
+		timers := Vector4.ZERO, pace := 1.0) -> void:
 	if player < 0 or player >= _hud.size():
 		return
 	var fields := _hud[player]
 	var indicators := PackedStringArray()
 	match warning_kind:
 		ItemField.Kind.LEADER_SEEKER:
-			indicators.append("SPINY SHELL INCOMING")
+			indicators.append("BLUE SHELL INCOMING")
 		ItemField.Kind.FORWARD_SEEKER:
 			indicators.append("RED SHELL INCOMING")
-	if guard > 0.0:
-		indicators.append("PROTECTED")
+	if timers.y > 0.0:
+		indicators.append("SUPER STAR %ds" % ceili(timers.y / pace))
+	if timers.w > 0.0:
+		indicators.append("BULLET BILL %ds" % ceili(timers.w / pace))
+	if guard > 0.0 and timers.y <= 0.0 and timers.w <= 0.0:
+		indicators.append("PROTECTED %ds" % ceili(guard / pace))
+	if timers.z > 0.0:
+		indicators.append("PIRANHA PLANT %ds" % ceili(timers.z / pace))
 	if stagger > 0.0:
 		indicators.append("RECOVERING")
 	if obscured > 0.0:
@@ -1121,7 +1143,8 @@ static func _ordinal(place: int) -> String:
 
 
 func update_hud(player: int, lap: int, speed: float, place: int, item: String, elapsed: float,
-		boost_time: float = 0.0, drifting := false, drift_charge := 0.0, reserve_item := "", charges := 0, coins := 0, draft_charge := 0.0) -> void:
+		boost_time: float = 0.0, drifting := false, drift_charge := 0.0, reserve_item := "", charges := 0, coins := 0,
+		draft_charge := 0.0, item_use_time := 0.0) -> void:
 	if player < 0 or player >= _hud.size():
 		return
 	var fields := _hud[player]
@@ -1131,7 +1154,7 @@ func update_hud(player: int, lap: int, speed: float, place: int, item: String, e
 		fields.coins.text = "%02d / %d" % [coins, Kart.MAX_COINS]
 	var millis := int(maxf(elapsed, 0.0) * 1000.0)
 	fields.time.text = "%d:%02d.%03d" % [millis / 60000, (millis / 1000) % 60, millis % 1000]
-	_update_item_slot(fields.item, item, charges)
+	_update_item_slot(fields.item, item, charges, item_use_time)
 	_update_item_slot(fields.reserve, reserve_item, ItemCatalog.get_charges(reserve_item))
 	fields.speed.text = str(roundi(absf(speed)))
 	var active := not bool(fields.finished)

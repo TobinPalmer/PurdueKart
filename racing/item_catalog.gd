@@ -28,7 +28,7 @@ enum Role {
 const ITEMS := {
 	"Turbo": [Role.BOOST, 1],
 	"Turbo Trio": [Role.BOOST, 3],
-	"Turbo Relay": [Role.BOOST_RELAY, 5],
+	"Turbo Relay": [Role.BOOST_RELAY, 1],
 	"Slipstream": [Role.SLIPSTREAM, 1],
 	"Grip": [Role.GRIP, 1],
 	"Marker": [Role.TRAP, 1],
@@ -102,7 +102,7 @@ const DISPLAY_NAMES := {
 	"Turbo": "Mushroom", "Turbo Trio": "Triple Mushrooms", "Turbo Relay": "Golden Mushroom",
 	"Marker": "Banana", "Marker Trio": "Triple Bananas", "Bank Shot": "Green Shell",
 	"Bank Trio": "Triple Green Shells", "Route Finder": "Red Shell", "Finder Trio": "Triple Red Shells",
-	"Lead Signal": "Spiny Shell", "Time Charge": "Bob-omb", "Pace Car": "Bullet Bill",
+	"Lead Signal": "Blue Shell", "Time Charge": "Bob-omb", "Pace Car": "Bullet Bill",
 	"Chalk Cloud": "Blooper", "Grid Surge": "Lightning", "Safety Flag": "Super Star",
 	"Rally Volley": "Fire Flower", "Return Disc": "Boomerang Flower", "Track Hound": "Piranha Plant",
 	"Bell Burst": "Super Horn", "Pit Kit": "Crazy Eight", "Medallion": "Coin",
@@ -111,10 +111,15 @@ const DISPLAY_NAMES := {
 
 # The roles supply the same palette and cue for stacked versions of an item.
 const REAR_AIM_ROLES := [Role.RICOCHET, Role.SEEKER, Role.RAPID_FIRE, Role.RETURN_THROW]
+const USE_WINDOWS := {
+	Role.BOOST_RELAY: 7.0,
+	Role.RAPID_FIRE: 8.0,
+	Role.RETURN_THROW: 10.0,
+}
 const EMPTY_PRESENTATION := ["", Color("#d4cbbd"), ""]
 const PRESENTATION := {
 	Role.BOOST: ["Burst of speed", Color("#79e8ff"), ">>"],
-	Role.BOOST_RELAY: ["Chain short boosts", Color("#79e8ff"), ">>"],
+	Role.BOOST_RELAY: ["Press repeatedly for boosts before the timer runs out", Color("#79e8ff"), ">>"],
 	Role.SLIPSTREAM: ["Draft a rival ahead", Color("#79e8ff"), ">>"],
 	Role.GRIP: ["Tighter cornering", Color("#aeea86"), "+"],
 	Role.TRAP: ["Drop a trap behind you", Color("#aeea86"), "!"],
@@ -125,11 +130,11 @@ const PRESENTATION := {
 	Role.AUTOPILOT: ["Auto-steer with a boost", Color("#79e8ff"), ">>"],
 	Role.OBSCURE: ["Obscure rivals' view with dark smoke", Color("#c2bfce"), "..."],
 	Role.GLOBAL_SLOW: ["Slow every rival", Color("#ffae68"), "*"],
-	Role.IMMUNITY: ["Shield your kart", Color("#aeea86"), "+"],
-	Role.RAPID_FIRE: ["Fire a straight shot", Color("#ffae68"), ">>"],
-	Role.RETURN_THROW: ["Throw a returning disc", Color("#c3a9ff"), "~"],
+	Role.IMMUNITY: ["Race faster and avoid hits while the star lasts", Color("#aeea86"), "+"],
+	Role.RAPID_FIRE: ["Fire straight shots before the timer runs out", Color("#ffae68"), ">>"],
+	Role.RETURN_THROW: ["Throw returning discs before the timer runs out", Color("#c3a9ff"), "~"],
 	Role.BITE: ["Boost with each bite and strike nearby rivals ahead", Color("#ff786c"), ">"],
-	Role.SWEEP: ["Clear nearby hazards, including a descending Spiny Shell", Color("#81f4e6"), "O"],
+	Role.SWEEP: ["Clear nearby hazards, including a descending Blue Shell", Color("#81f4e6"), "O"],
 	Role.KIT: ["Use a mixed kit of items", Color("#f3dbaf"), "+"],
 	Role.TOKEN: ["Gain coins for more top speed", Color("#f3dbaf"), "+"],
 	Role.STEAL: ["Steal a rival's item and briefly avoid hits", Color("#c3a9ff"), "<"],

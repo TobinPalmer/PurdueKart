@@ -41,6 +41,7 @@ func _run() -> void:
 	_hit_reactions()
 	_rearward_aim()
 	_status_items()
+	_timed_items()
 	_charge_and_reserve()
 	_pit_kit()
 	_soot_uses()
@@ -196,13 +197,52 @@ func _status_items() -> void:
 				_expect(rival.item_stagger > 0.0 and leader.item_stagger > 0.0 and kart.item_stagger == 0.0,
 					"Grid Surge slows rivals only")
 			"Safety Flag":
-				_expect(kart.item_guard > 0.0, "Safety Flag grants immunity")
+				_expect(kart.star_time > 0.0 and kart.item_guard == kart.star_time and kart.boost_time == kart.star_time,
+					"Safety Flag grants immunity and speed for the full Star timer")
 			"Track Hound":
 				_expect(rival.item_stagger > 0.0 and leader.item_stagger == 0.0 and kart.boost_time > 0.0,
 					"Track Hound hits the nearby rival ahead and boosts its owner")
 			"Medallion":
-				_expect(kart.coins == 2, "Medallion grants two coins")
+				_expect(kart.coins == 1, "Medallion grants one coin")
 		_expect_charge(kart, item)
+
+
+func _timed_items() -> void:
+	for item in ["Turbo Relay", "Rally Volley", "Return Disc"]:
+		_reset()
+		var kart := _karts[0]
+		_expect(kart.store_item(item) and kart.store_item("Grip") and kart.item_use_time == 0.0,
+			"Holding %s leaves its timer dormant" % item)
+		_expect(_press(0), "Initial use of %s succeeds" % item)
+		var duration: float = Catalog.USE_WINDOWS[Catalog.get_role(item)]
+		_expect(kart.item_use_time == duration, "Initial use of %s starts the full timer" % item)
+		kart.item_cooldown = 0.0
+		_expect(_press(0) and kart.item_use_time < duration and kart.item_name == item,
+			"Repeating %s leaves the original expiry in place" % item)
+		if item == "Turbo Relay":
+			kart.item_use_time = 0.3
+			for use in 6:
+				kart.item_cooldown = 0.0
+				_expect(_press(0) and kart.item_name == item, "Golden Mushroom allows more than five boosts")
+		kart.item_use_time = TICK * 0.5
+		kart.step(TICK, 0.0, 0.0, false, false, false)
+		_expect(kart.item_name == "Grip" and kart.item_use_time == 0.0,
+			"Expiry of %s promotes the reserve" % item)
+
+	_reset()
+	var kart := _karts[0]
+	var guest := _karts[1]
+	var part := guest._wheel_rig.find_children("*", "MeshInstance3D", true, false)[0] as MeshInstance3D
+	var original := part.material_override
+	_expect(kart.store_item("Safety Flag") and _press(0), "Activate a Star to test remote visuals")
+	guest.apply_item_timers_snapshot(kart.item_timers_snapshot())
+	guest.animate_remote(TICK)
+	_expect(part.material_override == Kart._star_material and guest._star_original_materials.size() > guest._tires.size(),
+		"Star paints the wheels and the rest of the model from the authoritative timer")
+	guest.apply_item_timers_snapshot(Vector4.ZERO)
+	guest.animate_remote(TICK)
+	_expect(part.material_override == original and guest._star_original_materials.is_empty(),
+		"Star expiry restores the model's own materials")
 
 
 func _charge_and_reserve() -> void:
@@ -238,7 +278,7 @@ func _pit_kit() -> void:
 			_expect(kart.item_name == "Pit Kit" and kart.item_charges == 7 - index, "Pit Kit spends one charge per use")
 	_expect(kart.item_name == "Grip" and kart.item_charges == 1 and kart.reserve_item_name.is_empty(),
 		"Pit Kit promotes the reserve after eight uses")
-	_expect(kart.coins == 2 and kart.item_guard > 0.0 and kart.boost_time > 0.0
+	_expect(kart.coins == 1 and kart.item_guard > 0.0 and kart.boost_time > 0.0
 		and _karts[1].item_obscured > 0.0, "Crazy Eight applies its boosts, coins, protection, and Blooper")
 
 
@@ -393,9 +433,10 @@ func _press(slot: int) -> bool:
 	var charges: int = kart.item_charges
 	kart.step(TICK, 0.5, 0.0, false, true, false)
 	Kart.resolve_items(_karts)
+	var released := false
 	if kart.item_requested:
-		Rules.release(_field, _karts, slot, _apply_hit)
-	var used: bool = previous != kart.item_name or charges != kart.item_charges
+		released = Rules.release(_field, _karts, slot, _apply_hit)
+	var used: bool = released or previous != kart.item_name or charges != kart.item_charges
 	if used:
 		_used[previous] = true
 	return used
@@ -410,7 +451,7 @@ func _field_hit(_id: int, kind: int, _owner: int, target: int, _point: Vector3) 
 
 
 func _expect_charge(kart: Kart, item: String) -> void:
-	var remaining := Catalog.get_charges(item) - 1
+	var remaining := Catalog.get_charges(item) - int(item != "Turbo Relay")
 	_expect(kart.item_charges == remaining and kart.item_name == (item if remaining > 0 else ""),
 		"Using one charge updates the active slot for " + item)
 

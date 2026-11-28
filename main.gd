@@ -958,7 +958,8 @@ func _race_order() -> Array:
 func refresh_hud():
 	var positions := PackedVector3Array()
 	for kart in karts: positions.append(kart.position)
-	ui.set_positions(positions)
+	var field := guest_item_field if networked and lan.is_client else item_field
+	ui.set_positions(positions, field.blue_shell_positions())
 	var battle_mode := battle.rules.get_mode()
 	var battle_standings: Array[Dictionary] = []
 	if battle_mode >= 0:
@@ -972,7 +973,8 @@ func refresh_hud():
 		var kart = karts[i]
 		ui.update_hud(screen, mini(3, kart.lap), absf(kart.speed) * race_pace * 3.6, race_place(i), "" if watching else kart.item_name,
 			finish_times.get(i, elapsed), kart.boost_time, kart.drifting, kart.drift_charge,
-			"" if watching else kart.reserve_item_name, kart.item_charges, kart.coins, kart.draft_charge)
+			"" if watching else kart.reserve_item_name, kart.item_charges, kart.coins, kart.draft_charge,
+			0.0 if watching else kart.item_use_time / race_pace)
 		var lane_cue := Vector2i(-1, 0)
 		if state == "race" and not watching and not _rear_views[screen] and not client_overlay:
 			lane_cue = course_obstacles.upcoming_lane(kart, elapsed * race_pace)
@@ -995,10 +997,10 @@ func refresh_hud():
 						points = entry.points
 						break
 			ui.show_cup_projection(screen, rank, points)
-		var field := guest_item_field if networked and lan.is_client else item_field
 		if not watching:
 			var warning := field.warning_kind(i)
-			ui.show_item_status(screen, kart.item_guard, kart.item_obscured, kart.item_stagger, warning)
+			ui.show_item_status(screen, kart.item_guard, kart.item_obscured, kart.item_stagger, warning,
+				kart.item_timers_snapshot(), race_pace)
 			var shell_locked := warning == ItemField.Kind.LEADER_SEEKER
 			if state == "race" and shell_locked and not _shell_warning[screen]:
 				audio.cue(&"item_warning")
@@ -1164,6 +1166,8 @@ func _step_race(dt: float, wall_dt: float) -> void:
 			kart.item_name = ""
 			kart.reserve_item_name = ""
 			kart.item_charges = 0
+			kart.item_use_time = 0.0
+			kart.star_time = 0.0
 	Kart.resolve_contacts(karts,_contact_feedback)
 	Kart.resolve_items(karts)
 	course_obstacles.advance(elapsed * race_pace, karts, previous_positions)
@@ -1580,6 +1584,7 @@ func receive_snapshot(next:String, time:float, count:float, go:float, times:Dict
 		kart.draft_target = row[17] if row.size() > 17 else -1
 		kart.draft_charge = row[19] if row.size() > 19 else 0.0
 		kart.launch_bog_time = row[20] if row.size() > 20 else 0.0
+		kart.apply_item_timers_snapshot(row[21] if row.size() > 21 else Vector4.ZERO)
 		kart.apply_spinout_snapshot(kart.item_stagger, row[18] if row.size() > 18 else 0.0)
 		if i == local_index and not was_finished and state == "race":
 			_lap_feedback(0, old_lap, kart)

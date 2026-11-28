@@ -408,6 +408,8 @@ func _advance_shot(effect: Effect, drivers: Array[Driver], limit: float, dt: flo
 			end.y = _course_height(end) + effect.surface_offset
 		var first: Strike
 		for driver in drivers:
+			if effect.kind != Kind.STRAIGHT and driver.slot == effect.owner_slot:
+				continue
 			var candidate := _contact(effect, driver, effect.at, end, Vector2(start, leg_end), dt, Vector2(SHOT_RADIUS, SHOT_RADIUS))
 			if candidate != null and (first == null or _strike_before(candidate, first)):
 				first = candidate
@@ -619,6 +621,14 @@ static func _planar(vector: Vector3) -> Vector3:
 
 static func _xz(vector: Vector3) -> Vector2:
 	return Vector2(vector.x, vector.z)
+
+
+func blue_shell_positions() -> PackedVector3Array:
+	var points := PackedVector3Array()
+	for visual: EffectVisual in _visuals.values():
+		if visual.kind == Kind.LEADER_SEEKER:
+			points.append(visual.global_position)
+	return points
 
 
 func warning_kind(slot: int) -> int:

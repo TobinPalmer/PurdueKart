@@ -191,8 +191,9 @@ func _sign(text: String, frame: Transform3D, y: float, backing: StandardMaterial
 		label.modulate = sign_color
 		label.double_sided = false
 		add_child(label)
-		label.position = frame * Vector3(0, y, direction * 0.061)
-		label.look_at(label.position + frame.basis.z * direction, Vector3.UP, true)
+		var face := Transform3D(Basis(Vector3.UP, PI if direction < 0 else 0.0),
+			Vector3(0, y, direction * 0.061))
+		label.transform = frame * face
 
 
 func _build_loading_yards() -> void:
@@ -268,7 +269,7 @@ func _build_lantern_garden() -> void:
 	var water := _surface(Color("#287274"), 0.42, 0.16)
 	var shade := _surface(Color("#568685"), 0.17, 0.42)
 	# Raised reflecting pools in the landscaped island between the two passes.
-	for pool: Vector3 in [Vector3(-38, 0, 149), Vector3(-37, 0, 169)]:
+	for pool: Vector3 in [Vector3(-48, 0, 160), Vector3(-37, 0, 169)]:
 		_cylinder(ivory, pool + Vector3.UP * 0.18, 4.1, 0.40)
 		_cylinder(water, pool + Vector3.UP * 0.39, 3.66, 0.06)
 		_cylinder(ivory, pool + Vector3.UP * 0.66, 1.12, 0.56)

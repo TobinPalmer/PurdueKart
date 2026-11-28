@@ -92,9 +92,11 @@ func _ricochet() -> void:
 		_field.advance(0.40, [null, target])
 		_expect(_hit_slots() == [1], "Ricochet tests the reflected leg against karts on the same tick")
 		_hits.clear()
+		var owner := _kart(center)
 		_field.spawn(Kind.RICOCHET, 0, center, across)
-		_field.advance(1.0, [])
-		_expect(_field.presentation_snapshot().is_empty(), "Ricochet exhausts its two-bounce budget")
+		_field.advance(1.0, [owner])
+		_expect(_hits.is_empty() and _field.presentation_snapshot().is_empty(),
+			"Ricochet passes through its owner after bouncing and exhausts its bounce budget")
 
 		var leader := _kart(route[43], 80.0)
 		var launch := route[10]
@@ -305,6 +307,9 @@ func _snapshots() -> void:
 	target.position.z = 90.0
 	_field.advance(0.1, [null, target])
 	_expect(guest.apply_presentation_snapshot(_field.presentation_snapshot()), "Guest builds every visual kind, including the leader warning")
+	_expect(guest.blue_shell_positions() == PackedVector3Array([target.position])
+		and _field.blue_shell_positions() == guest.blue_shell_positions(),
+		"Host and guest display the same Blue Shell minimap position")
 	var seeker := _visible_seeker(guest)
 	_expect(seeker != null and seeker.get_node("Warning").visible and not seeker.get_node("Body").visible, "Warning reticle is visible during lead time")
 	_field.advance(ItemField.LEADER_WARNING - 0.1, [null, target])
@@ -316,7 +321,8 @@ func _snapshots() -> void:
 	_field.spawn(Kind.FORWARD_SEEKER, 0, Vector3.ZERO, Vector3.BACK)
 	_field.advance(0.1, [null, target])
 	_expect(guest.apply_presentation_snapshot(_field.presentation_snapshot())
-		and guest.warning_kind(1) == Kind.FORWARD_SEEKER, "Guest receives the Route Finder warning")
+		and guest.warning_kind(1) == Kind.FORWARD_SEEKER and guest.blue_shell_positions().is_empty(),
+		"Guest receives the Route Finder warning and drops the expired Blue Shell marker")
 	_expect(guest.apply_presentation_snapshot(PackedVector4Array()) and guest.warning_kind(1) == -1,
 		"An empty snapshot clears the guest warning")
 	guest.free()

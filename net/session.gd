@@ -219,8 +219,11 @@ func publish(dt: float, state: String, elapsed: float, countdown: float, go_time
 			kart.drift_charge, kart.reserve_item_name, kart.item_charges,
 			Vector4(kart.item_guard, kart.item_obscured, kart.item_stagger, kart.item_hop),
 			kart.get_contact_snapshot(), kart.airborne_snapshot(), kart.draft_target, kart.spinout_duration, kart.draft_charge]
-		if kart.launch_bog_time > 0.0:
+		var timers: Vector4 = kart.item_timers_snapshot()
+		if kart.launch_bog_time > 0.0 or timers != Vector4.ZERO:
 			row.append(kart.launch_bog_time)
+		if timers != Vector4.ZERO:
+			row.append(timers)
 		rows.append(row)
 	if transition:
 		clear_feedback()

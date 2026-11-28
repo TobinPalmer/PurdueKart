@@ -60,7 +60,7 @@ func _check_spiny_shell(game: Node) -> void:
 	driver.item_cooldown = 0.0
 	driver.store_item("Turbo")
 	_check(game.item_field.spawn(Kind.LEADER_SEEKER, 1, driver.global_position) > 0,
-		"Stage an incoming Spiny Shell")
+		"Stage an incoming Blue Shell")
 	game.item_field.advance(Field.LEADER_IMPACT_TIME - TICK * 0.5, game.karts)
 	_item_key(true)
 	game._step_race(TICK, TICK)
@@ -68,7 +68,7 @@ func _check_spiny_shell(game: Node) -> void:
 	game.controls(0)
 	_check(driver.item_stagger == 0.0 and driver.item_name.is_empty()
 		and driver.boost_time > 0.0 and game.item_field.presentation_snapshot().is_empty(),
-		"Using a Mushroom on the impact tick dodges the Spiny Shell")
+		"Using a Mushroom on the impact tick dodges the Blue Shell")
 
 
 func _arrive_this_tick(game: Node, item: String, charges := 1) -> void:

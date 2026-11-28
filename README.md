@@ -58,7 +58,9 @@ Drive over track pads to boost, bounce, or deploy your glider. Tap Space (Shift 
 
 Collect item boxes to hold up to two items. Use Item spends one charge from the active slot. Hold **Look Behind** while using a Green Shell, Red Shell, Fire Flower, or Boomerang Flower to aim rearward. The first-place item pool favors Coins, Bananas, and Green Shells, with a rarer Super Horn. Midfield drivers get more attacking items and boosts. Drivers at the back have the best odds for Bullet Bill, Golden Mushroom, and other catch-up items.
 
-A **Spiny Shell** warns the leader before it descends. Use a **Super Horn** during the descent, or trigger a **Mushroom** just before impact. Active invincibility also protects you. **Blooper** obscures rivals ahead for up to eight seconds. A boost or successful trick clears it early. **Feather** is exclusive to Battle.
+Golden Mushroom starts a seven-second window on first use. Press Use Item again for more boosts before it expires. Fire Flower and Boomerang Flower expire when their timer runs out or you spend the last charge. Super Star boosts and protects you while your kart cycles through rainbow colors.
+
+A **Blue Shell** warns the leader before it descends. A blue ring on the minimap marks its position. Use a **Super Horn** during the descent, or trigger a **Mushroom** just before impact. Active invincibility also protects you. **Blooper** obscures rivals ahead for up to eight seconds. A boost or successful trick clears it early. **Feather** is exclusive to Battle.
 
 Press **M** to toggle the soundtrack. Each course saves its best race time locally.
 
@@ -83,7 +85,7 @@ All courses run three laps. The courses and battle arena use a more compact scal
 
 Cyan edge strips mark magnetic banks. A kart-to-kart bump on the bank gives both drivers a short boost. Narrow speed strips reward lining up on the correct side of the track. On Wabash Floodway, follow the gold-striped service lane inside the bend before the flood control gallery for an extra boost. Watch for marked service crossings where vehicles move across the driving line. On Indoor Cup courses, the green boost lane swaps sides every 3.5 race seconds. The HUD arrow predicts which side will be active when you reach the pad at your current speed. Drive over the lit chevrons to earn one boost per lap.
 
-Track coins give a small speed kick and raise normal top speed by 0.12 m/s each, up to 5% with ten. The HUD shows your count. Hard hits and recovery cost up to three coins, while track pickups respawn after eight seconds. A Medallion from an item box gives two coins. Time Trial also uses track coins. Battle keeps its own scoring. The widened courses use new records. Older times and ghosts stay in the save file.
+Track coins give a small speed kick and raise normal top speed by 0.12 m/s each, up to 5% with ten. The HUD shows your count. Hard hits and recovery cost up to three coins, while track pickups respawn after 24 seconds. Ground coins appear in pairs along alternating sides of the road. A Coin from an item box adds one coin. Time Trial also uses track coins. Battle keeps its own scoring. The widened courses use new records. Older times and ghosts stay in the save file.
 
 ### Campus interior projects
 
