@@ -1084,7 +1084,7 @@ func set_item_control(player: int, value: String) -> void:
 
 
 func show_item_status(player: int, guard: float, obscured: float, stagger: float, warning_kind: int,
-		timers := Vector4.ZERO, pace := 1.0) -> void:
+		timers := Vector4.ZERO, pace := 1.0, lightning := 0.0) -> void:
 	if player < 0 or player >= _hud.size():
 		return
 	var fields := _hud[player]
@@ -1102,7 +1102,9 @@ func show_item_status(player: int, guard: float, obscured: float, stagger: float
 		indicators.append("PROTECTED %ds" % ceili(guard / pace))
 	if timers.z > 0.0:
 		indicators.append("PIRANHA PLANT %ds" % ceili(timers.z / pace))
-	if stagger > 0.0:
+	if lightning > 0.0:
+		indicators.append("SHRUNK %ds" % ceili(lightning / pace))
+	elif stagger > 0.0:
 		indicators.append("RECOVERING")
 	if obscured > 0.0:
 		indicators.append(ItemCatalog.get_display_name("Chalk Cloud").to_upper())

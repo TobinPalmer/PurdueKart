@@ -4,6 +4,9 @@ signal item_collected(item: String)
 signal item_activated(item: String)
 signal track_boosted
 
+const LIGHTNING_DURATION := 4.5
+const LIGHTNING_SCALE := 0.62
+
 const SkidEffects = preload("res://racing/skid_effects.gd")
 const ItemCatalog = preload("res://racing/item_catalog.gd")
 const HeldItem := preload("res://racing/held_item.gd")
@@ -126,6 +129,8 @@ var item_requested := false
 var item_guard := 0.0
 var item_use_time := 0.0
 var star_time := 0.0
+var lightning_time := 0.0
+var _lightning_scale := 1.0
 var mushroom_used := false
 var plant_time := 0.0
 var plant_bite_cooldown := 0.0
@@ -292,6 +297,8 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_m
 	item_guard = 0.0
 	item_use_time = 0.0
 	star_time = 0.0
+	lightning_time = 0.0
+	_lightning_scale = 1.0
 	mushroom_used = false
 	plant_time = 0.0
 	plant_bite_cooldown = 0.0
@@ -791,6 +798,7 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	_draft_pass_time = maxf(0.0, _draft_pass_time - dt)
 	item_guard = maxf(0.0, item_guard - dt)
 	star_time = maxf(0.0, star_time - dt)
+	lightning_time = maxf(0.0, lightning_time - dt)
 	if item_use_time > 0.0:
 		item_use_time = maxf(0.0, item_use_time - dt)
 		if item_use_time <= 0.0:
@@ -867,6 +875,8 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	if _bot or finished:
 		speed_limit *= _bot_pace_scale()
 	var speed_modifier := (0.88 if _draft_drag_time > 0.0 else 1.0) * (0.61 if item_stagger > 0.0 else 1.0)
+	if lightning_time > 0.0 and item_stagger <= 0.0:
+		speed_modifier *= 0.78
 	speed_limit *= speed_modifier
 	if _gliding:
 		var glide_speed := GLIDER_TRICK_SPEED if boost_time > 0.0 else lerpf(19.0, 28.0, clampf(throttle, 0.0, 1.0))
@@ -2038,6 +2048,11 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 	# Under load the shell moves against the axles. Airborne wheels follow the entire trick pose.
 	var axle_rest := Transform3D(Basis.from_euler(Vector3(_axle_attitude.x, 0.0, _axle_attitude.y)), Vector3.ZERO)
 	_wheel_rig.transform = axle_rest if grounded and not spinning else _shell.transform
+	var size := LIGHTNING_SCALE if lightning_time > 0.0 and not finished else 1.0
+	_lightning_scale = move_toward(_lightning_scale, size, dt * (4.2 if size < 1.0 else 1.3))
+	var visual_scale := Vector3.ONE * _lightning_scale
+	_shell.transform = _shell.transform.scaled(visual_scale)
+	_wheel_rig.transform = _wheel_rig.transform.scaled(visual_scale)
 	_air_visual.transform = _shell.transform if _gliding else Transform3D.IDENTITY
 	_air_visual.update_glider(_gliding, dt)
 	var driver_roll := -_corner_load * 0.14 - _contact_hit.x * recoil * 0.38

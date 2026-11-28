@@ -8,6 +8,7 @@ const ItemModel := preload("res://racing/item_model.gd")
 
 enum Kind { STRAIGHT, RICOCHET, FORWARD_SEEKER, LEADER_SEEKER, TRAP, TIMED_BLAST, RADIUS_SWEEP, RETURN_DISC }
 
+const LIGHTNING_HIT := -3
 const MAX_EFFECTS := 24
 const MAX_SLOTS := 64
 const MAX_ID := 16777215 # Integer IDs stored exactly in a float32 snapshot component.
@@ -95,6 +96,7 @@ var _visuals: Dictionary[int, EffectVisual] = {}
 var _visual_pool: Dictionary[int, Array] = {}
 var _impacts: Array[ImpactFlash] = []
 var _impact_mesh: MultiMesh
+var _lightning: Node3D
 
 
 func _init(presentation_only: bool = false) -> void:
@@ -248,6 +250,10 @@ func advance(dt: float, slots: Array, previous_positions: PackedVector3Array = P
 func clear() -> void:
 	_effects.clear()
 	_impacts.clear()
+	if is_instance_valid(_lightning):
+		for bolt in _lightning.get_children():
+			bolt.hide()
+			bolt.queue_free()
 	if _impact_mesh != null:
 		_impact_mesh.visible_instance_count = 0
 	_sync_visuals(PackedVector4Array())
@@ -272,6 +278,57 @@ func show_impact(point: Vector3, kind: int = -1, blocked: bool = false) -> void:
 		_build_impact_mesh()
 	_update_impacts(0.0)
 	set_process(true)
+
+
+func show_lightning(point: Vector3) -> void:
+	if not _valid_point(point) or not is_inside_tree():
+		return
+	if not is_instance_valid(_lightning):
+		_lightning = Node3D.new()
+		_lightning.name = "LightningStrikes"
+		add_child(_lightning)
+	var strike := Node3D.new()
+	_lightning.add_child(strike)
+	strike.global_position = point
+	var core := _signal_material(Color("#fff9de"))
+	var edge := _signal_material(Color("#82a9ff85"))
+	edge.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var segment := CylinderMesh.new()
+	segment.height = 1.0
+	segment.radial_segments = 5
+	segment.rings = 0
+	var base := Vector3.UP * 0.45
+	var seed := fposmod(point.x * 2.9 + point.z * 1.7, TAU)
+	for i in range(1, 9):
+		var height := float(i) * 1.4
+		var angle := seed + i * 2.4
+		var tip := Vector3(cos(angle) * (0.48 + i * 0.08), height, sin(angle) * (0.48 + i * 0.08))
+		_bolt_segment(strike, segment, core, base, tip, 0.095)
+		_bolt_segment(strike, segment, edge, base, tip, 0.14)
+		if i == 3 or i == 6:
+			var fork := base + Vector3(cos(angle), -0.85, sin(angle)) * 1.6
+			_bolt_segment(strike, segment, core, tip, fork, 0.055)
+		base = tip
+	var glow := OmniLight3D.new()
+	glow.position.y = 1.7
+	glow.light_color = Color("#a6c3ff")
+	glow.light_energy = 2.0
+	glow.omni_range = 6.0
+	strike.add_child(glow)
+	var flash := strike.create_tween().set_pause_mode(Tween.TWEEN_PAUSE_STOP)
+	flash.tween_property(glow, "light_energy", 0.0, 0.22)
+	flash.parallel().tween_property(core, "albedo_color", Color("#808db8"), 0.17)
+	flash.parallel().tween_property(edge, "albedo_color", Color("#334c8200"), 0.17)
+	flash.tween_callback(strike.queue_free)
+	show_impact(point, Kind.LEADER_SEEKER)
+
+
+static func _bolt_segment(parent: Node3D, mesh: CylinderMesh, material: Material,
+		from: Vector3, to: Vector3, radius: float) -> void:
+	var part := _part(parent, (from + to) * 0.5, mesh, material)
+	var along := (to - from).normalized()
+	var across := along.cross(Vector3.FORWARD).normalized()
+	part.basis = Basis(across * radius, to - from + along * radius, across.cross(along) * radius)
 
 
 func clear_hazards(at: Vector3, radius: float, sweep_id: int) -> void:

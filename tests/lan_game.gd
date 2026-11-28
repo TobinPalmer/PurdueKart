@@ -5,6 +5,7 @@ const Race = preload("res://main.tscn")
 const DriverRoster := preload("res://racing/driver_roster.gd")
 const KartCatalog := preload("res://racing/kart_catalog.gd")
 const ItemRules := preload("res://racing/item_rules.gd")
+const ItemField := preload("res://racing/item_field.gd")
 const TIMEOUT_MS := 45000
 const CONTACT_PROGRESS := 10.0
 const HOST_DRIVER := 10
@@ -24,6 +25,7 @@ class RaceAudio extends "res://audio.gd":
 	var played_contacts := 0
 	var item_uses: Array[String] = []
 	var local_pad_cues := 0
+	var local_lightning_hits := 0
 
 	func cue(event: Variant, strength: float = 1.0) -> void:
 		if event == &"countdown":
@@ -48,6 +50,11 @@ class RaceAudio extends "res://audio.gd":
 	func track_boost(slot: int, point: Vector3, local: bool) -> void:
 		local_pad_cues += int(local)
 		super.track_boost(slot, point, local)
+
+	func item_impact(kind: int, point: Vector3, local: bool) -> void:
+		if local and kind == ItemField.LIGHTNING_HIT:
+			local_lightning_hits += 1
+		super.item_impact(kind, point, local)
 
 
 func _initialize() -> void:
@@ -182,6 +189,8 @@ func _host() -> void:
 		_fail("The host could not activate a Super Star for the remote visual check")
 		return
 	guest_kart.apply_track_boost()
+	guest_kart._coin_loss_timer = 2.0 # The earlier wall impact owns this fixture's coin loss.
+	_game._apply_item_hit(0, 1, 1.8, 0.58, ItemField.LIGHTNING_HIT)
 	# Wait for the guest to acknowledge the contacts and disabled reset key.
 	if not await _wait_until(func(): return _game.lan._remote_item):
 		_fail("Client failed to acknowledge the contact and recovery cues")
@@ -346,6 +355,9 @@ func _client() -> void:
 		return
 	if not await _wait_until(func(): return _game.audio.local_pad_cues == 1):
 		_fail("The guest did not receive the pad cue once for its own kart")
+		return
+	if not await _wait_until(func(): return _game.audio.local_lightning_hits == 1 and kart._shell.scale.x < 0.8 and _game.audio._lightning_mix > 0.5):
+		_fail("The guest did not receive its Lightning cue, shrink state, and soundtrack effect")
 		return
 	var host_driver = _game.karts[0]
 	if not await _wait_until(func(): return host_driver.star_time > 0.0 and not host_driver._star_original_materials.is_empty()):

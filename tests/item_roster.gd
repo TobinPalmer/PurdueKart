@@ -442,7 +442,7 @@ func _press(slot: int) -> bool:
 	return used
 
 
-func _apply_hit(_owner: int, target: int, duration: float, speed_scale: float) -> void:
+func _apply_hit(_owner: int, target: int, duration: float, speed_scale: float, _kind := -1) -> void:
 	_karts[target].receive_item_hit(duration, speed_scale)
 
 

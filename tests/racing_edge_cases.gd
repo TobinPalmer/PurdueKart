@@ -75,7 +75,7 @@ func _check_glider_slowdown(attacker: Kart, rival: Kart, field: Node3D) -> void:
 	rival._glide_start = 29.0
 	rival._glide_span = 100.0
 	attacker.store_item("Grid Surge")
-	var affect := func(_owner: int, target: int, duration: float, scale: float) -> void:
+	var affect := func(_owner: int, target: int, duration: float, scale: float, _kind := -1) -> void:
 		if target == 1:
 			rival.receive_item_hit(duration, scale)
 	_check(Rules.release(field, [attacker, rival], 0, affect), "Release Grid Surge during a rival's glide")

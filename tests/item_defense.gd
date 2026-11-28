@@ -4,6 +4,8 @@ extends SceneTree
 const Race := preload("res://main.tscn")
 const Field := preload("res://racing/item_field.gd")
 const Kind := Field.Kind
+const Rules := preload("res://racing/item_rules.gd")
+const Kart := preload("res://racing/kart.gd")
 const TICK := 1.0 / 60.0
 
 var _failures := 0
@@ -46,11 +48,47 @@ func _run() -> void:
 	_check(driver.item_stagger > 0.0 and driver.spinout_duration > 0.0,
 		"The same shot causes a spinout without a defense")
 
+	_check_lightning(game)
+
 	game.queue_free()
 	await process_frame
 	if _failures == 0:
 		print("Same-tick item defense checks passed")
 	quit(0 if _failures == 0 else 1)
+
+
+func _check_lightning(game: Node) -> void:
+	var victim = game.karts[0]
+	var attacker = game.karts[1]
+	var guarded = game.karts[2]
+	victim.item_stagger = 0.0
+	victim.item_guard = 0.0
+	guarded.item_guard = 5.0
+	attacker.consume_item()
+	attacker.store_item("Grid Surge")
+	_check(Rules.release(game.item_field, game.karts, 1, game._apply_item_hit), "Release Lightning")
+	_check(victim.lightning_time == Kart.LIGHTNING_DURATION and guarded.lightning_time == 0.0
+		and attacker.lightning_time == 0.0, "Only vulnerable rivals shrink")
+	_check(game.item_field.get_node("LightningStrikes").get_child_count() > 0, "A successful hit renders a lightning bolt")
+	victim.animate_remote(0.2)
+	_check(is_equal_approx(victim._shell.scale.x, Kart.LIGHTNING_SCALE)
+		and is_equal_approx(victim._wheel_rig.scale.x, Kart.LIGHTNING_SCALE), "Chassis and wheels shrink together")
+	game.audio.music_scene(&"race")
+	game.audio.drive(game.karts, [1])
+	game.audio._update_music(0.5)
+	_check(is_equal_approx(game.audio._lightning_mix, 0.0), "The cast does not warp the attacker's music")
+	game.audio.drive(game.karts, [0])
+	game.audio._update_music(0.5)
+	_check(game.audio._music.pitch_scale > 1.15 and game.audio._music_filter.cutoff_hz < 4000.0,
+		"The hit raises pitch and filters the victim's score")
+	victim.lightning_time = TICK * 0.5
+	victim.step(TICK, 0.0, 0.0, false, false, false)
+	victim.animate_remote(0.4)
+	game.audio.drive(game.karts, [0])
+	game.audio._update_music(1.0)
+	_check(victim.lightning_time == 0.0 and is_equal_approx(victim._shell.scale.x, 1.0)
+		and absf(game.audio._music.pitch_scale - 1.0) < 0.001 and game.audio._music_filter.cutoff_hz > 20000.0,
+		"Kart size and soundtrack recover when the timer expires")
 
 
 func _check_spiny_shell(game: Node) -> void:

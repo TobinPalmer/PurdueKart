@@ -9,7 +9,8 @@ const Kart := preload("res://racing/kart.gd")
 const FINAL_LAP_RATE := 1.12
 const ItemCatalog := preload("res://racing/item_catalog.gd")
 const ItemRole := ItemCatalog.Role
-const ItemKind := preload("res://racing/item_field.gd").Kind
+const ItemField := preload("res://racing/item_field.gd")
+const ItemKind := ItemField.Kind
 const LEGACY_CUES := {
 	440: &"countdown", 660: &"turbo", 784: &"lap",
 	880: &"go", 990: &"pickup", 1047: &"finish",
@@ -100,6 +101,7 @@ const ITEM_IMPACTS := {
 	ItemKind.TIMED_BLAST: preload("res://sound/items/blast.wav"),
 	ItemKind.RADIUS_SWEEP: preload("res://sound/items/horn.wav"),
 }
+const LIGHTNING_IMPACT := preload("res://sound/items/lightning.wav")
 const ITEM_IMPACT := preload("res://sound/items/impact.wav")
 const ITEM_GUARD := preload("res://sound/race/item_block.wav")
 const CONTACTS := [
@@ -188,6 +190,10 @@ var _battle_second := -1
 var _max_drift_charge := INF
 var _scene: StringName = &"menu"
 var _final_lap_score := false
+var _lightning_mix := 0.0
+var _local_lightning := 0.0
+var _music_bus: StringName
+var _music_filter := AudioEffectLowPassFilter.new()
 var _duck := 0.0
 var _speed := 0.0
 var _mix := Vector3(-3, -14, -38)
@@ -218,6 +224,13 @@ func _ready() -> void:
 		SCORE[i].loop = true
 		_score.set_sync_stream(i, SCORE[i])
 		_score.set_sync_stream_volume(i, _mix[i])
+	_music_bus = StringName("RaceMusic%d" % get_instance_id())
+	AudioServer.add_bus()
+	var bus := AudioServer.bus_count - 1
+	AudioServer.set_bus_name(bus, _music_bus)
+	_music_filter.cutoff_hz = 20500.0
+	AudioServer.add_bus_effect(bus, _music_filter)
+	_music.bus = _music_bus
 	_music.stream = _score
 	_music.volume_db = SILENT
 	add_child(_music)
@@ -245,6 +258,13 @@ func _ready() -> void:
 
 	get_viewport().gui_focus_changed.connect(_on_menu_focus_changed)
 	get_tree().node_added.connect(_on_interface_node_added)
+
+
+func _exit_tree() -> void:
+	_music.stop()
+	var bus := AudioServer.get_bus_index(_music_bus)
+	if bus >= 0:
+		AudioServer.remove_bus(bus)
 
 
 func _on_interface_node_added(node: Node) -> void:
@@ -312,6 +332,8 @@ func music_scene(scene: StringName) -> void:
 	if scene not in [&"race", &"final_lap"]:
 		_ready_at = -1.0
 		_battle_second = -1
+	if scene in [&"grid", &"menu", &"results"]:
+		_local_lightning = 0.0
 	_scene = scene
 	if scene != &"paused":
 		_final_lap_score = scene == &"final_lap"
@@ -357,6 +379,10 @@ func drive(karts: Array, listeners: Array, loads: Array = []) -> void:
 		engine(0.0, false)
 		return
 	_speed = 0.0
+	_local_lightning = 0.0
+	for index in _listener_ids:
+		if not karts[index].finished:
+			_local_lightning = maxf(_local_lightning, karts[index].lightning_time)
 	var listener_count := _listener_ids.size()
 	for i in _voices.size():
 		var voice := _voices[i]
@@ -551,6 +577,10 @@ func item_used(item: String, point: Vector3, local: bool) -> void:
 
 
 func item_impact(kind: int, point: Vector3, local: bool) -> void:
+	if kind == ItemField.LIGHTNING_HIT:
+		if local:
+			_play_item(LIGHTNING_IMPACT, point, true, -11.0)
+		return
 	var stream: AudioStream = ITEM_GUARD if kind == -2 else ITEM_IMPACTS.get(kind, ITEM_IMPACT)
 	_play_item(stream, point, local, -10.0 if kind in [ItemKind.LEADER_SEEKER, ItemKind.TIMED_BLAST] else -13.0)
 
@@ -632,7 +662,12 @@ func _update_music(delta: float) -> void:
 	_duck = move_toward(_duck, 0.0, 7.5 * delta)
 	_music.volume_db = lerpf(_music.volume_db, -1.0 - _duck if music_enabled else SILENT, 1.0 - exp(-11.0 * delta))
 	var tempo := FINAL_LAP_RATE if _final_lap_score else 1.0
-	_music.pitch_scale = move_toward(_music.pitch_scale, tempo, 0.25 * delta)
+	var affected := _scene in [&"race", &"final_lap"] and _local_lightning > 0.0
+	var effect_target := smoothstep(0.0, 0.7, _local_lightning) if affected else 0.0
+	_lightning_mix = lerpf(_lightning_mix, effect_target, 1.0 - exp(-11.0 * delta))
+	var warped := tempo * (1.0 + _lightning_mix * (0.27 + 0.028 * sin(_time * TAU * 5.6)))
+	_music.pitch_scale = lerpf(_music.pitch_scale, warped, 1.0 - exp(-10.0 * delta))
+	_music_filter.cutoff_hz = lerpf(20500.0, 2300.0, _lightning_mix)
 	if music_enabled and not _music.playing:
 		_music.play()
 	elif not music_enabled and _music.volume_db < -69.0:

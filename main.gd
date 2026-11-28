@@ -1001,7 +1001,7 @@ func refresh_hud():
 		if not watching:
 			var warning := field.warning_kind(i)
 			ui.show_item_status(screen, kart.item_guard, kart.item_obscured, kart.item_stagger, warning,
-				kart.item_timers_snapshot(), race_pace)
+				kart.item_timers_snapshot(), race_pace, kart.lightning_time)
 			var shell_locked := warning == ItemField.Kind.LEADER_SEEKER
 			if state == "race" and shell_locked and not _shell_warning[screen]:
 				audio.cue(&"item_warning")
@@ -1169,6 +1169,7 @@ func _step_race(dt: float, wall_dt: float) -> void:
 			kart.item_charges = 0
 			kart.item_use_time = 0.0
 			kart.star_time = 0.0
+			kart.lightning_time = 0.0
 	Kart.resolve_contacts(karts,_contact_feedback)
 	Kart.resolve_items(karts)
 	course_obstacles.advance(elapsed * race_pace, karts, previous_positions)
@@ -1245,7 +1246,10 @@ func _apply_item_hit(owner: int, target: int, duration: float, speed_scale: floa
 		kind == ItemField.Kind.LEADER_SEEKER)
 	if hit or kart.item_guard > 0.0:
 		var at: Vector3 = point if point.is_finite() else kart.global_position
-		item_field.show_impact(at, kind, not hit)
+		if hit and kind == ItemField.LIGHTNING_HIT:
+			kart.lightning_time = Kart.LIGHTNING_DURATION
+		else:
+			item_field.show_impact(at, kind, not hit)
 		_race_cue(Session.RaceCue.ITEM_IMPACT, target, at, "", kind if hit else -2)
 	if hit and battle.rules.get_mode() >= 0:
 		if _local_screen_for(owner) >= 0 or _local_screen_for(target) >= 0:
@@ -1293,6 +1297,11 @@ func _play_race_cue(cue: int, slot: int, point: Vector3, item: String, impact: i
 			_race_sparks.burst(point + Vector3.UP * 0.56, Kart.ItemCatalog.get_tint(item), 8, 0.8)
 			audio.item_used(item, point, screen >= 0)
 		Session.RaceCue.ITEM_IMPACT:
+			if impact == ItemField.LIGHTNING_HIT:
+				var field := guest_item_field if networked and lan.is_client else item_field
+				field.show_lightning(point)
+				if screen >= 0:
+					ui.notice(screen, "LIGHTNING STRIKE")
 			audio.item_impact(impact, point, screen >= 0)
 		Session.RaceCue.TRACK_BOOST:
 			audio.track_boost(slot, point, screen >= 0)
@@ -1581,6 +1590,7 @@ func receive_snapshot(next:String, time:float, count:float, go:float, times:Dict
 		kart.lap = row[4]
 		kart.finished = row[5]
 		kart.item_name = row[6]
+		kart.lightning_time = clampf(row[22], 0.0, Kart.LIGHTNING_DURATION) if row.size() > 22 else 0.0
 		kart.boost_time = row[7]
 		kart.drifting = row[8]
 		kart.slipstream_target = row[9]
@@ -1590,7 +1600,7 @@ func receive_snapshot(next:String, time:float, count:float, go:float, times:Dict
 		if row.size() > 14:
 			kart.item_charges = row[13]
 			var status: Vector4 = row[14]
-			if state == "race" and status.z > 0.0 and kart.item_stagger <= 0.0:
+			if state == "race" and status.z > 0.0 and kart.item_stagger <= 0.0 and kart.lightning_time <= 0.0:
 				guest_item_field.show_impact(row[0])
 			kart.item_guard = status.x
 			kart.item_obscured = status.y

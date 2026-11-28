@@ -86,7 +86,7 @@ static func release(field: Node3D, karts: Array, slot: int, on_hit: Callable, re
 						rival.reserve_item_name = ""
 						rival.consume_item()
 						rival.item_requested = false
-						on_hit.call(slot, i, 1.8, 0.58)
+						on_hit.call(slot, i, 1.8, 0.58, Field.LIGHTNING_HIT)
 			ROLE.BITE:
 				kart.plant_time = 3.0
 				kart.plant_bite_cooldown = 0.0
