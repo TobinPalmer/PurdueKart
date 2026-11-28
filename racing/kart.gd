@@ -117,6 +117,9 @@ var battle_mode := false
 var battle_collect_tokens := false
 var item_requested := false
 var item_guard := 0.0
+var mushroom_used := false
+var plant_time := 0.0
+var plant_bite_cooldown := 0.0
 var item_obscured := 0.0
 var _soot_rehit_timer := 0.0
 var item_stagger := 0.0
@@ -278,6 +281,9 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_m
 	item_charges = 0
 	item_requested = false
 	item_guard = 0.0
+	mushroom_used = false
+	plant_time = 0.0
+	plant_bite_cooldown = 0.0
 	item_obscured = 0.0
 	_soot_rehit_timer = 0.0
 	item_stagger = 0.0
@@ -378,8 +384,6 @@ func give_item() -> bool:
 	var item: String = ITEM_SEQUENCE[(_item_count + _grid) % ITEM_SEQUENCE.size()]
 	if ranked_items:
 		item = ItemCatalog.roll(pickup_place, pickup_field_size, _grid, _item_count, battle_mode, pickup_seed)
-		if not _bot and ItemCatalog.get_role(item) == ItemCatalog.Role.OBSCURE:
-			item = "Turbo"
 	if not store_item(item):
 		return false
 	_item_count += 1
@@ -428,18 +432,18 @@ func receive_soot() -> void:
 	_soot_rehit_timer = SOOT_REHIT_INTERVAL
 
 
-func receive_item_hit(duration: float, speed_scale: float, spins := false) -> bool:
+func receive_item_hit(duration: float, speed_scale: float, spins := false, interrupt_recovery := false) -> bool:
 	if item_guard > 0.0:
 		return false
-	return _receive_hit(duration, speed_scale, spins, spins)
+	return _receive_hit(duration, speed_scale, spins, spins, interrupt_recovery)
 
 
 func receive_obstacle_hit(duration: float) -> bool:
 	return _receive_hit(duration, 0.0, true, false)
 
 
-func _receive_hit(duration: float, speed_scale: float, stops: bool, spins: bool) -> bool:
-	if finished or item_stagger > 0.0 or duration <= 0.0:
+func _receive_hit(duration: float, speed_scale: float, stops: bool, spins: bool, interrupt_recovery := false) -> bool:
+	if finished or (item_stagger > 0.0 and not interrupt_recovery) or duration <= 0.0:
 		return false
 	if stops and _gliding:
 		# A stopped kart cannot cross the flight gap. Return to the launch side.
@@ -746,6 +750,7 @@ func _progressive_steer(input: float, dt: float) -> float:
 func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: bool, reset_pressed: bool,
 		trick_pressed := false, wall_dt := 0.0) -> void:
 	item_requested = false
+	mushroom_used = false
 	if _length <= 0.0 or dt <= 0.0:
 		return
 	wall_impact = 0.0
@@ -812,6 +817,7 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 				consume_item()
 			"Turbo":
 				boost_time = maxf(boost_time, 1.9)
+				mushroom_used = true
 				consume_item()
 			_:
 				item_requested = not finished

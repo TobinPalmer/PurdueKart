@@ -61,7 +61,7 @@ func _run() -> void:
 func _ranked_pickups() -> void:
 	for place in range(1, 13):
 		var band := floori((place - 1) / 3.0)
-		var pool: Array = Catalog.RACE_POOLS[band]
+		var pool: Array = Catalog.FIRST_POOL if place == 1 else Catalog.RACE_POOLS[band]
 		var deck := []
 		var catch_up_count := 0
 		for draw in pool.size():
@@ -74,15 +74,15 @@ func _ranked_pickups() -> void:
 		var expected := pool.duplicate()
 		expected.sort()
 		_expect(deck == expected, "Seeded deck preserves item weighting in place %d" % place)
-		_expect(catch_up_count == [0, 1, 8, 15][band], "Catch-up loot rates rise through the field")
+		_expect(catch_up_count == [0, 1, 8, 13][band], "Catch-up loot rates rise through the field")
 
 	var different_seed := false
 	for draw in Catalog.LEAD_POOL.size():
 		different_seed = different_seed or Catalog.roll(1, 12, 0, draw, false, 84) != Catalog.roll(1, 12, 0, draw, false, 42)
 	_expect(different_seed, "Different race seeds shuffle the pickup order")
-	_expect(Catalog._race_pool(0, 12) == Catalog.LEAD_POOL and Catalog._race_pool(99, 12) == Catalog.REAR_POOL,
+	_expect(Catalog._race_pool(0, 12) == Catalog.FIRST_POOL and Catalog._race_pool(99, 12) == Catalog.REAR_POOL,
 		"Out-of-range ranks clamp to the nearest valid pool")
-	_expect(Catalog._race_pool(1, 1) == Catalog.LEAD_POOL and Catalog._race_pool(2, 2) == Catalog.REAR_POOL,
+	_expect(Catalog._race_pool(1, 1) == Catalog.FIRST_POOL and Catalog._race_pool(2, 2) == Catalog.REAR_POOL,
 		"Reduced fields still distinguish the leader and last place")
 	var battle_deck := []
 	for draw in Catalog.BATTLE_POOL.size():
@@ -216,14 +216,14 @@ func _pit_kit() -> void:
 	_expect(kart.item_name == "Grip" and kart.item_charges == 1 and kart.reserve_item_name.is_empty(),
 		"Pit Kit promotes the reserve after eight uses")
 	_expect(kart.coins == 2 and kart.item_guard > 0.0 and kart.boost_time > 0.0
-		and _karts[1].item_obscured == 0.0, "Pit Kit provides tokens, protection, and boost without producing soot")
+		and _karts[1].item_obscured > 0.0, "Crazy Eight applies its boosts, coins, protection, and Blooper")
 
 
 func _soot_uses() -> void:
 	_reset()
 	var cpu := _karts[1]
-	var other_cpu := _karts[2]
-	var target := _karts[0]
+	var other_cpu := _karts[0]
+	var target := _karts[2]
 	cpu._bot = true
 	other_cpu._bot = true
 	_expect(not Rules.release(_field, _karts, 1, _apply_hit), "An empty CPU slot cannot release soot")
@@ -240,7 +240,7 @@ func _soot_uses() -> void:
 		"Releasing an active CPU Soot Cloud consumes it and obscures a rival")
 	target.step(0.1, 0.0, 0.0, false, false, false)
 	var remaining := target.item_obscured
-	_expect(other_cpu.store_item("Chalk Cloud") and Rules.release(_field, _karts, 2, _apply_hit)
+	_expect(other_cpu.store_item("Chalk Cloud") and Rules.release(_field, _karts, 0, _apply_hit)
 		and target.item_obscured == remaining, "Overlapping soot cannot extend the effect")
 	for tick in 444:
 		target.step(TICK * 1.30, 0.0, 0.0, false, false, false, false, TICK)
@@ -259,11 +259,14 @@ func _soot_uses() -> void:
 	human.ranked_items = true
 	human.pickup_place = Kart.RACE_GRID_SIZE
 	human.pickup_field_size = Kart.RACE_GRID_SIZE
+	var drew_blooper := false
 	for draw in Catalog.REAR_POOL.size():
-		_expect(human.give_item() and human.item_name != "Chalk Cloud", "Human loot cannot include soot")
+		_expect(human.give_item(), "Fill the human driver's slot from the rear pool")
+		drew_blooper = drew_blooper or human.item_name == "Chalk Cloud"
 		human.consume_item()
-	_expect(human.store_item("Chalk Cloud") and not Rules.release(_field, _karts, 0, _apply_hit)
-		and _karts[1].item_obscured == 0.0, "A human cannot release a Soot Cloud")
+	_expect(drew_blooper, "A human can draw Blooper")
+	_expect(_karts[1].store_item("Chalk Cloud") and Rules.release(_field, _karts, 1, _apply_hit)
+		and human.item_obscured == 0.0 and _karts[2].item_obscured > 0.0, "Blooper obscures only the rival ahead")
 
 
 func _soot_clears_on_boost_or_trick() -> void:
@@ -317,7 +320,13 @@ func _steal_and_hop() -> void:
 	var rival = _karts[1]
 	var leader = _karts[2]
 	_expect(kart.store_item("Decoy Pennant") and kart.store_item("Grip"), "Load a steal and a reserve")
-	_expect(not _press(0) and kart.item_name == "Decoy Pennant", "Steal is retained without a target")
+	_expect(_press(0) and kart.item_name == "Turbo" and kart.item_guard > 0.0,
+		"Boo brings a Mushroom and grants protection when nobody has an item")
+	_reset()
+	kart = _karts[0]
+	rival = _karts[1]
+	leader = _karts[2]
+	_expect(kart.store_item("Decoy Pennant") and kart.store_item("Grip"), "Load a steal and a reserve")
 	_expect(rival.store_item("Turbo") and leader.store_item("Bank Trio") and leader.store_item("Marker"), "Load potential targets")
 	rival.item_guard = 3.0
 	leader.use_item_charge()

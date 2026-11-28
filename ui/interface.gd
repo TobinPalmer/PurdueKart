@@ -1058,9 +1058,9 @@ func show_item_status(player: int, guard: float, obscured: float, stagger: float
 	var indicators := PackedStringArray()
 	match warning_kind:
 		ItemField.Kind.LEADER_SEEKER:
-			indicators.append("LEAD SIGNAL INCOMING")
+			indicators.append("SPINY SHELL INCOMING")
 		ItemField.Kind.FORWARD_SEEKER:
-			indicators.append("ROUTE FINDER INCOMING")
+			indicators.append("RED SHELL INCOMING")
 	if guard > 0.0:
 		indicators.append("PROTECTED")
 	if stagger > 0.0:

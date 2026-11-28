@@ -23,7 +23,8 @@ static func causes_spinout(kind: int) -> bool:
 
 
 static func protects_on_release(item: String, charges: int) -> bool:
-	return _release_role(item, charges) in [ROLE.IMMUNITY, ROLE.AUTOPILOT, ROLE.SWEEP, ROLE.HOP]
+	return _release_role(item, charges) in [ROLE.IMMUNITY, ROLE.AUTOPILOT, ROLE.SWEEP, ROLE.HOP,
+		ROLE.BOOST, ROLE.BOOST_RELAY, ROLE.STEAL]
 
 
 static func _release_role(item: String, charges: int) -> int:
@@ -58,6 +59,7 @@ static func release(field: Node3D, karts: Array, slot: int, on_hit: Callable, re
 		match role:
 			ROLE.BOOST, ROLE.BOOST_RELAY:
 				kart.boost_time = maxf(kart.boost_time, 1.15 if role == ROLE.BOOST_RELAY else 1.55)
+				kart.mushroom_used = true
 				kart.item_cooldown = 0.85
 			ROLE.AUTOPILOT:
 				kart.item_autopilot = 3.6
@@ -68,35 +70,37 @@ static func release(field: Node3D, karts: Array, slot: int, on_hit: Callable, re
 				kart.item_guard = maxf(kart.item_guard, 3.4)
 				kart.boost_time = maxf(kart.boost_time, 0.85)
 			ROLE.OBSCURE:
-				if not kart._bot or kart.total_time < SOOT_EARLIEST_USE or kart.progress < 0.0:
-					return false
-				if Catalog.get_role(kart.item_name) != ROLE.OBSCURE or kart.item_charges <= 0:
+				if kart._bot and not kart.battle_mode and Catalog.get_role(kart.item_name) == ROLE.OBSCURE \
+						and (kart.total_time < SOOT_EARLIEST_USE or kart.progress < 0.0):
 					return false
 				for i in karts.size():
-					if i != slot:
+					if i != slot and (kart.battle_mode or karts[i].progress > kart.progress):
 						karts[i].receive_soot()
 			ROLE.GLOBAL_SLOW:
 				for i in karts.size():
-					if i != slot:
+					var rival = karts[i]
+					if i != slot and not rival.finished and rival.item_guard <= 0.0:
+						rival.reserve_item_name = ""
+						rival.consume_item()
+						rival.item_requested = false
 						on_hit.call(slot, i, 1.8, 0.58)
 			ROLE.BITE:
-				var target := _nearest_rival(karts, slot, 7.0, true, false)
-				if target < 0:
-					return false
-				on_hit.call(slot, target, 1.25, 0.42)
-				kart.boost_time = maxf(kart.boost_time, 0.6)
+				kart.plant_time = 3.0
+				kart.plant_bite_cooldown = 0.0
+				advance_plant(karts, slot, 0.0, on_hit)
 			ROLE.STEAL:
-				var target := _nearest_rival(karts, slot, 30.0, false, true)
-				if target < 0:
-					return false
-				var rival = karts[target]
-				var stolen: String = rival.item_name
-				var charges: int = rival.item_charges
-				rival.consume_item()
-				rival.item_requested = false
+				var target := _nearest_rival(karts, slot, INF, false, true)
+				var stolen := "Turbo"
+				var charges := 1
+				if target >= 0:
+					var rival = karts[target]
+					stolen = rival.item_name
+					charges = rival.item_charges
+					rival.consume_item()
+					rival.item_requested = false
 				kart.item_name = stolen
 				kart.item_charges = maxi(1, charges)
-				kart.item_guard = maxf(kart.item_guard, 0.9)
+				kart.item_guard = maxf(kart.item_guard, 2.0)
 				kart.item_cooldown = 0.55
 				return true
 			ROLE.TOKEN:
@@ -113,6 +117,19 @@ static func release(field: Node3D, karts: Array, slot: int, on_hit: Callable, re
 	return true
 
 
+static func advance_plant(karts: Array, slot: int, dt: float, on_hit: Callable) -> void:
+	var kart = karts[slot]
+	kart.plant_time = maxf(0.0, kart.plant_time - dt)
+	kart.plant_bite_cooldown -= dt
+	if kart.plant_time <= 0.0 or kart.plant_bite_cooldown > 0.0:
+		return
+	kart.plant_bite_cooldown = 0.85
+	kart.boost_time = maxf(kart.boost_time, 0.6)
+	var target := _nearest_rival(karts, slot, 7.0, true, false)
+	if target >= 0:
+		on_hit.call(slot, target, 1.25, 0.42)
+
+
 static func _nearest_rival(karts: Array, slot: int, max_distance: float, ahead: bool, holding: bool) -> int:
 	var kart = karts[slot]
 	var forward := Vector3(sin(kart.heading), 0.0, cos(kart.heading))
@@ -122,7 +139,7 @@ static func _nearest_rival(karts: Array, slot: int, max_distance: float, ahead: 
 		var rival = karts[index]
 		if index == slot or rival.finished or rival.item_guard > 0.0 or (holding and rival.item_name.is_empty()):
 			continue
-		if holding and not kart._bot and Catalog.get_role(rival.item_name) == ROLE.OBSCURE:
+		if holding and Catalog.get_role(rival.item_name) == ROLE.KIT:
 			continue
 		var offset: Vector3 = rival.position - kart.position
 		var distance := offset.length_squared()

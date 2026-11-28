@@ -2,7 +2,8 @@ extends SceneTree
 ## Exercise input and projectile timing together on the race authority.
 
 const Race := preload("res://main.tscn")
-const Kind := preload("res://racing/item_field.gd").Kind
+const Field := preload("res://racing/item_field.gd")
+const Kind := Field.Kind
 const TICK := 1.0 / 60.0
 
 var _failures := 0
@@ -40,6 +41,7 @@ func _run() -> void:
 	_check(driver.item_stagger == 0.0 and driver.item_name.is_empty()
 		and rows.size() == 2 and int(rows[1].x) == Kind.RADIUS_SWEEP,
 		"Bell Burst clears the incoming projectile before contact and keeps the pulse")
+	_check_spiny_shell(game)
 	_arrive_this_tick(game, "")
 	_check(driver.item_stagger > 0.0 and driver.spinout_duration > 0.0,
 		"The same shot causes a spinout without a defense")
@@ -49,6 +51,24 @@ func _run() -> void:
 	if _failures == 0:
 		print("Same-tick item defense checks passed")
 	quit(0 if _failures == 0 else 1)
+
+
+func _check_spiny_shell(game: Node) -> void:
+	var driver = game.karts[0]
+	game.item_field.clear()
+	driver.item_guard = 0.0
+	driver.item_cooldown = 0.0
+	driver.store_item("Turbo")
+	_check(game.item_field.spawn(Kind.LEADER_SEEKER, 1, driver.global_position) > 0,
+		"Stage an incoming Spiny Shell")
+	game.item_field.advance(Field.LEADER_IMPACT_TIME - TICK * 0.5, game.karts)
+	_item_key(true)
+	game._step_race(TICK, TICK)
+	_item_key(false)
+	game.controls(0)
+	_check(driver.item_stagger == 0.0 and driver.item_name.is_empty()
+		and driver.boost_time > 0.0 and game.item_field.presentation_snapshot().is_empty(),
+		"Using a Mushroom on the impact tick dodges the Spiny Shell")
 
 
 func _arrive_this_tick(game: Node, item: String, charges := 1) -> void:

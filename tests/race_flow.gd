@@ -140,7 +140,7 @@ func check_split_keyboard():
 	var second_item: Dictionary = game.ui._hud[1].item
 	var second_reserve: Dictionary = game.ui._hud[1].reserve
 	var reserve_texture: Texture2D = second_reserve.icon.texture
-	check(game.ui._hud[0].reserve.icon.texture == null and second_reserve.panel.tooltip_text.begins_with("Bank Trio")
+	check(game.ui._hud[0].reserve.icon.texture == null and second_reserve.panel.tooltip_text.begins_with("Triple Green Shells")
 		and reserve_texture != null and second_reserve.badge.visible and second_reserve.count.text == "×3",
 		"Split-screen shows the reserve icon and charges only for the driver holding it")
 	key(KEY_ENTER, true)
@@ -149,7 +149,7 @@ func check_split_keyboard():
 	check(first.drift_charge == 0.0 and game.ui._hud[0].pace_label.text == "BOOST",
 		"Releasing a charged drift switches the HUD to boost")
 	check(second.boost_time > 0.0 and second.item_name == "Bank Trio" and first.item_name == "Turbo"
-		and second_item.panel.tooltip_text.begins_with("Bank Trio") and second_item.icon.texture == reserve_texture
+		and second_item.panel.tooltip_text.begins_with("Triple Green Shells") and second_item.icon.texture == reserve_texture
 		and second_item.badge.visible and second_item.count.text == "×3"
 		and second_reserve.icon.texture == null and not second_reserve.badge.visible,
 		"Enter uses only the second player's item and moves the reserve icon and charges forward")

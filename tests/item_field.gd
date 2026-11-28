@@ -24,6 +24,7 @@ func _run() -> void:
 	_graded_projectile()
 	_ricochet()
 	_seekers()
+	_leader_counters()
 	_areas()
 	_return_disc()
 	_snapshots()
@@ -154,6 +155,41 @@ func _seekers() -> void:
 	rival.finished = true
 	_field.advance(0.2, slots)
 	_expect(_field.presentation_snapshot().is_empty() and _hits.is_empty(), "A seeker expires when its warned target finishes")
+
+
+func _leader_counters() -> void:
+	_reset()
+	var leader := _kart(Vector3(0, 0, 40), 120.0)
+	var slots := [null, leader]
+	_field.spawn(Kind.LEADER_SEEKER, 0, Vector3.ZERO)
+	_field.advance(0.25, slots)
+	_expect(not _field.dodge_leader_shell(1), "A Mushroom used during the early warning cannot dodge")
+	_field.spawn_sweep(1, leader.position)
+	_field.advance(1.0, slots)
+	_expect(_field.warning_kind(1) == Kind.LEADER_SEEKER, "An early horn cannot clear the warning marker")
+	leader.position = Vector3(50.0, 12.0, 100.0)
+	_field.advance(0.5, slots)
+	_expect(_hit_slots() == [1], "Moving off the old line or jumping cannot shake a locked shell")
+
+	_reset()
+	leader = _kart(Vector3(0, 0, 40), 120.0)
+	slots = [null, leader]
+	_field.spawn(Kind.LEADER_SEEKER, 0, Vector3.ZERO)
+	_field.advance(ItemField.LEADER_IMPACT_TIME - 0.015, slots)
+	_field.spawn_sweep(1, leader.position)
+	_field.advance(0.03, slots)
+	_expect(_hits.is_empty() and _field.warning_kind(1) == -1,
+		"A horn released on the impact tick destroys the descending shell")
+
+	_reset()
+	leader = _kart(Vector3(0, 0, 40), 120.0)
+	slots = [null, leader]
+	_field.spawn(Kind.LEADER_SEEKER, 0, Vector3.ZERO)
+	_field.advance(ItemField.LEADER_IMPACT_TIME - ItemField.LEADER_DODGE_WINDOW - 0.01, slots)
+	_expect(not _field.dodge_leader_shell(0, 0.02) and _field.dodge_leader_shell(1, 0.02),
+		"Only the locked racer can dodge with a Mushroom timed for the final approach")
+	_field.advance(0.25, slots)
+	_expect(_hits.is_empty() and _field.warning_kind(1) == -1, "A timed dodge removes the incoming shell")
 
 
 func _areas() -> void:

@@ -1163,10 +1163,16 @@ func _step_race(dt: float, wall_dt: float) -> void:
 			ItemRules.release(item_field, karts, i, _apply_item_hit)
 		else:
 			remaining_items.append(i)
+	for i in karts.size():
+		if karts[i].mushroom_used:
+			item_field.dodge_leader_shell(i, dt)
 	item_field.advance(dt, karts, previous_positions)
 	for i in remaining_items:
 		if not karts[i].finished and karts[i].item_requested:
 			ItemRules.release(item_field, karts, i, _apply_item_hit, rearward_items[i] != 0)
+	for i in karts.size():
+		if not karts[i].finished and karts[i].plant_time > 0.0:
+			ItemRules.advance_plant(karts, i, dt, _apply_item_hit)
 	if in_battle:
 		battle.step(dt, karts, previous_positions)
 	else:
@@ -1214,7 +1220,8 @@ func _on_item_field_hit(_id: int, kind: int, owner: int, target: int, at: Vector
 func _apply_item_hit(owner: int, target: int, duration: float, speed_scale: float,
 		kind := -1, point := Vector3.INF) -> void:
 	var kart = karts[target]
-	var hit: bool = kart.receive_item_hit(duration, speed_scale, ItemRules.causes_spinout(kind))
+	var hit: bool = kart.receive_item_hit(duration, speed_scale, ItemRules.causes_spinout(kind),
+		kind == ItemField.Kind.LEADER_SEEKER)
 	if hit or kart.item_guard > 0.0:
 		item_field.show_impact(point if point.is_finite() else kart.global_position, kind, not hit)
 	if hit and battle.register_hit(owner, target):

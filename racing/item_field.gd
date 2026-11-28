@@ -13,12 +13,15 @@ const MAX_COORDINATE := 100000.0
 const KART_RADIUS := 1.42
 const OWNER_GRACE := 0.28
 const LEADER_WARNING := 1.15
+const LEADER_DESCENT := 0.56
+const LEADER_IMPACT_TIME := LEADER_WARNING + LEADER_DESCENT
+const LEADER_DODGE_WINDOW := 0.23
 const TRAP_ARM_TIME := 0.25
 const BLAST_FUSE := 1.0
 const BLAST_RADIUS := 5.0
 const SWEEP_RADIUS := 7.0
-const LIFETIMES := [2.5, 3.0, 3.0, 6.0, 12.0, 1.35, 0.65, 1.85]
-const SHOT_SPEEDS := [36.0, 34.0, 35.0, 37.0]
+const LIFETIMES := [2.5, 3.0, 3.0, LEADER_IMPACT_TIME, 12.0, 1.35, 0.65, 1.85]
+const SHOT_SPEEDS := [36.0, 34.0, 35.0]
 const SHOT_RADIUS := 0.38
 const AIM_EPSILON := 0.0001
 const WALL_NUDGE := 0.012
@@ -139,7 +142,7 @@ func spawn(kind: int, owner_slot: int, at: Vector3, forward: Vector3 = Vector3.F
 	if not _can_spawn(owner_slot, at) or not _valid_kind(kind) or _effects.size() >= MAX_EFFECTS:
 		return 0
 	var direction := Vector3(forward.x, 0.0, forward.z)
-	var moving := kind <= Kind.LEADER_SEEKER or kind == Kind.RETURN_DISC
+	var moving := kind < Kind.LEADER_SEEKER or kind == Kind.RETURN_DISC
 	if moving and (not _valid_point(direction) or direction.length_squared() < AIM_EPSILON):
 		return 0
 	return _spawn(kind, owner_slot, at, direction.normalized() if moving else Vector3.FORWARD, moving)
@@ -220,7 +223,9 @@ func advance(dt: float, slots: Array, previous_positions: PackedVector3Array = P
 		var survives: bool
 		if effect.kind == Kind.RETURN_DISC:
 			survives = _advance_disc(effect, drivers, limit, dt, strikes)
-		elif effect.kind <= Kind.LEADER_SEEKER:
+		elif effect.kind == Kind.LEADER_SEEKER:
+			survives = _advance_leader_shot(effect, drivers, limit, dt, strikes)
+		elif effect.kind < Kind.LEADER_SEEKER:
 			survives = _advance_shot(effect, drivers, limit, dt, strikes)
 		else:
 			survives = _advance_area(effect, drivers, limit, dt, strikes)
@@ -270,14 +275,35 @@ func clear_hazards(at: Vector3, radius: float, sweep_id: int) -> void:
 		return
 	for i in range(_effects.size() - 1, -1, -1):
 		var effect := _effects[i]
-		if effect.id != sweep_id and _planar(effect.at - at).length_squared() <= radius * radius:
+		# The warning is a reticle, not a projectile the horn can hit.
+		if effect.kind == Kind.LEADER_SEEKER and effect.age < LEADER_WARNING:
+			continue
+		var offset := effect.at - at
+		if effect.kind != Kind.LEADER_SEEKER:
+			offset.y = 0.0
+		if effect.id != sweep_id and offset.length_squared() <= radius * radius:
 			_effects.remove_at(i)
+
+
+## A Mushroom released during the final approach can evade a locked shell.
+## Call before advancing the field so a release on the impact tick can count.
+func dodge_leader_shell(slot: int, dt: float = 0.0) -> bool:
+	if _presentation_only:
+		return false
+	var dodged := false
+	for i in range(_effects.size() - 1, -1, -1):
+		var effect := _effects[i]
+		if effect.kind == Kind.LEADER_SEEKER and effect.target_slot == slot \
+				and effect.age + dt >= LEADER_IMPACT_TIME - LEADER_DODGE_WINDOW:
+			_effects.remove_at(i)
+			dodged = true
+	return dodged
 
 
 ## Complete visual state, ordered by ID. Each effect takes two Vector4s:
 ## (world x, y, z, id), (kind, yaw radians, normalized age, warned slot or -1).
-## A leader seeker row is positioned at the locked leader until launch. Unlocked
-## leader shots first appear after a target is selected in advance(). The same
+## A leader seeker row follows the locked leader, then descends onto the kart.
+## The effect appears after a target is selected in advance(). The same
 ## ID identifies an effect from its first row through expiry.
 func presentation_snapshot() -> PackedVector4Array:
 	var rows := PackedVector4Array()
@@ -325,37 +351,38 @@ static func validate_presentation_snapshot(rows: Variant) -> bool:
 	return true
 
 
+func _advance_leader_shot(effect: Effect, drivers: Array[Driver], limit: float, dt: float,
+		strikes: Array[Strike]) -> bool:
+	var target: Driver
+	for driver in drivers:
+		if effect.target_slot >= 0:
+			if driver.slot == effect.target_slot:
+				target = driver
+				break
+		elif driver.slot != effect.owner_slot and (target == null or driver.progress > target.progress):
+			target = driver
+	if target == null:
+		return false
+	effect.target_slot = target.slot
+	effect.target_point = target.to
+	var age := effect.age + limit
+	if age >= LEADER_IMPACT_TIME:
+		var strike := Strike.new()
+		strike.effect = effect
+		strike.slot = target.slot
+		strike.time = limit
+		strike.point = target.from.lerp(target.to, limit / dt)
+		strikes.append(strike)
+		return false
+	var descent := clampf((age - LEADER_WARNING) / LEADER_DESCENT, 0.0, 1.0)
+	effect.at = target.to + Vector3.UP * lerpf(4.5, 0.0, descent * descent)
+	return true
+
+
 func _advance_shot(effect: Effect, drivers: Array[Driver], limit: float, dt: float, strikes: Array[Strike]) -> bool:
 	var start := 0.0
-	var target: Driver
-	if effect.kind == Kind.LEADER_SEEKER:
-		if effect.target_slot < 0:
-			for driver in drivers:
-				if driver.slot != effect.owner_slot and (target == null or driver.progress > target.progress):
-					target = driver
-			if target == null:
-				return false
-			effect.target_slot = target.slot
-		else:
-			for driver in drivers:
-				if driver.slot == effect.target_slot:
-					target = driver
-					break
-		if target == null:
-			return false
-		effect.target_point = target.to
-		start = maxf(0.0, LEADER_WARNING - effect.age)
-		# The warning charges in place. Point down the route as the shot launches.
-		if effect.age < LEADER_WARNING:
-			if start <= limit:
-				var launch_aim := _leader_aim(effect.at, target.to)
-				if launch_aim.length_squared() > AIM_EPSILON:
-					effect.direction = launch_aim.normalized()
-			if start >= limit:
-				return true
-		else:
-			_steer(effect, _leader_aim(effect.at, target.to), 5.0 * limit)
-	elif effect.kind == Kind.FORWARD_SEEKER:
+	if effect.kind == Kind.FORWARD_SEEKER:
+		var target: Driver
 		var nearest := 29.0 * 29.0
 		for driver in drivers:
 			var offset := _planar(driver.to - effect.at)
@@ -377,8 +404,6 @@ func _advance_shot(effect: Effect, drivers: Array[Driver], limit: float, dt: flo
 			end.y = _course_height(end) + effect.surface_offset
 		var first: Strike
 		for driver in drivers:
-			if target != null and effect.kind == Kind.LEADER_SEEKER and driver != target:
-				continue
 			var candidate := _contact(effect, driver, effect.at, end, Vector2(start, leg_end), dt, Vector2(SHOT_RADIUS, SHOT_RADIUS))
 			if candidate != null and (first == null or _strike_before(candidate, first)):
 				first = candidate
@@ -553,31 +578,6 @@ func _wall_crossing(from: Vector3, to: Vector3) -> Vector3:
 	return result
 
 
-func _leader_aim(at: Vector3, target: Vector3) -> Vector3:
-	if _wall_crossing(at, target).z >= 1.0:
-		return _planar(target - at)
-	# Follow the course in race direction when a barrier blocks the direct line.
-	var closest := INF
-	var segment := 0
-	var center := at
-	for i in _route.size():
-		var point := Geometry3D.get_closest_point_to_segment(at, _route[i], _route[(i + 1) % _route.size()])
-		var distance := at.distance_squared_to(point)
-		if distance < closest:
-			closest = distance
-			center = point
-			segment = i
-	var lookahead := 6.0
-	for i in _route.size():
-		var next := _route[(segment + i + 1) % _route.size()]
-		var length := center.distance_to(next)
-		if length >= lookahead:
-			return _planar(center.lerp(next, lookahead / length) - at)
-		lookahead -= length
-		center = next
-	return _planar(target - at)
-
-
 static func _steer(effect: Effect, aim: Vector3, max_turn: float) -> void:
 	var planar := _planar(aim)
 	if planar.length_squared() > AIM_EPSILON:
@@ -655,7 +655,7 @@ func _sync_visuals(rows: PackedVector4Array) -> void:
 			_visuals[id] = visual
 		var target_slot := int(state.w)
 		if target_slot >= 0:
-			# The Lead Signal takes priority when both seeker types are inbound.
+			# The leader seeker takes priority when both seeker types are inbound.
 			_warned_slots[target_slot] = maxi(kind, warning_kind(target_slot))
 		visual.target_position = Vector3(point.x, point.y, point.z)
 		visual.target_yaw = state.y
@@ -663,8 +663,7 @@ func _sync_visuals(rows: PackedVector4Array) -> void:
 		# Allow for float32 rounding of the age in the presentation row.
 		var warning_active := kind == Kind.LEADER_SEEKER and target_slot >= 0 \
 			and visual.target_age < LEADER_WARNING - 0.000001
-		# A leader's warning is drawn at the target. Snap when its projectile
-		# appears at the launcher so the reticle never zips across the course.
+		# Start the descent overhead without interpolating from the reticle.
 		var snap := not visual.visible or warning_active != visual.warning_active
 		if snap or visual.global_position.distance_squared_to(visual.target_position) > 100.0:
 			visual.global_position = visual.target_position

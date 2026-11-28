@@ -56,27 +56,33 @@ const ITEMS := {
 # Repeated entries set the odds. The four race bands represent places 1–3,
 # 4–6, 7–9, and 10–12 on a full grid. Give the back of the pack more ways
 # to close gaps, with direct speed boosts more common than field-wide hits.
+const FIRST_POOL := [
+	"Medallion", "Medallion", "Medallion", "Medallion", "Medallion",
+	"Medallion", "Medallion", "Medallion", "Medallion", "Medallion",
+	"Marker", "Marker", "Marker", "Marker", "Marker", "Bank Shot", "Bank Shot", "Bank Shot",
+	"Time Charge", "Bell Burst",
+]
 const LEAD_POOL := [
 	"Medallion", "Medallion", "Medallion", "Medallion", "Medallion",
-	"Marker", "Marker", "Marker", "Marker", "Bank Shot", "Bank Shot", "Bank Shot",
-	"Turbo", "Turbo", "Grip", "Grip", "Safety Flag", "Safety Flag", "Bell Burst", "Slipstream",
+	"Medallion", "Medallion", "Medallion", "Marker", "Marker", "Marker", "Marker", "Marker Trio",
+	"Bank Shot", "Bank Shot", "Bank Shot", "Time Charge", "Route Finder", "Turbo", "Bell Burst",
 ]
 const PACK_POOL := [
 	"Marker", "Marker Trio", "Bank Shot", "Bank Shot", "Bank Trio",
-	"Turbo", "Turbo", "Turbo Trio", "Slipstream", "Slipstream", "Grip",
-	"Route Finder", "Route Finder", "Safety Flag", "Time Charge",
+	"Turbo", "Turbo", "Turbo Trio", "Route Finder", "Route Finder", "Track Hound",
+	"Route Finder", "Rally Volley", "Chalk Cloud", "Time Charge",
 	"Return Disc", "Bell Burst", "Decoy Pennant", "Medallion", "Medallion",
 ]
 const CHASE_POOL := [
 	"Turbo Trio", "Turbo Trio", "Turbo Trio", "Turbo Relay", "Pace Car",
-	"Lead Signal", "Grid Surge", "Pit Kit", "Turbo", "Slipstream",
+	"Lead Signal", "Turbo Trio", "Pit Kit", "Turbo", "Turbo",
 	"Route Finder", "Finder Trio", "Finder Trio", "Bank Trio", "Rally Volley",
 	"Track Hound", "Chalk Cloud", "Time Charge", "Return Disc", "Safety Flag",
 ]
 const REAR_POOL := [
 	"Turbo Trio", "Turbo Trio", "Turbo Trio", "Turbo Trio", "Turbo Relay",
 	"Turbo Relay", "Turbo Relay", "Pace Car", "Pace Car", "Pace Car",
-	"Lead Signal", "Lead Signal", "Grid Surge", "Pit Kit", "Pit Kit",
+	"Lead Signal", "Grid Surge", "Pit Kit", "Safety Flag", "Safety Flag",
 	"Finder Trio", "Rally Volley", "Track Hound", "Safety Flag", "Chalk Cloud",
 ]
 const RACE_POOLS := [LEAD_POOL, PACK_POOL, CHASE_POOL, REAR_POOL]
@@ -88,8 +94,20 @@ const BATTLE_POOL := [
 ]
 const KIT_ITEMS := [
 	"Marker", "Bank Shot", "Turbo", "Route Finder", "Medallion", "Time Charge",
-	"Turbo Relay", "Safety Flag",
+	"Chalk Cloud", "Safety Flag",
 ]
+
+# Internal IDs stay stable for item logic and LAN snapshots.
+const DISPLAY_NAMES := {
+	"Turbo": "Mushroom", "Turbo Trio": "Triple Mushrooms", "Turbo Relay": "Golden Mushroom",
+	"Marker": "Banana", "Marker Trio": "Triple Bananas", "Bank Shot": "Green Shell",
+	"Bank Trio": "Triple Green Shells", "Route Finder": "Red Shell", "Finder Trio": "Triple Red Shells",
+	"Lead Signal": "Spiny Shell", "Time Charge": "Bob-omb", "Pace Car": "Bullet Bill",
+	"Chalk Cloud": "Blooper", "Grid Surge": "Lightning", "Safety Flag": "Super Star",
+	"Rally Volley": "Fire Flower", "Return Disc": "Boomerang Flower", "Track Hound": "Piranha Plant",
+	"Bell Burst": "Super Horn", "Pit Kit": "Crazy Eight", "Medallion": "Coin",
+	"Decoy Pennant": "Boo", "Vault": "Feather",
+}
 
 # The roles supply the same palette and cue for stacked versions of an item.
 const REAR_AIM_ROLES := [Role.RICOCHET, Role.SEEKER, Role.RAPID_FIRE, Role.RETURN_THROW]
@@ -102,7 +120,7 @@ const PRESENTATION := {
 	Role.TRAP: ["Drop a trap behind you", Color("#aeea86"), "!"],
 	Role.RICOCHET: ["Bounce a shot off the rails", Color("#ffae68"), "~"],
 	Role.SEEKER: ["Send a glider after a rival", Color("#79e8ff"), ">"],
-	Role.LEADER_SEEKER: ["Seek the race leader", Color("#ff786c"), "!"],
+	Role.LEADER_SEEKER: ["Strike the race leader from above", Color("#ff786c"), "!"],
 	Role.BLAST: ["Drop a timed blast", Color("#ffae68"), "*"],
 	Role.AUTOPILOT: ["Auto-steer with a boost", Color("#79e8ff"), ">>"],
 	Role.OBSCURE: ["Obscure rivals' view with dark smoke", Color("#c2bfce"), "..."],
@@ -110,11 +128,11 @@ const PRESENTATION := {
 	Role.IMMUNITY: ["Shield your kart", Color("#aeea86"), "+"],
 	Role.RAPID_FIRE: ["Fire a straight shot", Color("#ffae68"), ">>"],
 	Role.RETURN_THROW: ["Throw a returning disc", Color("#c3a9ff"), "~"],
-	Role.BITE: ["Strike a nearby rival ahead", Color("#ff786c"), ">"],
-	Role.SWEEP: ["Clear nearby hazards", Color("#81f4e6"), "O"],
+	Role.BITE: ["Boost with each bite and strike nearby rivals ahead", Color("#ff786c"), ">"],
+	Role.SWEEP: ["Clear nearby hazards, including a descending Spiny Shell", Color("#81f4e6"), "O"],
 	Role.KIT: ["Use a mixed kit of items", Color("#f3dbaf"), "+"],
 	Role.TOKEN: ["Gain coins for more top speed", Color("#f3dbaf"), "+"],
-	Role.STEAL: ["Steal a nearby rival's item", Color("#c3a9ff"), "<"],
+	Role.STEAL: ["Steal a rival's item and briefly avoid hits", Color("#c3a9ff"), "<"],
 	Role.HOP: ["Hop over attacks", Color("#aeea86"), "^"],
 }
 
@@ -131,12 +149,7 @@ static func get_charges(item: String) -> int:
 
 
 static func get_display_name(item: String) -> String:
-	match item:
-		"Chalk Cloud":
-			return "Soot Cloud"
-		"Decoy Pennant":
-			return "Decoy Flag"
-	return item
+	return DISPLAY_NAMES.get(item, item)
 
 
 static func get_description(item: String) -> String:
@@ -184,6 +197,8 @@ static func roll(place: int, field_size: int, driver_id: int, draw_index: int, b
 static func _race_pool(place: int, field_size: int) -> Array:
 	var count := maxi(1, field_size)
 	var rank := clampi(place, 1, count) - 1
+	if rank == 0:
+		return FIRST_POOL
 	var relative_rank := float(rank) / maxi(1, count - 1)
 	var band := mini(floori(relative_rank * RACE_POOLS.size()), RACE_POOLS.size() - 1)
 	return RACE_POOLS[band]
