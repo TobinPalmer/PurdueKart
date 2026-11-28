@@ -3,7 +3,9 @@ extends Node
 
 const SILENT := -72.0
 const MAX_KARTS := 6
-const MAX_CUES := 10
+const MAX_CUES := 12
+const VehicleAudio := preload("res://racing/vehicle_audio.gd")
+const Kart := preload("res://racing/kart.gd")
 const FINAL_LAP_RATE := 1.12
 const ItemCatalog := preload("res://racing/item_catalog.gd")
 const ItemRole := ItemCatalog.Role
@@ -26,10 +28,33 @@ const VEHICLE := {
 	&"jet": preload("res://sound/jet.wav"),
 }
 const CUES := {
+	&"roulette": preload("res://sound/race/roulette.wav"),
+	&"item_ready": preload("res://sound/race/item_ready.wav"),
+	&"drift_ready": preload("res://sound/race/drift_ready.wav"),
+	&"drift_full": preload("res://sound/race/drift_full.wav"),
+	&"drift_max": preload("res://sound/race/drift_max.wav"),
+	&"drift_release": preload("res://sound/race/drift_release.wav"),
+	&"boost_pad": preload("res://sound/race/boost_pad.wav"),
+	&"takeoff": preload("res://sound/race/takeoff.wav"),
+	&"glider_open": preload("res://sound/race/glider_open.wav"),
+	&"hard_landing": preload("res://sound/race/hard_landing.wav"),
+	&"hard_landing_alt": preload("res://sound/race/hard_landing_alt.wav"),
+	&"offroad": preload("res://sound/race/offroad.wav"),
+	&"low_count": preload("res://sound/race/low_count.wav"),
+	&"finish_win": preload("res://sound/race/finish_win.wav"),
+	&"finish_podium": preload("res://sound/race/finish_podium.wav"),
+	&"finish_field": preload("res://sound/race/finish_field.wav"),
+	&"wrong_way": preload("res://sound/race/wrong_way.wav"),
+	&"battle_hit": preload("res://sound/race/battle_hit.wav"),
+	&"battle_hit_alt": preload("res://sound/race/battle_hit_alt.wav"),
+	&"battle_win": preload("res://sound/race/battle_win.wav"),
+	&"menu_back": preload("res://sound/race/menu_back.wav"),
+	&"splash": preload("res://sound/race/splash.wav"),
+
 	&"countdown": preload("res://sound/countdown.wav"),
 	&"go": preload("res://sound/go.wav"),
 	&"lap": preload("res://sound/lap.wav"),
-	&"final_lap": preload("res://sound/final_lap.wav"),
+	&"final_lap": preload("res://sound/race/last_lap.wav"),
 	&"finish": preload("res://sound/finish.wav"),
 	&"pickup": preload("res://sound/pickup.wav"),
 	&"turbo": preload("res://sound/boost.wav"),
@@ -76,7 +101,7 @@ const ITEM_IMPACTS := {
 	ItemKind.RADIUS_SWEEP: preload("res://sound/items/horn.wav"),
 }
 const ITEM_IMPACT := preload("res://sound/items/impact.wav")
-const ITEM_GUARD := preload("res://sound/items/guard.wav")
+const ITEM_GUARD := preload("res://sound/race/item_block.wav")
 const CONTACTS := [
 	preload("res://sound/contact_0.wav"),
 	preload("res://sound/contact_1.wav"),
@@ -91,6 +116,29 @@ const SCENE_MIXES := {
 	&"results": Vector3(-5, -18, -23),
 }
 const CUE_LEVELS := {
+	&"roulette": -18.0,
+	&"item_ready": -13.0,
+	&"drift_ready": -19.0,
+	&"drift_full": -17.0,
+	&"drift_max": -15.0,
+	&"drift_release": -13.0,
+	&"boost_pad": -12.0,
+	&"takeoff": -19.0,
+	&"glider_open": -16.0,
+	&"hard_landing": -14.0,
+	&"hard_landing_alt": -14.0,
+	&"offroad": -22.0,
+	&"low_count": -13.0,
+	&"finish_win": -11.0,
+	&"finish_podium": -12.0,
+	&"finish_field": -13.0,
+	&"wrong_way": -11.0,
+	&"battle_hit": -15.0,
+	&"battle_hit_alt": -15.0,
+	&"battle_win": -11.0,
+	&"menu_back": -18.0,
+	&"splash": -17.0,
+
 	&"countdown": -13.0, &"go": -10.0, &"finish": -10.0,
 	&"lap": -16.0, &"final_lap": -12.0, &"pickup": -18.0, &"grip": -17.0, &"slipstream": -15.0,
 	&"boost": -15.0, &"turbo": -15.0, &"recover": -17.0,
@@ -112,18 +160,32 @@ class VehicleVoice:
 	var shift := 0.0
 	var applied_load := 0.0
 	var boosting := false
+	var track_boost_at := -INF
 	var texture: StringName = &"road"
 	var playing_texture: StringName = &"road"
 	var texture_mix := 0.0
 	var tire_feedback := Vector4(0.0, 0.0, 1.0, 0.0)
 	var drifting := false
 	var landing := false
+	var airflow: VehicleAudio
+	var motor := Vector2(1.0, 0.0)
+	var feedback_live := false
+	var charge := 0.0
+	var airborne := false
+	var wet := false
+	var gravel := false
+	var wrong_way_since := -1.0
+	var wrong_way_warned := false
 
 
 var music_enabled := true
 @onready var _music := AudioStreamPlayer.new()
 var _score := AudioStreamSynchronized.new()
 var _landing_sound: AudioStreamWAV
+@onready var _priority := AudioStreamPlayer.new()
+var _ready_at := -1.0
+var _battle_second := -1
+var _max_drift_charge := INF
 var _scene: StringName = &"menu"
 var _final_lap_score := false
 var _duck := 0.0
@@ -147,7 +209,10 @@ var _listener_ids := PackedInt32Array()
 
 
 func _ready() -> void:
+	var kart_script: Script = Kart
+	_max_drift_charge = float(kart_script.get_script_constant_map().get("MAX_DRIFT_CHARGE", INF))
 	_landing_sound = _build_landing_sound()
+	add_child(_priority)
 	_score.stream_count = SCORE.size()
 	for i in SCORE.size():
 		SCORE[i].loop = true
@@ -166,6 +231,7 @@ func _ready() -> void:
 		voice.low = _new_positional_player()
 		voice.load = _new_positional_player()
 		voice.surface = _new_positional_player()
+		voice.airflow = VehicleAudio.new(_new_positional_player())
 		voice.low.stream = VEHICLE[&"low"]
 		voice.load.stream = VEHICLE[&"load"]
 		voice.surface.stream = VEHICLE[&"road"]
@@ -183,12 +249,13 @@ func _ready() -> void:
 
 func _on_interface_node_added(node: Node) -> void:
 	if node is Button and node.get_viewport() == get_viewport():
-		node.pressed.connect(_on_menu_pressed)
+		var back: bool = node.text.to_upper() in ["BACK", "CANCEL", "MAIN MENU", "RETURN TO LOBBY"]
+		node.pressed.connect(_on_menu_pressed.bind(back))
 
 
-func _on_menu_pressed() -> void:
+func _on_menu_pressed(back: bool) -> void:
 	_last_menu_cue = _time
-	cue(&"menu_confirm")
+	cue(&"menu_back" if back else &"menu_confirm")
 
 
 func _on_menu_focus_changed(control: Control) -> void:
@@ -240,6 +307,11 @@ func music_scene(scene: StringName) -> void:
 	# A shared score keeps its tempo when either split-screen driver reaches the final lap.
 	if scene == &"race" and _final_lap_score:
 		scene = &"final_lap"
+	if scene in [&"menu", &"grid"]:
+		_priority.stop()
+	if scene not in [&"race", &"final_lap"]:
+		_ready_at = -1.0
+		_battle_second = -1
 	_scene = scene
 	if scene != &"paused":
 		_final_lap_score = scene == &"final_lap"
@@ -262,6 +334,9 @@ func engine(speed: float, active: bool) -> void:
 	for voice in _voices:
 		voice.gain = SILENT
 		voice.throttle = 0.0
+		voice.feedback_live = false
+		voice.track_boost_at = -INF
+		voice.airflow.clear()
 	_listener_positions.clear()
 	_listener_rights.clear()
 	_listener_ids.clear()
@@ -289,6 +364,8 @@ func drive(karts: Array, listeners: Array, loads: Array = []) -> void:
 			voice.gain = SILENT
 			voice.boosting = false
 			voice.landing = false
+			voice.feedback_live = false
+			voice.airflow.clear()
 			continue
 		var kart = karts[i]
 		var listener := _listener_ids.find(i)
@@ -296,6 +373,8 @@ func drive(karts: Array, listeners: Array, loads: Array = []) -> void:
 			_split_pan(listener),
 			-3.0 if listener_count > 1 else 0.0
 		)
+		voice.airflow.sample(kart, listener >= 0)
+		voice.motor = VehicleAudio.motor_voicing(kart.get_chassis())
 		voice.pan = placement.x
 		voice.gain = placement.y
 		voice.speed = absf(kart.speed)
@@ -318,16 +397,72 @@ func drive(karts: Array, listeners: Array, loads: Array = []) -> void:
 			voice.texture = &"gravel"
 		elif tires.z > 0.0 and tires.x > tire_gate:
 			voice.texture = &"tire"
-		if boosting and not voice.boosting and voice.gain > -33.0 and _time - _last_boost >= 0.08:
-			_last_boost = _time
-			_play_positioned(CUES[&"boost"], voice.pan, -13.0 + voice.gain, 1.05 - i * 0.018)
-		voice.boosting = boosting
-		if tires.w > 0.0 and not voice.landing and voice.gain > -32.0:
-			var landing_gain := voice.gain - 17.0 + linear_to_db(tires.w)
-			_play_positioned(_landing_sound, voice.pan, landing_gain, lerpf(1.11, 0.83, tires.w))
-		voice.landing = tires.w > 0.0
+		_drive_feedback(voice, kart, listener >= 0, boosting, tires)
 		if listener >= 0:
 			_speed += voice.speed / listener_count
+
+
+func _drive_feedback(voice: VehicleVoice, kart, local: bool, boosting: bool, tires: Vector4) -> void:
+	var racing := _scene in [&"race", &"final_lap"]
+	var airborne: bool = kart._airborne()
+	var wet: bool = kart.has_method("water_depth") and kart.water_depth() > 0.08
+	var charge: float = kart.drift_charge
+	if racing and voice.feedback_live and voice.gain > -32.0:
+		var released := voice.charge >= Kart.MIN_DRIFT_CHARGE and charge == 0.0 and boosting and not voice.boosting
+		if released:
+			_last_boost = _time
+			_vehicle_cue(voice, &"drift_release")
+		elif boosting and not voice.boosting and _time - maxf(_last_boost, voice.track_boost_at) >= 0.12:
+			_last_boost = _time
+			_vehicle_cue(voice, &"boost")
+		if local and charge > voice.charge:
+			if charge >= _max_drift_charge and voice.charge < _max_drift_charge:
+				_vehicle_cue(voice, &"drift_max")
+			elif charge >= Kart.FULL_DRIFT_CHARGE and voice.charge < Kart.FULL_DRIFT_CHARGE:
+				_vehicle_cue(voice, &"drift_full")
+			elif charge >= Kart.MIN_DRIFT_CHARGE and voice.charge < Kart.MIN_DRIFT_CHARGE:
+				_vehicle_cue(voice, &"drift_ready")
+		if airborne and not voice.airborne:
+			_vehicle_cue(voice, &"glider_open" if kart._gliding else &"takeoff")
+		if wet and not voice.wet:
+			_vehicle_cue(voice, &"splash")
+		if tires.w > 0.0 and not voice.landing:
+			if tires.w >= 0.68:
+				var key := &"hard_landing" if _item_variant % 2 == 0 else &"hard_landing_alt"
+				_item_variant += 1
+				_vehicle_cue(voice, key)
+			else:
+				_play_positioned(_landing_sound, voice.pan, voice.gain - 18.0 + linear_to_db(tires.w))
+		if voice.texture == &"gravel" and not voice.gravel:
+			_vehicle_cue(voice, &"offroad")
+	voice.gravel = voice.texture == &"gravel"
+	voice.boosting = boosting
+	voice.landing = tires.w > 0.0
+	voice.airborne = airborne
+	voice.wet = wet
+	voice.charge = charge
+	voice.feedback_live = racing
+	_update_wrong_way(voice, kart, local and racing)
+
+
+func _update_wrong_way(voice: VehicleVoice, kart, enabled: bool) -> void:
+	var wrong := false
+	if enabled and not kart.battle_mode and voice.speed > 4.0 and kart.get_route_length() > 0.0:
+		var alignment := cos(kart.heading - kart._route_heading(kart.progress))
+		wrong = alignment * signf(kart.speed) < -0.55
+	if not wrong:
+		voice.wrong_way_since = -1.0
+		voice.wrong_way_warned = false
+	elif voice.wrong_way_since < 0.0:
+		voice.wrong_way_since = _time
+	elif not voice.wrong_way_warned and _time - voice.wrong_way_since > 1.15:
+		voice.wrong_way_warned = true
+		_vehicle_cue(voice, &"wrong_way")
+		_duck = maxf(_duck, 3.0)
+
+
+func _vehicle_cue(voice: VehicleVoice, key: StringName) -> void:
+	_play_positioned(CUES[key], voice.pan, float(CUE_LEVELS[key]) + voice.gain)
 
 
 func _split_pan(listener: int) -> float:
@@ -365,16 +500,41 @@ func cue(event: Variant, strength: float = 1.0) -> void:
 		return
 	if key in [&"turbo", &"boost", &"slipstream"]:
 		_last_boost = _time
-	_play_cue(CUES[key], float(CUE_LEVELS[key]) + linear_to_db(clampf(strength, 0.08, 1.0)))
-	if key in [&"go", &"finish", &"final_lap"]:
+	var level := float(CUE_LEVELS[key]) + linear_to_db(clampf(strength, 0.08, 1.0))
+	if key in [&"go", &"finish", &"final_lap", &"finish_win", &"finish_podium", &"finish_field", &"battle_win"]:
+		_priority.stream = CUES[key]
+		_priority.volume_db = level
+		_priority.play()
 		_duck = 6.0
-	elif key == &"item_warning":
+	else:
+		_play_cue(CUES[key], level)
+	if key == &"item_warning":
 		_duck = maxf(_duck, 2.0)
 
 
 func item_ready(item: String) -> void:
 	if not item.is_empty():
-		cue(&"pickup")
+		cue(&"roulette")
+		_ready_at = _time + CUES[&"roulette"].get_length()
+
+
+func track_boost(slot: int, point: Vector3, local: bool) -> void:
+	if slot < _voices.size():
+		_voices[slot].track_boost_at = _time
+	_play_item(CUES[&"boost_pad"], point, local, CUE_LEVELS[&"boost_pad"])
+
+
+func battle_hit(point: Vector3, local: bool) -> void:
+	var key := &"battle_hit" if _item_variant % 2 == 0 else &"battle_hit_alt"
+	_play_item(CUES[key], point, local, CUE_LEVELS[key])
+
+
+func battle_clock(seconds: int) -> void:
+	if seconds == _battle_second:
+		return
+	_battle_second = seconds
+	if seconds >= 1 and seconds <= 5:
+		cue(&"low_count")
 
 
 func item_used(item: String, point: Vector3, local: bool) -> void:
@@ -403,7 +563,7 @@ func _play_item(stream: AudioStream, point: Vector3, local: bool, level: float) 
 	var gain := -3.0 if _listener_ids.size() > 1 else 0.0
 	if not local:
 		gain = placement.y + 3.0
-	var variation := 0.97 + _item_variant * 0.028
+	var variation := 0.97 + (_item_variant % 3) * 0.028
 	_item_variant = (_item_variant + 1) % 3
 	_play_positioned(stream, placement.x, level + gain, variation)
 
@@ -453,6 +613,9 @@ func _position_for_pan(pan: float) -> Vector2:
 
 func _process(delta: float) -> void:
 	_time += delta
+	if _ready_at >= 0.0 and _time >= _ready_at:
+		_ready_at = -1.0
+		cue(&"item_ready")
 	_update_music(delta)
 	for i in _voices.size():
 		_update_vehicle(_voices[i], i, delta)
@@ -491,13 +654,13 @@ func _update_vehicle(voice: VehicleVoice, index: int, delta: float) -> void:
 		voice.gear -= 1
 	var speed_in_gear := maxf(0.0, voice.speed - voice.gear * 6.5)
 	var rpm := (0.78 + speed_in_gear * 0.081 + voice.gear * 0.33 + voice.applied_load * 0.13)
-	rpm *= (1.0 + index * 0.028) * (1.0 - voice.shift * 0.108)
+	rpm *= voice.motor.x * (1.0 + index * 0.012) * (1.0 - voice.shift * 0.108)
 	var pan_position := _position_for_pan(voice.pan)
 	voice.low.position = pan_position
 	voice.load.position = pan_position
 	voice.surface.position = pan_position
-	_update_loop(voice.low, voice.gain - 25.0 + voice.applied_load * 5.0, rpm, smoothing)
-	_update_loop(voice.load, voice.gain - 40.0 + voice.applied_load * 17.0, rpm, smoothing)
+	_update_loop(voice.low, voice.gain - 25.0 + voice.applied_load * 5.0 - _duck * 0.3, rpm, smoothing)
+	_update_loop(voice.load, voice.gain - 40.0 + voice.applied_load * 17.0 + voice.motor.y - _duck * 0.4, rpm, smoothing)
 	if voice.texture != voice.playing_texture:
 		voice.texture_mix = move_toward(voice.texture_mix, 0.0, delta * 15.0)
 		if voice.texture_mix <= 0.0:
@@ -524,7 +687,8 @@ func _update_vehicle(voice: VehicleVoice, index: int, delta: float) -> void:
 	texture_level += linear_to_db(maxf(0.001, tire_speed * voice.texture_mix))
 	if voice.tire_feedback.z == 0.0 and voice.playing_texture != &"jet":
 		texture_level -= 20.0
-	_update_loop(voice.surface, texture_level + voice.gain, texture_pitch, smoothing)
+	_update_loop(voice.surface, texture_level + voice.gain - _duck * 0.25, texture_pitch, smoothing)
+	voice.airflow.mix(pan_position, voice.gain - _duck * 0.3, delta)
 
 
 func _update_loop(player: AudioStreamPlayer2D, level: float, pitch: float, weight: float) -> void:

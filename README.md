@@ -62,6 +62,8 @@ Golden Mushroom starts a seven-second window on first use. Press Use Item again 
 
 A **Blue Shell** warns the leader before it descends. A blue ring on the minimap marks its position. Use a **Super Horn** during the descent, or trigger a **Mushroom** just before impact. Active invincibility also protects you. **Blooper** obscures rivals ahead for up to eight seconds. A boost or successful trick clears it early. **Feather** is exclusive to Battle.
 
+The mix gives each chassis its own engine tone and places nearby karts and impacts in stereo. Listen for drift charge, boost strips, glider deployment, wrong-way alerts, and the item roulette. Fanfares and warnings briefly lower the music. The new effects are synthesized from original designs using the render scripts in `sound/`.
+
 Press **M** to toggle the soundtrack. Each course saves its best race time locally.
 
 Open **Handling** from the main menu or pause screen to adjust steering speed, drift turn speed, and how much speed you retain in a slide. Each setting runs from 60% to 140% and saves on your device. Steering at the new 100% feels like the former 80%. In LAN play, the host applies each driver’s settings to their own kart.

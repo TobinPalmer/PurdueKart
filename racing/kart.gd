@@ -2,6 +2,7 @@ extends Node3D
 
 signal item_collected(item: String)
 signal item_activated(item: String)
+signal track_boosted
 
 const SkidEffects = preload("res://racing/skid_effects.gd")
 const ItemCatalog = preload("res://racing/item_catalog.gd")
@@ -1387,6 +1388,12 @@ func _clear_flight() -> void:
 		_air_visual.update_glider(false, 1.0)
 
 
+func apply_track_boost() -> void:
+	speed = maxf(speed, 25.0)
+	boost_time = maxf(boost_time, 1.35)
+	track_boosted.emit()
+
+
 func _device_distance(segment: int) -> float:
 	return (_distances[segment] + _distances[segment + 1]) * 0.5
 
@@ -1430,8 +1437,7 @@ func _update_airborne(dt: float, before: float, trick_pressed: bool, steer: floa
 					var offset := -_route_offset(position, trigger, _route_heading(trigger))
 					if absf(offset - lane.x) > lane.y:
 						break
-				speed = maxf(speed, 25.0)
-				boost_time = maxf(boost_time, 1.35)
+				apply_track_boost()
 			else:
 				drifting = false
 				drift_charge = 0.0

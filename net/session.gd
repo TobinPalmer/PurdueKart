@@ -26,7 +26,7 @@ const ROWS_PER_PACKET := 4
 const MAX_SNAPSHOT_PARTS := 6
 const MAX_PENDING_SNAPSHOTS := 4
 const MAX_CONTACTS_PER_SNAPSHOT := 24
-enum RaceCue { ITEM_READY, ITEM_USED, ITEM_IMPACT, COIN }
+enum RaceCue { ITEM_READY, ITEM_USED, ITEM_IMPACT, COIN, TRACK_BOOST }
 
 var race_cc := EngineClass.DEFAULT_CC
 var is_host := false

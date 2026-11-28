@@ -236,8 +236,7 @@ func _award_lane(kart: Node3D, previous: Vector3) -> void:
 	if not pad.has_point(from) and pad.intersects_segment(from, to) == null:
 		return
 	_lane_awarded_laps[kart_id] = lap_index
-	kart.speed = maxf(kart.speed, 25.0)
-	kart.boost_time = maxf(kart.boost_time, 1.35)
+	kart.apply_track_boost()
 
 
 func _lane_contact_point(kart: Node3D, point: Vector3, lane_sign: float) -> Vector3:

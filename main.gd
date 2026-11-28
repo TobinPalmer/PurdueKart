@@ -627,6 +627,7 @@ func _start_event(index: int, human_count: int) -> void:
 			kart.store_item("Turbo")
 		kart.item_collected.connect(_on_item_collected.bind(i))
 		kart.item_activated.connect(_on_item_activated.bind(i))
+		kart.track_boosted.connect(_on_track_boosted.bind(i))
 		karts.append(kart)
 		last_buttons.append([false, false])
 	if not in_battle and not _time_trial:
@@ -1194,6 +1195,7 @@ func _step_race(dt: float, wall_dt: float) -> void:
 			ItemRules.advance_plant(karts, i, dt, _apply_item_hit)
 	if in_battle:
 		battle.step(dt, karts, previous_positions)
+		audio.battle_clock(ceili(battle.rules.get_time_left() / race_pace))
 	else:
 		Kart.resolve_drafting(karts, dt)
 	Kart.update_item_visuals(karts)
@@ -1245,10 +1247,13 @@ func _apply_item_hit(owner: int, target: int, duration: float, speed_scale: floa
 		var at: Vector3 = point if point.is_finite() else kart.global_position
 		item_field.show_impact(at, kind, not hit)
 		_race_cue(Session.RaceCue.ITEM_IMPACT, target, at, "", kind if hit else -2)
-	if hit and battle.register_hit(owner, target):
-		kart.finished = true
-		kart.speed = 0.0
-		kart.hide()
+	if hit and battle.rules.get_mode() >= 0:
+		if _local_screen_for(owner) >= 0 or _local_screen_for(target) >= 0:
+			audio.battle_hit(kart.global_position, true)
+		if battle.register_hit(owner, target):
+			kart.finished = true
+			kart.speed = 0.0
+			kart.hide()
 
 func _contact_feedback(point: Vector3, strength: float) -> void:
 	audio.contact(point, strength)
@@ -1261,6 +1266,11 @@ func _on_item_collected(item: String, slot: int) -> void:
 
 func _on_item_activated(item: String, slot: int) -> void:
 	_race_cue(Session.RaceCue.ITEM_USED, slot, karts[slot].position, item)
+
+
+func _on_track_boosted(slot: int) -> void:
+	if state == "race":
+		_race_cue(Session.RaceCue.TRACK_BOOST, slot, karts[slot].position)
 
 
 func _race_cue(cue: int, slot: int, point: Vector3, item := "", impact := -1) -> void:
@@ -1284,6 +1294,8 @@ func _play_race_cue(cue: int, slot: int, point: Vector3, item: String, impact: i
 			audio.item_used(item, point, screen >= 0)
 		Session.RaceCue.ITEM_IMPACT:
 			audio.item_impact(impact, point, screen >= 0)
+		Session.RaceCue.TRACK_BOOST:
+			audio.track_boost(slot, point, screen >= 0)
 		Session.RaceCue.COIN:
 			_race_sparks.burst(point, Color("#ffd268"), 8, 0.8)
 			if screen >= 0:
@@ -1313,15 +1325,25 @@ func end_race():
 	client_overlay = false
 	state = "results"
 	audio.engine(0,false)
-	audio.cue(&"finish")
 	audio.music_scene(&"results")
 	if battle.rules.get_mode() >= 0:
+		var standings := battle.rules.get_standings()
+		if not standings.is_empty() and _local_screen_for(standings[0].driver_id) >= 0:
+			audio.cue(&"battle_win")
+		else:
+			audio.cue(&"finish_field")
 		_show_battle_results()
 		return
 	if _time_trial:
+		audio.cue(&"finish")
 		_show_trial_results()
 		return
 	var order := _race_order()
+	var local_place := race_place(local_index if networked else 0)
+	if not networked:
+		for slot in players:
+			local_place = mini(local_place, race_place(slot))
+	audio.cue(&"finish_win" if local_place == 1 else (&"finish_podium" if local_place <= 3 else &"finish_field"))
 	var lines := []
 	for i in order:
 		var who:String = ("P%d · " % (i+1) if i<players else "") + _driver_name(i)
