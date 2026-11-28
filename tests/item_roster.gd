@@ -4,6 +4,7 @@ const Catalog = preload("res://racing/item_catalog.gd")
 const Field = preload("res://racing/item_field.gd")
 const Kart = preload("res://racing/kart.gd")
 const Rules = preload("res://racing/item_rules.gd")
+const Held := preload("res://racing/held_item.gd")
 const Kind = Field.Kind
 const TICK := 1.0 / 60.0
 const CATCH_UP_ITEMS := ["Turbo Trio", "Turbo Relay", "Pace Car", "Lead Signal", "Grid Surge", "Pit Kit"]
@@ -46,6 +47,7 @@ func _run() -> void:
 	_soot_clears_on_boost_or_trick()
 	_counterplay()
 	_steal_and_hop()
+	_item_art()
 	for item in Catalog.ITEMS:
 		_expect(_used.has(item), "Roster entry exercised: " + item)
 		_expect(not Catalog.get_display_name(item).is_empty() and not Catalog.get_description(item).is_empty()
@@ -56,6 +58,27 @@ func _run() -> void:
 	if _failures == 0:
 		print("Item roster checks passed for %d items" % _used.size())
 	quit(0 if _failures == 0 else 1)
+
+
+func _item_art() -> void:
+	var held := Held.new()
+	root.add_child(held)
+	var icon_cells := {}
+	for item: String in Catalog.ITEMS:
+		var role := Catalog.get_role(item)
+		var icon := Held.icon_for(role, item)
+		_expect(icon != null and not icon_cells.has(icon.region) and icon.atlas.get_size().x >= icon.region.end.x
+			and icon.atlas.get_size().y >= icon.region.end.y, item + " has its own HUD atlas cell")
+		if icon != null:
+			icon_cells[icon.region] = true
+		held.show_item(item, Catalog.get_charges(item))
+		_expect(held.visible and not held.find_children("*", "MeshInstance3D", true, false).is_empty(),
+			item + " has a 3D hand prop")
+	held.show_item("Bank Trio", 2)
+	_expect(held._model.get_child_count() == 2, "The number of shells in a hand prop follows remaining charges")
+	held.show_item("")
+	_expect(not held.visible and held.get_child_count() == 0, "Using the last item removes the hand prop")
+	held.free()
 
 
 func _ranked_pickups() -> void:

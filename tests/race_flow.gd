@@ -192,10 +192,10 @@ func check_held_item() -> void:
 	check(carried != null and carried.visible and carried.get_parent() == kart._carry_socket,
 		"The first item is visible at the driver's hand")
 	if carried != null:
-		var original_icon: Texture2D = carried._front.texture
+		var original_model: Node3D = carried._model
 		kart.consume_item()
 		kart._update_held_item()
-		check(kart.item_name == "Safety Flag" and carried.visible and carried._front.texture != original_icon,
+		check(kart.item_name == "Safety Flag" and carried.visible and carried._model != original_model,
 			"The held prop switches to the reserve item after using the active item")
 		kart.consume_item()
 		kart._update_held_item()

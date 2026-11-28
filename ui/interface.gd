@@ -1007,7 +1007,7 @@ func _update_item_slot(slot: Dictionary, item: String, charges: int) -> void:
 		var icon: TextureRect = slot.icon
 		if slot.tween != null:
 			slot.tween.kill()
-		icon.texture = HeldItem.icon_for(role)
+		icon.texture = HeldItem.icon_for(role, item)
 		slot.panel.tooltip_text = "" if role == ItemCatalog.Role.NONE else (
 			ItemCatalog.get_display_name(item) + "\n" + ItemCatalog.get_description(item))
 		if icon.texture != null:

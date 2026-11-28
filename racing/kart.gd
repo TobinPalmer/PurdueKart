@@ -609,9 +609,9 @@ func _update_held_item() -> void:
 			return
 		_held_item = HeldItem.new()
 		_carry_socket.add_child(_held_item)
-	_held_item.show_item("" if finished else item_name)
+	_held_item.show_item("" if finished else item_name, item_charges)
 	if _held_item.visible:
-		# The hand carries the capsule, with its faces aligned along the kart.
+		# Let the socket follow the arm while the prop stays upright with the driver.
 		_held_item.global_basis = _driver.global_basis.orthonormalized().scaled_local(scale)
 
 

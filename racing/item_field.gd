@@ -4,6 +4,8 @@ extends Node3D
 
 signal hit(effect_id: int, kind: int, owner_slot: int, target_slot: int, point: Vector3)
 
+const ItemModel := preload("res://racing/item_model.gd")
+
 enum Kind { STRAIGHT, RICOCHET, FORWARD_SEEKER, LEADER_SEEKER, TRAP, TIMED_BLAST, RADIUS_SWEEP, RETURN_DISC }
 
 const MAX_EFFECTS := 24
@@ -31,8 +33,8 @@ const MAX_IMPACTS := 8
 const IMPACT_DARTS := 9
 const IMPACT_LIFETIME := 0.36
 const IMPACT_TINTS := [
-	Color("#ffd27d"), Color("#ffab63"), Color("#72e4ff"), Color("#ff7465"),
-	Color("#b5f38a"), Color("#ffd27d"), Color("#8af3e2"), Color("#c5a8ff"),
+	Color("#ffac63"), Color("#82db9f"), Color("#ff8575"), Color("#85bdff"),
+	Color("#ffdc72"), Color("#ffd27d"), Color("#8af3e2"), Color("#c5a8ff"),
 ]
 
 class Driver:
@@ -790,28 +792,16 @@ func _build_visual(kind: int) -> EffectVisual:
 	body.name = "Body"
 	visual.add_child(body)
 	visual.body = body
-	var brass := _material(Color("#efb857"), 0.35)
-	var enamel := _material(Color("#182633"), 0.0)
 	match kind:
 		Kind.STRAIGHT:
-			_cylinder(body, Vector3(0, 0.46, 0), 0.16, 0.27, 0.93, brass).rotation.x = PI * 0.5
-			var gold := _signal_material(Color("#fff0bd"))
-			_cylinder(body, Vector3(0, 0.46, 0.43), 0.04, 0.17, 0.23, gold).rotation.x = PI * 0.5
-			_box(body, Vector3(0, 0.46, -0.73), Vector3(0.11, 0.11, 0.64), gold)
+			ItemModel.mount(body, ItemModel.Role.RAPID_FIRE, Vector3(0, 0.44, 0), 1.05, true)
 		Kind.RICOCHET:
-			_cylinder(body, Vector3(0, 0.40, 0), 0.40, 0.40, 0.22, enamel)
-			_ring(body, Vector3(0, 0.45, 0), 0.30, 0.46, _signal_material(Color("#ff8d4c")))
-			_box(body, Vector3(0, 0.53, 0), Vector3(0.53, 0.06, 0.13), brass)
+			ItemModel.mount(body, ItemModel.Role.RICOCHET, Vector3(0, 0.39, 0), 1.12)
 		Kind.FORWARD_SEEKER:
-			var cyan := _signal_material(Color("#65eaff"))
-			_box(body, Vector3(0, 0.55, 0), Vector3(0.22, 0.16, 0.98), enamel)
-			for side: float in [-1.0, 1.0]:
-				_box(body, Vector3(0.36 * side, 0.55, -0.05), Vector3(0.73, 0.08, 0.32), cyan).rotation.y = side * 0.48
-			_box(body, Vector3(0, 0.55, 0.45), Vector3(0.13, 0.09, 0.22), cyan)
+			ItemModel.mount(body, ItemModel.Role.SEEKER, Vector3(0, 0.44, 0), 1.12)
 		Kind.LEADER_SEEKER:
+			ItemModel.mount(body, ItemModel.Role.LEADER_SEEKER, Vector3(0, 0.55, 0), 1.38)
 			var red := _signal_material(Color("#ff594a"))
-			_cylinder(body, Vector3(0, 0.62, 0), 0.23, 0.42, 0.59, brass)
-			_ring(body, Vector3(0, 0.35, 0), 0.31, 0.46, red)
 			var warning := Node3D.new()
 			warning.name = "Warning"
 			visual.add_child(warning)
@@ -823,15 +813,11 @@ func _build_visual(kind: int) -> EffectVisual:
 					Vector3(0.41, 0.15, 0.21), red)
 				stripe.rotation.y = angle
 		Kind.TRAP:
-			var green := _signal_material(Color("#a8ec67"))
-			_box(body, Vector3(0, 0.11, 0), Vector3(1.06, 0.19, 1.06), enamel).rotation.y = PI * 0.25
-			_cylinder(body, Vector3(0, 0.29, 0), 0.19, 0.36, 0.29, brass)
-			_ring(body, Vector3(0, 0.14, 0), 0.60, 0.69, green).scale.y = 0.30
-			visual.trim = _box(body, Vector3(0, 0.44, 0), Vector3(0.49, 0.11, 0.16), green)
+			ItemModel.mount(body, ItemModel.Role.TRAP, Vector3(0, 0.36, 0), 1.18)
+			visual.trim = _ring(body, Vector3(0, 0.035, 0), 0.59, 0.63, _signal_material(Color("#efbb50")))
 		Kind.TIMED_BLAST:
 			var amber := _signal_material(Color("#ffb06c"))
-			_cylinder(body, Vector3(0, 0.34, 0), 0.28, 0.50, 0.58, enamel)
-			_ring(body, Vector3(0, 0.54, 0), 0.29, 0.41, amber)
+			ItemModel.mount(body, ItemModel.Role.BLAST, Vector3(0, 0.41, 0))
 			var footprint := Node3D.new()
 			footprint.name = "Footprint"
 			visual.add_child(footprint)
@@ -847,21 +833,8 @@ func _build_visual(kind: int) -> EffectVisual:
 			for side: float in [-1.0, 1.0]:
 				_box(visual.trim, Vector3(side * 0.94, 0.15, 0), Vector3(0.12, 0.16, 0.17), turquoise)
 		Kind.RETURN_DISC:
-			_cylinder(body, Vector3(0, 0.6, 0), 0.36, 0.36, 0.13, enamel)
-			_ring(body, Vector3(0, 0.63, 0), 0.31, 0.45, _signal_material(Color("#b099ff")))
-			_box(body, Vector3(0, 0.68, 0), Vector3(0.12, 0.05, 0.62), brass)
+			ItemModel.mount(body, ItemModel.Role.RETURN_THROW, Vector3(0, 0.60, 0), 1.05)
 	return visual
-
-
-static func _material(color: Color, emission: float) -> StandardMaterial3D:
-	var material := StandardMaterial3D.new()
-	material.albedo_color = color
-	material.metallic = 0.45
-	material.roughness = 0.34
-	material.emission_enabled = emission > 0.0
-	material.emission = color
-	material.emission_energy_multiplier = emission
-	return material
 
 
 static func _signal_material(color: Color) -> StandardMaterial3D:
@@ -879,15 +852,6 @@ static func _part(parent: Node3D, at: Vector3, mesh: Mesh, material: Material) -
 	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(part)
 	return part
-
-
-static func _cylinder(parent: Node3D, at: Vector3, top: float, bottom: float, height: float, material: Material) -> MeshInstance3D:
-	var mesh := CylinderMesh.new()
-	mesh.top_radius = top
-	mesh.bottom_radius = bottom
-	mesh.height = height
-	mesh.radial_segments = 12
-	return _part(parent, at, mesh, material)
 
 
 static func _box(parent: Node3D, at: Vector3, size: Vector3, material: Material) -> MeshInstance3D:
