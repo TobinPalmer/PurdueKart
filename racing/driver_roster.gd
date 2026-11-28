@@ -3,8 +3,8 @@ extends RefCounted
 
 const BUILTIN_COUNT := 6
 const NAMES := [
-	"Ellis Voss", "Mara Sato", "Inez Vale", "Dev Mishra", "Rowan Moss", "Asha Keene",
-	"Beatrix Forge", "Omar Noor", "Tess Linden", "Finn Mercer", "Niki Batra", "Jun Park",
+	"Toad", "Mario", "Bowser", "Luigi", "Wario", "Toadette",
+	"Donkey Kong", "Yoshi", "Koopa Troopa", "Waluigi", "Baby Mario", "Peach",
 	"Purdue Pete",
 ]
 const CLUBS := [
@@ -27,7 +27,7 @@ const MODELS := [
 	preload("res://art/drivers/jun.glb"),
 	preload("res://art/drivers/purdue-pete.glb"),
 ]
-const BUILTIN_NAMES := ["Benny Brass", "Nell Wake", "Rory Flint", "Luz Vega", "Kit Fern", "Ace Sterling"]
+const BUILTIN_NAMES := ["Daisy", "Birdo", "Shy Guy", "Baby Peach", "Rosalina", "King Boo"]
 const PETE := 18
 const TOTAL := PETE + 1
 enum Weight { LIGHT, MIDDLE, HEAVY }
