@@ -124,7 +124,7 @@ var _routes: Array = []
 var _minimaps: Array[Minimap] = []
 var _race_route := PackedVector2Array()
 var _page := ""
-var _heading_font: Font = preload("res://ui/fonts/BarlowCondensed-BlackItalic.ttf")
+var _heading_font := FontVariation.new()
 var _body_font := FontVariation.new()
 var _label_font := FontVariation.new()
 var _theme := Theme.new()
@@ -517,9 +517,14 @@ func _ready() -> void:
 	var backdrop_shader := Shader.new()
 	backdrop_shader.code = BACKDROP_SHADER
 	_backdrop_material.shader = backdrop_shader
+	var symbols := preload("res://ui/fonts/NotoSansSymbols2-UI.ttf")
 	_body_font.base_font = preload("res://ui/fonts/PlusJakartaSans.ttf")
+	_body_font.fallbacks = [symbols]
+	_heading_font.base_font = preload("res://ui/fonts/BarlowCondensed-BlackItalic.ttf")
+	_heading_font.fallbacks = [_body_font.base_font, symbols]
 	_body_font.variation_opentype = {"weight": 650}
 	_label_font.base_font = _body_font.base_font
+	_label_font.fallbacks = _body_font.fallbacks
 	_label_font.variation_opentype = _body_font.variation_opentype
 	_label_font.opentype_features = {"tnum": 1}
 	_build_theme()

@@ -23,6 +23,11 @@ func _run() -> void:
 	var campus := Campus.new()
 	ui.set_course_previews(campus.course_previews())
 	ui.show_menu(campus.titles)
+	var course := ui._content.find_child("Course0", true, false) as Button
+	_check(course != null and course.get_theme_font("font").has_char("✓".unicode_at(0)),
+		"course selection font includes the checkmark")
+	for glyph in "←→◀▶":
+		_check(ui._heading_font.has_char(glyph.unicode_at(0)), "heading font includes " + glyph)
 	campus.free()
 	ui.set_racer_selection(
 		PackedInt32Array([DriverRoster.PETE, 9]),
