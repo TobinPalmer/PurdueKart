@@ -143,6 +143,10 @@ For a LAN race, run the same game version on both computers. Choose **Host** on 
 
 Press **Escape** to leave the address dialog or cancel a pending connection.
 
+## Automated desktop builds
+
+Push a commit that changes the project, then open **Actions → Build desktop packages** on GitHub. Download **Campus-Circuit-desktop-packages** from the run for Windows x86-64 and Apple silicon macOS ZIPs. Packages are kept for 14 days. The workflow skips documentation-only pushes and cancels an older build when you push again to the same branch. You can also run it manually from the Actions tab.
+
 ## Windows build
 
 A packaged build can be launched by running `Campus Circuit.exe` with `Campus Circuit.pck` beside it. To export from source, open the project in Godot 4.7.2, install the matching Windows export template, and export the Windows Desktop preset.

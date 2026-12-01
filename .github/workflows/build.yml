@@ -1,0 +1,75 @@
+name: Build desktop packages
+
+on:
+  push:
+    branches: ['**']
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: '4.7.2'
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Godot and release templates
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/bin/campus-circuit-godot
+            ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable
+          key: godot-linux-desktop-${{ env.GODOT_VERSION }}-v1
+
+      - name: Install Godot and release templates
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          release="Godot_v${GODOT_VERSION}-stable"
+          base_url="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable"
+          templates="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          mkdir -p "$HOME/.local/bin" "$templates"
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 --silent --show-error -o godot.zip "$base_url/${release}_linux.x86_64.zip"
+          unzip -q godot.zip
+          install -m 755 "${release}_linux.x86_64" "$HOME/.local/bin/campus-circuit-godot"
+          curl --fail --location --retry 3 --silent --show-error -o templates.tpz "$base_url/${release}_export_templates.tpz"
+          unzip -jq templates.tpz 'templates/windows_release_x86_64*.exe' 'templates/macos.zip' -d "$templates"
+          rm godot.zip templates.tpz
+
+      - name: Import project and export both platforms
+        shell: bash
+        run: |
+          godot="$HOME/.local/bin/campus-circuit-godot"
+          packages="$RUNNER_TEMP/packages"
+          windows="$RUNNER_TEMP/windows"
+          mkdir -p "$packages" "$windows"
+          "$godot" --headless --path . --editor --import --quit
+          "$godot" --headless --path . --export-release 'Windows Desktop' "$windows/Campus Circuit.exe"
+          "$godot" --headless --path . --export-release 'macOS Apple Silicon' "$packages/Campus-Circuit-macOS-arm64.zip"
+          test -s "$windows/Campus Circuit.exe"
+          test -s "$windows/Campus Circuit.pck"
+          zip -j "$packages/Campus-Circuit-Windows-x86_64.zip" "$windows/Campus Circuit.exe" "$windows/Campus Circuit.pck"
+          unzip -tq "$packages/Campus-Circuit-macOS-arm64.zip"
+
+      - name: Upload desktop packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: Campus-Circuit-desktop-packages
+          path: ${{ runner.temp }}/packages/*.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
