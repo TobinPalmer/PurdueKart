@@ -88,25 +88,25 @@ func _ranked_pickups() -> void:
 	var coin := RaceWeights.ITEMS.find("Medallion")
 	var bomb := RaceWeights.ITEMS.find("Time Charge")
 	var cloud := RaceWeights.ITEMS.find("Chalk Cloud")
-	for rank in range(1, 13):
-		for threshold in RaceWeights.GAP_THRESHOLDS:
-			var gap := (float(threshold) + 0.01) / Catalog.GAP_UNITS_PER_METRE
-			var weights := Catalog.race_weights(rank, 12, gap, 120.0)
-			var total := 0.0
-			for weight in weights:
-				total += weight
-			_expect(total > 0.0 and weights[rocket] / total <= Catalog.BULLET_MAX_ODDS + 0.000001,
-				"Every rank and gap has legal loot with Bullet Bill capped at 3.5 percent")
-	# At full eligibility, every non-Bullet column matches its source row.
+	var gated_items := ["Chalk Cloud", "Lead Signal", "Pace Car", "Grid Surge", "Turbo Relay", "Pit Kit"]
+	var checked_gates := {}
 	for group in RaceWeights.WEIGHTS.size():
 		var rank: int = RaceWeights.RANK_STARTS.back()[group]
 		for bucket in RaceWeights.WEIGHTS[group].size():
 			var gap := (float(RaceWeights.GAP_THRESHOLDS[bucket]) + 0.01) / Catalog.GAP_UNITS_PER_METRE
-			var weights := Catalog.race_weights(rank, 12, gap, 120.0)
-			for index in weights.size():
-				if index != rocket:
-					_expect(weights[index] == float(RaceWeights.WEIGHTS[group][bucket][index]),
-						"All eligible items use their calculator row's weight")
+			var before := Catalog.race_weights(rank, 12, gap, 29.99)
+			var after := Catalog.race_weights(rank, 12, gap, 30.0)
+			var source := PackedFloat64Array(RaceWeights.WEIGHTS[group][bucket])
+			_expect(after == source, "Every item uses its full reference weight at 30 seconds")
+			for index in after.size():
+				var item: String = RaceWeights.ITEMS[index]
+				if item in gated_items:
+					_expect(before[index] == 0.0, "%s is blocked before 30 seconds" % item)
+					if source[index] > 0.0:
+						checked_gates[item] = true
+				else:
+					_expect(before[index] == after[index], "%s has no 30-second gate" % item)
+	_expect(checked_gates.size() == gated_items.size(), "All six gated items have tested eligible rows")
 	_expect(Catalog.race_weights(1, 12, 0.0, 100.0)[coin] > 0.69
 		and Catalog.race_weights(1, 12, 500.0, 100.0)[rocket] == 0.0,
 		"The leader uses the front-runner row regardless of the gap")
@@ -127,13 +127,11 @@ func _ranked_pickups() -> void:
 	_expect(Catalog.race_weights(12, 12, 189.49, 100.0)[rocket] == 0.0
 		and Catalog.race_weights(12, 12, 189.51, 100.0)[rocket] > 0.0,
 		"At the same rank, the gap to first crosses the calculator's Bullet Bill threshold")
-	var rocket_after_first := false
-	for seed in range(1, 257):
-		var first := Catalog.roll(12, 12, 11, 0, false, seed, 700.0, 100.0)
-		_expect(first != "Pace Car", "Even a late first pickup cannot give Bullet Bill")
-		var second := Catalog.roll(12, 12, 11, 1, false, seed, 700.0, 100.0)
-		rocket_after_first = rocket_after_first or second == "Pace Car"
-	_expect(rocket_after_first, "Later eligible pickups can still give Bullet Bill")
+	var rocket_on_first := false
+	for seed in range(1, 65):
+		var first := Catalog.roll(12, 12, 11, 0, false, seed, 700.0, 30.0)
+		rocket_on_first = rocket_on_first or first == "Pace Car"
+	_expect(rocket_on_first, "A qualifying first pickup can give Bullet Bill at 30 seconds")
 	var different_seed := false
 	for draw in 32:
 		var item := Catalog.roll(1, 12, 0, draw, false, 84)
@@ -163,13 +161,13 @@ func _field_availability() -> void:
 	var excluded := Catalog.race_field_exclusions(_karts)
 	_expect(excluded == ["Chalk Cloud", "Pace Car", "Grid Surge"],
 		"Live limits account for front and reserve items, Crazy Eight, and active Bullet Bills")
-	var weights := Catalog.race_weights(12, 12, 700.0, 100.0, "", {}, false, excluded)
+	var weights := Catalog.race_weights(12, 12, 700.0, 100.0, "", {}, excluded)
 	_expect(weights[RaceWeights.ITEMS.find("Pace Car")] == 0.0
 		and weights[RaceWeights.ITEMS.find("Grid Surge")] == 0.0,
 		"Unavailable Bullet Bill and Lightning are removed before drawing")
 	var blooper := RaceWeights.ITEMS.find("Chalk Cloud")
 	_expect(Catalog.race_weights(8, 12, 320.0, 100.0)[blooper] > 0.0
-		and Catalog.race_weights(8, 12, 320.0, 100.0, "", {}, false, excluded)[blooper] == 0.0,
+		and Catalog.race_weights(8, 12, 320.0, 100.0, "", {}, excluded)[blooper] == 0.0,
 		"A reserved Crazy Eight blocks an otherwise eligible Blooper")
 	_karts[2].item_autopilot = 0.0
 	_karts[2].consume_item()

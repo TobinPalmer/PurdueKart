@@ -2,8 +2,6 @@ extends RefCounted
 
 const RaceWeights := preload("res://racing/race_item_weights.gd")
 const GAP_UNITS_PER_METRE := 20.0
-const BULLET_ROLL_SCALE := 0.25
-const BULLET_MAX_ODDS := 0.035
 const MAX_BULLET_USERS := 3
 const MAX_LIGHTNING_HOLDERS := 3
 const REPEAT_COOLDOWNS := {"Chalk Cloud": 30.0, "Lead Signal": 30.0, "Grid Surge": 30.0, "Pit Kit": 30.0}
@@ -190,7 +188,7 @@ static func roll(place: int, field_size: int, driver_id: int, draw_index: int, b
 		event_seed := 0, gap_metres := 0.0, elapsed := 0.0, held := "", ready_at := {}, field_exclusions: Array[String] = []) -> String:
 	if battle:
 		return _roll_battle(driver_id, draw_index, event_seed)
-	var weights := race_weights(place, field_size, gap_metres, elapsed, held, ready_at, draw_index == 0, field_exclusions)
+	var weights := race_weights(place, field_size, gap_metres, elapsed, held, ready_at, field_exclusions)
 	var total := 0.0
 	for weight in weights:
 		total += weight
@@ -210,7 +208,7 @@ static func roll(place: int, field_size: int, driver_id: int, draw_index: int, b
 
 
 static func race_weights(place: int, field_size: int, gap_metres: float, elapsed: float,
-		held := "", ready_at := {}, first_pickup := false, field_exclusions: Array[String] = []) -> PackedFloat64Array:
+		held := "", ready_at := {}, field_exclusions: Array[String] = []) -> PackedFloat64Array:
 	var group := _race_group(place, field_size)
 	var distance := maxf(0.0, gap_metres) * GAP_UNITS_PER_METRE
 	var bucket := 0
@@ -221,18 +219,11 @@ static func race_weights(place: int, field_size: int, gap_metres: float, elapsed
 			bucket = index
 	var weights := PackedFloat64Array(RaceWeights.WEIGHTS[group][bucket])
 	var blocked: Array = RaceWeights.BLOCKED_PAIRS.get(held, [])
-	var bullet := RaceWeights.ITEMS.find("Pace Car")
-	var other_weight := 0.0
 	for index in weights.size():
 		var item: String = RaceWeights.ITEMS[index]
-		if (first_pickup and index == bullet) or item in blocked or item in field_exclusions \
+		if item in blocked or item in field_exclusions \
 				or elapsed < maxf(RaceWeights.UNLOCK_SECONDS[index], ready_at.get(item, 0.0)):
 			weights[index] = 0.0
-		if index != bullet:
-			other_weight += weights[index]
-	# Cap the final probability after the other restrictions have removed weight.
-	weights[bullet] = minf(weights[bullet] * BULLET_ROLL_SCALE,
-		other_weight * BULLET_MAX_ODDS / (1.0 - BULLET_MAX_ODDS))
 	return weights
 
 
