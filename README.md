@@ -107,6 +107,8 @@ These three buildings are selected for full interior modeling. The first playabl
 
 Open **Graphics** from the main menu or pause screen. **Ultra** is the default on a fresh desktop install and enables the supported lighting and image-quality options. **Performance** lowers 3D resolution and shadow quality. The panel has individual switches for lighting, atmospheric effects, photographic materials and sky, antialiasing, texture filtering, resolution, and geometry detail. Changes apply live and are saved on this device. Select a preset to restore its defaults.
 
+**Kyle's Computer Mode** is the lightest preset. It renders the race at up to 640 × 360 total across all views, then enlarges the pixels with nearest-neighbor sampling. The HUD and menus stay sharp. The preset uses simpler skies and materials and disables dynamic shadows, antialiasing, and expensive lighting effects.
+
 Forward+ supports ray-marched global illumination (SDFGI), screen-space reflections and indirect lighting, contact shading, and volumetric atmosphere. Godot 4.7.2 has no hardware ray-traced rendering mode. The graphics panel marks unavailable effects for the active renderer.
 
 ## Engine classes

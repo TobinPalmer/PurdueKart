@@ -44,12 +44,14 @@ const KartCatalog := preload("res://racing/kart_catalog.gd")
 const RacerSelect := preload("res://ui/racer_select.gd")
 const ItemCatalog := preload("res://racing/item_catalog.gd")
 const HeldItem := preload("res://racing/held_item.gd")
-const GRAPHICS_NAMES := ["Performance", "Balanced", "High", "Ultra"]
+const GraphicsQuality := preload("res://presentation.gd").Quality
+const GRAPHICS_NAMES := ["Performance", "Balanced", "High", "Ultra", "Kyle's Computer Mode"]
 const GRAPHICS_DESCRIPTIONS := [
 	"Lower 3D resolution and lighter shadows for slower GPUs.",
 	"Native 3D resolution with moderate shadows and shading.",
 	"Photographic surfaces and stronger shadow detail.",
 	"Full photographic materials and the highest supported lighting detail.",
+	"Low-resolution 3D with crisp pixels and a sharp HUD.",
 ]
 const GRAPHICS_FEATURES := [
 	["shadows", "Shadows", "Directional shadows cast by the sun"],
@@ -1676,17 +1678,29 @@ func set_graphics_quality(value: int, features: Dictionary, supported: Dictionar
 
 func _show_graphics(from_pause: bool, focus_key := "") -> void:
 	_graphics_returns_to_pause = from_pause
-	_modal("GRAPHICS", _close_graphics, Rect2(202, 72, 876, 576))
-	for quality in GRAPHICS_NAMES.size():
+	var pixelated := _graphics_quality == GraphicsQuality.KYLE
+	var top := 184 if pixelated else 72
+	_modal("GRAPHICS", _close_graphics, Rect2(202, top, 876, 352 if pixelated else 576))
+	var x := 237
+	for quality: int in [GraphicsQuality.KYLE, GraphicsQuality.PERFORMANCE, GraphicsQuality.BALANCED,
+			GraphicsQuality.HIGH, GraphicsQuality.ULTRA]:
 		var selected := quality == _graphics_quality
 		var caption: String = GRAPHICS_NAMES[quality]
-		if selected and _graphics_custom:
-			caption += " · CUSTOM"
-		var row := _button(_overlay, caption, Rect2(237 + quality * 203, 161, 197, 40),
-			_choose_graphics.bind(quality), selected)
+		var width := 246 if quality == GraphicsQuality.KYLE else 132
+		var row := _button(_overlay, caption, Rect2(x, top + 89, width, 40), _choose_graphics.bind(quality), selected)
+		x += width + 8
 		row.tooltip_text = GRAPHICS_DESCRIPTIONS[quality]
+		if selected and _graphics_custom:
+			row.tooltip_text += " Custom settings are active. Select again to reset."
 		if selected and focus_key.is_empty():
 			row.grab_focus()
+	if pixelated:
+		_box(_overlay, Rect2(237, 333, 806, 113), GLASS)
+		_text(_overlay, GRAPHICS_DESCRIPTIONS[GraphicsQuality.KYLE], Rect2(255, 347, 770, 40), 24, PAPER, _heading_font)
+		_text(_overlay, "Simplified lighting and skies reduce the load on integrated graphics.",
+			Rect2(255, 391, 770, 35), 17, MUTED)
+		_button(_overlay, "Back", Rect2(873, 466, 170, 40), _close_graphics)
+		return
 	for index in GRAPHICS_FEATURES.size():
 		var feature: Array = GRAPHICS_FEATURES[index]
 		var key: String = feature[0]
@@ -1702,6 +1716,10 @@ func _show_graphics(from_pause: bool, focus_key := "") -> void:
 		row.disabled = not supported
 		if focus_key == key and supported:
 			row.grab_focus()
+	var details: String = GRAPHICS_DESCRIPTIONS[_graphics_quality]
+	if _graphics_custom:
+		details = "Custom settings · Select the preset again to restore its defaults."
+	_text(_overlay, details, Rect2(237, 582, 620, 40), 16, MUTED)
 	_button(_overlay, "BACK", Rect2(873, 582, 170, 40), _close_graphics)
 
 

@@ -2,7 +2,9 @@ extends RefCounted
 
 const CourseRoute := preload("res://map/course_route.gd")
 
-enum Quality { PERFORMANCE, BALANCED, HIGH, ULTRA }
+enum Quality { PERFORMANCE, BALANCED, HIGH, ULTRA, KYLE }
+
+const PIXEL_VIEW_SIZE := Vector2(640, 360)
 
 const DAYLIGHT_PANORAMA := "res://art/lighting/kloofendal-daylight.hdr"
 const PANORAMA_SUN_AZIMUTH := TAU * 0.594727
@@ -14,6 +16,7 @@ const SKY_SHADER := """
 shader_type sky;
 
 uniform bool linear_sky = false;
+uniform bool simple_sky = false;
 uniform bool reflect_clouds = false;
 uniform vec3 zenith_color;
 uniform vec3 horizon_color;
@@ -48,7 +51,7 @@ void sky() {
 	vec3 gradient = mix(horizon_color, zenith_color, pow(elevation, 0.52));
 	float sunward = max(0.0, dot(EYEDIR, LIGHT0_DIRECTION));
 	gradient = mix(gradient, sunward_color, pow(sunward, 6.0) * 0.48);
-	if ((!AT_CUBEMAP_PASS || reflect_clouds) && EYEDIR.y > 0.005) {
+	if (!simple_sky && (!AT_CUBEMAP_PASS || reflect_clouds) && EYEDIR.y > 0.005) {
 		vec2 p = EYEDIR.xz / (0.18 + elevation) * 4.1;
 		vec2 drift = AT_CUBEMAP_PASS ? vec2(0.0) : vec2(cloud_time * 0.025, -cloud_time * 0.003);
 		p = p * vec2(1.0, 1.65) + drift;
@@ -177,6 +180,7 @@ func set_course_lighting(course_index: int) -> void:
 
 
 func _apply_daylight() -> void:
+	var pixelated := _quality == Quality.KYLE
 	if _features.photographic_sky and _panorama_material == null and ResourceLoader.exists(DAYLIGHT_PANORAMA):
 		var panorama := load(DAYLIGHT_PANORAMA) as Texture2D
 		if panorama != null:
@@ -202,7 +206,10 @@ func _apply_daylight() -> void:
 		_environment.sky.sky_material = _sky_material
 		_environment.sky_rotation = Vector3.ZERO
 	_environment.ambient_light_sky_contribution = 0.7 if photographic else (0.5 if _quality == Quality.ULTRA else 0.42)
-	if not _forward_plus:
+	if pixelated:
+		# A broad fill keeps the simplified surfaces readable without bounced lighting.
+		_environment.ambient_light_energy = 0.75
+	elif not _forward_plus:
 		_environment.ambient_light_energy = 0.46
 	elif photographic:
 		_environment.ambient_light_energy = 0.52 if _union else 0.46
@@ -213,15 +220,18 @@ func _apply_daylight() -> void:
 
 
 func _update_cloud_time() -> void:
+	if _quality == Quality.KYLE:
+		return
 	RenderingServer.global_shader_parameter_set(&"cloud_time", Time.get_ticks_usec() * 0.000001)
 
 
 func get_feature_defaults(quality: int) -> Dictionary:
-	var performance := quality == Quality.PERFORMANCE
+	var pixelated := quality == Quality.KYLE
+	var performance := quality == Quality.PERFORMANCE or pixelated
 	var ultra := quality == Quality.ULTRA
-	var web_performance := performance and OS.has_feature("web")
+	var low_cost := pixelated or (performance and OS.has_feature("web"))
 	return {
-		"shadows": not web_performance,
+		"shadows": not low_cost,
 		"local_shadows": ultra,
 		"soft_shadows": not performance,
 		"global_illumination": ultra,
@@ -232,11 +242,11 @@ func get_feature_defaults(quality: int) -> Dictionary:
 		"distance_haze": true,
 		"glow": not performance,
 		"photographic_sky": ultra,
-		"photo_materials": quality >= Quality.HIGH,
+		"photo_materials": quality in [Quality.HIGH, Quality.ULTRA],
 		"temporal_aa": ultra,
-		"spatial_aa": not web_performance,
-		"film_tonemap": true,
-		"anisotropy": true,
+		"spatial_aa": not low_cost,
+		"film_tonemap": not pixelated,
+		"anisotropy": not pixelated,
 		"full_resolution": not performance,
 		"high_geometry": not performance,
 	}
@@ -255,10 +265,10 @@ func supports_feature(key: String) -> bool:
 
 
 func set_quality(value: int, views: Array[Camera3D], overrides: Dictionary = {}) -> void:
-	_quality = clampi(value, Quality.PERFORMANCE, Quality.ULTRA)
+	_quality = clampi(value, Quality.PERFORMANCE, Quality.KYLE)
 	var features := get_feature_defaults(_quality)
 	for key in features:
-		if overrides.get(key) is bool:
+		if _quality != Quality.KYLE and overrides.get(key) is bool:
 			features[key] = overrides[key]
 	if _features != features:
 		_features = features
@@ -318,8 +328,14 @@ func _apply_quality(views: Array[SubViewport]) -> void:
 
 
 func _apply_view_quality(view: SubViewport, split: bool) -> void:
+	var container := view.get_parent() as SubViewportContainer
+	if container != null:
+		_apply_view_output(container)
+		var resize := _apply_view_output.bind(container)
+		if not container.resized.is_connected(resize):
+			container.resized.connect(resize)
 	var performance := _quality == Quality.PERFORMANCE
-	var scaled: bool = not _features.full_resolution
+	var scaled: bool = not _features.full_resolution and _quality != Quality.KYLE
 	view.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if scaled and _forward_plus else Viewport.SCALING_3D_MODE_BILINEAR
 	view.scaling_3d_scale = 0.8 if scaled else 1.0
 	view.positional_shadow_atlas_size = (2048 if split else 4096) if _features.local_shadows else 0
@@ -330,24 +346,36 @@ func _apply_view_quality(view: SubViewport, split: bool) -> void:
 	if _features.spatial_aa:
 		if performance and _forward_plus:
 			view.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
-		elif _quality >= Quality.HIGH and not split and not view.use_taa:
+		elif _quality in [Quality.HIGH, Quality.ULTRA] and not split and not view.use_taa:
 			view.msaa_3d = Viewport.MSAA_4X
 		else:
 			view.msaa_3d = Viewport.MSAA_2X
 	view.anisotropic_filtering_level = [
-		Viewport.ANISOTROPY_2X, Viewport.ANISOTROPY_4X, Viewport.ANISOTROPY_8X, Viewport.ANISOTROPY_16X,
+		Viewport.ANISOTROPY_2X, Viewport.ANISOTROPY_4X, Viewport.ANISOTROPY_8X, Viewport.ANISOTROPY_16X, Viewport.ANISOTROPY_DISABLED,
 	][_quality] if _features.anisotropy else Viewport.ANISOTROPY_DISABLED
-	view.mesh_lod_threshold = [1.0, 1.0, 0.78, 0.0][_quality] if _features.high_geometry else 1.55
+	view.mesh_lod_threshold = 2.4 if _quality == Quality.KYLE else 1.55
+	if _features.high_geometry:
+		view.mesh_lod_threshold = [1.0, 1.0, 0.78, 0.0][_quality]
+
+
+func _apply_view_output(container: SubViewportContainer) -> void:
+	var pixelated := _quality == Quality.KYLE
+	var size := container.get_viewport_rect().size
+	var ratio := maxf(size.x / PIXEL_VIEW_SIZE.x, size.y / PIXEL_VIEW_SIZE.y)
+	container.stretch_shrink = maxi(2, ceili(ratio)) if pixelated else 1
+	container.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if pixelated else CanvasItem.TEXTURE_FILTER_PARENT_NODE
 
 
 func _apply_world_quality(split: bool) -> void:
 	_world_quality = _quality
 	_world_split = split
-	var performance := _quality == Quality.PERFORMANCE
-	var high := _quality >= Quality.HIGH
+	var pixelated := _quality == Quality.KYLE
+	var performance := _quality == Quality.PERFORMANCE or pixelated
+	var high := _quality in [Quality.HIGH, Quality.ULTRA]
 	var ultra := _quality == Quality.ULTRA
 	var photo_detail := (1.0 if ultra else 0.65) if _features.photo_materials else 0.0
 	RenderingServer.global_shader_parameter_set(&"campus_photo_quality", photo_detail)
+	_sky_material.set_shader_parameter("simple_sky", pixelated)
 	_sky_material.set_shader_parameter("reflect_clouds", high and _features.reflections)
 	_environment.sky.radiance_size = Sky.RADIANCE_SIZE_256 if ultra else (Sky.RADIANCE_SIZE_128 if high else Sky.RADIANCE_SIZE_64)
 	_apply_daylight()
@@ -356,14 +384,14 @@ func _apply_world_quality(split: bool) -> void:
 	_sun.shadow_enabled = _features.shadows
 	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if near_shadows else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	var shadow_ranges := [62.0, 95.0, 110.0, 130.0] if split else [78.0, 115.0, 140.0, 170.0]
-	_sun.directional_shadow_max_distance = shadow_ranges[_quality]
+	_sun.directional_shadow_max_distance = shadow_ranges[Quality.PERFORMANCE if pixelated else _quality]
 	_sun.directional_shadow_split_1 = 0.17 if split else (0.135 if performance else 0.075)
 	_sun.shadow_bias = 0.035 if high else 0.055
 	_sun.shadow_normal_bias = 0.65 if high else 0.94
 	var soft_shadows: bool = _forward_plus and _features.soft_shadows
 	# The shared low-cost filter still softens shadows without PCSS in split-screen.
 	_sun.light_angular_distance = 0.53 if soft_shadows and not split else 0.0
-	_environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY if _forward_plus else Environment.AMBIENT_SOURCE_COLOR
+	_environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY if _forward_plus and not pixelated else Environment.AMBIENT_SOURCE_COLOR
 	_environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY if _features.reflections else Environment.REFLECTION_SOURCE_DISABLED
 	_environment.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	_environment.tonemap_exposure = 1.0

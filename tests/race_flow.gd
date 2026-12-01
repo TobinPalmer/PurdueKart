@@ -264,7 +264,21 @@ func run():
 		and last_course.get_global_rect().end.y < play_mode.get_global_rect().position.y, "Course buttons fit above Play Mode")
 	check(game.graphics_quality == 3, "Fresh graphics settings default to Ultra")
 	game.ui._show_graphics(false)
+	var pixel_preset := preload("res://presentation.gd").Quality.KYLE
+	game.ui._choose_graphics(pixel_preset)
+	var preview: SubViewport = game.cameras[0].get_viewport()
+	var output := preview.get_parent() as SubViewportContainer
+	var pixel_settings := ConfigFile.new()
+	check(game.graphics_quality == pixel_preset and game.ui._graphics_quality == pixel_preset
+		and pixel_settings.load(graphics_path) == OK and pixel_settings.get_value("graphics", "quality") == pixel_preset,
+		"Kyle's Computer Mode applies live and saves its preset ID")
+	check(output.stretch_shrink >= 2 and output.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST
+		and preview.scaling_3d_scale == 1.0 and preview.msaa_3d == Viewport.MSAA_DISABLED
+		and not game.presentation._sun.shadow_enabled and not game.race_world.environment.glow_enabled,
+		"Kyle's Computer Mode renders fewer pixels with nearest sampling and lighter lighting")
 	game.ui._choose_graphics(1)
+	check(output.stretch_shrink == 1 and output.texture_filter == CanvasItem.TEXTURE_FILTER_PARENT_NODE,
+		"Leaving Kyle's Computer Mode restores normal viewport output")
 	game.ui._choose_graphics(3)
 	check(game.graphics_quality == 3 and game.ui._graphics_quality == 3, "Ultra applies live from the graphics dialog")
 	game.ui._choose_graphics_feature("distance_haze", false)

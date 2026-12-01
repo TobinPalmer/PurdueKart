@@ -306,17 +306,17 @@ func _load_graphics_quality() -> void:
 	var saved := ConfigFile.new()
 	if not graphics_path.is_empty() and saved.load(graphics_path) == OK:
 		var value: Variant = saved.get_value("graphics", "quality", graphics_quality)
-		if value is int and value >= 0 and value <= 3:
+		if value is int and Presentation.Quality.values().has(value):
 			graphics_quality = value
 		var features: Variant = saved.get_value("graphics", "features", {})
-		if features is Dictionary:
+		if features is Dictionary and graphics_quality != Presentation.Quality.KYLE:
 			for key: String in presentation.get_feature_defaults(graphics_quality):
 				if features.get(key) is bool:
 					graphics_overrides[key] = features[key]
 	presentation.set_quality(graphics_quality, cameras, graphics_overrides)
 
 func set_graphics_quality(value: int) -> void:
-	if value < 0 or value > 3 or (value == graphics_quality and graphics_overrides.is_empty()):
+	if not Presentation.Quality.values().has(value) or (value == graphics_quality and graphics_overrides.is_empty()):
 		return
 	graphics_quality = value
 	graphics_overrides.clear()
@@ -324,7 +324,7 @@ func set_graphics_quality(value: int) -> void:
 
 func set_graphics_feature(key: String, enabled: bool) -> void:
 	var defaults: Dictionary = presentation.get_feature_defaults(graphics_quality)
-	if not defaults.has(key) or not presentation.supports_feature(key):
+	if graphics_quality == Presentation.Quality.KYLE or not defaults.has(key) or not presentation.supports_feature(key):
 		return
 	if enabled == defaults[key]:
 		graphics_overrides.erase(key)
