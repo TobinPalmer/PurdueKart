@@ -1,11 +1,8 @@
-name: Build desktop packages
+name: Build and publish game
 
 on:
   push:
     branches: ['**']
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
   workflow_dispatch:
 
 permissions:
@@ -17,7 +14,7 @@ env:
 jobs:
   export:
     concurrency:
-      group: desktop-build-${{ github.ref }}
+      group: game-build-${{ github.ref }}
       cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -31,7 +28,7 @@ jobs:
           path: |
             ~/.local/bin/campus-circuit-godot
             ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable
-          key: godot-linux-desktop-${{ env.GODOT_VERSION }}-v1
+          key: godot-linux-exports-${{ env.GODOT_VERSION }}-v1
 
       - name: Install Godot and release templates
         if: steps.godot-cache.outputs.cache-hit != 'true'
@@ -46,16 +43,17 @@ jobs:
           unzip -q godot.zip
           install -m 755 "${release}_linux.x86_64" "$HOME/.local/bin/campus-circuit-godot"
           curl --fail --location --retry 3 --silent --show-error -o templates.tpz "$base_url/${release}_export_templates.tpz"
-          unzip -jq templates.tpz 'templates/windows_release_x86_64*.exe' 'templates/macos.zip' -d "$templates"
+          unzip -jq templates.tpz 'templates/windows_release_x86_64*.exe' 'templates/macos.zip' 'templates/web_release.zip' -d "$templates"
           rm godot.zip templates.tpz
 
-      - name: Import project and export both platforms
+      - name: Import project and export desktop and Web builds
         shell: bash
         run: |
           godot="$HOME/.local/bin/campus-circuit-godot"
           packages="$RUNNER_TEMP/packages"
           windows="$RUNNER_TEMP/windows"
-          mkdir -p "$packages" "$windows"
+          web="$RUNNER_TEMP/web"
+          mkdir -p "$packages" "$windows" "$web"
           "$godot" --headless --path . --editor --import --quit
           "$godot" --headless --path . --export-release 'Windows Desktop' "$windows/Campus Circuit.exe"
           "$godot" --headless --path . --export-release 'macOS Universal' "$packages/Campus-Circuit-macOS-universal.zip"
@@ -63,11 +61,17 @@ jobs:
           test -s "$windows/Campus Circuit.pck"
           zip -j "$packages/Campus-Circuit-Windows-x86_64.zip" "$windows/Campus Circuit.exe" "$windows/Campus Circuit.pck"
           unzip -tq "$packages/Campus-Circuit-macOS-universal.zip"
+          "$godot" --headless --path . --export-release Web "$web/index.html"
+          test -s "$web/index.html"
+          test -s "$web/index.wasm"
+          test -s "$web/index.pck"
+          cp web/vercel.json "$web/"
+          (cd "$web" && zip -r "$packages/Campus-Circuit-Web.zip" .)
 
-      - name: Upload desktop packages
+      - name: Upload game packages
         uses: actions/upload-artifact@v6
         with:
-          name: Campus-Circuit-desktop-packages
+          name: Campus-Circuit-packages
           path: ${{ runner.temp }}/packages/*.zip
           if-no-files-found: error
           compression-level: 0
@@ -86,10 +90,11 @@ jobs:
     steps:
       - uses: actions/download-artifact@v7
         with:
-          name: Campus-Circuit-desktop-packages
+          name: Campus-Circuit-packages
           path: packages
 
       - name: Publish the development release
+        id: release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -97,7 +102,7 @@ jobs:
           BUILD_SHA: ${{ github.sha }}
         run: |
           tag=desktop-latest
-          notes="Automated desktop build from commit \`$BUILD_SHA\`."
+          notes="$(printf 'Automated build from commit `%s`.\n\n[Play the latest hosted Web build](https://campus-circuit-two.vercel.app).\n' "$BUILD_SHA")"
           if gh release view "$tag" >/dev/null 2>&1; then
             current_sha="$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha)"
             if [[ "$current_sha" != "$BUILD_SHA" ]]; then
@@ -114,3 +119,20 @@ jobs:
             gh release create "$tag" packages/*.zip --target "$BUILD_SHA" \
               --title 'Latest development build' --notes "$notes" --prerelease
           fi
+          echo "updated=true" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy the Web build to Vercel
+        if: steps.release.outputs.updated == 'true'
+        shell: bash
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+        run: |
+          : "${VERCEL_TOKEN:?Set the VERCEL_TOKEN Actions secret}"
+          : "${VERCEL_ORG_ID:?Set the VERCEL_ORG_ID Actions variable}"
+          : "${VERCEL_PROJECT_ID:?Set the VERCEL_PROJECT_ID Actions variable}"
+          web="$RUNNER_TEMP/web"
+          mkdir -p "$web"
+          unzip -q packages/Campus-Circuit-Web.zip -d "$web"
+          npx --yes vercel@68.0.0 deploy --cwd "$web" --prod --yes --token "$VERCEL_TOKEN"

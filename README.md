@@ -145,17 +145,19 @@ For a LAN race, run the same game version on both computers. Choose **Host** on 
 
 Press **Escape** to leave the address dialog or cancel a pending connection.
 
-## Automated desktop builds
+## Automated builds and releases
 
-Each successful desktop build on the default branch updates the [latest development release](https://github.com/TobinPalmer/PurdueKart/releases/tag/desktop-latest) with both ZIPs. The release notes identify the commit used for the build.
+Every push runs **Build and publish game** on GitHub Actions. Download the Windows x86-64, universal macOS, and Web ZIPs from the **Campus-Circuit-packages** artifact. Artifacts are kept for 14 days. A new push cancels any older export in progress on the same branch. You can also run the workflow manually.
 
-Push a commit that changes the project, then open **Actions → Build desktop packages** on GitHub. Download **Campus-Circuit-desktop-packages** from the run for Windows x86-64 and universal macOS ZIPs. Packages are kept for 14 days. The workflow skips documentation-only pushes and cancels an older build when you push again to the same branch. You can also run it manually from the Actions tab.
+Successful builds on the default branch update the [latest development release](https://github.com/TobinPalmer/PurdueKart/releases/tag/desktop-latest) with all three ZIPs and deploy that build's Web ZIP to Vercel. The release notes identify the commit and link to the hosted game.
+
+Deployment uses the `VERCEL_TOKEN` Actions secret and the `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` Actions variables.
 
 ## Web build
 
 [Play Campus Circuit in your browser](https://campus-circuit-two.vercel.app). The browser build starts on **Performance** for new players. The LAN menu is available for testing, and LAN races currently require the desktop build.
 
-To redeploy, install the Godot 4.7.2 Web export templates, export into an empty directory, and deploy only those files with the Vercel CLI.
+To redeploy manually, install the Godot 4.7.2 Web export templates, export into an empty directory, and deploy only those files with the Vercel CLI.
 
 ```sh
 mkdir -p build/web
