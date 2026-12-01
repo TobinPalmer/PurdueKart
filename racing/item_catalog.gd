@@ -204,7 +204,9 @@ static func trailing_count(item: String, charges: int) -> int:
 
 static func trailing_offset(index: int, count: int) -> Vector3:
 	var across := float(index) - float(count - 1) * 0.5
-	return Vector3(across * 1.00, 0.29, -2.24 + absf(across) * 0.23)
+	if count == 1:
+		return Vector3(0.0, 0.42, -2.28)
+	return Vector3(across * 1.46, 0.68, -2.67 + absf(across) * 0.26)
 
 
 ## Call on the race authority. Use a stable event seed and driver ID, and

@@ -1270,20 +1270,25 @@ func _build_course_structures(course: int) -> void:
 	var masonry := _surface_material("Course retaining masonry", Color("#9a745a") if course == 0
 		else Color("#a38f70"), Finish.BRICK if course == 0 else Finish.LIMESTONE)
 	if trench.x >= 0:
-		_build_underpass(trench, masonry)
+		_build_underpass(trench, masonry, course == CAMPUS_COURSE_COUNT + 1)
 	_build_embankments(course, masonry)
 	if flight.x >= 0:
 		_build_flight()
 	_build_course_pads()
 
 
-func _build_underpass(trench: Vector4i, masonry: Material) -> void:
+func _build_underpass(trench: Vector4i, masonry: Material, foundry := false) -> void:
 	var tunnel_edge := _surface()
+	var safety_band := _surface() if foundry else null
 	var roof_underside := _surface()
 	var roof_ground := _surface()
 	var steel := _material("Course works galvanized steel", Color("#465459"))
-	var amber := _material("Underpass fixture", Color("#ffd897"), 1.05)
-	var deep := _material("Underpass underside", Color("#4e4740"))
+	var fixture := _material("Foundry batten", Color("#fde0a7"), 0.62) if foundry \
+		else _material("Underpass fixture", Color("#ffd897"), 1.05)
+	var deep := _material("Foundry soffit", Color("#263235")) if foundry \
+		else _material("Underpass underside", Color("#4e4740"))
+	if foundry:
+		masonry = _surface_material("Foundry poured-concrete walls", Color("#818c84"), Finish.PAVING)
 	for i in range(trench.x, trench.w):
 		var a := route[i]
 		var b := route[i + 1]
@@ -1298,6 +1303,10 @@ func _build_underpass(trench: Vector4i, masonry: Material) -> void:
 				_quad(tunnel_edge, floor_b, floor_a, top_a, top_b)
 			else:
 				_quad(tunnel_edge, floor_a, floor_b, top_b, top_a)
+			if foundry:
+				var mark_a := top_a - _track_side(i) * sign_value * 0.03 - Vector3.UP * 0.24
+				var mark_b := top_b - _track_side(i + 1) * sign_value * 0.03 - Vector3.UP * 0.24
+				_quad(safety_band, mark_a, mark_b, mark_b + Vector3.UP * 0.12, mark_a + Vector3.UP * 0.12)
 		if i < trench.y or i >= trench.z:
 			continue
 		var roof_a := Vector3(a.x, -0.36, a.z)
@@ -1309,25 +1318,54 @@ func _build_underpass(trench: Vector4i, masonry: Material) -> void:
 			var forward := a.direction_to(b)
 			var middle := Vector3(a.x, -0.39, a.z).lerp(Vector3(b.x, -0.39, b.z), 0.5)
 			var direction := atan2(forward.x, forward.z)
-			_oriented_box(middle, Vector3(3.25, 0.09, 0.21), amber, direction)
+			_oriented_box(middle, Vector3(3.25, 0.09, 0.21), fixture, direction)
 			var light := OmniLight3D.new()
 			light.light_color = Color("#ffddb5")
-			light.light_energy = 2.6
-			light.omni_range = 13.5
+			light.light_energy = 0.85 if foundry else 2.6
+			light.omni_range = 8.0 if foundry else 13.5
+			if foundry:
+				light.light_volumetric_fog_energy = 0.0
 			_content.add_child(light)
 			light.position = middle - Vector3.UP * 0.32
 	_mesh_node(tunnel_edge.commit(), masonry).name = "Underpass retaining walls"
+	if foundry:
+		_mesh_node(safety_band.commit(), _material("Foundry safety yellow", Color("#edb84a"), 0.10)).name = "Foundry wall markings"
 	var ceiling := roof_underside.commit()
 	_mesh_node(ceiling, deep).name = "Underpass ceiling"
 	_mesh_collision(ceiling, "Underpass camera ceiling", CAMERA_LAYER)
-	_mesh_node(roof_ground.commit(), _surface_material("Underpass lawn above", Color("#3b6334"), Finish.TURF)).name = "Underpass ground cover"
+	var roof_finish := _surface_material("Foundry service deck", Color("#555f5d"), Finish.PAVING) if foundry \
+		else _surface_material("Underpass lawn above", Color("#3b6334"), Finish.TURF)
+	_mesh_node(roof_ground.commit(), roof_finish).name = "Underpass ground cover"
 	var portal := route[trench.y]
 	var portal_forward := route[trench.y].direction_to(route[trench.y + 1])
 	var portal_heading := atan2(portal_forward.x, portal_forward.z)
 	var lintel := Vector3(portal.x, -0.28, portal.z)
+	if foundry:
+		_build_foundry_portal(lintel, portal_heading, route_widths[trench.y])
+		return
 	_oriented_box(lintel, Vector3(route_widths[trench.y] * 2.0 + 0.8, 0.70, 0.38), steel, portal_heading)
 	_label(_course_data.tunnel_name,
 		lintel - portal_forward * 0.21, -portal_forward, 0.024)
+
+
+func _build_foundry_portal(lintel: Vector3, heading: float, half_width: float) -> void:
+	var forward := Vector3(sin(heading), 0.0, cos(heading))
+	var across := Vector3(forward.z, 0.0, -forward.x)
+	var frame := _material("Foundry portal frame", Color("#34454a"))
+	var enamel := _material("Foundry sign enamel", Color("#203438"))
+	var trim := _material("Foundry safety yellow", Color("#edb84a"), 0.10)
+	var edge := half_width + 0.25
+	_oriented_box(lintel, Vector3(edge * 2.0 + 0.65, 0.76, 0.55), frame, heading)
+	_oriented_box(lintel + Vector3.UP * 0.32, Vector3(edge * 2.0 + 0.69, 0.12, 0.70), trim, heading)
+	_oriented_box(lintel - forward * 0.30, Vector3(minf(edge * 1.75, 8.8), 0.46, 0.12), enamel, heading)
+	_label(_course_data.tunnel_name, lintel - forward * 0.37, -forward, 0.020)
+	for side: float in [-1.0, 1.0]:
+		var jamb := lintel + across * (edge * side) - forward * 0.10
+		_oriented_box(jamb - Vector3.UP * 1.06, Vector3(0.29, 2.45, 0.50), frame, heading)
+		for stripe in 3:
+			var slab := _oriented_box(jamb - forward * 0.28 - Vector3.UP * (0.70 + stripe * 0.27),
+				Vector3(0.27, 0.10, 0.05), trim, heading)
+			slab.rotate_object_local(Vector3.BACK, 0.32 * side)
 
 
 func _build_embankments(course: int, masonry: Material) -> void:

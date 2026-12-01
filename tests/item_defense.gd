@@ -67,12 +67,14 @@ func _check_trailing_items(game: Node) -> void:
 	var forward := Vector3(sin(driver.heading), 0.0, cos(driver.heading))
 	_check(driver.item_trailed and driver._held_item._model.get_child_count() == 3
 		and game.item_field.presentation_snapshot().is_empty(),
-		"Holding E trails all three physical charges without firing")
+		"Holding U trails all three physical charges without firing")
 	for prop in driver._held_item._model.get_children():
 		_check((prop.global_position - driver.global_position).dot(forward) < -1.0,
 			"Each displayed charge follows behind the kart")
-	for kind in [Kind.RICOCHET, Kind.FORWARD_SEEKER, Kind.STRAIGHT, Kind.RETURN_DISC]:
-		game.item_field.spawn(kind, 1, anchor - forward * 0.15, forward)
+	for index in 3:
+		var charge: Vector3 = driver.global_transform * Kart.ItemCatalog.trailing_offset(index, 3)
+		game.item_field.spawn(Kind.RICOCHET, 1, charge - forward * 0.15, forward)
+	game.item_field.spawn(Kind.RETURN_DISC, 1, anchor - forward * 0.15, forward)
 	# The disc needs a live owner. Place it clear of the contact.
 	var owner = game.karts[1]
 	owner.global_position = driver.global_position - forward * 20.0

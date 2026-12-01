@@ -129,6 +129,7 @@ var item_name := ""
 var reserve_item_name := ""
 var item_charges := 0
 var item_trailed := false
+var _item_hold_claimed := false
 var ranked_items := false
 var pickup_place := 1
 var pickup_field_size := 6
@@ -311,6 +312,7 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_m
 	reserve_item_name = ""
 	item_charges = 0
 	item_trailed = false
+	_item_hold_claimed = false
 	item_requested = false
 	item_guard = 0.0
 	item_use_time = 0.0
@@ -457,6 +459,8 @@ func use_item_charge() -> void:
 
 
 func update_item_input(pressed: bool, held: bool) -> bool:
+	if pressed or not held:
+		_item_hold_claimed = false
 	if item_autopilot > 0.0:
 		return false
 	if item_trailed:
@@ -464,9 +468,12 @@ func update_item_input(pressed: bool, held: bool) -> bool:
 			return false
 		item_trailed = false
 		return true
-	if pressed and held and ItemCatalog.trailing_role(item_name, item_charges) != ItemCatalog.Role.NONE:
+	if held and not _item_hold_claimed and ItemCatalog.trailing_role(item_name, item_charges) != ItemCatalog.Role.NONE:
+		_item_hold_claimed = true
 		item_trailed = true
 		return false
+	if held and pressed and not item_name.is_empty():
+		_item_hold_claimed = true
 	return pressed
 
 
