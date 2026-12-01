@@ -68,7 +68,7 @@ An incoming shell shows an item badge near the bottom of your view and a red rin
 
 The mix gives each chassis its own engine tone and places nearby karts and impacts in stereo. Listen for drift charge, boost strips, glider deployment, wrong-way alerts, and the item roulette. Fanfares and warnings briefly lower the music. The new effects are synthesized from original designs using the render scripts in `sound/`.
 
-Press **M** to toggle the soundtrack. Each course saves its best race time locally.
+Press **M** to toggle the soundtrack. Press **F3** to toggle the frame-rate counter. Each course saves its best race time locally.
 
 Open **Handling** from the main menu or pause screen to adjust steering speed, drift turn speed, and how much speed you retain in a slide. Each setting runs from 60% to 140% and saves on your device. Steering at the new 100% feels like the former 80%. In LAN play, the host applies each driver’s settings to their own kart.
 

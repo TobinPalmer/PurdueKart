@@ -87,6 +87,8 @@ void fragment() {
 """
 
 var _screen: Control
+var _fps_counter: Label
+var _fps_refresh := 0.0
 var _content: Control
 var _backdrop: Rect2
 var _overlay: Control
@@ -526,6 +528,13 @@ func _ready() -> void:
 	_screen.theme = _theme
 	_screen.size = SIZE
 	add_child(_screen)
+	_fps_counter = _text(_screen, "", Rect2(0, 0, 82, 22), 14, PAPER, _label_font)
+	_fps_counter.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_fps_counter.add_theme_constant_override("outline_size", 4)
+	_fps_counter.add_theme_color_override("font_outline_color", INK)
+	_fps_counter.z_index = 5
+	_fps_counter.hide()
+	set_process(false)
 	get_viewport().size_changed.connect(_resize)
 	_resize()
 
@@ -567,6 +576,7 @@ func _resize() -> void:
 		_resize_backdrop(_curtain)
 	if _page == "race":
 		_layout_race(safe)
+	_layout_fps_counter(safe)
 	if _page == "menu" and _portrait_menu != portrait and not is_instance_valid(_overlay):
 		var focused := get_viewport().gui_get_focus_owner()
 		_render_menu(str(focused.name) if focused else "")
@@ -1574,7 +1584,32 @@ func banner(value: String) -> void:
 			pulse.tween_property(message, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
+func _layout_fps_counter(safe: Rect2) -> void:
+	var safe_top_right := (Vector2(safe.end.x, safe.position.y) - _screen.position) / _screen.scale
+	var corner := safe_top_right + Vector2(-8, 2)
+	if _page == "race" and not _hud.is_empty():
+		# Share the top-right corner with the race clock without covering it.
+		var clock: Control = _hud[1 if _hud.size() == 4 else 0].time.get_parent()
+		corner = clock.position + Vector2(-8, (clock.size.y - _fps_counter.size.y) / 2.0)
+	_fps_counter.position = corner - Vector2(_fps_counter.size.x, 0)
+
+
+func _process(delta: float) -> void:
+	_fps_refresh -= delta
+	if _fps_refresh <= 0.0:
+		_fps_counter.text = "%d FPS" % Engine.get_frames_per_second()
+		_fps_refresh = 0.25
+
+
 func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.keycode == KEY_F3 and event.pressed and not event.echo:
+		_fps_counter.visible = not _fps_counter.visible
+		set_process(_fps_counter.visible)
+		if _fps_counter.visible:
+			_fps_refresh = 0.0
+			_process(0.0)
+		get_viewport().set_input_as_handled()
+		return
 	if not _cancel_dialog.is_valid():
 		return
 	var controller_back: bool = event is InputEventJoypadButton and event.button_index == JOY_BUTTON_B and event.pressed
