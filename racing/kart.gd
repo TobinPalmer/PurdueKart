@@ -85,7 +85,7 @@ const DRIFT_MIN_INPUT := 0.18
 const DRIFT_VELOCITY_TURN_RATE := 1.14
 enum BotSkill { ROOKIE, STANDARD, EXPERT }
 
-const BOT_PACE_MULTIPLIERS := [0.88, 0.94, 0.99]
+const BOT_CATCHUP_ACCELERATION := 0.08
 const BOT_LINE_ERROR := [0.42, 0.15, 0.0]
 const BOT_DRIFT_ENTRY := [0.37, 0.24, 0.21]
 const BOT_TRICK_HEIGHT := [0.92, 0.85, 0.55]
@@ -196,6 +196,7 @@ var _air_visual: Node3D
 var _grade_pitch := 0.0
 var _bot := false
 var bot_skill: BotSkill = BotSkill.STANDARD
+var _bot_catchup := 0.0
 var _grid := 0
 var _bot_lane := 0
 var _start_lane := 0
@@ -283,6 +284,7 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_m
 	_grid = grid
 	_bot = bot
 	bot_skill = BotSkill.STANDARD
+	_bot_catchup = 0.0
 	_driver_model = driver_model if driver_model >= 0 and driver_model < DriverRoster.TOTAL else posmod(grid, DriverRoster.BUILTIN_COUNT)
 	_chassis = chassis if KartCatalog.valid_chassis(chassis) else KartCatalog.TEAM_KART
 	_chassis_stats = KartCatalog.stats_for(_chassis, _driver_model)
@@ -921,9 +923,7 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	elif not drifting:
 		drift_charge = 0.0
 
-	var speed_limit := BOOST_SPEED if boost_time > 0.0 else TOP_SPEED * _chassis_stats.x + coins * COIN_SPEED
-	if _bot or finished:
-		speed_limit *= _bot_pace_scale()
+	var speed_limit := _power_speed_limit()
 	var speed_modifier := 0.88 if _draft_drag_time > 0.0 else 1.0
 	if item_stagger > 0.0:
 		speed_modifier *= lerpf(0.61, 1.0, spin_control) if spinning else 0.61
@@ -952,9 +952,8 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 		var acceleration := 25.0 if boost_time > 0.0 else 13.0 * _chassis_stats.y
 		if launch_bog_time > 0.0 and boost_time <= 0.0:
 			acceleration *= 0.16
-		if _bot and not battle_mode and total_time < 2.2 and boost_time <= 0.0:
-			# Different reactions off the line stretch the pack before it converges.
-			acceleration *= lerpf(0.78, 1.0, float(bot_skill) / BotSkill.EXPERT)
+		if _bot and not finished and on_road and not _airborne() and boost_time <= 0.0:
+			acceleration *= 1.0 + _bot_catchup * BOT_CATCHUP_ACCELERATION
 		speed = move_toward(speed, speed_limit * maxf(throttle, boost_floor),
 			drive_dt * acceleration)
 	else:
@@ -1095,6 +1094,8 @@ func _drive_bot(dt: float) -> Vector4:
 	var lane_costs := Vector3(absf(-1.0 - preferred), float(absi(preferred)), absf(1.0 - preferred)) * 0.24
 	lane_costs[preferred + 1] -= launch_weight * 2.1
 	var following_pace := 1.0
+	# A slipstream pass still uses the boost to close up while moving into the passing lane.
+	var following_limit := _normal_speed_limit() if attempting_pass else _power_speed_limit()
 	var can_draft := false
 	var clear_ahead := true
 	var field := get_parent()
@@ -1130,7 +1131,7 @@ func _drive_bot(dt: float) -> Vector4:
 			if gap < (9.0 if leaving_headway else 8.0):
 				var headway := 4.7 if leaving_headway else 3.6
 				var following_speed := maxf(5.0, rival.speed + (gap - headway) * 1.5)
-				following_pace = minf(following_pace, following_speed / (TOP_SPEED * _bot_pace_scale()))
+				following_pace = minf(following_pace, following_speed / following_limit)
 
 	# Favor the current line until another has enough room to justify moving.
 	lane_costs[_bot_lane + 1] -= 0.37
@@ -1160,6 +1161,10 @@ func _drive_bot(dt: float) -> Vector4:
 	var steer := clampf(turn * 2.45, -1.0, 1.0)
 	var rhythm := sin(progress * 0.021 + _grid * 2.13) * 0.045
 	var pace := clampf(0.99 + rhythm - maxf(absf(turn) * 0.48, bend * 0.42) - edge_risk * 0.23, 0.28, 1.0)
+	if _bot_catchup > 0.0 and boost_time <= 0.0 and not _airborne():
+		var safe_line := (1.0 - smoothstep(0.06, 0.28, absf(turn))) \
+			* (1.0 - smoothstep(0.10, 0.40, bend)) * (1.0 - edge_risk)
+		pace = lerpf(pace, 1.0, _bot_catchup * safe_line)
 	if attempting_pass and boost_time > 0.0 and _draft_pass_time > 0.0 and edge_risk < 0.05 and absf(turn) < 0.22:
 		pace = maxf(pace, 1.0 - bend * 0.55)
 	pace = minf(pace, following_pace)
@@ -1197,11 +1202,18 @@ func _preferred_bot_lane() -> int:
 	return -1 if _grid % 2 == 0 else 1
 
 
-func _bot_pace_scale() -> float:
-	if battle_mode:
-		return 0.94 + (_grid % 5) * 0.015
-	var skill_multiplier: float = BOT_PACE_MULTIPLIERS[bot_skill]
-	return (1.04 + (_grid % 5) * 0.015) * skill_multiplier
+func _power_speed_limit() -> float:
+	return BOOST_SPEED if boost_time > 0.0 else _normal_speed_limit()
+
+
+func _normal_speed_limit() -> float:
+	return TOP_SPEED * _chassis_stats.x + coins * COIN_SPEED
+
+
+func update_bot_catchup(gap: float, dt: float) -> void:
+	# Gap widens the throttle assist gradually. The normal garage speed cap still applies.
+	var target := smoothstep(12.0, 65.0, gap) if _bot and not finished and not battle_mode else 0.0
+	_bot_catchup = move_toward(_bot_catchup, target, dt * 0.55)
 
 
 func _bot_wants_trick(steer: float) -> bool:

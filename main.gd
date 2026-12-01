@@ -601,7 +601,8 @@ func _start_event(index: int, human_count: int) -> void:
 		kart.scale = Vector3.ONE * Kart.RACE_BODY_SCALE
 		world.add_child(kart)
 		kart.road_half_width = width
-		var chassis := loadouts[2 * i] if i < players else KartCatalog.TEAM_KART
+		# CPU karts use the garage stats for the chassis and driver shown on the grid.
+		var chassis := loadouts[2 * i] if i < players else i % KartCatalog.TEAM_CHASSIS_COUNT
 		var paint: Color = KartCatalog.paint_for(loadouts[2 * i + 1], PAINT[i]) if i < players else PAINT[i]
 		kart.setup(route, i, paint, i >= players, 0, 0, driver_ids[i], chassis)
 		var landing: int = -1 if in_battle else campus.flight.y
@@ -1123,6 +1124,8 @@ func _step_race(dt: float, wall_dt: float) -> void:
 	var in_battle := battle.rules.get_mode() >= 0
 	var in_prix := _championship.get_race_index() >= 0
 	elapsed += wall_dt
+	if not in_battle and not _time_trial:
+		_update_bot_catchup(wall_dt)
 	if go_timer > 0:
 		go_timer -= wall_dt
 		if go_timer <= 0: ui.banner("")
@@ -1232,6 +1235,18 @@ func _step_race(dt: float, wall_dt: float) -> void:
 		end_race()
 	elif not in_battle and not in_prix and finish_times.has(0) and (players == 1 or finish_times.has(1)):
 		end_race()
+
+
+func _update_bot_catchup(dt: float) -> void:
+	var human_lead := -INF
+	if elapsed > 2.0:
+		for i in mini(players, karts.size()):
+			var kart = karts[i]
+			if not kart.finished and not kart._bot:
+				human_lead = maxf(human_lead, kart.progress)
+	for i in range(players, karts.size()):
+		var kart = karts[i]
+		kart.update_bot_catchup(human_lead - kart.progress, dt)
 
 
 func _finish_crossing_time(kart, before: float, dt: float) -> float:

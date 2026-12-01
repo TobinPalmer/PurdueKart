@@ -498,7 +498,8 @@ func _check_bot_draft_pass() -> bool:
 		var used_wake := false
 		var chose_open_side := false
 		var touched_rail := false
-		for tick in 120:
+		# The obstructed pass takes longer at the shared boost speed.
+		for tick in 155:
 			var time := float(tick + 1) * STEP
 			_stage_kart(rival, 37.0 + time * 22.7, 0.0, 22.7)
 			_stage_kart(blocker, 30.9 + time * 23.6, -1.85, 23.6)
@@ -528,14 +529,12 @@ func _check_bot_skill() -> bool:
 	var kart := Kart.new()
 	root.add_child(kart)
 	kart.setup(route, 2, Color.ORANGE, true)
-	var previous_pace := 0.0
+	var speed_limit := kart._power_speed_limit()
 	var tricks := []
 	var passed := true
 	for skill in Kart.BotSkill.values():
 		kart.bot_skill = skill
-		var pace := kart._bot_pace_scale()
-		passed = _check(pace > previous_pace, "Higher AI skill raises racing pace") and passed
-		previous_pace = pace
+		passed = _check(kart._power_speed_limit() == speed_limit, "AI skill leaves the chassis speed limit alone") and passed
 		var attempts := 0
 		for device in Kart.BotSkill.size():
 			kart._clear_flight()
