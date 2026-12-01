@@ -145,6 +145,8 @@ Press **Escape** to leave the address dialog or cancel a pending connection.
 
 ## Automated desktop builds
 
+Each successful desktop build on the default branch updates the [latest development release](https://github.com/TobinPalmer/PurdueKart/releases/tag/desktop-latest) with both ZIPs. The release notes identify the commit used for the build.
+
 Push a commit that changes the project, then open **Actions → Build desktop packages** on GitHub. Download **Campus-Circuit-desktop-packages** from the run for Windows x86-64 and universal macOS ZIPs. Packages are kept for 14 days. The workflow skips documentation-only pushes and cancels an older build when you push again to the same branch. You can also run it manually from the Actions tab.
 
 ## Windows build

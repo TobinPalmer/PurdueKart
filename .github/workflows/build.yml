@@ -11,15 +11,14 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: desktop-build-${{ github.ref }}
-  cancel-in-progress: true
-
 env:
   GODOT_VERSION: '4.7.2'
 
 jobs:
   export:
+    concurrency:
+      group: desktop-build-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -73,3 +72,45 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+
+  publish:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    needs: export
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: desktop-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: Campus-Circuit-desktop-packages
+          path: packages
+
+      - name: Publish the development release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUILD_SHA: ${{ github.sha }}
+        run: |
+          tag=desktop-latest
+          notes="Automated desktop build from commit \`$BUILD_SHA\`."
+          if gh release view "$tag" >/dev/null 2>&1; then
+            current_sha="$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha)"
+            if [[ "$current_sha" != "$BUILD_SHA" ]]; then
+              status="$(gh api "repos/$GH_REPO/compare/$BUILD_SHA...$current_sha" --jq .status)"
+              if [[ "$status" == ahead ]]; then
+                echo "A newer commit has already been published."
+                exit 0
+              fi
+            fi
+            gh release upload "$tag" packages/*.zip --clobber
+            gh api --method PATCH "repos/$GH_REPO/git/refs/tags/$tag" -f sha="$BUILD_SHA" -F force=true >/dev/null
+            gh release edit "$tag" --notes "$notes"
+          else
+            gh release create "$tag" packages/*.zip --target "$BUILD_SHA" \
+              --title 'Latest development build' --notes "$notes" --prerelease
+          fi
