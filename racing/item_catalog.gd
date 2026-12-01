@@ -188,7 +188,7 @@ static func roll(place: int, field_size: int, driver_id: int, draw_index: int, b
 		event_seed := 0, gap_metres := 0.0, elapsed := 0.0, held := "", ready_at := {}) -> String:
 	if battle:
 		return _roll_battle(driver_id, draw_index, event_seed)
-	var weights := race_weights(place, field_size, gap_metres, elapsed, held, ready_at)
+	var weights := race_weights(place, field_size, gap_metres, elapsed, held, ready_at, draw_index == 0)
 	var total := 0.0
 	for weight in weights:
 		total += weight
@@ -208,7 +208,7 @@ static func roll(place: int, field_size: int, driver_id: int, draw_index: int, b
 
 
 static func race_weights(place: int, field_size: int, gap_metres: float, elapsed: float,
-		held := "", ready_at := {}) -> PackedFloat64Array:
+		held := "", ready_at := {}, first_pickup := false) -> PackedFloat64Array:
 	var group := _race_group(place, field_size)
 	var distance := maxf(0.0, gap_metres) * GAP_UNITS_PER_METRE
 	var bucket := 0
@@ -223,7 +223,8 @@ static func race_weights(place: int, field_size: int, gap_metres: float, elapsed
 	var other_weight := 0.0
 	for index in weights.size():
 		var item: String = RaceWeights.ITEMS[index]
-		if elapsed < maxf(RaceWeights.UNLOCK_SECONDS[index], ready_at.get(item, 0.0)) or item in blocked:
+		if (first_pickup and index == bullet) or item in blocked \
+				or elapsed < maxf(RaceWeights.UNLOCK_SECONDS[index], ready_at.get(item, 0.0)):
 			weights[index] = 0.0
 		if index != bullet:
 			other_weight += weights[index]

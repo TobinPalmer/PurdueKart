@@ -113,6 +113,16 @@ func _ranked_pickups() -> void:
 		"The race-wide item cooldown reroutes that weight until it expires")
 	_expect(Catalog._race_group(0, 12) == 0 and Catalog._race_group(99, 12) == 4
 		and Catalog._race_group(2, 2) == 2, "The reference rank groups support smaller fields")
+	_expect(Catalog.race_weights(12, 12, 189.49, 100.0)[rocket] == 0.0
+		and Catalog.race_weights(12, 12, 189.51, 100.0)[rocket] > 0.0,
+		"At the same rank, the gap to first crosses the calculator's Bullet Bill threshold")
+	var rocket_after_first := false
+	for seed in range(1, 257):
+		var first := Catalog.roll(12, 12, 11, 0, false, seed, 700.0, 100.0)
+		_expect(first != "Pace Car", "Even a late first pickup cannot give Bullet Bill")
+		var second := Catalog.roll(12, 12, 11, 1, false, seed, 700.0, 100.0)
+		rocket_after_first = rocket_after_first or second == "Pace Car"
+	_expect(rocket_after_first, "Later eligible pickups can still give Bullet Bill")
 	var different_seed := false
 	for draw in 32:
 		var item := Catalog.roll(1, 12, 0, draw, false, 84)
