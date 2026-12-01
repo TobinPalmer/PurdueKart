@@ -93,7 +93,7 @@ var _selected_paints := PackedInt32Array([KartCatalog.TEAM_PAINT, KartCatalog.TE
 var handling_path := "user://handling.cfg"
 var handling := Vector3.ONE
 var graphics_path := "user://graphics.cfg"
-var graphics_quality := 3
+var graphics_quality := Presentation.Quality.PERFORMANCE if OS.has_feature("web") else Presentation.Quality.ULTRA
 var graphics_overrides := {}
 var _previous_frame_limit := -1
 var _time_trial := false
@@ -470,9 +470,11 @@ func open_menu():
 	state = "menu"
 	clear_karts()
 	clear_views()
-	load_course(course)
-	pads.show()
-	add_view()
+	# The browser menu uses the UI backdrop without building a 3D course.
+	if not OS.has_feature("web"):
+		load_course(course)
+		pads.show()
+		add_view()
 	ui.set_course_previews(campus.course_previews())
 	ui.show_menu(campus.titles)
 	audio.engine(0,false)
@@ -578,7 +580,8 @@ func _start_event(index: int, human_count: int) -> void:
 		load_course(course)
 	campus.visible = not in_battle
 	spectators.visible = not in_battle
-	pads.visible = not _time_trial and not in_battle
+	if is_instance_valid(pads):
+		pads.visible = not _time_trial and not in_battle
 	var route: PackedVector3Array = battle.arena.route if in_battle else campus.route
 	var width: float = (BattleRound.Arena.ROAD_HALF_WIDTH if in_battle else 4.75) * CourseRoute.WORLD_SCALE
 	var widths: PackedFloat32Array = battle.arena.route_widths if in_battle else campus.route_widths
@@ -1093,7 +1096,7 @@ func _physics_process(dt):
 			return
 		lan.publish(dt,state,elapsed,countdown,go_timer,finish_times,karts,item_field.presentation_snapshot())
 		lan.publish_coins(dt, coin_field.availability(), karts)
-	if state == "menu":
+	if state == "menu" and not cameras.is_empty():
 		menu_angle += dt * 0.08
 		var center:Vector3 = campus.route[0]
 		cameras[0].position = center + Vector3(36 * cos(menu_angle), 29, 36 * sin(menu_angle)) * CourseRoute.WORLD_SCALE

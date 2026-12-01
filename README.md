@@ -105,7 +105,7 @@ These three buildings are selected for full interior modeling. The first playabl
 
 ## Graphics
 
-Open **Graphics** from the main menu or pause screen. **Ultra** is the default on a fresh install and enables the supported lighting and image-quality options. **Performance** lowers 3D resolution and shadow quality. The panel has individual switches for lighting, atmospheric effects, photographic materials and sky, antialiasing, texture filtering, resolution, and geometry detail. Changes apply live and are saved on this device. Select a preset to restore its defaults.
+Open **Graphics** from the main menu or pause screen. **Ultra** is the default on a fresh desktop install and enables the supported lighting and image-quality options. **Performance** lowers 3D resolution and shadow quality. The panel has individual switches for lighting, atmospheric effects, photographic materials and sky, antialiasing, texture filtering, resolution, and geometry detail. Changes apply live and are saved on this device. Select a preset to restore its defaults.
 
 Forward+ supports ray-marched global illumination (SDFGI), screen-space reflections and indirect lighting, contact shading, and volumetric atmosphere. Godot 4.7.2 has no hardware ray-traced rendering mode. The graphics panel marks unavailable effects for the active renderer.
 
@@ -150,6 +150,23 @@ Press **Escape** to leave the address dialog or cancel a pending connection.
 Each successful desktop build on the default branch updates the [latest development release](https://github.com/TobinPalmer/PurdueKart/releases/tag/desktop-latest) with both ZIPs. The release notes identify the commit used for the build.
 
 Push a commit that changes the project, then open **Actions → Build desktop packages** on GitHub. Download **Campus-Circuit-desktop-packages** from the run for Windows x86-64 and universal macOS ZIPs. Packages are kept for 14 days. The workflow skips documentation-only pushes and cancels an older build when you push again to the same branch. You can also run it manually from the Actions tab.
+
+## Web build
+
+[Play Campus Circuit in your browser](https://campus-circuit-two.vercel.app). The browser build starts on **Performance** for new players. The LAN menu is available for testing, and LAN races currently require the desktop build.
+
+To redeploy, install the Godot 4.7.2 Web export templates, export into an empty directory, and deploy only those files with the Vercel CLI.
+
+```sh
+mkdir -p build/web
+godot --headless --path . --editor --import --quit
+godot --headless --path . --export-release Web build/web/index.html
+cp web/vercel.json build/web/
+npx vercel link --cwd build/web --project campus-circuit --yes
+npx vercel deploy --cwd build/web --prod --yes
+```
+
+The Vercel configuration sets the cross-origin isolation headers required by the threaded Web export.
 
 ## Windows build
 

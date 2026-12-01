@@ -219,8 +219,9 @@ func _update_cloud_time() -> void:
 func get_feature_defaults(quality: int) -> Dictionary:
 	var performance := quality == Quality.PERFORMANCE
 	var ultra := quality == Quality.ULTRA
+	var web_performance := performance and OS.has_feature("web")
 	return {
-		"shadows": true,
+		"shadows": not web_performance,
 		"local_shadows": ultra,
 		"soft_shadows": not performance,
 		"global_illumination": ultra,
@@ -233,7 +234,7 @@ func get_feature_defaults(quality: int) -> Dictionary:
 		"photographic_sky": ultra,
 		"photo_materials": quality >= Quality.HIGH,
 		"temporal_aa": ultra,
-		"spatial_aa": true,
+		"spatial_aa": not web_performance,
 		"film_tonemap": true,
 		"anisotropy": true,
 		"full_resolution": not performance,
