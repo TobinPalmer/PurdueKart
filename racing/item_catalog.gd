@@ -129,7 +129,7 @@ const PRESENTATION := {
 	Role.SEEKER: ["Send a glider after a rival", Color("#79e8ff"), ">"],
 	Role.LEADER_SEEKER: ["Strike the race leader from above", Color("#ff786c"), "!"],
 	Role.BLAST: ["Drop a timed blast", Color("#ffae68"), "*"],
-	Role.AUTOPILOT: ["Auto-steer with a boost", Color("#79e8ff"), ">>"],
+	Role.AUTOPILOT: ["Transform into a rocket, follow the course, and shove rivals aside", Color("#79e8ff"), ">>"],
 	Role.OBSCURE: ["Obscure rivals' view with dark smoke", Color("#c2bfce"), "..."],
 	Role.GLOBAL_SLOW: ["Slow every rival", Color("#ffae68"), "*"],
 	Role.IMMUNITY: ["Race faster and avoid hits while the star lasts", Color("#aeea86"), "+"],

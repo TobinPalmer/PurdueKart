@@ -1428,7 +1428,7 @@ func show_item_status(player: int, guard: float, obscured: float, stagger: float
 	if timers.y > 0.0:
 		indicators.append("SUPER STAR %ds" % ceili(timers.y / pace))
 	if timers.w > 0.0:
-		indicators.append("BULLET BILL %ds" % ceili(timers.w / pace))
+		indicators.append("BULLET BILL %ds" % ceili(timers.w))
 	if guard > 0.0 and timers.y <= 0.0 and timers.w <= 0.0:
 		indicators.append("PROTECTED %ds" % ceili(guard / pace))
 	if timers.z > 0.0:

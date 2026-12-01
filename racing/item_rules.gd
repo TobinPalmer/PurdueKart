@@ -69,10 +69,8 @@ static func release(field: Node3D, karts: Array, slot: int, on_hit: Callable, re
 				apply_mushroom(kart, role == ROLE.BOOST_RELAY)
 				kart.item_cooldown = 0.85
 			ROLE.AUTOPILOT:
-				kart.item_autopilot = 3.6
-				kart.item_guard = maxf(kart.item_guard, 3.6)
-				kart.boost_time = maxf(kart.boost_time, 3.6)
-				kart.item_cooldown = 3.6
+				kart.start_bullet_bill()
+				kart.item_cooldown = 0.35
 			ROLE.IMMUNITY:
 				kart.star_time = 3.4
 				kart.item_guard = maxf(kart.item_guard, kart.star_time)

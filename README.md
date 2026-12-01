@@ -60,6 +60,8 @@ Collect item boxes to hold up to two items. Tap **Use Item** to spend a charge. 
 
 The first-place item pool favors Coins, Bananas, and Green Shells, with a rarer Super Horn. Midfield drivers get more attacking items and boosts. Drivers at the back have the best odds for Bullet Bill, Golden Mushroom, and other catch-up items.
 
+**Bullet Bill** swaps the kart and driver for a rocket that follows the course and shoves rivals aside. It normally lasts eight seconds and can carry you through a bend or glider section for up to twelve seconds. It slows toward your kart's normal top speed as it hands control back.
+
 Golden Mushroom starts a seven-second window on first use. Press Use Item again for more boosts before it expires. Fire Flower and Boomerang Flower expire when their timer runs out or you spend the last charge. Super Star boosts and protects you while your kart cycles through rainbow colors.
 
 An incoming shell shows an item badge near the bottom of your view and a red ring around your minimap marker. Green and Red Shell alerts depend on distance and closing speed. A **Blue Shell** warns its target from lock-on through descent. The minimap shows active shells, Bananas, Bob-ombs, fireballs, boomerangs, Super Horn waves, and racers using Bullet Bill, Super Star, or Piranha Plant. Blue Shell and Bob-omb blasts appear at their impact positions. Use a **Super Horn** during the descent, or trigger a **Mushroom** just before impact. Active invincibility also protects you. **Blooper** obscures rivals ahead for up to eight seconds. A boost or successful trick clears it early. **Feather** is exclusive to Battle.

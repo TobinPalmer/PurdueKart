@@ -407,7 +407,7 @@ func drive(karts: Array, listeners: Array, loads: Array = []) -> void:
 		var estimated_load := clampf((voice.speed - voice.last_speed) * 8.0 + voice.speed * 0.027, 0.0, 1.0)
 		voice.throttle = clampf(float(loads[i]), 0.0, 1.0) if i < loads.size() and loads[i] != null else estimated_load
 		voice.last_speed = voice.speed
-		var boosting: bool = kart.boost_time > 0.0
+		var boosting: bool = kart.boost_time > 0.0 or kart.item_autopilot > 0.0
 		var tires: Vector4 = kart.tire_feedback()
 		var tire_gate := 0.69 if voice.texture == &"tire" else 0.86
 		var shoulder_gate := 0.14 if voice.texture == &"gravel" else 0.28

@@ -1204,7 +1204,7 @@ func _step_race(dt: float, wall_dt: float) -> void:
 			kart.item_use_time = 0.0
 			kart.star_time = 0.0
 			kart.lightning_time = 0.0
-	Kart.resolve_contacts(karts,_contact_feedback)
+	Kart.resolve_contacts(karts, _contact_feedback, previous_positions)
 	Kart.resolve_items(karts)
 	course_obstacles.advance(elapsed * race_pace, karts, previous_positions)
 	coin_field.advance(dt, karts, previous_positions)
