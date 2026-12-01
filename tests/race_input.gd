@@ -37,6 +37,19 @@ func _run() -> void:
 	_check(game.karts[0].item_name.is_empty() and game.karts[0].boost_time > 0.0,
 		"A complete tap between ticks uses the held item in the actual race loop")
 
+	game.karts[1].store_item("Marker")
+	_key(KEY_ENTER, true)
+	game._physics_process(STEP)
+	_check(game.karts[1].item_trailed and not game.karts[0].item_trailed,
+		"Holding Player 2's item key trails only Player 2's item")
+	_key(KEY_ESCAPE, true)
+	_key(KEY_ESCAPE, false)
+	_key(KEY_ENTER, false)
+	game.resume_race()
+	game._physics_process(STEP)
+	_check(not game.karts[1].item_trailed and game.karts[1].item_name == "Marker",
+		"Pausing cancels a held item without spending it on release")
+
 	_tap(KEY_E)
 	var race_time: float = game.elapsed
 	root.focus_exited.emit()

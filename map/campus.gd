@@ -1,8 +1,8 @@
 extends Node3D
 
 const SCALE_METERS := 0.65
-const HALF_WIDTH := 4.4
 const GROUND_HEIGHT := -0.08
+const CAMPUS_GROUND_BOUNDS := Rect2(-520, -445, 1040, 940)
 const CAMERA_LAYER := 1 << 1
 const CAMERA_COLLISION_MASK := 1 | CAMERA_LAYER
 const LAYOUT_PATH := "res://map/campus_layout.json"
@@ -18,17 +18,15 @@ const CampusExtensions := preload("res://map/campus_extensions.gd")
 const CourseRoute := preload("res://map/course_route.gd")
 const NewCourses := preload("res://map/new_courses.gd")
 const GrassCover := preload("res://map/grass_cover.gd")
+const CampusTreeInventory := preload("res://map/campus_tree_inventory.gd")
 const InteriorRoutes := preload("res://map/interiors/interior_routes.gd")
 const WalcInterior := preload("res://map/interiors/walc_interior.gd")
 const StewartInterior := preload("res://map/interiors/stewart_interior.gd")
 const UnionInterior := preload("res://map/interiors/union_interior.gd")
-const FeaturedCourses := preload("res://map/interiors/featured_courses.gd")
-# Authored outdoor sections with room for six rows and a straight launch.
-const CAMPUS_START_SAMPLES := [70, 147]
-const CAMPUS_COURSE_COUNT := 2
-const HIDDEN_COURSES := [CAMPUS_COURSE_COUNT]  # Wabash Floodway
-const CAMPUS_PICKUP_FRACTIONS := [[0.18, 0.41, 0.77], [0.23, 0.48, 0.76]]
-const FEATURED_COURSE_START := InteriorRoutes.FEATURED_COURSE_START
+const CourseCatalog := preload("res://map/course_catalog.gd")
+const CAMPUS_COURSE_COUNT := CourseCatalog.CAMPUS_COURSE_COUNT
+const FEATURED_COURSE_START := CourseCatalog.FEATURED_COURSE_START
+const HIDDEN_COURSES := CourseCatalog.HIDDEN_COURSES
 const FEATURED_ACCENTS := [Color("#e7bc81"), Color("#a7b8d8"), Color("#78c5bf")]
 const EXTRA_COURSE_COLORS := [
 	[Color("#81c8a5"), Color("#345d60"), Color("#3e5058")],
@@ -47,14 +45,6 @@ const UNION_APPROACH := Vector2(110, 6.4)
 const UNION_ROCKET_EXHIBIT := Vector2(123, 10.2)
 enum Finish { TURF, ASPHALT, PAVING, BRICK, LIMESTONE, GLASS, FOLIAGE, OAK, ENAMEL, TRACK_PAINT, KERB, PRESERVED }
 const VERGE_FINISHES := preload("res://map/verge-finishes.png")
-# Segment ranges for the inside kerb, from turn-in through the opening of the exit.
-const CORNER_SPANS := [
-	[Vector3i(6, 16, -1), Vector3i(47, 66, -1), Vector3i(81, 92, -1),
-		Vector3i(123, 145, -1), Vector3i(164, 174, -1), Vector3i(186, 196, 1),
-		Vector3i(197, 206, -1)],
-	[Vector3i(25, 35, -1), Vector3i(72, 82, -1), Vector3i(111, 122, -1),
-		Vector3i(150, 169, -1)],
-]
 # The midpoint of each chosen segment anchors a verge composition. The last
 # component is the signed offset from that segment, in metres.
 const GARDEN_TERRACES := [
@@ -70,7 +60,7 @@ const UNION_MARQUEES := [
 const MASONRY_COLORS := [Color("#b27157"), Color("#a75f4b"), Color("#bb7c58"), Color("#a75c4e")]
 const STONE_COLORS := [Color("#d9c3a3"), Color("#c8b293"), Color("#bcb6a4")]
 
-var titles: Array[String] = ["Bell Tower Circuit", "Union Run"]
+var titles: Array[String] = CourseCatalog.titles()
 var route := PackedVector3Array()
 var route_widths := PackedFloat32Array()
 var course_devices: Array[Vector2i] = []
@@ -81,7 +71,12 @@ var lane_boosts := {}
 var crossing_sample := 0
 var dynamic_sample := -1
 var _course_data := {}
-var _previews: Array = []
+var _catalog: CourseCatalog
+var _tree_rows: Array
+var _trees: CampusTreeInventory
+var _verge_widths := PackedFloat32Array()
+var _verge_centerline := PackedVector2Array()
+var _road_sides := PackedVector3Array()
 var _course_index := 0
 var _layout: Dictionary
 var _static_context: Node3D
@@ -123,88 +118,14 @@ static func uses_campus(course: int) -> bool:
 
 
 func course_previews() -> Array:
-	if _previews.is_empty():
-		for i in titles.size():
-			var data := _route_data(i)
-			var points: PackedVector3Array = data.route
-			var first: int = data.get("start_sample", 0)
-			var outline := []
-			for offset in points.size():
-				var point := points[(first + offset) % points.size()]
-				outline.append([point.x, point.z])
-			_previews.append(outline)
-	return _previews
+	_load_layout()
+	return _catalog.previews()
 
 
-func _route_data(index: int) -> Dictionary:
-	if index >= FEATURED_COURSE_START:
-		return FeaturedCourses.make(index - FEATURED_COURSE_START, _route_data(0), _route_data(1))
-	if index >= CAMPUS_COURSE_COUNT:
-		var data := NewCourses.make(index - CAMPUS_COURSE_COUNT)
-		var crossing: Vector2i = data.straights[[11, 9, 11][index - CAMPUS_COURSE_COUNT]]
-		data.crossing = roundi(lerpf(crossing.x, crossing.y, 0.53))
-		# Convert the first speed strip to an optional offset line.
-		for device: Vector2i in data.devices:
-			if device.y == CourseFeatures.Device.BOOST:
-				data.lane_boosts[device.x] = Vector2(-1.9 if index == 3 else 1.9, 0.87)
-				break
-		return data
-	var original := PackedVector3Array()
-	for point: Array in _layout["routes"][index]:
-		original.append(_point(point))
-	InteriorRoutes.reroute(index, original)
-	var points := CampusExtensions.extend(index, original)
-	var old_widths := CourseFeatures.apply(index, original)
-	InteriorRoutes.grade(index, original)
-	var widths := PackedFloat32Array()
-	widths.resize(points.size())
-	var splice: Vector2i = CampusExtensions.SPLICES[index]
-	for i in original.size():
-		if i > splice.x and i < splice.y:
-			continue
-		var next := CampusExtensions.remap(index, i)
-		points[next] = original[i]
-		widths[next] = old_widths[i]
-	var last := CampusExtensions.remap(index, splice.y)
-	var elevations: Array = CampusExtensions.ELEVATIONS[index].duplicate()
-	var widened: Array = CampusExtensions.WIDTHS[index].duplicate()
-	elevations[0] = Vector2(splice.x, original[splice.x].y)
-	elevations[-1] = Vector2(last, original[splice.y].y)
-	widened[0] = Vector2(splice.x, old_widths[splice.x])
-	widened[-1] = Vector2(last, old_widths[splice.y])
-	var distances := CourseRoute.distances(points)
-	for i in range(splice.x + 1, last):
-		points[i].y = CourseFeatures._profile(elevations, i, distances, 0.0)
-		widths[i] = CourseFeatures._profile(widened, i, distances, 4.75)
-
-	var devices: Array[Vector2i] = []
-	for device: Vector2i in CourseFeatures.DEVICES[index]:
-		devices.append(Vector2i(CampusExtensions.remap(index, device.x), device.y))
-	var lane: Vector2 = CampusExtensions.LANE_BOOST[index]
-	devices.append(Vector2i(int(lane.x), CourseFeatures.Device.BOOST))
-	devices.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.x < b.x)
-	var flight_indices: Vector2i = CourseFeatures.FLIGHTS[index]
-	var trench: Vector4i = CourseFeatures.UNDERPASSES[index]
-	var grades: Array[Vector2i] = []
-	for span: Vector2i in CourseFeatures.ROLLING_GRADES[index]:
-		grades.append(Vector2i(CampusExtensions.remap(index, span.x), CampusExtensions.remap(index, span.y)))
-	grades.append_array(CampusExtensions.GRADES[index])
-	var corners: Array[Vector3i] = []
-	for span: Vector3i in CORNER_SPANS[index]:
-		if span.x >= splice.x and span.y < splice.y:
-			continue
-		corners.append(Vector3i(CampusExtensions.remap(index, span.x), CampusExtensions.remap(index, span.y), span.z))
-	corners.append_array(CampusExtensions.CORNERS[index])
-	corners.sort_custom(func(a: Vector3i, b: Vector3i) -> bool: return a.x < b.x)
-	return {"route": points, "widths": widths, "devices": devices,
-		"flight": Vector2i(CampusExtensions.remap(index, flight_indices.x), CampusExtensions.remap(index, flight_indices.y)),
-		"underpass": Vector4i(CampusExtensions.remap(index, trench.x), CampusExtensions.remap(index, trench.y),
-			CampusExtensions.remap(index, trench.z), CampusExtensions.remap(index, trench.w)),
-		"rolling_grades": grades, "corner_spans": corners, "bank_spans": CampusExtensions.BANKS[index],
-		"start_sample": CAMPUS_START_SAMPLES[index],
-		"lane_boosts": {int(lane.x): Vector2(lane.y, 0.9)}, "pickup_fractions": CAMPUS_PICKUP_FRACTIONS[index],
-		"crossing": [106, 181][index],
-		"tunnel_name": "STEAM SERVICE TUNNEL" if index == 0 else "UNION UNDERPASS"}
+func _load_layout() -> void:
+	if _catalog == null:
+		_layout = JSON.parse_string(FileAccess.get_file_as_string(LAYOUT_PATH))
+		_catalog = CourseCatalog.new(_layout)
 
 
 func build(index: int) -> void:
@@ -213,8 +134,7 @@ func build(index: int) -> void:
 		remove_child(_content)
 		_content.queue_free()
 	else:
-		_layout = JSON.parse_string(FileAccess.get_file_as_string(LAYOUT_PATH))
-		titles.assign(["Bell Tower Circuit", "Union Run"] + NewCourses.TITLES + FeaturedCourses.TITLES)
+		_load_layout()
 		_prepare_plant_clearance()
 		_build_static_context()
 	_content = Node3D.new()
@@ -226,19 +146,19 @@ func build(index: int) -> void:
 	_course_index = course_index
 	_static_context.visible = uses_campus(course_index)
 	_update_race_shells(course_index)
-	_course_data = _route_data(course_index)
+	_course_data = _catalog.course(course_index)
 	route = _course_data.route
 	route_widths = _course_data.widths
 	course_devices = _course_data.devices
 	flight = _course_data.flight
 	pickup_fractions = _course_data.pickup_fractions
-	course_banks = CourseRoute.bank_profile(route.size(), _course_data.get("bank_spans", []))
+	course_banks = _course_data.banks
+	_road_sides = _course_data.sides
+	_verge_widths = _landscape_verge_widths()
+	_verge_centerline.resize(route.size())
 	for i in route.size():
-		var rise := tan(absf(course_banks[i])) * route_widths[i]
-		if rise > 0.0:
-			# Keep the road's low edge above the surrounding terrain.
-			route[i].y += rise * 1.10
-	_course_data.route = route
+		_verge_centerline[i] = Vector2(route[i].x, route[i].z)
+	_trees = null
 	lane_boosts = _course_data.get("lane_boosts", {})
 	crossing_sample = _course_data.crossing
 	dynamic_sample = _course_data.get("dynamic_sample", -1)
@@ -246,15 +166,23 @@ func build(index: int) -> void:
 	_build_track(course_index)
 	_build_course_structures(course_index)
 	_build_signs(course_index)
-	if not uses_campus(course_index):
+	if uses_campus(course_index):
+		_build_campus_scenery(course_index)
+	else:
 		NewCourses.decorate(course_index - CAMPUS_COURSE_COUNT, _course_data, _content)
-		_publish_world_route()
-		return
+	_publish_world_route()
+
+
+func _build_campus_scenery(course_index: int) -> void:
 	_build_active_interiors(course_index)
-	if course_index >= FEATURED_COURSE_START:
-		_build_landscape(_layout, course_index, null)
-		_publish_world_route()
-		return
+	var reservations: Array[Rect2] = []
+	if course_index < FEATURED_COURSE_START:
+		_build_campus_event(course_index, reservations)
+	_build_tree_inventory(reservations)
+	_build_landscape(course_index)
+
+
+func _build_campus_event(course_index: int, reservations: Array[Rect2]) -> void:
 	_build_verges(course_index)
 	var streetscape := CampusStreetscape.new()
 	streetscape.name = "Straightaway streetscape"
@@ -264,7 +192,6 @@ func build(index: int) -> void:
 			_surface_material("Conservatory glazing", Color.WHITE, Finish.GLASS, true))
 	else:
 		streetscape.build_union_shelters(_verge_frame(Vector2(140, 0)))
-	_build_landscape(_layout, course_index, streetscape)
 	CampusExtensions.decorate(_content, course_index, route, route_widths)
 	var event := CampusEvent.new()
 	_content.add_child(event)
@@ -275,7 +202,29 @@ func build(index: int) -> void:
 		event.setup_union(_verge_frame(UNION_GATEWAY), _verge_frame(FLIGHT_HALL))
 		event.add_union_cues(_verge_frame(UNION_APPROACH), _verge_frame(UNION_ROCKET_EXHIBIT))
 
-	_publish_world_route()
+	for site: Node3D in streetscape.get_children():
+		reservations.append(_scenery_footprint(site, site.transform))
+	# Only grounded event sites reserve soil. The train and biplane move.
+	for site: Node3D in event.grounded_sites:
+		reservations.append(_scenery_footprint(site, site.transform))
+	var compositions := GARDEN_TERRACES if course_index == 0 else UNION_MARQUEES
+	for placement: Vector2 in compositions:
+		var center := _verge_frame(placement).origin
+		reservations.append(Rect2(center.x - 2.0, center.z - 2.0, 4.0, 4.0))
+
+
+func _scenery_footprint(site: Node3D, frame: Transform3D) -> Rect2:
+	var bounds := Rect2()
+	if site is MeshInstance3D and site.mesh != null:
+		var box: AABB = frame * site.mesh.get_aabb()
+		bounds = Rect2(box.position.x, box.position.z, box.size.x, box.size.z)
+	for child: Node in site.get_children():
+		if child is not Node3D:
+			continue
+		var footprint := _scenery_footprint(child, frame * child.transform)
+		if footprint.has_area():
+			bounds = bounds.merge(footprint) if bounds.has_area() else footprint
+	return bounds
 
 
 func _build_active_interiors(course: int) -> void:
@@ -324,10 +273,6 @@ func _rotate_race_route(first: int) -> void:
 		crossing_sample = posmod(crossing_sample - first, count)
 	if dynamic_sample >= 0:
 		dynamic_sample = posmod(dynamic_sample - first, count)
-
-
-func _point(point: Array, elevation: float = 0.0) -> Vector3:
-	return Vector3(float(point[0]), elevation, float(point[1]))
 
 
 func _campus_point(east: float, north: float, elevation: float = 0.0) -> Vector3:
@@ -434,7 +379,7 @@ func _build_course_ground(course: int) -> void:
 		opening.resize(opening.size() - 1)
 		bounds = _point_bounds(opening)
 	var ground := _surface()
-	var plot: Rect2 = _course_data.get("ground_bounds", Rect2(-520, -445, 1040, 940))
+	var plot: Rect2 = _course_data.get("ground_bounds", CAMPUS_GROUND_BOUNDS)
 	var terrain := GrassCover.rectangle(plot)
 	_flat_outside(ground, terrain, opening, bounds, GROUND_HEIGHT)
 	var ground_mesh := ground.commit()
@@ -699,7 +644,9 @@ func _verge_frame(placement: Vector2) -> Transform3D:
 	a.y = 0.0
 	b.y = 0.0
 	var basis := Basis.looking_at(a.direction_to(b))
-	return Transform3D(basis, a.lerp(b, 0.5) + basis.x * placement.y)
+	var gain := 0.5 * (float(_course_data.width_gains[i]) + float(_course_data.width_gains[(i + 1) % route.size()]))
+	var offset := placement.y + signf(placement.y) * gain
+	return Transform3D(basis, a.lerp(b, 0.5) + basis.x * offset)
 
 
 func _build_verges(course_index: int) -> void:
@@ -833,11 +780,49 @@ func _verge_rings(frame: Transform3D, rings: Array[PackedVector3Array], material
 	_mesh_node(surface.commit(), material).transform = frame
 
 
-func _build_landscape(layout: Dictionary, course_index: int, streetscape: CampusStreetscape) -> void:
-	var trunks: Array[Transform3D] = []
-	var branches: Array[Transform3D] = []
-	var canopy: Array[Transform3D] = []
-	var canopy_colors: Array[Color] = []
+func _build_tree_inventory(reservations: Array[Rect2]) -> void:
+	if _tree_rows.is_empty():
+		_tree_rows = CampusTreeInventory.read_rows()
+	_trees = CampusTreeInventory.new()
+	_trees.name = "GIS campus trees"
+	_content.add_child(_trees)
+	for row: Array in _tree_rows:
+		var point := Vector2(row[1], row[2])
+		if not CAMPUS_GROUND_BOUNDS.has_point(point):
+			continue
+		var blocked := false
+		for structure in reservations:
+			if structure.grow(1.35).has_point(point):
+				blocked = true
+				break
+		if blocked:
+			continue
+		var at := Vector3(point.x, GROUND_HEIGHT, point.y)
+		if InteriorRoutes.room_at(_course_index, at) != InteriorRoutes.Room.NONE:
+			continue
+		var distance := _verge_distance(point, 2.15)
+		if distance >= 0.0 and _context_clear(point, 0.26):
+			_trees.add_tree(int(row[0]), at, distance)
+	_trees.build(_surface_material("Campus tree bark", Color("#604935"), Finish.OAK),
+		_surface_material("Campus tree leaves", Color.WHITE, Finish.FOLIAGE, true))
+
+
+func _verge_distance(point: Vector2, margin: float) -> float:
+	var nearest_distance := INF
+	for i in _verge_centerline.size():
+		var next := (i + 1) % _verge_centerline.size()
+		var a := _verge_centerline[i]
+		var b := _verge_centerline[next]
+		var nearest := Geometry2D.get_closest_point_to_segment(point, a, b)
+		var distance := point.distance_squared_to(nearest)
+		var clearance := maxf(_verge_widths[i], _verge_widths[next]) + margin
+		if distance < clearance * clearance:
+			return -1.0
+		nearest_distance = minf(nearest_distance, distance)
+	return sqrt(nearest_distance)
+
+
+func _build_landscape(course_index: int) -> void:
 	var leaf_cards: Array[Transform3D] = []
 	var leaf_colors: Array[Color] = []
 	var shrubs: Array[Transform3D] = []
@@ -852,11 +837,9 @@ func _build_landscape(layout: Dictionary, course_index: int, streetscape: Campus
 	var flowers := [Color("#ddcab0"), Color("#e6bb8a"), Color("#a68183")] if union else [
 		Color("#f0ac38"), Color("#ffcf58"), Color("#e78a52"), Color("#e6c77d"), Color("#a57cbd")]
 	var featured := course_index >= FEATURED_COURSE_START
-	var verge_widths := _landscape_verge_widths()
 	var verge_centers := PackedVector3Array()
 	var gantry_center := Vector3.ZERO
 	var fountain_center := Vector3.ZERO
-	var splice := Vector2i.ZERO
 	if not featured:
 		var compositions := UNION_MARQUEES if union else GARDEN_TERRACES
 		for placement: Vector2 in compositions:
@@ -865,13 +848,6 @@ func _build_landscape(layout: Dictionary, course_index: int, streetscape: Campus
 			gantry_center = _verge_frame(STEAM_GANTRY).origin
 			fountain_center = _verge_frame(FOUNTAIN_GARDEN).origin
 			verge_centers.append(_verge_frame(Vector2(STEAM_GANTRY.x, -8.0)).origin)
-		splice = CampusExtensions.SPLICES[course_index]
-		splice.y = CampusExtensions.remap(course_index, splice.y)
-	for point: Array in layout["trees"]:
-		var tree := _point(point, GROUND_HEIGHT)
-		if InteriorRoutes.room_at(course_index, tree) == InteriorRoutes.Room.NONE \
-				and (_route_clear(tree, 6.5) if featured else _extension_tree_clear(Vector2(tree.x, tree.z), splice.x, splice.y)):
-			_add_tree(tree, greens, trunks, branches, canopy, canopy_colors, leaf_cards, leaf_colors)
 
 	var distance := 0.0
 	var next_decor := 7.0
@@ -882,7 +858,9 @@ func _build_landscape(layout: Dictionary, course_index: int, streetscape: Campus
 		var length := a.distance_to(b)
 		var forward := (b - a).slide(Vector3.UP).normalized()
 		while next_decor < distance + length:
-			var center := a.lerp(b, (next_decor - distance) / length)
+			var blend := (next_decor - distance) / length
+			var center := a.lerp(b, blend)
+			var width := lerpf(_verge_widths[i], _verge_widths[(i + 1) % route.size()], blend)
 			center.y = GROUND_HEIGHT
 			var side := forward.cross(Vector3.UP)
 			# These sections have their own trackside composition.
@@ -892,7 +870,7 @@ func _build_landscape(layout: Dictionary, course_index: int, streetscape: Campus
 				continue
 			for sign_value: float in [-1.0, 1.0]:
 				var outward := side * sign_value
-				var at := center + outward * (7.8 if union else 6.7)
+				var at := center + outward * (width + (3.0 if union else 2.5))
 				if InteriorRoutes.room_at(course_index, center) != InteriorRoutes.Room.NONE \
 						or InteriorRoutes.room_at(course_index, at) != InteriorRoutes.Room.NONE:
 					continue
@@ -905,12 +883,13 @@ func _build_landscape(layout: Dictionary, course_index: int, streetscape: Campus
 						break
 				if occupied:
 					continue
-				if not featured and not union and decor_index % 6 == (0 if sign_value > 0 else 3) and _route_clear(at, 6.1):
+				if not featured and not union and decor_index % 6 == (0 if sign_value > 0 else 3) and _landscape_clear(at, 1.1):
 					if at.distance_squared_to(gantry_center) >= 110.0 and at.distance_squared_to(fountain_center) >= 144.0:
 						_build_banner(at, forward, decor_index, sign_value > 0)
-				if not _landscape_clear(at, verge_widths, 2.25) or not _plantable(at, 0.85):
+				if not _landscape_clear(at, 2.25) or not _context_clear(Vector2(at.x, at.z), 0.85):
 					at += outward * 2.5
-				if not _landscape_clear(at, verge_widths, 2.25) or not _plantable(at, 0.85):
+				if not _landscape_clear(at, 2.25) or not _context_clear(Vector2(at.x, at.z), 0.85) \
+						or _trees.has_root_near(at, 2.1):
 					continue
 				var group := (decor_index + (2 if sign_value < 0 else 0)) % greens.size()
 				var basis := Basis.looking_at(forward)
@@ -937,33 +916,17 @@ func _build_landscape(layout: Dictionary, course_index: int, streetscape: Campus
 					var rotation_basis := Basis(Vector3.UP, _seed.randf() * TAU).scaled(Vector3.ONE * size)
 					blades.append(Transform3D(rotation_basis, plant))
 					blade_colors.append(greens[(group + j) % greens.size()].lightened(0.08))
-				var tree_at := at + outward * 4.6 + forward * 1.6
-				if decor_index % 4 == 0 and _landscape_clear(tree_at, verge_widths, 2.6) and _plantable(tree_at, 2.6):
-					if streetscape != null:
-						var backdrop := streetscape.shelter_backdrop(tree_at, outward)
-						if backdrop != tree_at and _landscape_clear(backdrop, verge_widths, 2.6) and _plantable(backdrop, 2.6):
-							tree_at = backdrop
-					_add_tree(tree_at, greens, trunks, branches, canopy, canopy_colors, leaf_cards, leaf_colors)
 			next_decor += 15.0 if union else 10.5
 			decor_index += 1
 		distance += length
 
-	var trunk_mesh := CylinderMesh.new()
-	trunk_mesh.top_radius = 0.12
-	trunk_mesh.bottom_radius = 0.21
-	trunk_mesh.radial_segments = 9
-	trunk_mesh.height = 1.0
 	var crown := SphereMesh.new()
 	crown.radial_segments = 12
 	crown.rings = 7
 	var bud := SphereMesh.new()
 	bud.radial_segments = 6
 	bud.rings = 3
-	var bark := _surface_material("Oak bark", Color("#604935"), Finish.OAK)
 	var leaves := _surface_material("Sunlit leaves", Color.WHITE, Finish.FOLIAGE, true)
-	_plant_batch(trunk_mesh, bark, trunks)
-	_plant_batch(trunk_mesh, bark, branches)
-	_plant_batch(crown, leaves, canopy, canopy_colors)
 	_plant_batch(crown, leaves, shrubs, shrub_colors)
 	_plant_batch(bud, leaves, blossoms, blossom_colors)
 	_plant_batch(crown, _material("Garden mulch", Color("#584535")), beds)
@@ -983,17 +946,8 @@ func _landscape_verge_widths() -> PackedFloat32Array:
 	return widths
 
 
-func _landscape_clear(at: Vector3, widths: PackedFloat32Array, radius: float) -> bool:
-	var point := Vector2(at.x, at.z)
-	for i in route.size():
-		var next := (i + 1) % route.size()
-		var a := Vector2(route[i].x, route[i].z)
-		var b := Vector2(route[next].x, route[next].z)
-		var nearest := Geometry2D.get_closest_point_to_segment(point, a, b)
-		var clearance := maxf(widths[i], widths[next]) + radius
-		if point.distance_squared_to(nearest) < clearance * clearance:
-			return false
-	return true
+func _landscape_clear(at: Vector3, radius: float) -> bool:
+	return _verge_distance(Vector2(at.x, at.z), radius) >= 0.0
 
 
 func _prepare_plant_clearance() -> void:
@@ -1023,90 +977,34 @@ func _point_bounds(points: PackedVector2Array) -> Rect2:
 
 
 func _plantable(at: Vector3, clearance: float) -> bool:
-	if not _route_clear(at, HALF_WIDTH + 0.75 + clearance):
-		return false
-	var p := Vector2(at.x, at.z)
+	return _landscape_clear(at, 0.75 + clearance) and _context_clear(Vector2(at.x, at.z), clearance)
+
+
+func _context_clear(point: Vector2, clearance: float) -> bool:
 	# Pad the broad phase for rounding and Rect2's exclusive right and bottom edges.
 	var margin := absf(clearance) + 0.01
 	var clearance_squared := clearance * clearance
 	for building in _building_outlines.size():
-		if not _building_bounds[building].grow(margin).has_point(p):
+		if not _building_bounds[building].grow(margin).has_point(point):
 			continue
 		var outline := _building_outlines[building]
-		if outline[0].distance_squared_to(p) > 8100.0:
-			continue
-		if Geometry2D.is_point_in_polygon(p, outline):
+		if Geometry2D.is_point_in_polygon(point, outline):
 			return false
 		for i in outline.size():
-			var nearest := Geometry2D.get_closest_point_to_segment(p, outline[i], outline[(i + 1) % outline.size()])
-			if p.distance_squared_to(nearest) < clearance_squared:
+			var nearest := Geometry2D.get_closest_point_to_segment(point, outline[i], outline[(i + 1) % outline.size()])
+			if point.distance_squared_to(nearest) < clearance_squared:
 				return false
 	for road in _road_lines.size():
 		var distance := _road_half_widths[road] + clearance
-		if not _road_bounds[road].grow(absf(distance) + 0.01).has_point(p):
+		if not _road_bounds[road].grow(absf(distance) + 0.01).has_point(point):
 			continue
 		var line := _road_lines[road]
 		var distance_squared := distance * distance
 		for i in range(1, line.size()):
-			var nearest := Geometry2D.get_closest_point_to_segment(p, line[i - 1], line[i])
-			if p.distance_squared_to(nearest) < distance_squared:
+			var nearest := Geometry2D.get_closest_point_to_segment(point, line[i - 1], line[i])
+			if point.distance_squared_to(nearest) < distance_squared:
 				return false
 	return true
-
-
-func _extension_tree_clear(tree: Vector2, first: int, last: int) -> bool:
-	for i in range(first, last):
-		var a := Vector2(route[i].x, route[i].z)
-		var b := Vector2(route[i + 1].x, route[i + 1].z)
-		var clearance := maxf(route_widths[i], route_widths[i + 1]) + 2.1
-		if tree.distance_squared_to(Geometry2D.get_closest_point_to_segment(tree, a, b)) < clearance * clearance:
-			return false
-	return true
-
-
-func _route_clear(at: Vector3, clearance: float) -> bool:
-	var distance := clearance * clearance
-	for i in route.size():
-		var nearest := Geometry3D.get_closest_point_to_segment(at, route[i], route[(i + 1) % route.size()])
-		if at.distance_squared_to(nearest) < distance:
-			return false
-	return true
-
-
-func _add_tree(at: Vector3, greens: Array, trunks: Array[Transform3D], branches: Array[Transform3D],
-		canopy: Array[Transform3D], colors: Array[Color], cards: Array[Transform3D], card_colors: Array[Color]) -> void:
-	var size := _seed.randf_range(0.74, 1.39)
-	var height := _seed.randf_range(2.7, 4.1) * size
-	var lean := Vector3(_seed.randf_range(-0.4, 0.4), 0.0, _seed.randf_range(-0.4, 0.4))
-	var fork := at + Vector3.UP * height + lean
-	trunks.append(_limb_transform(at, fork, size))
-	var tone := _seed.randi_range(0, greens.size() - 1)
-	var green: Color = greens[tone]
-	var shape := Vector3(2.93, _seed.randf_range(2.5, 3.2), 2.9) * size
-	canopy.append(Transform3D(Basis.IDENTITY.scaled(shape), fork + Vector3.UP * size * 0.98))
-	colors.append(green.darkened(0.14))
-	var turn := _seed.randf() * TAU
-	for i in range(7):
-		var phase := turn + i * TAU / 6.0
-		var radial := Vector3(cos(phase), 0, sin(phase))
-		var reach := _seed.randf_range(0.82, 1.55) * size if i < 6 else 0.1
-		var rise := _seed.randf_range(0.24, 1.15) * size if i < 6 else size * 2.3
-		var tip := fork + radial * reach + Vector3.UP * rise
-		if i % 2 == 0:
-			branches.append(_limb_transform(fork - Vector3.UP * size * 0.75, tip, size * 0.57))
-		var scale := Vector3(2.55, _seed.randf_range(2.1, 2.95), 2.44) * size
-		canopy.append(Transform3D(Basis(Vector3.UP, phase).scaled(scale * 0.73), tip + radial * 0.22))
-		colors.append(green.lightened(_seed.randf_range(0.01, 0.18)) if i >= 3 else green.darkened(0.04))
-		canopy.append(Transform3D(Basis.IDENTITY.scaled(scale * 0.45), tip + radial * size * 0.84 + Vector3.UP * size * 0.49))
-		colors.append(green.lightened(_seed.randf_range(0.04, 0.20)))
-		var tint := Color("#7cb49e").lerp(Color("#edd88f"), tone / 5.0)
-		var outward := PI * 0.5 - phase
-		_leaf_card(cards, card_colors, tip + radial * (size * 0.89), outward + 0.25, -0.24, size * 2.42, tint)
-		_leaf_card(cards, card_colors, tip + radial * (size * 0.63) + Vector3.UP * size * 0.58,
-			outward - 0.76, 0.51, size * 2.55, tint.lightened(0.13))
-		if i % 2 == 0:
-			_leaf_card(cards, card_colors, tip - radial * (size * 0.19) + Vector3.UP * size * 0.38,
-				outward + 1.30, -0.64, size * 2.38, tint.darkened(0.10))
 
 
 func _leaf_card(cards: Array[Transform3D], colors: Array[Color], at: Vector3, turn: float,
@@ -1125,19 +1023,13 @@ func _build_leaf_cards(cards: Array[Transform3D], colors: Array[Color]) -> void:
 	var material := ShaderMaterial.new()
 	material.shader = FOLIAGE_SHADER
 	material.set_shader_parameter("canopy", load(path) as Texture2D)
+	if cards.is_empty():
+		return
 	var count := _content.get_child_count()
 	_plant_batch(quad, material, cards, colors)
 	var batch := _content.get_child(count) as MultiMeshInstance3D
 	batch.name = "Wind animated canopy and shrub leaf cards"
 	batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-
-
-func _limb_transform(start: Vector3, end: Vector3, radius: float) -> Transform3D:
-	var axis := start.direction_to(end)
-	var right := axis.cross(Vector3.BACK).normalized()
-	var forward := right.cross(axis).normalized()
-	var basis := Basis(right * radius, axis * start.distance_to(end), forward * radius)
-	return Transform3D(basis, (start + end) * 0.5)
 
 
 func _plant_batch(mesh: Mesh, material: Material, transforms: Array[Transform3D], colors: Array[Color] = []) -> void:
@@ -1212,15 +1104,7 @@ func _multimesh(mesh: Mesh, material: Material, count: int, colored: bool = fals
 
 
 func _track_side(i: int) -> Vector3:
-	var count := route.size()
-	var previous := route[i] - route[posmod(i - 1, count)]
-	var following := route[(i + 1) % count] - route[i]
-	previous.y = 0.0
-	following.y = 0.0
-	previous = previous.normalized()
-	following = following.normalized()
-	var side := (previous + following).normalized().cross(Vector3.UP)
-	return side / maxf(side.dot(following.cross(Vector3.UP)), 0.72)
+	return _road_sides[i]
 
 
 func _flight_gap(segment: int) -> bool:

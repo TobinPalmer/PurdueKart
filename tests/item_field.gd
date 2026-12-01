@@ -29,6 +29,7 @@ func _run() -> void:
 	_return_disc()
 	_snapshots()
 	_impact_cues()
+	_detonation_cues()
 	if _failures == 0:
 		print("Item field checks passed")
 	quit(0 if _failures == 0 else 1)
@@ -352,6 +353,64 @@ func _impact_cues() -> void:
 	_field.show_impact(Vector3.ZERO)
 	_field.clear()
 	_expect(batch.multimesh.visible_instance_count == 0, "Course reset also clears cosmetic impacts")
+
+
+func _detonation_cues() -> void:
+	_reset()
+	var cues: Array = []
+	var record := func(kind: int, owner: int, point: Vector3, id: int): cues.append([kind, owner, point, id])
+	_field.detonated.connect(record)
+	var bomb_position := Vector3(8.0, 0.0, 5.0)
+	var bomb_id: int = _field.spawn(Kind.TIMED_BLAST, 3, bomb_position)
+	var armed_bomb: PackedVector4Array = _field.presentation_snapshot()
+	_field.advance(ItemField.BLAST_FUSE - 0.1, [])
+	_expect(cues.is_empty(), "A bomb never detonates before its fuse")
+	_field.advance(0.2, [])
+	_field.advance(0.2, [])
+	_expect(cues == [[Kind.TIMED_BLAST, 3, bomb_position, bomb_id]],
+		"A bomb detonates at its position exactly once even with no nearby karts")
+
+	var leader := _kart(Vector3(3.0, 0.0, 10.0), 1.0)
+	var shell_id: int = _field.spawn(Kind.LEADER_SEEKER, 0, Vector3.ZERO)
+	_field.advance(ItemField.LEADER_IMPACT_TIME, [null, leader])
+	_expect(cues.size() == 2 and cues.back() == [Kind.LEADER_SEEKER, 0, leader.position, shell_id],
+		"A blue shell detonates at its target once")
+	shell_id = _field.spawn(Kind.LEADER_SEEKER, 0, Vector3.ZERO)
+	_field.advance(ItemField.LEADER_IMPACT_TIME - 0.1, [null, leader])
+	_field.dodge_leader_shell(1)
+	_field.advance(0.2, [null, leader])
+	_expect(cues.size() == 3 and cues.back() == [Kind.LEADER_SEEKER, 0, leader.position, shell_id]
+		and _hit_slots() == [1], "A late dodge leaves a blue shell burst without a second hit")
+	_field.spawn_sweep(0, bomb_position)
+	_expect(cues.size() == 4 and cues.back() == [Kind.RADIUS_SWEEP, 0, bomb_position, 0],
+		"The horn starts its burst at the emitter when used")
+	_field.detonated.disconnect(record)
+
+	var guest := ItemField.new(true)
+	root.add_child(guest)
+	guest.show_explosion(bomb_position, Kind.TRAP)
+	_expect(not guest.has_node("ItemExplosions"), "Non-explosive kinds do not create blasts")
+	guest.apply_presentation_snapshot(armed_bomb)
+	_expect(guest._visuals.has(bomb_id), "The guest renders the armed bomb before the fuse")
+	guest.show_explosion(bomb_position, Kind.TIMED_BLAST, bomb_id)
+	_expect(not guest._visuals.has(bomb_id), "The reliable detonation retires the bomb immediately")
+	guest.apply_presentation_snapshot(armed_bomb)
+	_expect(not guest._visuals.has(bomb_id), "A reordered snapshot cannot resurrect the detonated bomb")
+	for i in ItemField.MAX_EXPLOSIONS + 1:
+		guest.show_explosion(bomb_position + Vector3.RIGHT * i, Kind.TIMED_BLAST)
+	var visuals := guest.get_node("ItemExplosions")
+	var burst := visuals.get_child(0) as Node3D
+	_expect(visuals.get_child_count() == ItemField.MAX_EXPLOSIONS and burst.global_position == bomb_position + Vector3.RIGHT,
+		"Guest bursts use the authoritative point and retire the oldest at capacity")
+	var flash := burst.get_child(0) as MeshInstance3D
+	var initial_scale := flash.scale
+	burst._process(0.12)
+	_expect(flash.scale.x > initial_scale.x, "The initial flash expands over time")
+	burst._process(1.0)
+	_expect(burst.is_queued_for_deletion(), "An expired burst removes its visual")
+	guest.clear()
+	_expect(visuals.get_child_count() == 0, "Course reset clears every remaining blast")
+	guest.free()
 
 
 func _visible_seeker(guest: Node3D) -> Node3D:

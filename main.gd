@@ -130,6 +130,8 @@ func _ready():
 	world.add_child(_race_sparks)
 	world.add_child(battle)
 	item_field.hit.connect(_on_item_field_hit)
+	item_field.blocked.connect(_on_item_field_blocked)
+	item_field.detonated.connect(_on_item_detonated)
 	coin_field.collected.connect(func(slot: int, point: Vector3): _race_cue(Session.RaceCue.COIN, slot, point))
 	var sun := DirectionalLight3D.new()
 	world.add_child(sun)
@@ -706,6 +708,9 @@ func _pause_race(resume_grid_on_focus := false) -> void:
 	previous_state = state
 	state = "paused"
 	_pending_presses.fill(0)
+	for kart in karts:
+		kart.item_trailed = false
+	Kart.update_item_visuals(karts)
 	if networked: lan.clear_feedback()
 	ui.show_pause()
 	audio.cue(&"pause")
@@ -837,13 +842,13 @@ func controls(i:int, allow_actions := true) -> Array:
 	if brake_slide:
 		thrust = maxf(0.0, thrust)
 	if not allow_actions:
-		return [thrust, -steer, drift, false, false, false]
+		return [thrust, -steer, drift, false, false, false, false, false, true]
 	var pending := _pending_presses[i]
 	_pending_presses[i] = 0
 	var buffered_item := bool(pending & Press.ITEM)
 	var rearward := bool(pending & Press.REARWARD) if buffered_item else _look_behind_pressed(i)
 	var result := [thrust, -steer, drift, buffered_item or (item and not last_buttons[i][0]), false,
-		bool(pending & Press.TRICK) or (trick and not last_buttons[i][1]), rearward]
+		bool(pending & Press.TRICK) or (trick and not last_buttons[i][1]), rearward, item]
 	last_buttons[i] = [item, trick]
 	return result
 
@@ -1001,7 +1006,7 @@ func refresh_hud():
 		if not watching:
 			var warning := field.warning_kind(i)
 			ui.show_item_status(screen, kart.item_guard, kart.item_obscured, kart.item_stagger, warning,
-				kart.item_timers_snapshot(), race_pace, kart.lightning_time)
+				kart.item_timers_snapshot(), race_pace, kart.lightning_time, kart.item_trailed)
 			var shell_locked := warning == ItemField.Kind.LEADER_SEEKER
 			if state == "race" and shell_locked and not _shell_warning[screen]:
 				audio.cue(&"item_warning")
@@ -1045,7 +1050,8 @@ func _physics_process(dt):
 		if lan.is_client:
 			var rev := 0.0
 			if state in ["grid","race","paused"]:
-				var local_controls := [0,0,false,false,false] if client_overlay else controls(0, state == "race")
+				var local_controls := ([0, 0, false, false, false, false, false, false, true]
+					if client_overlay else controls(0, state == "race"))
 				lan.send_controls(local_controls, handling)
 				if state == "grid":
 					rev = _sample_launch_input(local_index, local_controls[0])
@@ -1126,9 +1132,11 @@ func _step_race(dt: float, wall_dt: float) -> void:
 	var rearward_items := PackedByteArray()
 	rearward_items.resize(karts.size())
 	var previous_positions := ItemField.capture_positions(karts)
+	var previous_headings := PackedFloat32Array()
 	for i in karts.size():
 		karts[i].pickup_place = race_place(i)
 		karts[i].pickup_field_size = karts.size()
+		previous_headings.append(karts[i].heading)
 	for i in range(karts.size()):
 		var kart = karts[i]
 		if finish_times.has(i):
@@ -1148,9 +1156,14 @@ func _step_race(dt: float, wall_dt: float) -> void:
 		var old_progress: float = kart.progress
 		loads[i] = cmd[0] if i<players else clampf(kart.speed/18.0,0.3,1)
 		var was_tricking: bool = kart._trick_pose > 0.0
-		kart.step(dt,cmd[0],cmd[1],cmd[2],cmd[3],false,cmd.size() > 5 and cmd[5],wall_dt)
+		var use_item := false
+		if cmd.size() > 8 and cmd[8]:
+			kart.item_trailed = false
+		else:
+			use_item = kart.update_item_input(cmd[3], cmd.size() > 7 and cmd[7])
+		kart.step(dt,cmd[0],cmd[1],cmd[2],use_item,false,cmd.size() > 5 and cmd[5],wall_dt)
 		if i < players and cmd.size() > 6:
-			rearward_items[i] = int(cmd[3] and cmd[6])
+			rearward_items[i] = int(use_item and cmd[6])
 		if not was_tricking and kart._trick_pose > 0.0:
 			_trick_feedback(i, kart.position)
 		if _time_trial and (kart.lap != old_lap or kart.finished):
@@ -1167,6 +1180,7 @@ func _step_race(dt: float, wall_dt: float) -> void:
 			kart.item_name = ""
 			kart.reserve_item_name = ""
 			kart.item_charges = 0
+			kart.item_trailed = false
 			kart.item_use_time = 0.0
 			kart.star_time = 0.0
 			kart.lightning_time = 0.0
@@ -1187,7 +1201,7 @@ func _step_race(dt: float, wall_dt: float) -> void:
 	for i in karts.size():
 		if karts[i].mushroom_used:
 			item_field.dodge_leader_shell(i, dt)
-	item_field.advance(dt, karts, previous_positions)
+	item_field.advance(dt, karts, previous_positions, previous_headings)
 	for i in remaining_items:
 		if not karts[i].finished and karts[i].item_requested:
 			ItemRules.release(item_field, karts, i, _apply_item_hit, rearward_items[i] != 0)
@@ -1235,6 +1249,12 @@ func _grand_prix_deadline() -> float:
 		first = minf(first, finish_times.get(1, INF))
 	return minf(PRIX_RACE_LIMIT / race_pace, first + PRIX_FIRST_FINISH_WINDOW / race_pace)
 
+func _on_item_field_blocked(id: int, kind: int, _owner: int, target: int, at: Vector3, role: int) -> void:
+	_race_cue(Session.RaceCue.ITEM_BLOCKED, target, at, "", kind, id)
+	if role == Kart.ItemCatalog.Role.BLAST:
+		_on_item_detonated(ItemField.Kind.TIMED_BLAST, target, at)
+
+
 func _on_item_field_hit(_id: int, kind: int, owner: int, target: int, at: Vector3) -> void:
 	var heavy := kind in [ItemField.Kind.TIMED_BLAST, ItemField.Kind.LEADER_SEEKER]
 	_apply_item_hit(owner, target, 1.45 if heavy else 0.95, 0.32 if heavy else 0.49, kind, at)
@@ -1259,6 +1279,10 @@ func _apply_item_hit(owner: int, target: int, duration: float, speed_scale: floa
 			kart.speed = 0.0
 			kart.hide()
 
+func _on_item_detonated(kind: int, owner: int, point: Vector3, effect_id := 0) -> void:
+	_race_cue(Session.RaceCue.ITEM_DETONATED, owner, point, "", kind, effect_id)
+
+
 func _contact_feedback(point: Vector3, strength: float) -> void:
 	audio.contact(point, strength)
 	if networked: lan.queue_contact(point, strength)
@@ -1277,13 +1301,13 @@ func _on_track_boosted(slot: int) -> void:
 		_race_cue(Session.RaceCue.TRACK_BOOST, slot, karts[slot].position)
 
 
-func _race_cue(cue: int, slot: int, point: Vector3, item := "", impact := -1) -> void:
-	_play_race_cue(cue, slot, point, item, impact)
+func _race_cue(cue: int, slot: int, point: Vector3, item := "", impact := -1, effect_id := 0) -> void:
+	_play_race_cue(cue, slot, point, item, impact, effect_id)
 	if networked:
-		lan.send_race_cue(cue, slot, point, item, impact)
+		lan.send_race_cue(cue, slot, point, item, impact, effect_id)
 
 
-func _play_race_cue(cue: int, slot: int, point: Vector3, item: String, impact: int) -> void:
+func _play_race_cue(cue: int, slot: int, point: Vector3, item: String, impact: int, effect_id := 0) -> void:
 	if state != "race" or slot >= karts.size():
 		return
 	var screen := _local_screen_for(slot)
@@ -1302,7 +1326,20 @@ func _play_race_cue(cue: int, slot: int, point: Vector3, item: String, impact: i
 				field.show_lightning(point)
 				if screen >= 0:
 					ui.notice(screen, "LIGHTNING STRIKE")
-			audio.item_impact(impact, point, screen >= 0)
+			if impact != ItemField.Kind.LEADER_SEEKER and impact != ItemField.Kind.TIMED_BLAST:
+				audio.item_impact(impact, point, screen >= 0)
+		Session.RaceCue.ITEM_DETONATED:
+			var field := guest_item_field if networked and lan.is_client else item_field
+			field.show_explosion(point, impact, effect_id)
+			if impact != ItemField.Kind.RADIUS_SWEEP:
+				audio.item_impact(impact, point, false)
+		Session.RaceCue.ITEM_BLOCKED:
+			var field := guest_item_field if networked and lan.is_client else item_field
+			field.retire_effect_visual(effect_id)
+			field.show_impact(point, impact, true)
+			audio.item_impact(-2, point, screen >= 0)
+			if screen >= 0:
+				ui.notice(screen, "ITEM BLOCKED")
 		Session.RaceCue.TRACK_BOOST:
 			audio.track_boost(slot, point, screen >= 0)
 		Session.RaceCue.COIN:
@@ -1591,6 +1628,7 @@ func receive_snapshot(next:String, time:float, count:float, go:float, times:Dict
 		kart.finished = row[5]
 		kart.item_name = row[6]
 		kart.lightning_time = clampf(row[22], 0.0, Kart.LIGHTNING_DURATION) if row.size() > 22 else 0.0
+		kart.item_trailed = row.size() > 23 and row[23] == true
 		kart.boost_time = row[7]
 		kart.drifting = row[8]
 		kart.slipstream_target = row[9]

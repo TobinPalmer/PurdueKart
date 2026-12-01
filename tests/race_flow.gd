@@ -158,12 +158,15 @@ func check_split_keyboard():
 	key(KEY_SLASH, true)
 	key(KEY_ENTER, true)
 	game._physics_process(1.0 / 60.0)
+	check(second.item_trailed and second.item_charges == 3 and game.item_field.presentation_snapshot().is_empty(),
+		"Holding Use Item trails P2's projectiles without firing")
+	key(KEY_ENTER, false)
+	game._physics_process(1.0 / 60.0)
 	var projectiles: PackedVector4Array = game.item_field.presentation_snapshot()
 	check(projectiles.size() == 2 and second.item_charges == 2
 		and cos(angle_difference(second.heading, projectiles[1].y)) < -0.99
 		and game._rear_views[1] and not game._rear_views[0],
-		"Look Behind plus Use Item launches P2's projectile rearward")
-	key(KEY_ENTER, false)
+		"Releasing Use Item while looking behind launches P2's projectile rearward")
 	key(KEY_SLASH, false)
 	for index in range(2, game.karts.size()):
 		game.karts[index]._bot = true
@@ -251,12 +254,14 @@ func run():
 	root.add_child(game)
 	await process_frame
 	check(game.state == "menu","Initial menu")
-	check(game.campus.titles.size() == 8 and not game.ui._content.has_node("Course2")
-		and game.ui._content.has_node("Course3"), "Wabash is hidden without changing course IDs")
+	check(game.campus.titles.size() == 8 and game.ui._content.find_child("Course2", true, false) == null
+		and game.ui._content.find_child("Course3", true, false) != null, "Wabash is hidden without changing course IDs")
 	check(Campus.prix_lineup(6, game.campus.titles.size()) == [6, 7, 5], "Indoor Cup starts on the selected course")
 	check(Campus.prix_lineup(4, game.campus.titles.size()) == [4, 3], "Regional Cup skips Wabash Floodway")
-	var last_course := game.ui._content.get_node("Course7") as Button
-	check(last_course.position.y + last_course.size.y < 437.0, "Course buttons fit above Play Mode")
+	var last_course := game.ui._content.find_child("Course7", true, false) as Button
+	var play_mode := game.ui._content.find_child("PlayModeLabel", true, false) as Label
+	check(last_course != null and play_mode != null
+		and last_course.get_global_rect().end.y < play_mode.get_global_rect().position.y, "Course buttons fit above Play Mode")
 	check(game.graphics_quality == 3, "Fresh graphics settings default to Ultra")
 	game.ui._show_graphics(false)
 	game.ui._choose_graphics(1)

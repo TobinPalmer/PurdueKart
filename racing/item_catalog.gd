@@ -111,6 +111,8 @@ const DISPLAY_NAMES := {
 
 # The roles supply the same palette and cue for stacked versions of an item.
 const REAR_AIM_ROLES := [Role.RICOCHET, Role.SEEKER, Role.RAPID_FIRE, Role.RETURN_THROW]
+const TRAILING_ROLES := [Role.TRAP, Role.RICOCHET, Role.SEEKER, Role.BLAST]
+const TRAILING_RADIUS := 0.64
 const USE_WINDOWS := {
 	Role.BOOST_RELAY: 7.0,
 	Role.RAPID_FIRE: 8.0,
@@ -160,6 +162,8 @@ static func get_display_name(item: String) -> String:
 static func get_description(item: String) -> String:
 	var role := get_role(item)
 	var description: String = PRESENTATION.get(role, EMPTY_PRESENTATION)[0]
+	if role in TRAILING_ROLES:
+		description += "\nHold Use Item to trail for defense"
 	return description + "\nHold Look Behind to aim rearward" if role in REAR_AIM_ROLES else description
 
 
@@ -176,6 +180,29 @@ static func kit_item(charge_index: int) -> String:
 	if charge_index < 0 or charge_index >= KIT_ITEMS.size():
 		return ""
 	return KIT_ITEMS[charge_index]
+
+
+static func active_role(item: String, charges: int) -> Role:
+	var role := get_role(item)
+	if role == Role.KIT:
+		return get_role(kit_item(get_charges(item) - charges))
+	return role
+
+
+static func trailing_role(item: String, charges: int) -> Role:
+	var role := active_role(item, charges)
+	return role if charges > 0 and role in TRAILING_ROLES else Role.NONE
+
+
+static func trailing_count(item: String, charges: int) -> int:
+	if trailing_role(item, charges) == Role.NONE:
+		return 0
+	return 1 if get_role(item) == Role.KIT else charges
+
+
+static func trailing_offset(index: int, count: int) -> Vector3:
+	var across := float(index) - float(count - 1) * 0.5
+	return Vector3(across * 1.00, 0.29, -2.24 + absf(across) * 0.23)
 
 
 ## Call on the race authority. Use a stable event seed and driver ID, and

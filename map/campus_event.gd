@@ -8,6 +8,7 @@ var _propeller: Node3D
 var _steam: Array[MeshInstance3D] = []
 var _gantry_steam: Array[MeshInstance3D] = []
 var _time := 0.0
+var grounded_sites: Array[Node3D] = []
 
 
 func setup_bell(gantry_frame: Transform3D, garden_frame: Transform3D) -> void:
@@ -120,6 +121,7 @@ func _landmark(label: String, frame: Transform3D) -> Node3D:
 	landmark.name = label
 	add_child(landmark)
 	landmark.transform = frame
+	grounded_sites.append(landmark)
 	return landmark
 
 

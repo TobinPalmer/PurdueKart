@@ -3,8 +3,12 @@ extends Node3D
 ## ItemField.new(true) and only apply validated presentation snapshots.
 
 signal hit(effect_id: int, kind: int, owner_slot: int, target_slot: int, point: Vector3)
+signal blocked(effect_id: int, kind: int, owner_slot: int, target_slot: int, point: Vector3, defensive_role: int)
+signal detonated(kind: int, owner_slot: int, point: Vector3, effect_id: int)
 
+const ItemCatalog := preload("res://racing/item_catalog.gd")
 const ItemModel := preload("res://racing/item_model.gd")
+const ItemExplosion := preload("res://racing/item_explosion.gd")
 
 enum Kind { STRAIGHT, RICOCHET, FORWARD_SEEKER, LEADER_SEEKER, TRAP, TIMED_BLAST, RADIUS_SWEEP, RETURN_DISC }
 
@@ -23,7 +27,7 @@ const TRAP_ARM_TIME := 0.25
 const BLAST_FUSE := 1.0
 const BLAST_RADIUS := 5.0
 const SWEEP_RADIUS := 7.0
-const LIFETIMES := [2.5, 3.0, 3.0, LEADER_IMPACT_TIME, 12.0, 1.35, 0.65, 1.85]
+const LIFETIMES := [2.5, 3.0, 3.0, LEADER_IMPACT_TIME, 12.0, BLAST_FUSE, 0.65, 1.85]
 const SHOT_SPEEDS := [36.0, 34.0, 35.0]
 const SHOT_RADIUS := 0.38
 const AIM_EPSILON := 0.0001
@@ -31,6 +35,7 @@ const WALL_NUDGE := 0.012
 const SNAPSHOT_STRIDE := 2
 const VISUAL_FOLLOW_RATE := 44.0
 const MAX_IMPACTS := 8
+const MAX_EXPLOSIONS := 8
 const IMPACT_DARTS := 9
 const IMPACT_LIFETIME := 0.36
 const IMPACT_TINTS := [
@@ -44,6 +49,9 @@ class Driver:
 	var from: Vector3
 	var to: Vector3
 	var progress: float
+	var trail_from := PackedVector3Array()
+	var trail_to := PackedVector3Array()
+	var trail_radius := 0.0
 
 class Effect:
 	var id: int
@@ -63,6 +71,15 @@ class Strike:
 	var slot: int
 	var time: float
 	var point: Vector3
+	var trail := false
+
+class Detonation:
+	var effect: Effect
+	var point: Vector3
+
+	func _init(source: Effect, at: Vector3) -> void:
+		effect = source
+		point = at
 
 class EffectVisual extends Node3D:
 	var kind: int
@@ -97,6 +114,9 @@ var _visual_pool: Dictionary[int, Array] = {}
 var _impacts: Array[ImpactFlash] = []
 var _impact_mesh: MultiMesh
 var _lightning: Node3D
+var _explosions: Node3D
+var _last_presentation_rows := PackedVector4Array()
+var _retired_visuals: Array[int] = []
 
 
 func _init(presentation_only: bool = false) -> void:
@@ -180,6 +200,8 @@ func _spawn(kind: int, owner_slot: int, at: Vector3, direction: Vector3, moving:
 	effect.direction = direction
 	_next_id += 1
 	_effects.append(effect)
+	if kind == Kind.RADIUS_SWEEP:
+		detonated.emit(kind, owner_slot, at, 0)
 	return effect.id
 
 
@@ -205,24 +227,36 @@ static func capture_positions(slots: Array) -> PackedVector3Array:
 ## Advance after kart motion. Omit previous_positions for stationary targets.
 ## Hits arrive in contact-time order, then effect ID and slot order for ties.
 ## Finish stepping existing effects before spawning effects released at tick end.
-func advance(dt: float, slots: Array, previous_positions: PackedVector3Array = PackedVector3Array()) -> void:
+func advance(dt: float, slots: Array, previous_positions: PackedVector3Array = PackedVector3Array(),
+		previous_headings: PackedFloat32Array = PackedFloat32Array()) -> void:
 	if _presentation_only or not is_finite(dt) or dt <= 0.0:
 		return
 	var drivers: Array[Driver] = []
 	for slot in mini(slots.size(), MAX_SLOTS):
-		if not _active(slots[slot]):
+		var kart: Variant = slots[slot]
+		if not _active(kart):
 			continue
 		var driver := Driver.new()
-		driver.radius *= slots[slot].scale.x
+		driver.radius *= kart.scale.x
 		driver.slot = slot
-		driver.to = slots[slot].global_position
+		driver.to = kart.global_position
 		if not _valid_point(driver.to):
 			continue
 		driver.from = previous_positions[slot] if slot < previous_positions.size() and _valid_point(previous_positions[slot]) else driver.to
-		driver.progress = slots[slot].progress
+		driver.progress = kart.progress
+		if kart.has_method("trail_item_count"):
+			var count: int = kart.trail_item_count()
+			if count > 0:
+				var start_heading: float = previous_headings[slot] if slot < previous_headings.size() else kart.heading
+				driver.trail_radius = ItemCatalog.TRAILING_RADIUS * kart.scale.x
+				for index in count:
+					var offset: Vector3 = ItemCatalog.trailing_offset(index, count) * kart.scale.x
+					driver.trail_from.append(driver.from + offset.rotated(Vector3.UP, start_heading))
+					driver.trail_to.append(driver.to + offset.rotated(Vector3.UP, kart.heading))
 		drivers.append(driver)
 
 	var strikes: Array[Strike] = []
+	var detonations: Array[Detonation] = []
 	var survivors: Array[Effect] = []
 	for effect in _effects:
 		var limit := minf(dt, LIFETIMES[effect.kind] - effect.age)
@@ -230,26 +264,53 @@ func advance(dt: float, slots: Array, previous_positions: PackedVector3Array = P
 		if effect.kind == Kind.RETURN_DISC:
 			survives = _advance_disc(effect, drivers, limit, dt, strikes)
 		elif effect.kind == Kind.LEADER_SEEKER:
-			survives = _advance_leader_shot(effect, drivers, limit, dt, strikes)
+			survives = _advance_leader_shot(effect, drivers, limit, dt, strikes, detonations)
 		elif effect.kind < Kind.LEADER_SEEKER:
 			survives = _advance_shot(effect, drivers, limit, dt, strikes)
 		else:
-			survives = _advance_area(effect, drivers, limit, dt, strikes)
+			survives = _advance_area(effect, drivers, limit, dt, strikes, detonations)
 		effect.age += limit
 		if survives and effect.age < LIFETIMES[effect.kind] and _valid_point(effect.at):
 			survivors.append(effect)
 	_effects = survivors
-	_sync_visuals(presentation_snapshot())
 
+	for burst in detonations:
+		detonated.emit(burst.effect.kind, burst.effect.owner_slot, burst.point, burst.effect.id)
 	strikes.sort_custom(_strike_before)
+	var resolved: Dictionary[int, bool] = {}
 	for strike in strikes:
-		hit.emit(strike.effect.id, strike.effect.kind, strike.effect.owner_slot, strike.slot, strike.point)
+		var effect := strike.effect
+		if resolved.has(effect.id):
+			continue
+		if strike.trail:
+			if effect.victims.has(strike.slot):
+				continue
+			var role: int = slots[strike.slot].consume_trailed_item()
+			if role != ItemCatalog.Role.NONE:
+				resolved[effect.id] = true
+				_effects.erase(effect)
+				blocked.emit(effect.id, effect.kind, effect.owner_slot, strike.slot, strike.point, role)
+			continue
+		if effect.kind == Kind.RETURN_DISC:
+			if effect.victims.has(strike.slot):
+				continue
+			effect.victims[strike.slot] = true
+		elif effect.kind < Kind.LEADER_SEEKER:
+			resolved[effect.id] = true
+		hit.emit(effect.id, effect.kind, effect.owner_slot, strike.slot, strike.point)
+	_sync_visuals(presentation_snapshot())
 
 
 ## Remove live effects and hide their visuals on race reset or course change.
 func clear() -> void:
 	_effects.clear()
 	_impacts.clear()
+	_last_presentation_rows.clear()
+	_retired_visuals.clear()
+	if is_instance_valid(_explosions):
+		for burst in _explosions.get_children():
+			_explosions.remove_child(burst)
+			burst.queue_free()
 	if is_instance_valid(_lightning):
 		for bolt in _lightning.get_children():
 			bolt.hide()
@@ -258,6 +319,48 @@ func clear() -> void:
 		_impact_mesh.visible_instance_count = 0
 	_sync_visuals(PackedVector4Array())
 	set_process(false)
+
+
+func show_explosion(point: Vector3, kind: int, effect_id := 0) -> void:
+	if not is_inside_tree() or not _valid_point(point) or not is_explosive(kind):
+		return
+	retire_effect_visual(effect_id)
+	if _explosions == null:
+		_explosions = Node3D.new()
+		_explosions.name = "ItemExplosions"
+		add_child(_explosions)
+	if _explosions.get_child_count() >= MAX_EXPLOSIONS:
+		var oldest := _explosions.get_child(0)
+		_explosions.remove_child(oldest)
+		oldest.queue_free()
+	var burst: Node3D
+	match kind:
+		Kind.LEADER_SEEKER:
+			burst = ItemExplosion.new(4.3, Color("#9ad8ff"), Color("#b095ff"), Color("#343b67"))
+		Kind.TIMED_BLAST:
+			burst = ItemExplosion.new(BLAST_RADIUS, Color("#ffc44f"), Color("#ff6c39"), Color("#513145"))
+		Kind.RADIUS_SWEEP:
+			burst = ItemExplosion.new(3.6, Color("#9dffe0"), Color("#72c7ff"), Color.TRANSPARENT)
+	burst.position = _explosions.to_local(point)
+	_explosions.add_child(burst)
+
+
+func retire_effect_visual(effect_id: int) -> void:
+	if not _presentation_only or effect_id <= 0 or _retired_visuals.has(effect_id):
+		return
+	# Reliable cues can arrive ahead of the snapshot that drops the projectile.
+	_retired_visuals.append(effect_id)
+	if _retired_visuals.size() > MAX_EFFECTS * 2:
+		_retired_visuals.pop_front()
+	_sync_visuals(_last_presentation_rows)
+
+
+static func is_explosive(kind: int) -> bool:
+	return kind in [Kind.LEADER_SEEKER, Kind.TIMED_BLAST, Kind.RADIUS_SWEEP]
+
+
+static func is_blockable_projectile(kind: int) -> bool:
+	return kind in [Kind.STRAIGHT, Kind.RICOCHET, Kind.FORWARD_SEEKER, Kind.RETURN_DISC]
 
 
 ## Cosmetic only. Call after the race authority resolves the hit or block.
@@ -357,6 +460,7 @@ func dodge_leader_shell(slot: int, dt: float = 0.0) -> bool:
 		if effect.kind == Kind.LEADER_SEEKER and effect.target_slot == slot \
 				and effect.age + dt >= LEADER_IMPACT_TIME - LEADER_DODGE_WINDOW:
 			_effects.remove_at(i)
+			detonated.emit(effect.kind, effect.owner_slot, effect.target_point, effect.id)
 			dodged = true
 	return dodged
 
@@ -384,6 +488,7 @@ func presentation_snapshot() -> PackedVector4Array:
 func apply_presentation_snapshot(rows: Variant) -> bool:
 	if not _presentation_only or not validate_presentation_snapshot(rows):
 		return false
+	_last_presentation_rows = rows
 	_sync_visuals(rows)
 	return true
 
@@ -413,7 +518,7 @@ static func validate_presentation_snapshot(rows: Variant) -> bool:
 
 
 func _advance_leader_shot(effect: Effect, drivers: Array[Driver], limit: float, dt: float,
-		strikes: Array[Strike]) -> bool:
+		strikes: Array[Strike], detonations: Array[Detonation]) -> bool:
 	var target: Driver
 	for driver in drivers:
 		if effect.target_slot >= 0:
@@ -434,6 +539,7 @@ func _advance_leader_shot(effect: Effect, drivers: Array[Driver], limit: float, 
 		strike.time = limit
 		strike.point = target.from.lerp(target.to, limit / dt)
 		strikes.append(strike)
+		detonations.append(Detonation.new(effect, strike.point))
 		return false
 	var descent := clampf((age - LEADER_WARNING) / LEADER_DESCENT, 0.0, 1.0)
 	effect.at = target.to + Vector3.UP * lerpf(4.5, 0.0, descent * descent)
@@ -464,10 +570,13 @@ func _advance_shot(effect: Effect, drivers: Array[Driver], limit: float, dt: flo
 		if _has_grade:
 			end.y = _course_height(end) + effect.surface_offset
 		var first: Strike
+		var window := Vector2(start, leg_end)
+		var radii := Vector2(SHOT_RADIUS, SHOT_RADIUS)
 		for driver in drivers:
 			if effect.kind != Kind.STRAIGHT and driver.slot == effect.owner_slot:
 				continue
-			var candidate := _contact(effect, driver, effect.at, end, Vector2(start, leg_end), dt, Vector2(SHOT_RADIUS, SHOT_RADIUS))
+			_add_trail_contact(effect, driver, effect.at, end, window, dt, radii, strikes)
+			var candidate := _contact(effect, driver, effect.at, end, window, dt, radii)
 			if candidate != null and (first == null or _strike_before(candidate, first)):
 				first = candidate
 		if first != null:
@@ -486,7 +595,8 @@ func _advance_shot(effect: Effect, drivers: Array[Driver], limit: float, dt: flo
 	return true
 
 
-func _advance_area(effect: Effect, drivers: Array[Driver], limit: float, dt: float, strikes: Array[Strike]) -> bool:
+func _advance_area(effect: Effect, drivers: Array[Driver], limit: float, dt: float,
+		strikes: Array[Strike], detonations: Array[Detonation]) -> bool:
 	var start := 0.0
 	var radii: Vector2
 	match effect.kind:
@@ -494,14 +604,14 @@ func _advance_area(effect: Effect, drivers: Array[Driver], limit: float, dt: flo
 			start = maxf(0.0, TRAP_ARM_TIME - effect.age)
 			radii = Vector2(0.62, 0.62)
 		Kind.TIMED_BLAST:
-			if effect.age >= BLAST_FUSE:
-				return true
 			start = BLAST_FUSE - effect.age
 			radii = Vector2(BLAST_RADIUS, BLAST_RADIUS)
 		Kind.RADIUS_SWEEP:
 			radii = Vector2(_sweep_radius(effect.age), _sweep_radius(effect.age + limit))
 	if start > limit:
 		return true
+	if effect.kind == Kind.TIMED_BLAST:
+		detonations.append(Detonation.new(effect, effect.at))
 	var first: Strike
 	var end := start if effect.kind == Kind.TIMED_BLAST else limit
 	for driver in drivers:
@@ -519,7 +629,7 @@ func _advance_area(effect: Effect, drivers: Array[Driver], limit: float, dt: flo
 	if first != null:
 		strikes.append(first)
 		return false
-	return true
+	return effect.kind != Kind.TIMED_BLAST
 
 
 func _advance_disc(effect: Effect, drivers: Array[Driver], limit: float, dt: float, strikes: Array[Strike]) -> bool:
@@ -551,12 +661,14 @@ func _advance_disc(effect: Effect, drivers: Array[Driver], limit: float, dt: flo
 			fraction = intercept.time / limit
 			end = from.lerp(end, fraction)
 			caught = true
+	var window := Vector2(0.0, limit * fraction)
+	var radii := Vector2(0.52, 0.52)
 	for driver in drivers:
 		if driver == owner or effect.victims.has(driver.slot):
 			continue
-		var strike := _contact(effect, driver, from, end, Vector2(0.0, limit * fraction), dt, Vector2(0.52, 0.52))
+		_add_trail_contact(effect, driver, from, end, window, dt, radii, strikes)
+		var strike := _contact(effect, driver, from, end, window, dt, radii)
 		if strike != null:
-			effect.victims[driver.slot] = true
 			strikes.append(strike)
 	effect.at = end
 	if not returning and fraction < 1.0:
@@ -581,7 +693,21 @@ func _course_height(point: Vector3) -> float:
 	return height
 
 
-static func _contact(effect: Effect, driver: Driver, from: Vector3, to: Vector3, window: Vector2, dt: float, radii: Vector2) -> Strike:
+static func _add_trail_contact(effect: Effect, driver: Driver, from: Vector3, to: Vector3, window: Vector2,
+		dt: float, radii: Vector2, strikes: Array[Strike]) -> void:
+	if driver.slot == effect.owner_slot:
+		return
+	var first: Strike
+	for index in driver.trail_to.size():
+		var candidate := _contact(effect, driver, from, to, window, dt, radii, index)
+		if candidate != null and (first == null or _strike_before(candidate, first)):
+			first = candidate
+	if first != null:
+		strikes.append(first)
+
+
+static func _contact(effect: Effect, driver: Driver, from: Vector3, to: Vector3, window: Vector2, dt: float,
+		radii: Vector2, trail_index := -1) -> Strike:
 	var start := window.x
 	if driver.slot == effect.owner_slot:
 		start = maxf(start, OWNER_GRACE - effect.age)
@@ -589,11 +715,14 @@ static func _contact(effect: Effect, driver: Driver, from: Vector3, to: Vector3,
 		return null
 	var skip := (start - window.x) / (window.y - window.x) if window.y > window.x else 0.0
 	var from_clipped := from.lerp(to, skip)
-	var driver_start := driver.from.lerp(driver.to, start / dt)
-	var driver_end := driver.from.lerp(driver.to, window.y / dt)
+	var trail := trail_index >= 0
+	var target_from := driver.trail_from[trail_index] if trail else driver.from
+	var target_to := driver.trail_to[trail_index] if trail else driver.to
+	var driver_start := target_from.lerp(target_to, start / dt)
+	var driver_end := target_from.lerp(target_to, window.y / dt)
 	var relative := from_clipped - driver_start
 	var movement := (to - driver_end) - relative
-	var radius := lerpf(radii.x, radii.y, skip) + driver.radius
+	var radius := lerpf(radii.x, radii.y, skip) + (driver.trail_radius if trail else driver.radius)
 	var growth := (radii.y - radii.x) * (1.0 - skip)
 	var fraction := _first_overlap(relative, movement, radius, growth)
 	if fraction > 1.0:
@@ -603,6 +732,7 @@ static func _contact(effect: Effect, driver: Driver, from: Vector3, to: Vector3,
 	strike.slot = driver.slot
 	strike.time = lerpf(start, window.y, fraction)
 	strike.point = driver_start.lerp(driver_end, fraction)
+	strike.trail = trail
 	return strike
 
 
@@ -653,6 +783,8 @@ static func _strike_before(a: Strike, b: Strike) -> bool:
 		return a.time < b.time
 	if a.effect.id != b.effect.id:
 		return a.effect.id < b.effect.id
+	if a.trail != b.trail:
+		return a.trail
 	return a.slot < b.slot
 
 
@@ -698,7 +830,9 @@ func _sync_visuals(rows: PackedVector4Array) -> void:
 	_warned_slots.clear()
 	var incoming: Dictionary[int, int] = {}
 	for i in range(0, rows.size(), SNAPSHOT_STRIDE):
-		incoming[int(rows[i].w)] = int(rows[i + 1].x)
+		var id := int(rows[i].w)
+		if not _retired_visuals.has(id):
+			incoming[id] = int(rows[i + 1].x)
 	for id in _visuals.keys():
 		var visual := _visuals[id]
 		if not incoming.has(id) or incoming[id] != visual.kind:
@@ -716,6 +850,8 @@ func _sync_visuals(rows: PackedVector4Array) -> void:
 		var point := rows[i]
 		var state := rows[i + 1]
 		var id := int(point.w)
+		if not incoming.has(id):
+			continue
 		var kind := int(state.x)
 		var visual: EffectVisual = _visuals.get(id)
 		if visual == null:
@@ -744,8 +880,6 @@ func _sync_visuals(rows: PackedVector4Array) -> void:
 		if visual.warning != null:
 			visual.warning.visible = warning_active
 			visual.body.visible = not warning_active
-		elif kind == Kind.TIMED_BLAST:
-			visual.body.visible = visual.target_age < BLAST_FUSE
 		_animate_visual(visual)
 		visual.show()
 	set_process(not _visuals.is_empty() or not _impacts.is_empty())
@@ -804,16 +938,12 @@ func _animate_visual(visual: EffectVisual) -> void:
 			visual.trim.scale = Vector3(glow, 0.6, glow)
 		Kind.TIMED_BLAST:
 			visual.footprint.scale = Vector3(BLAST_RADIUS, 0.38, BLAST_RADIUS)
-			if visual.body.visible:
-				var tension := clampf(age / BLAST_FUSE, 0.0, 1.0)
-				var flash := 0.5 + 0.5 * sin(tension * tension * TAU * 7.0)
-				body.scale = Vector3.ONE * (1.0 + flash * tension * 0.13)
-				body.rotation.z = sin(age * 19.0) * tension * 0.18
-				visual.accent.scale = Vector3.ONE * (0.55 + flash * 0.70)
-				visual.trim.scale = Vector3(0.62 + 0.32 * tension, 1.0, 0.62 + 0.32 * tension)
-			else:
-				var discharge := clampf((age - BLAST_FUSE) / (LIFETIMES[Kind.TIMED_BLAST] - BLAST_FUSE), 0.0, 1.0)
-				visual.trim.scale = Vector3(0.95 + 0.12 * discharge, 1.0 + 6.0 * sin(PI * discharge), 0.95 + 0.12 * discharge)
+			var tension := clampf(age / BLAST_FUSE, 0.0, 1.0)
+			var flash := 0.5 + 0.5 * sin(tension * tension * TAU * 7.0)
+			body.scale = Vector3.ONE * (1.0 + flash * tension * 0.13)
+			body.rotation.z = sin(age * 19.0) * tension * 0.18
+			visual.accent.scale = Vector3.ONE * (0.55 + flash * 0.70)
+			visual.trim.scale = Vector3(0.62 + 0.32 * tension, 1.0, 0.62 + 0.32 * tension)
 		Kind.RADIUS_SWEEP:
 			var radius := _sweep_radius(age)
 			body.scale = Vector3(radius, 0.7, radius)

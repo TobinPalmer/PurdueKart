@@ -22,10 +22,13 @@ var _state_age := 0.0
 var _axes_received := false
 var _item_count := 0
 var _rearward_item_count := 0
+var _held_received := false
+var _release_received := false
 var _reset_count := 0
 var _trick_count := 0
 var _previous_state := ""
 var _sent_actions := false
+var _sent_release := false
 var _passed := false
 
 
@@ -47,7 +50,7 @@ func _start() -> void:
 	_kart.speed = 10.0
 	_kart.progress = 42.0
 	_kart.lap = 2
-	_kart.item_name = "Turbo"
+	_kart.item_name = "Bank Trio"
 	_kart.reserve_item_name = "Grip"
 	_kart.item_charges = 3
 	_kart.item_guard = 1.25
@@ -89,10 +92,13 @@ func _physics_process(delta: float) -> bool:
 			and _lan.remote_handling.is_equal_approx(Vector3(0.6, 1.2, 1.4)))
 		_item_count += int(input[3])
 		_rearward_item_count += int(input[3] and input[6])
+		_kart.item_trailed = input[7] and not input[8]
+		_held_received = _held_received or _kart.item_trailed
+		_release_received = _release_received or (_held_received and not input[7] and input[6] and not input[8])
 		_reset_count += int(input[4])
 		_trick_count += int(input[5])
 	if _state_age >= 0.17 and _state_index < EXPECTED_STATES.size() - 1:
-		if _state_index != 1 or (_axes_received and _item_count > 0  and _trick_count > 0):
+		if _state_index != 1 or (_axes_received and _item_count > 0 and _trick_count > 0 and _release_received):
 			_state_index += 1
 			_state_age = 0.0
 			state = EXPECTED_STATES[_state_index]
@@ -109,6 +115,9 @@ func _connection_changed(success: bool, message: String) -> void:
 		if not _axes_received or _item_count != 1 or _rearward_item_count != 1 or _reset_count != 0 or _trick_count != 1:
 			_fail("Expected continuous input, no reset edge, and one rearward item edge and one trick edge")
 			return
+		if not _held_received or not _release_received:
+			_fail("Expected a continuous hold, its replicated snapshot, and the rearward release")
+			return
 		_pass()
 	elif not success and not _passed:
 		_fail(message)
@@ -123,10 +132,10 @@ func _start_race(course: int) -> void:
 func _snapshot(state: String, elapsed: float, countdown: float, go_timer: float, finish_times: Dictionary, karts: Array) -> void:
 	if _passed:
 		return
-	if not _race_announced or karts.size() != 1 or karts[0].size() != 21:
+	if not _race_announced or karts.size() != 1 or karts[0].size() not in [21, 24]:
 		_fail("Expected course announcement before receiving kart snapshots")
 		return
-	if karts[0][0].distance_to(Vector3(2.0, 0.04, 5.0)) > 0.001 or karts[0][6] != "Turbo" or karts[0][9] != 2 or not is_equal_approx(karts[0][10], 0.5):
+	if karts[0][0].distance_to(Vector3(2.0, 0.04, 5.0)) > 0.001 or karts[0][6] != "Bank Trio" or karts[0][9] != 2 or not is_equal_approx(karts[0][10], 0.5):
 		_fail("Received wrong kart transform, inventory or slipstream effect")
 		return
 	if not is_equal_approx(karts[0][11], 0.625):
@@ -163,7 +172,10 @@ func _snapshot(state: String, elapsed: float, countdown: float, go_timer: float,
 		_state_index += 1
 		_previous_state = state
 	if state == "race":
-		_lan.send_controls([0.75, -0.25, true, not _sent_actions, not _sent_actions, not _sent_actions, true], Vector3(0.3, 1.2, 1.8))
+		if karts[0].size() > 23 and karts[0][23]:
+			_sent_release = true
+		_lan.send_controls([0.75, -0.25, true, not _sent_actions, not _sent_actions, not _sent_actions,
+			true, not _sent_release], Vector3(0.3, 1.2, 1.8))
 		_sent_actions = true
 	if state == "results":
 		if not is_equal_approx(finish_times.get(0, -1.0), 83.5):

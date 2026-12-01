@@ -119,6 +119,7 @@ var finished := false
 var item_name := ""
 var reserve_item_name := ""
 var item_charges := 0
+var item_trailed := false
 var ranked_items := false
 var pickup_place := 1
 var pickup_field_size := 6
@@ -293,6 +294,7 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_m
 	item_name = ""
 	reserve_item_name = ""
 	item_charges = 0
+	item_trailed = false
 	item_requested = false
 	item_guard = 0.0
 	item_use_time = 0.0
@@ -421,6 +423,7 @@ func store_item(item: String) -> bool:
 
 
 func consume_item() -> void:
+	item_trailed = false
 	item_name = reserve_item_name
 	reserve_item_name = ""
 	item_charges = ItemCatalog.get_charges(item_name)
@@ -432,6 +435,32 @@ func use_item_charge() -> void:
 		item_charges -= 1
 	else:
 		consume_item()
+
+
+func update_item_input(pressed: bool, held: bool) -> bool:
+	if item_trailed:
+		if held:
+			return false
+		item_trailed = false
+		return true
+	if pressed and held and ItemCatalog.trailing_role(item_name, item_charges) != ItemCatalog.Role.NONE:
+		item_trailed = true
+		return false
+	return pressed
+
+
+func trail_item_count() -> int:
+	return ItemCatalog.trailing_count(item_name, item_charges) if item_trailed and not finished else 0
+
+
+func consume_trailed_item() -> int:
+	if trail_item_count() == 0:
+		return ItemCatalog.Role.NONE
+	var role := ItemCatalog.trailing_role(item_name, item_charges)
+	if ItemCatalog.get_role(item_name) == ItemCatalog.Role.KIT:
+		item_trailed = false
+	use_item_charge()
+	return role
 
 
 func item_timers_snapshot() -> Vector4:
@@ -644,7 +673,7 @@ func _update_held_item() -> void:
 	if not item_name.is_empty() and not finished:
 		# Let the socket follow the arm while the prop stays upright with the driver.
 		_held_item.global_basis = _driver.global_basis.orthonormalized().scaled_local(scale)
-	_held_item.show_item("" if finished else item_name, item_charges, _shell)
+	_held_item.show_item("" if finished else item_name, item_charges, _shell, self if trail_item_count() > 0 else null)
 
 
 static func resolve_contacts(karts: Array, impact_callback: Callable = Callable()) -> void:
@@ -2061,7 +2090,7 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 	_driver.rotation.z = _driver_steer_roll + float(pose[5]) * pose_strength
 	_helmet.rotation.y = lerpf(_helmet.rotation.y, steer * 0.28, minf(dt * 7.0, 1.0))
 	_helmet.position.y = 0.545 + 0.014 * sin(_visual_age * (3.5 + absf(speed) * 0.09))
-	_animate_driver_arms(not item_name.is_empty() and not finished, steer, dt)
+	_animate_driver_arms(not item_name.is_empty() and not finished and not item_trailed, steer, dt)
 	_steering_wheel.rotation.y = lerpf(_steering_wheel.rotation.y, steer * -0.62, minf(dt * 12.0, 1.0))
 	for pivot in _steering:
 		pivot.rotation.y = lerpf(pivot.rotation.y, steer * 0.44, minf(dt * 13.0, 1.0))

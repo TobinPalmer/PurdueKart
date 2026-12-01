@@ -1,0 +1,7 @@
+[gd_resource type="TorusMesh" format=3]
+
+[resource]
+inner_radius = 0.94
+outer_radius = 1.0
+rings = 40
+ring_segments = 7

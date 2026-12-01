@@ -8,7 +8,7 @@ signal snapshot_received(state: String, elapsed: float, countdown: float, go_tim
 signal item_field_received(effects: PackedVector4Array)
 signal coin_state_received(available: PackedByteArray, counts: PackedByteArray)
 signal feedback_received(contacts: PackedVector4Array, recovered: bool)
-signal race_cue_received(cue: int, slot: int, point: Vector3, item: String, impact: int)
+signal race_cue_received(cue: int, slot: int, point: Vector3, item: String, impact: int, effect_id: int)
 signal remote_driver_selected(driver: int)
 signal driver_grid_received(driver_ids: PackedInt32Array, loadouts: Vector4i)
 
@@ -16,6 +16,7 @@ const EngineClass := preload("res://racing/engine_class.gd")
 const Kart := preload("res://racing/kart.gd")
 const DriverRoster := preload("res://racing/driver_roster.gd")
 const KartCatalog := preload("res://racing/kart_catalog.gd")
+const ItemField := preload("res://racing/item_field.gd")
 const DEFAULT_PORT := 24680
 const JOIN_TIMEOUT_MS := 8000
 const SNAPSHOT_INTERVAL := 1.0 / 24.0
@@ -26,7 +27,7 @@ const ROWS_PER_PACKET := 4
 const MAX_SNAPSHOT_PARTS := 6
 const MAX_PENDING_SNAPSHOTS := 4
 const MAX_CONTACTS_PER_SNAPSHOT := 24
-enum RaceCue { ITEM_READY, ITEM_USED, ITEM_IMPACT, COIN, TRACK_BOOST }
+enum RaceCue { ITEM_READY, ITEM_USED, ITEM_IMPACT, COIN, TRACK_BOOST, ITEM_DETONATED, ITEM_BLOCKED }
 
 var race_cc := EngineClass.DEFAULT_CC
 var is_host := false
@@ -56,6 +57,10 @@ var _remote_axes := Vector2.ZERO
 var _remote_drift := false
 var _remote_item := false
 var _remote_item_rearward := false
+var _remote_item_held := false
+var _remote_cancel_item := false
+var _sent_item_held := false
+var _sent_cancel_item := false
 var remote_handling := Vector3.ONE
 var _remote_trick := false
 
@@ -163,10 +168,12 @@ func remote_throttle() -> float:
 
 
 func remote_controls() -> Array:
-	if not _controls_current():
+	var current := _controls_current()
+	if not current:
 		_remote_axes = Vector2.ZERO
 		_remote_drift = false
-	var controls := [_remote_axes.x, _remote_axes.y, _remote_drift, _remote_item, false, _remote_trick, _remote_item_rearward]
+	var controls := [_remote_axes.x, _remote_axes.y, _remote_drift, _remote_item, false,
+		_remote_trick, _remote_item_rearward, _remote_item_held, not current or _remote_cancel_item]
 	_remote_item = false
 	_remote_item_rearward = false
 	_remote_trick = false
@@ -178,9 +185,13 @@ func send_controls(controls: Array, handling := Vector3.ONE) -> void:
 		return
 	_receive_controls.rpc_id(1, _race_id, Vector2(controls[0], controls[1]), bool(controls[2]), handling)
 	var trick := controls.size() > 5 and bool(controls[5])
-	if controls[3] or trick:
+	var held := controls.size() > 7 and bool(controls[7])
+	var cancel := controls.size() > 8 and bool(controls[8])
+	if controls[3] or trick or held != _sent_item_held or cancel != _sent_cancel_item:
 		var rearward := controls.size() > 6 and bool(controls[6])
-		_receive_actions.rpc_id(1, _race_id, bool(controls[3]), trick, rearward)
+		_receive_actions.rpc_id(1, _race_id, bool(controls[3]), trick, rearward, held, cancel)
+		_sent_item_held = held
+		_sent_cancel_item = cancel
 
 
 func queue_contact(point: Vector3, strength: float) -> void:
@@ -192,9 +203,9 @@ func queue_recovery(elapsed: float) -> void:
 	_recovery_time = elapsed
 
 
-func send_race_cue(cue: int, slot: int, point: Vector3, item: String, impact: int) -> void:
+func send_race_cue(cue: int, slot: int, point: Vector3, item: String, impact: int, effect_id := 0) -> void:
 	if is_host and connected and _race_id > 0 and _published_state == "race":
-		_receive_race_cue.rpc_id(_remote_peer, _race_id, cue, slot, point, item, impact)
+		_receive_race_cue.rpc_id(_remote_peer, _race_id, cue, slot, point, item, impact, effect_id)
 
 
 func clear_feedback() -> void:
@@ -220,12 +231,14 @@ func publish(dt: float, state: String, elapsed: float, countdown: float, go_time
 			Vector4(kart.item_guard, kart.item_obscured, kart.item_stagger, kart.item_hop),
 			kart.get_contact_snapshot(), kart.airborne_snapshot(), kart.draft_target, kart.spinout_duration, kart.draft_charge]
 		var timers: Vector4 = kart.item_timers_snapshot()
-		if kart.launch_bog_time > 0.0 or timers != Vector4.ZERO or kart.lightning_time > 0.0:
+		if kart.launch_bog_time > 0.0 or timers != Vector4.ZERO or kart.lightning_time > 0.0 or kart.item_trailed:
 			row.append(kart.launch_bog_time)
-		if timers != Vector4.ZERO or kart.lightning_time > 0.0:
+		if timers != Vector4.ZERO or kart.lightning_time > 0.0 or kart.item_trailed:
 			row.append(timers)
-		if kart.lightning_time > 0.0:
+		if kart.lightning_time > 0.0 or kart.item_trailed:
 			row.append(kart.lightning_time)
+		if kart.item_trailed:
+			row.append(true)
 		rows.append(row)
 	if transition:
 		clear_feedback()
@@ -282,14 +295,19 @@ func _receive_coin_state(race_id: int, available: PackedByteArray, counts: Packe
 
 
 @rpc("authority", "call_remote", "reliable", 0)
-func _receive_race_cue(race_id: int, cue: int, slot: int, point: Vector3, item: String, impact: int) -> void:
+func _receive_race_cue(race_id: int, cue: int, slot: int, point: Vector3, item: String, impact: int,
+		effect_id: int) -> void:
 	if not is_client or race_id != _race_id or cue < 0 or cue >= RaceCue.size():
 		return
-	if slot < 0 or slot >= Kart.RACE_GRID_SIZE or not point.is_finite():
+	if slot < 0 or slot >= Kart.RACE_GRID_SIZE or not point.is_finite() or effect_id < 0 or effect_id > ItemField.MAX_ID:
 		return
 	if (cue == RaceCue.ITEM_READY or cue == RaceCue.ITEM_USED) and not Kart.ItemCatalog.ITEMS.has(item):
 		return
-	race_cue_received.emit(cue, slot, point, item, impact)
+	if cue == RaceCue.ITEM_DETONATED and not ItemField.is_explosive(impact):
+		return
+	if cue == RaceCue.ITEM_BLOCKED and (effect_id == 0 or not ItemField.is_blockable_projectile(impact)):
+		return
+	race_cue_received.emit(cue, slot, point, item, impact, effect_id)
 
 
 @rpc("any_peer", "call_remote", "unreliable_ordered", 1)
@@ -304,12 +322,16 @@ func _receive_controls(race_id: int, axes: Vector2, drift: bool, handling: Vecto
 
 
 @rpc("any_peer", "call_remote", "reliable", 0)
-func _receive_actions(race_id: int, item: bool, trick: bool, rearward: bool) -> void:
+func _receive_actions(race_id: int, item: bool, trick: bool, rearward: bool, held: bool, cancel: bool) -> void:
 	if not _accept_driver(race_id):
 		return
 	if item and not _remote_item:
 		_remote_item = true
 		_remote_item_rearward = rearward
+	elif _remote_item_held and not held and not _remote_item:
+		_remote_item_rearward = rearward
+	_remote_item_held = held
+	_remote_cancel_item = cancel
 	_remote_trick = _remote_trick or trick
 
 
@@ -402,6 +424,10 @@ func _reset_race_streams() -> void:
 	_remote_drift = false
 	_remote_item = false
 	_remote_item_rearward = false
+	_remote_item_held = false
+	_remote_cancel_item = false
+	_sent_item_held = false
+	_sent_cancel_item = false
 	_remote_trick = false
 
 

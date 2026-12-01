@@ -9,7 +9,7 @@ const GrassCover := preload("res://map/grass_cover.gd")
 const TRACK_PAINT_FINISH := 9
 const KERB_FINISH := 10
 const TITLE := "Foundry Proving Loop"
-const ROAD_HALF_WIDTH := 9.0
+const ROAD_HALF_WIDTH := 9.0 + CourseRoute.ROAD_HALF_WIDTH_GAIN
 const CAMERA_COLLISION_MASK := 1 << 2
 const _TURN_RADIUS := 27.0
 const _STRAIGHT_HALF_LENGTH := 20.0
@@ -104,7 +104,7 @@ func _set_profile(start: int, heights: Array, widths: Array) -> void:
 		var point := route[start + i]
 		point.y = heights[i]
 		route[start + i] = point
-		route_widths[start + i] = widths[i]
+		route_widths[start + i] = widths[i] + CourseRoute.ROAD_HALF_WIDTH_GAIN
 
 
 func _edge_at(index: int) -> Vector3:

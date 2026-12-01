@@ -26,6 +26,7 @@ class RaceAudio extends "res://audio.gd":
 	var item_uses: Array[String] = []
 	var local_pad_cues := 0
 	var local_lightning_hits := 0
+	var bomb_bursts := 0
 
 	func cue(event: Variant, strength: float = 1.0) -> void:
 		if event == &"countdown":
@@ -54,6 +55,12 @@ class RaceAudio extends "res://audio.gd":
 	func item_impact(kind: int, point: Vector3, local: bool) -> void:
 		if local and kind == ItemField.LIGHTNING_HIT:
 			local_lightning_hits += 1
+		elif kind == ItemField.Kind.TIMED_BLAST:
+			var game := get_parent()
+			var field: Node3D = game.guest_item_field if game.lan.is_client else game.item_field
+			var visuals := field.get_node_or_null("ItemExplosions")
+			if visuals != null and visuals.get_child_count() > 0 and visuals.get_child(-1).global_position.is_equal_approx(point):
+				bomb_bursts += 1
 		super.item_impact(kind, point, local)
 
 
@@ -176,6 +183,9 @@ func _host() -> void:
 	var guest_kart = _game.karts[1]
 	if not guest_kart.store_item("Bell Burst") or not ItemRules.release(_game.item_field, _game.karts, 1, _game._apply_item_hit):
 		_fail("The host could not stage a guest Super Horn")
+		return
+	if _game.item_field.spawn(ItemField.Kind.TIMED_BLAST, 0, host_kart.sample_route(-115.0)) == 0:
+		_fail("The host could not stage an isolated bomb")
 		return
 	_set_key(KEY_R, true)
 	await create_timer(0.22).timeout
@@ -330,6 +340,9 @@ func _client() -> void:
 	if not await _wait_until(func(): return "Bell Burst" in _game.audio.item_uses):
 		_fail("The authoritative Super Horn did not play as the guest's local item cue")
 		return
+	if not await _wait_until(func(): return _game.audio.bomb_bursts == 1):
+		_fail("The isolated host bomb did not create a guest blast at the authoritative point")
+		return
 	if not await _wait_until(func(): return _game.audio.contacts.size() >= 2):
 		_fail("The guest did not receive both the wall and kart impacts")
 		return
@@ -352,6 +365,9 @@ func _client() -> void:
 		return
 	if _game.audio.contacts.size() != 2:
 		_fail("Guest received a duplicate or paused contact")
+		return
+	if _game.audio.bomb_bursts != 1:
+		_fail("The guest received the same detonation more than once")
 		return
 	if not await _wait_until(func(): return _game.audio.local_pad_cues == 1):
 		_fail("The guest did not receive the pad cue once for its own kart")

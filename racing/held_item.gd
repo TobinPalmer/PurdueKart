@@ -16,6 +16,8 @@ var _model_count := 0
 var _model: Node3D
 var _pose_time := 0.0
 var _orbit_anchor: Node3D
+var _trail_anchor: Node3D
+var _trail_role := ItemCatalog.Role.NONE
 var _orbit_angle := 0.0
 var _orbit_spacing := TAU / 3.0
 var _orbit_spacing_from := TAU / 3.0
@@ -48,7 +50,15 @@ func _process(delta: float) -> void:
 	_model.position.y = sin(_pose_time * 5.0) * 0.025 - spring * 0.04
 	_model.rotation.y = PI + sin(_pose_time * 3.8) * 0.16
 	_model.rotation.z = sin(_pose_time * 5.0) * 0.10 + spring * 0.22
-	if is_instance_valid(_orbit_anchor) and STACK_CELLS.has(_item):
+	if is_instance_valid(_trail_anchor):
+		for i in _model_count:
+			var prop := _model.get_child(i) as Node3D
+			var offset := ItemCatalog.trailing_offset(i, _model_count)
+			offset.y += sin(_pose_time * 8.0 - i * 0.8) * 0.064
+			prop.global_position = _trail_anchor.to_global(offset)
+			var yaw := sin(_pose_time * 5.0 - i * 0.7) * 0.15
+			prop.global_basis = _trail_anchor.global_basis.rotated(Vector3.UP, yaw).scaled_local(Vector3.ONE * 0.98)
+	elif is_instance_valid(_orbit_anchor) and STACK_CELLS.has(_item):
 		_orbit_angle = fposmod(_orbit_angle + delta * 2.7, TAU)
 		_orbit_spacing = lerpf(_orbit_spacing_from, TAU / _model_count, smoothstep(0.0, 0.24, _pose_time))
 		for i in _model_count:
@@ -71,15 +81,22 @@ func _process(delta: float) -> void:
 			spark.scale = Vector3.ONE * brightness
 
 
-func show_item(item: String, charges := 1, orbit_anchor: Node3D = null) -> void:
+func show_item(item: String, charges := 1, orbit_anchor: Node3D = null, trail_anchor: Node3D = null) -> void:
 	var role := ItemCatalog.get_role(item)
 	var count := clampi(charges, 1, 3) if STACK_CELLS.has(item) else 1
+	var trail_role := ItemCatalog.trailing_role(item, charges) if trail_anchor != null else ItemCatalog.Role.NONE
+	if trail_role != ItemCatalog.Role.NONE:
+		count = ItemCatalog.trailing_count(item, charges)
 	_orbit_anchor = orbit_anchor
-	if item == _item and count == _model_count:
+	_trail_anchor = trail_anchor
+	if item == _item and count == _model_count and trail_role == _trail_role:
+		if trail_anchor != null:
+			_process(0.0)
 		return
 	var new_item := item != _item
 	_item = item
 	_model_count = count
+	_trail_role = trail_role
 	if is_instance_valid(_model):
 		remove_child(_model)
 		_model.queue_free()
@@ -95,7 +112,10 @@ func show_item(item: String, charges := 1, orbit_anchor: Node3D = null) -> void:
 		_orbit_spacing_from = _orbit_spacing
 		_model = Node3D.new()
 		add_child(_model)
-		if is_instance_valid(_orbit_anchor) and STACK_CELLS.has(item):
+		if trail_role != ItemCatalog.Role.NONE:
+			for i in count:
+				ItemModel.mount(_model, trail_role)
+		elif is_instance_valid(_orbit_anchor) and STACK_CELLS.has(item):
 			for i in count:
 				ItemModel.mount(_model, role, Vector3.ZERO, 0.53)
 		elif count == 1:

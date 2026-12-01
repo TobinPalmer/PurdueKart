@@ -2,6 +2,23 @@ extends RefCounted
 ## Shared profiles for road geometry and the authoritative kart simulation.
 
 const WORLD_SCALE := 0.90
+const ROAD_HALF_WIDTH_GAIN := 0.34
+const INDOOR_HALF_WIDTH_GAIN := 0.16
+
+
+static func road_sides(route: PackedVector3Array) -> PackedVector3Array:
+	var sides := PackedVector3Array()
+	var count := route.size()
+	for i in count:
+		var previous := route[i] - route[posmod(i - 1, count)]
+		var following := route[(i + 1) % count] - route[i]
+		previous.y = 0.0
+		following.y = 0.0
+		previous = previous.normalized()
+		following = following.normalized()
+		var side := (previous + following).normalized().cross(Vector3.UP)
+		sides.append(side / maxf(side.dot(following.cross(Vector3.UP)), 0.72))
+	return sides
 
 
 static func bank_profile(count: int, spans: Array) -> PackedFloat32Array:

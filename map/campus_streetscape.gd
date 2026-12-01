@@ -10,7 +10,6 @@ const HEDGE := Color("#586d32")
 const SHELTER_HALF_SPAN := 5.38
 
 var _paint := StandardMaterial3D.new()
-var _shelter_clearances: Dictionary[Node3D, Rect2] = {}
 
 
 func _init() -> void:
@@ -106,16 +105,6 @@ func build_union_shelters(frame: Transform3D) -> void:
 		1.0, Vector3(0.51, 1.07, 1.16))
 
 
-func shelter_backdrop(tree_at: Vector3, outward: Vector3) -> Vector3:
-	for site: Node3D in _shelter_clearances:
-		var at := site.to_local(tree_at)
-		if _shelter_clearances[site].has_point(Vector2(at.x, at.z)):
-			# Reuse the procedural tree behind the shelter, beyond the edge of the roof.
-			var outer := signf(outward.dot(site.basis.x))
-			return site.to_global(Vector3(outer * 7.1, at.y, at.z))
-	return tree_at
-
-
 func _union_shelter(label: String, frame: Transform3D, inward: float, proportions: Vector3) -> void:
 	var surface := _surface()
 	_box(surface, Vector3(0, 0.03, 0), Vector3(5.05, 0.22, 10.2), STONE)
@@ -143,8 +132,6 @@ func _union_shelter(label: String, frame: Transform3D, inward: float, proportion
 			_box(surface, Vector3(inward * 0.38 + dx, 0.29, z), Vector3(0.13, 0.25, 1.74), BLUE)
 		_planter(surface, Vector3(-inward * 1.58, 0, side * 4.15), 1.10, 1.44, IVORY, CORAL)
 	var shelter := _site(label, frame)
-	var clearance := Vector2(2.8 * proportions.x + 1.6, tip_span.z * proportions.z + 1.5)
-	_shelter_clearances[shelter] = Rect2(-clearance, clearance * 2.0)
 	_commit(shelter, "Folded roof, benches and planting", surface, _paint).scale = proportions
 
 

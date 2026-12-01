@@ -1,6 +1,7 @@
 extends SceneTree
 
 const Battle := preload("res://racing/battle_round.gd")
+const CourseRoute := preload("res://map/course_route.gd")
 var _errors := 0
 
 
@@ -58,7 +59,7 @@ func _check_scaled_layout(battle: Node3D) -> void:
 	var marker: MeshInstance3D = battle._items[0]
 	_check(marker.global_position.is_equal_approx(ring + Vector3.UP * (0.66 * lane_scale)),
 		"Battle item visual floats above the scaled collection point")
-	_check(is_equal_approx(arena.route_widths[0], 8.65 * lane_scale)
+	_check(is_equal_approx(arena.route_widths[0], (8.65 + CourseRoute.ROAD_HALF_WIDTH_GAIN) * lane_scale)
 		and is_equal_approx(arena.glide_span, 30.0 * lane_scale),
 		"Battle road width and glide span use the same scale")
 

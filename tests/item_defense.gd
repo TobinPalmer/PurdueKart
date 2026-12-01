@@ -48,13 +48,95 @@ func _run() -> void:
 	_check(driver.item_stagger > 0.0 and driver.spinout_duration > 0.0,
 		"The same shot causes a spinout without a defense")
 
+	_check_trailing_items(game)
 	_check_lightning(game)
 
 	game.queue_free()
-	await process_frame
+	await create_timer(0.3).timeout
 	if _failures == 0:
 		print("Same-tick item defense checks passed")
 	quit(0 if _failures == 0 else 1)
+
+
+func _check_trailing_items(game: Node) -> void:
+	var driver = game.karts[0]
+	_set_trailing_item(game, "Bank Trio")
+	driver.reserve_item_name = "Turbo"
+	var anchor: Vector3 = driver.global_transform * Kart.ItemCatalog.trailing_offset(1, 3)
+	var forward := Vector3(sin(driver.heading), 0.0, cos(driver.heading))
+	_check(driver.item_trailed and driver._held_item._model.get_child_count() == 3
+		and game.item_field.presentation_snapshot().is_empty(),
+		"Holding E trails all three physical charges without firing")
+	for prop in driver._held_item._model.get_children():
+		_check((prop.global_position - driver.global_position).dot(forward) < -1.0,
+			"Each displayed charge follows behind the kart")
+	for kind in [Kind.RICOCHET, Kind.FORWARD_SEEKER, Kind.STRAIGHT, Kind.RETURN_DISC]:
+		game.item_field.spawn(kind, 1, anchor - forward * 0.15, forward)
+	# The disc needs a live owner. Place it clear of the contact.
+	var owner = game.karts[1]
+	owner.global_position = driver.global_position - forward * 20.0
+	game.item_field.advance(0.13, [driver, owner])
+	_check(not driver.item_trailed and driver.item_name == "Turbo" and driver.item_stagger > 0.0,
+		"Three simultaneous shots each consume a charge and the fourth reaches the kart")
+	_item_key(false)
+	driver.item_stagger = 0.0
+	driver.apply_spinout_snapshot(0.0, 0.0)
+	game._step_race(TICK, TICK)
+	_check(driver.item_name == "Turbo" and driver.boost_time == 0.0,
+		"Releasing after a block leaves the promoted reserve equipped")
+
+	_set_trailing_item(game, "Route Finder")
+	forward = Vector3(sin(driver.heading), 0.0, cos(driver.heading))
+	game.item_field.spawn(Kind.FORWARD_SEEKER, 1, driver.global_position + forward * 3.2, -forward)
+	game.item_field.advance(0.13, [driver])
+	_check(driver.item_trailed and driver.item_name == "Route Finder" and driver.item_stagger > 0.0,
+		"A shot from the front reaches the kart without consuming the item behind it")
+	_item_key(false)
+	game.controls(0)
+
+	_set_trailing_item(game, "Marker")
+	game.item_field.spawn(Kind.LEADER_SEEKER, 1, driver.global_position)
+	game.item_field.advance(Field.LEADER_IMPACT_TIME, [driver])
+	_check(driver.item_trailed and driver.item_charges == 1 and driver.item_stagger > 0.0,
+		"A Blue Shell reaches the kart and leaves the trailing charge equipped")
+	_item_key(false)
+	game.controls(0)
+
+	_set_trailing_item(game, "Bank Shot")
+	_item_key(false)
+	_item_key(true, KEY_C)
+	game._step_race(TICK, TICK)
+	_item_key(false, KEY_C)
+	var rows: PackedVector4Array = game.item_field.presentation_snapshot()
+	_check(not driver.item_trailed and driver.item_name.is_empty() and rows.size() == 2
+		and absf(absf(angle_difference(driver.heading, rows[1].y)) - PI) < 0.01,
+		"Releasing a held shot fires one charge in the aim direction at release")
+
+	_set_trailing_item(game, "Time Charge")
+	anchor = driver.global_transform * Kart.ItemCatalog.trailing_offset(0, 1)
+	forward = Vector3(sin(driver.heading), 0.0, cos(driver.heading))
+	game.item_field.spawn(Kind.FORWARD_SEEKER, 1, anchor, forward)
+	game.item_field.advance(TICK, [driver])
+	_check(driver.item_name.is_empty() and driver.item_stagger == 0.0
+		and game.item_field.get_node("ItemExplosions").get_child_count() == 1,
+		"A Bob-omb detonates when it blocks a shot and the holder keeps driving")
+	_item_key(false)
+	game.controls(0)
+
+
+func _set_trailing_item(game: Node, item: String) -> void:
+	game.item_field.clear()
+	var driver = game.karts[0]
+	driver.reserve_item_name = ""
+	driver.consume_item()
+	driver.store_item(item)
+	driver.item_stagger = 0.0
+	driver.apply_spinout_snapshot(0.0, 0.0)
+	driver.item_cooldown = 0.0
+	driver.item_guard = 0.0
+	driver.boost_time = 0.0
+	_item_key(true)
+	game._step_race(TICK, TICK)
 
 
 func _check_lightning(game: Node) -> void:
@@ -126,9 +208,9 @@ func _arrive_this_tick(game: Node, item: String, charges := 1) -> void:
 	game.controls(0)
 
 
-func _item_key(pressed: bool) -> void:
+func _item_key(pressed: bool, key := KEY_E) -> void:
 	var event := InputEventKey.new()
-	event.keycode = KEY_E
+	event.keycode = key
 	event.pressed = pressed
 	Input.parse_input_event(event)
 	Input.flush_buffered_events()

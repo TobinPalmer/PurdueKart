@@ -74,7 +74,7 @@ func _build_navigation() -> void:
 	_list.follow_focus = true
 	add_child(_list)
 	_ui._rect(self, Rect2(70, 622, 1136, 1), _ui.FRAME)
-	_done = _ui._button(self, "DONE", Rect2(1037, 634, 169, 36), _ui.hide_pause, true)
+	_done = _ui._button(self, "DONE", Rect2(1037, 630, 169, 42), _ui.hide_pause, true)
 	_done.name = "RacerSetupDone"
 
 
@@ -99,16 +99,16 @@ func _build_preview() -> void:
 	var stage := WorldEnvironment.new()
 	stage.environment = Environment.new()
 	stage.environment.background_mode = Environment.BG_COLOR
-	stage.environment.background_color = Color("#22241f")
+	stage.environment.background_color = Color("#315247")
 	stage.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	stage.environment.ambient_light_color = Color("#d7ceba")
 	stage.environment.ambient_light_energy = 0.58
 	_viewport.add_child(stage)
 	_add_light(Vector3(-54, -40, 0), Color("#fff0d7"), 1.3, true)
 	_add_light(Vector3(-21, 130, 0), Color("#c1dbff"), 0.85, false)
-	_add_platform(2.08, -0.15, 0.17, Color("#242722"), 0.1)
-	_add_platform(2.03, -0.063, 0.022, Color("#b39555"), 0.53)
-	_add_platform(1.99, -0.032, 0.06, Color("#4a4940"), 0.2)
+	_add_platform(2.08, -0.15, 0.17, Color("#172f28"), 0.1)
+	_add_platform(2.03, -0.063, 0.022, Color("#c9a451"), 0.53)
+	_add_platform(1.99, -0.032, 0.06, Color("#55766a"), 0.2)
 
 	var camera := Camera3D.new()
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
@@ -120,7 +120,7 @@ func _build_preview() -> void:
 
 	_driver_name = _ui._text(self, "", Rect2(575, 139, 430, 40), 29, _ui.PAPER, _ui._heading_font)
 	_chassis_name = _ui._text(self, "", Rect2(575, 181, 430, 24), 17, _ui.GOLD, _ui._label_font)
-	_ui._box(self, Rect2(1020, 147, 164, 29), Color("#1b1914ed"))
+	_ui._box(self, Rect2(1020, 147, 164, 29), _ui.GLASS)
 	_weight = _ui._text(self, "", Rect2(1020, 147, 164, 29), 15, _ui.GOLD, _ui._label_font)
 	_weight.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var rotate_label: Label = _ui._text(self, "DRAG TO ROTATE", Rect2(1008, 413, 176, 22),
@@ -156,7 +156,7 @@ func _add_platform(radius: float, elevation: float, height: float, tint: Color, 
 
 
 func _build_stats() -> void:
-	_ui._box(self, Rect2(553, 459, 653, 146), Color("#201c16"))
+	_ui._box(self, Rect2(553, 459, 653, 146), _ui.GLASS)
 	_ui._text(self, "KART STATS", Rect2(574, 465, 245, 26), 15, _ui.GOLD, _ui._label_font)
 	var comparison: Label = _ui._text(self, "VS. TEAM KART", Rect2(1000, 465, 173, 26),
 		13, _ui.MUTED, _ui._label_font)
@@ -168,7 +168,7 @@ func _build_stats() -> void:
 		var value: Label = _ui._text(self, "", Rect2(x + 210, y, 69, 33), 15, _ui.MUTED, _ui._label_font)
 		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		_stat_values.append(value)
-		_ui._rect(self, Rect2(x, y + 30, BAR_WIDTH, 5), Color("#51483a"))
+		_ui._rect(self, Rect2(x, y + 30, BAR_WIDTH, 5), Color("#607468"))
 		_fills.append(_ui._rect(self, Rect2(x, y + 30, BAR_WIDTH, 5), _ui.GOLD))
 		_ui._rect(self, Rect2(x + BAR_WIDTH * inverse_lerp(STAT_MIN, STAT_MAX, 1.0), y + 28, 1, 9), _ui.PAPER)
 
@@ -225,7 +225,7 @@ func _add_choice(id: int, label: String, detail := "") -> void:
 		_ui._text(button, detail, Rect2(x, 27, 330 - x, 21), 14, _ui.MUTED, _ui._label_font)
 	var badge: Label = _ui._text(button, "EQUIPPED", Rect2(329, 0, 91, 55), 12, _ui.GOLD, _ui._label_font)
 	badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_rows.append({"id": id, "button": button, "marker": marker, "badge": badge})
+	_rows.append({"id": id, "title": label, "button": button, "marker": marker, "badge": badge})
 
 
 func _equip(id: int) -> void:
@@ -267,6 +267,7 @@ func _refresh() -> void:
 	var selected := _selected_id()
 	for row in _rows:
 		var active: bool = row.id == selected
+		row.button.accessibility_name = row.title + (", equipped" if active else "")
 		row.marker.visible = active
 		row.badge.visible = active
 		row.button.get_theme_stylebox("normal").border_color = _ui.GOLD if active else _ui.FRAME
@@ -276,7 +277,7 @@ func _refresh() -> void:
 
 func _mark_tab(button: Button, active: bool) -> void:
 	var normal := button.get_theme_stylebox("normal") as StyleBoxFlat
-	normal.bg_color = Color("#3a3020") if active else _ui.PANEL
+	normal.bg_color = Color("#475a34") if active else _ui.PANEL
 	normal.border_color = _ui.GOLD if active else _ui.FRAME
 	button.add_theme_color_override("font_color", _ui.GOLD if active else _ui.PAPER)
 
@@ -291,8 +292,8 @@ func _update_focus_links() -> void:
 		tab.focus_neighbor_top = tab.get_path_to(_done if _players.is_empty() else _players[_slot])
 	for index in _players.size():
 		var player := _players[index]
-		player.focus_neighbor_left = player.get_path_to(_players[1 - index])
-		player.focus_neighbor_right = player.focus_neighbor_left
+		player.focus_neighbor_left = player.get_path_to(_players[posmod(index - 1, _players.size())])
+		player.focus_neighbor_right = player.get_path_to(_players[(index + 1) % _players.size()])
 		player.focus_neighbor_bottom = player.get_path_to(_tabs[_category])
 	for index in _rows.size():
 		var button: Button = _rows[index].button
