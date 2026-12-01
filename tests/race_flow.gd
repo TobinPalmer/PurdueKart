@@ -262,9 +262,12 @@ func run():
 	var play_mode := game.ui._content.find_child("PlayModeLabel", true, false) as Label
 	check(last_course != null and play_mode != null
 		and last_course.get_global_rect().end.y < play_mode.get_global_rect().position.y, "Course buttons fit above Play Mode")
-	check(game.graphics_quality == 3, "Fresh graphics settings default to Ultra")
+	var quality := preload("res://presentation.gd").Quality
+	var pixel_preset := quality.KYLE
+	check(game.graphics_quality == pixel_preset and game.ui._graphics_quality == pixel_preset,
+		"Fresh graphics settings default to Kyle's Computer Mode")
 	game.ui._show_graphics(false)
-	var pixel_preset := preload("res://presentation.gd").Quality.KYLE
+	game.ui._choose_graphics(quality.BALANCED)
 	game.ui._choose_graphics(pixel_preset)
 	var preview: SubViewport = game.cameras[0].get_viewport()
 	var output := preview.get_parent() as SubViewportContainer

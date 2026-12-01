@@ -105,7 +105,7 @@ These three buildings are selected for full interior modeling. The first playabl
 
 ## Graphics
 
-Open **Graphics** from the main menu or pause screen. **Ultra** is the default on a fresh desktop install and enables the supported lighting and image-quality options. **Performance** lowers 3D resolution and shadow quality. The panel has individual switches for lighting, atmospheric effects, photographic materials and sky, antialiasing, texture filtering, resolution, and geometry detail. Changes apply live and are saved on this device. Select a preset to restore its defaults.
+Open **Graphics** from the main menu or pause screen. **Kyle's Computer Mode** is the default on a fresh install on every platform. Choose **Ultra** to enable the supported lighting and image-quality options. **Performance** lowers 3D resolution and shadow quality. The panel has individual switches for lighting, atmospheric effects, photographic materials and sky, antialiasing, texture filtering, resolution, and geometry detail. Changes apply live and are saved on this device. Select a preset to restore its defaults.
 
 **Kyle's Computer Mode** is the lightest preset. It renders the race at up to 640 × 360 total across all views, then enlarges the pixels with nearest-neighbor sampling. The HUD and menus stay sharp. The preset uses simpler skies and materials and disables dynamic shadows, antialiasing, and expensive lighting effects.
 
@@ -157,7 +157,7 @@ Deployment uses the `VERCEL_TOKEN` Actions secret and the `VERCEL_ORG_ID` and `V
 
 ## Web build
 
-[Play Campus Circuit in your browser](https://campus-circuit-two.vercel.app). The browser build starts on **Performance** for new players. The LAN menu is available for testing, and LAN races currently require the desktop build.
+[Play Campus Circuit in your browser](https://campus-circuit-two.vercel.app). The LAN menu is available for testing, and LAN races currently require the desktop build.
 
 To redeploy manually, install the Godot 4.7.2 Web export templates, export into an empty directory, and deploy only those files with the Vercel CLI.
 
