@@ -144,10 +144,18 @@ func _hit_reactions() -> void:
 		_expect(target.item_stagger > 0.0 and (target.spinout_duration > 0.0) == spins,
 			"Expected hit reaction for " + item)
 		var before := target.progress
-		target.step(TICK, 1.0, 0.0, false, false, false)
-		_expect((target.speed == 0.0 and target.progress == before) if spins
-			else (target.speed > 0.0 and target.progress > before),
-			"Expected driving input during hit from " + item)
+		var entry_heading := target.heading
+		for frame in 9:
+			target.step(TICK, 1.0, 1.0, false, false, false)
+		_expect(target.speed > 0.0 and target.progress > before
+			and (absf(angle_difference(entry_heading, target.heading)) < 0.001 if spins
+				else absf(angle_difference(entry_heading, target.heading)) > 0.05),
+			"Expected forward momentum and steering response during hit from " + item)
+		if spins:
+			for frame in 42:
+				target.step(TICK, 1.0, 0.6, false, false, false)
+			_expect(target.item_stagger > 0.0 and absf(angle_difference(entry_heading, target.heading)) > 0.02,
+				"Steering eases back in before recovery is complete for " + item)
 
 
 func _rearward_aim() -> void:

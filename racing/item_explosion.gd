@@ -1,12 +1,14 @@
 extends Node3D
-## A short flash, expanding rings, flying embers, and rounded smoke lobes.
+## A short flash, expanding rings, flying embers, and layered blast clouds.
 
 const LIFETIME := 0.78
-const CLOUD_COUNT := 9
+const CLOUD_COUNT := 12
 const SPARK_COUNT := 12
-const CLOUD_MESH := preload("res://racing/item_explosion_cloud.tres")
+const FLASH_MESH := preload("res://racing/item_explosion_cloud.tres")
 const RING_MESH := preload("res://racing/item_explosion_ring.tres")
 const SPARK_MESH := preload("res://racing/item_explosion_spark.tres")
+const BlastluxMeshes := preload("res://addons/blastlux_fx/core/blastlux_meshes.gd")
+const PUFF_SHADER := preload("res://addons/blastlux_fx/shaders/blastlux_puff.gdshader")
 
 var _age := 0.0
 var _radius: float
@@ -14,7 +16,7 @@ var _phase: float
 var _flash: MeshInstance3D
 var _wave: MeshInstance3D
 var _echo: MeshInstance3D
-var _clouds: MultiMeshInstance3D
+var _cloud_layers: Array[ShaderMaterial] = []
 var _sparks: MultiMeshInstance3D
 var _flash_material: StandardMaterial3D
 var _wave_material: StandardMaterial3D
@@ -37,13 +39,12 @@ func _ready() -> void:
 	_flash_material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	_wave_material = _material(_hot)
 	_echo_material = _material(_cool)
-	_flash = _part(CLOUD_MESH, _flash_material, 0.57)
+	_flash = _part(FLASH_MESH, _flash_material, 0.57)
 	_wave = _part(RING_MESH, _wave_material, 0.16)
 	_echo = _part(RING_MESH, _echo_material, 0.27)
-	var cloud_material := _material(Color.WHITE)
-	cloud_material.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
 	if _smoke.a > 0.0:
-		_clouds = _particles(CLOUD_COUNT, CLOUD_MESH, cloud_material)
+		_add_cloud_layer(false)
+		_add_cloud_layer(true)
 	_sparks = _particles(SPARK_COUNT, SPARK_MESH, _material(Color.WHITE))
 	_animate()
 
@@ -60,13 +61,14 @@ func _process(delta: float) -> void:
 func _animate() -> void:
 	var flash_time := clampf(_age / 0.18, 0.0, 1.0)
 	_flash.visible = flash_time < 1.0
-	_flash.scale = Vector3(1.0, 0.72, 1.0) * lerpf(0.50, _radius * 0.52, sqrt(flash_time))
+	_flash.scale = Vector3(1.0, 0.72, 1.0) * lerpf(0.25, _radius * 0.24, sqrt(flash_time))
 	_flash_material.albedo_color = Color(Color.WHITE.lerp(_hot, flash_time), pow(1.0 - flash_time, 2.0))
 	_animate_ring(_wave, _wave_material, _hot, _age / 0.43, 1.06)
 	_animate_ring(_echo, _echo_material, _cool, (_age - 0.055) / 0.48, 0.84)
 
-	if _clouds != null:
-		_animate_clouds()
+	for material in _cloud_layers:
+		material.set_shader_parameter(&"age", _age)
+		material.set_shader_parameter(&"time", _age)
 
 	var spark_alpha := 1.0 - smoothstep(0.14, 0.54, _age)
 	for i in SPARK_COUNT:
@@ -82,20 +84,50 @@ func _animate() -> void:
 		_set_particle(_sparks, i, Transform3D(basis, center), Color(spark_color, spark_alpha))
 
 
-func _animate_clouds() -> void:
-	var spread := 1.0 - exp(-_age * 6.4)
-	var cloud_alpha := smoothstep(0.02, 0.11, _age) * (1.0 - smoothstep(0.27, LIFETIME, _age))
-	var cloud_color := _hot.lerp(_smoke, smoothstep(0.055, 0.36, _age))
-	for i in CLOUD_COUNT:
-		var angle := _phase + i * 2.4 + _age * 0.35
-		var variation := 0.67 + 0.11 * float((i * 7) % 5)
-		var reach := _radius * (0.15 + 0.03 * i) * spread
-		var height := 0.38 + spread * (1.9 - 0.12 * i) + _age * (0.7 + variation)
-		var size := (0.15 + spread * _radius * 0.23) * variation
-		var center := Vector3(cos(angle) * reach, height, sin(angle) * reach)
-		var tint := cloud_color.lerp(_cool, (1.0 - spread) * 0.35 * variation)
-		var basis := Basis.from_scale(Vector3(1.0, variation, 1.0) * size)
-		_set_particle(_clouds, i, Transform3D(basis, center), Color(tint, cloud_alpha))
+func _add_cloud_layer(smoke: bool) -> void:
+	var material := ShaderMaterial.new()
+	material.shader = PUFF_SHADER
+	material.render_priority = 1 if smoke else 2
+	var parameters := {
+		&"seed": roundi(_phase * 10000.0) + int(smoke) * 701,
+		&"kind": int(smoke),
+		&"shape_size": 0.32 if smoke else 0.24,
+		&"spawn_offset": Vector3.UP * (0.52 if smoke else 0.62),
+		&"spawn_window": 0.075 if smoke else 0.035,
+		&"delay": 0.09 if smoke else 0.0,
+		&"lifetime": 0.60 if smoke else 0.39,
+		&"lifetime_var": 0.12,
+		&"speed": _radius * (1.45 if smoke else 1.90),
+		&"spread": 0.93,
+		&"drag": 5.0 if smoke else 7.0,
+		&"buoyancy": 4.5 if smoke else 0.8,
+		&"turbulence": 0.15 if smoke else 0.0,
+		&"size_start": _radius * (0.13 if smoke else 0.08),
+		&"size_end": _radius * (0.33 if smoke else 0.28),
+		&"size_curve": 0.58,
+		&"heat": 0.12 if smoke else 1.25,
+		&"cool_rate": 4.8,
+		&"fade_in": 0.11 if smoke else 0.055,
+		&"fade_out": 0.72 if smoke else 0.55,
+		&"opacity": 0.76 if smoke else 0.54,
+		&"softness": 0.36 if smoke else 0.23,
+		&"erosion": 0.48 if smoke else 0.24,
+		&"noise_scale": 1.25,
+		&"tongue": 0.28,
+		&"emission": 0.72,
+		&"intensity": 0.84,
+		&"col_core": _hot.lerp(Color.WHITE, 0.46),
+		&"col_hot": _hot,
+		&"col_cool": _cool,
+		&"col_smoke": _smoke.lightened(0.12),
+		&"rim": 0.13,
+	}
+	for uniform in parameters:
+		material.set_shader_parameter(uniform, parameters[uniform])
+	var cloud := _part(BlastluxMeshes.quads(CLOUD_COUNT), material, 0.0)
+	# Mesh vertices encode puff indices. Bound their shader-driven positions for frustum culling.
+	cloud.custom_aabb = AABB(Vector3(-_radius, -2.0, -_radius), Vector3(_radius * 2.0, _radius + 2.0, _radius * 2.0))
+	_cloud_layers.append(material)
 
 
 func _animate_ring(ring: MeshInstance3D, material: StandardMaterial3D, tint: Color,

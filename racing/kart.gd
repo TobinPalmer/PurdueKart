@@ -49,6 +49,8 @@ const CONTACT_HALF_WIDTH := 0.86
 const CONTACT_HALF_LENGTH := 1.18
 const CONTACT_CORNER_CUT := 0.32
 const CONTACT_DURATION := 0.48
+const SPIN_COAST_DRAG := 3.6
+const SPIN_CONTROL_RETURN := 0.62
 const RAIL_STOP_THRESHOLD := 0.72
 const RAIL_STOP_DURATION := 0.60
 const MIN_HANDLING_SCALE := 0.6
@@ -495,11 +497,11 @@ func receive_soot() -> void:
 func receive_item_hit(duration: float, speed_scale: float, spins := false, interrupt_recovery := false) -> bool:
 	if item_guard > 0.0:
 		return false
-	return _receive_hit(duration, speed_scale, spins, spins, interrupt_recovery)
+	return _receive_hit(duration, speed_scale, false, spins, interrupt_recovery)
 
 
 func receive_obstacle_hit(duration: float) -> bool:
-	return _receive_hit(duration, 0.0, true, false)
+	return _receive_hit(duration, 0.0, true, false, _spinout_remaining > 0.0)
 
 
 func _receive_hit(duration: float, speed_scale: float, stops: bool, spins: bool, interrupt_recovery := false) -> bool:
@@ -510,8 +512,7 @@ func _receive_hit(duration: float, speed_scale: float, stops: bool, spins: bool,
 		_recover()
 	item_stagger = duration
 	_stop_on_hit = stops
-	if spins:
-		apply_spinout_snapshot(duration, duration)
+	apply_spinout_snapshot(duration, duration if spins else 0.0)
 	draft_target = -1
 	draft_charge = 0.0
 	_draft_pass_time = 0.0
@@ -519,7 +520,10 @@ func _receive_hit(duration: float, speed_scale: float, stops: bool, spins: bool,
 	speed = 0.0 if stops else speed * speed_scale
 	if stops:
 		_contact_velocity = Vector3.ZERO
+	if stops or spins:
 		_steer_response = 0.0
+	if spins:
+		heading = _travel_heading
 	boost_time = 0.0
 	item_autopilot = 0.0
 	item_requested = false
@@ -534,8 +538,12 @@ func _receive_hit(duration: float, speed_scale: float, stops: bool, spins: bool,
 
 
 func apply_spinout_snapshot(remaining: float, duration: float) -> void:
-	spinout_duration = duration
-	_spinout_remaining = remaining if duration > 0.0 else 0.0
+	spinout_duration = maxf(0.0, duration)
+	_spinout_remaining = clampf(remaining, 0.0, spinout_duration)
+
+
+func _spinout_phase() -> float:
+	return 1.0 - _spinout_remaining / spinout_duration if spinout_duration > 0.0 else 1.0
 
 
 func _stopped_by_hit() -> bool:
@@ -837,9 +845,7 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	item_obscured = maxf(0.0, item_obscured - soot_dt)
 	_soot_rehit_timer = maxf(0.0, _soot_rehit_timer - soot_dt)
 	item_stagger = maxf(0.0, item_stagger - dt)
-	_spinout_remaining = maxf(0.0, _spinout_remaining - dt)
-	if item_stagger <= 0.0:
-		spinout_duration = 0.0
+	apply_spinout_snapshot(item_stagger, spinout_duration if item_stagger > 0.0 else 0.0)
 	item_autopilot = maxf(0.0, item_autopilot - dt)
 	item_hop = maxf(0.0, item_hop - dt)
 	item_cooldown = maxf(0.0, item_cooldown - dt)
@@ -873,6 +879,13 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 		steer = line.x
 		throttle = line.y
 		drift = false
+	var spinning := _spinout_remaining > 0.0
+	var spin_control := smoothstep(SPIN_CONTROL_RETURN, 1.0, _spinout_phase()) if spinning else 1.0
+	if spinning:
+		steer *= spin_control
+		drift = false
+		trick_pressed = false
+		item_pressed = false
 	boost_time = maxf(0.0, boost_time - dt)
 	_grip_time = maxf(0.0, _grip_time - dt)
 	if item_pressed and not item_name.is_empty() and item_cooldown <= 0.0:
@@ -903,10 +916,15 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	var speed_limit := BOOST_SPEED if boost_time > 0.0 else TOP_SPEED * _chassis_stats.x + coins * COIN_SPEED
 	if _bot or finished:
 		speed_limit *= _bot_pace_scale()
-	var speed_modifier := (0.88 if _draft_drag_time > 0.0 else 1.0) * (0.61 if item_stagger > 0.0 else 1.0)
+	var speed_modifier := 0.88 if _draft_drag_time > 0.0 else 1.0
+	if item_stagger > 0.0:
+		speed_modifier *= lerpf(0.61, 1.0, spin_control) if spinning else 0.61
 	if lightning_time > 0.0 and item_stagger <= 0.0:
 		speed_modifier *= 0.78
 	speed_limit *= speed_modifier
+	var drive_dt := dt * spin_control
+	if spinning and not _gliding:
+		speed = move_toward(speed, 0.0, dt * SPIN_COAST_DRAG * (1.0 - spin_control))
 	if _gliding:
 		var glide_speed := GLIDER_TRICK_SPEED if boost_time > 0.0 else lerpf(19.0, 28.0, clampf(throttle, 0.0, 1.0))
 		speed = move_toward(speed, glide_speed * speed_modifier, dt * 7.0)
@@ -914,7 +932,7 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 		# A slide spends entry speed. Throttle can only drive the kart again once it grips.
 		speed = move_toward(speed, 0.0, dt * lerpf(2.8, 0.85, clampf(throttle, 0.0, 1.0)) / (handling.z * _chassis_stats.w))
 	elif speed < 0.0 or throttle < 0.0:
-		speed = move_toward(speed, 0.0 if throttle > -0.1 else -6.0, dt * (31.0 if speed > 0.0 else 11.0))
+		speed = move_toward(speed, 0.0 if throttle > -0.1 else -6.0, drive_dt * (31.0 if speed > 0.0 else 11.0))
 	elif throttle > 0.05 or boost_time > 0.0:
 		var boost_floor := 0.0
 		if boost_time > 0.0 and (not _bot or finished) and item_autopilot <= 0.0:
@@ -926,9 +944,9 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 			# Different reactions off the line stretch the pack before it converges.
 			acceleration *= lerpf(0.78, 1.0, float(bot_skill) / BotSkill.EXPERT)
 		speed = move_toward(speed, speed_limit * maxf(throttle, boost_floor),
-			dt * acceleration)
+			drive_dt * acceleration)
 	else:
-		speed = move_toward(speed, 0.0, dt * 7.0)
+		speed = move_toward(speed, 0.0, drive_dt * 7.0)
 
 	var turn_rate := lerpf(0.6, 1.85, clampf(absf(speed) / 12.0, 0.0, 1.0)) * (_chassis_stats.w if drifting else _chassis_stats.z)
 	var player_steering := not _bot and not finished and item_autopilot <= 0.0
@@ -2057,20 +2075,27 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 	_contact_shell = Transform3D(Basis.from_euler(Vector3(base_pitch, _contact_yaw, _contact_roll + bank)), base_origin)
 	var pose := _motion_pose(dt, moving, not grounded)
 	var spinning := _spinout_remaining > 0.0
+	var road_load := smoothstep(0.65, 1.0, _spinout_phase()) if spinning else 1.0
 	if spinning:
-		var phase := 1.0 - _spinout_remaining / spinout_duration
-		var yaw := TAU * smoothstep(0.0, 1.0, phase)
-		var wobble := sin(phase * TAU) * 0.17
-		pose = [0.0, yaw * (-1.0 if _grid % 2 == 0 else 1.0), wobble, 0.0, 0.0, wobble]
-	var pose_strength := lerpf(0.65, 1.13, _landing_load) if _landing_motion > 0.0 and _trick_pose <= 0.0 else 1.0
-	var motion_basis := Basis.from_euler(Vector3(pose[0], pose[1], pose[2]) * pose_strength)
+		var phase := _spinout_phase()
+		var direction := -1.0 if _grid % 2 == 0 else 1.0
+		var launch := smoothstep(0.0, 0.11, phase) * (1.0 - smoothstep(0.19, 0.59, phase))
+		var settle := smoothstep(0.44, 0.58, phase) * (1.0 - smoothstep(0.63, 0.92, phase))
+		var yaw := direction * (TAU * smoothstep(0.025, 0.86, phase) + 0.17 * settle)
+		var pitch_kick := -0.22 * launch + 0.10 * settle
+		var roll_kick := direction * (0.31 * launch - 0.22 * settle)
+		pose = [pitch_kick, yaw, roll_kick, (0.44 if grounded else 0.17) * launch,
+			-pitch_kick * 0.59, -roll_kick * 0.62]
+	var landing_pose := not spinning and _landing_motion > 0.0 and _trick_pose <= 0.0
+	var pose_strength := lerpf(0.65, 1.13, _landing_load) if landing_pose else 1.0
+	var motion_basis := Basis.from_euler(Vector3(pose[0], pose[1], pose[2]) * pose_strength, EULER_ORDER_YXZ)
 	var motion := Transform3D(motion_basis,
 		MOTION_PIVOT - motion_basis * MOTION_PIVOT + Vector3.UP * (float(pose[3]) * pose_strength))
 	var curb_ripple := _shoulder_load * sin(progress * TAU / 0.61)
-	var chassis_roll := _axle_attitude.y + _corner_load * 0.11 - _contact_hit.x * recoil * 0.30 - shoulder_side * curb_ripple * 0.028
+	var chassis_roll := _axle_attitude.y + _corner_load * 0.11 * road_load - _contact_hit.x * recoil * 0.30 - shoulder_side * curb_ripple * 0.028
 	var rev_pitch := rev * (0.027 + 0.014 * sin(_visual_age * 38.0))
-	var chassis_pitch := _axle_attitude.x + _contact_hit.y * recoil * 0.25 - _longitudinal_load * 0.085 - rev_pitch
-	var compression := absf(_corner_load) * 0.026 + absf(_longitudinal_load) * 0.012
+	var chassis_pitch := _axle_attitude.x + _contact_hit.y * recoil * 0.25 - _longitudinal_load * 0.085 * road_load - rev_pitch
+	var compression := (absf(_corner_load) * 0.026 + absf(_longitudinal_load) * 0.012) * road_load
 	var chassis := Transform3D(Basis.from_euler(Vector3(chassis_pitch, _contact_yaw, chassis_roll)),
 		base_origin + Vector3.UP * (curb_ripple * 0.023 - compression))
 	_shell.transform = (chassis if grounded else _contact_shell) * motion

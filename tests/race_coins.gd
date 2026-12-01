@@ -68,19 +68,20 @@ func _check() -> void:
 	_expect(kart.receive_item_hit(1.0, 0.5, true) and kart.coins == 7 and not kart.item_requested,
 		"A damaging hit removes three coins and cancels a pending attack")
 	_expect(not kart.receive_item_hit(1.0, 0.5, true) and kart.coins == 7, "The same stagger cannot keep removing coins")
-	var stopped_progress := kart.progress
+	var impact_progress := kart.progress
 	kart.store_item("Turbo")
 	for tick in 30:
 		kart.step(STEP, 1.0, 1.0, true, true, false)
-	_expect(kart.speed == 0.0 and kart.progress == stopped_progress and kart.boost_time == 0.0
-		and kart.item_name == "Turbo", "A recovering kart stays stopped and cannot cut the recovery short with an item")
+	_expect(kart.speed > 8.0 and kart.progress > impact_progress + 4.0 and kart.boost_time == 0.0
+		and kart.item_name == "Turbo", "A recovering kart keeps coasting and cannot cut the spin short with an item")
 	_expect(kart._shell.basis.z.dot(Vector3.BACK) < -0.6
 		and kart._wheel_rig.transform.is_equal_approx(kart._shell.transform),
-		"The chassis and wheels spin together while the kart stays stopped")
+		"The chassis and wheels spin together as the kart moves forward")
+	var coast_speed := kart.speed
 	for tick in 35:
 		kart.step(STEP, 1.0, 0.0, false, false, false)
-	_expect(kart.item_stagger == 0.0 and kart.speed > 0.0 and kart.speed < 2.0 and kart.progress > stopped_progress,
-		"After recovery, throttle accelerates from a standstill")
+	_expect(kart.item_stagger == 0.0 and kart.speed > coast_speed and kart.progress > impact_progress + 8.0,
+		"After recovery, throttle accelerates the moving kart")
 	kart._coin_loss_timer = 0.0
 	kart.progress = 28.0
 	kart._place_on_route(kart.progress, kart._corridor_radius() - 0.05)

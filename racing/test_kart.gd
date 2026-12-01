@@ -52,6 +52,75 @@ func _stage_kart(kart: Kart, distance: float, offset: float, speed: float) -> vo
 	kart.speed = speed
 
 
+func _check_item_spinout() -> bool:
+	var route := PackedVector3Array([Vector3.ZERO, Vector3(0, 0, 150),
+		Vector3(130, 0, 150), Vector3(130, 0, 0)])
+	var host := Kart.new()
+	var guest := Kart.new()
+	for kart in [host, guest]:
+		root.add_child(kart)
+		kart.setup(route, 0, Color.ORANGE, false)
+		_stage_kart(kart, 25.0, 0.0, 24.0)
+	host.drift_charge = 0.4
+	host.boost_time = 0.5
+	host.store_item("Turbo")
+	var passed := _check(host.receive_item_hit(0.95, 0.49, true)
+		and not host._stopped_by_hit() and host.speed > 10.0
+		and host.drift_charge == 0.0 and host.boost_time == 0.0,
+		"A shell cancels boost and drift charge while preserving forward momentum")
+	var start_heading := host.heading
+	for frame in 14:
+		host.step(STEP, 1.0, 1.0, true, true, false, true)
+	passed = _check(host.progress > 27.0 and host.speed > 9.0
+		and is_equal_approx(host.heading, start_heading) and host.item_name == "Turbo",
+		"A spinning kart coasts down the route while active driving and item inputs are locked") and passed
+	passed = _check(absf(host._shell.basis.z.x) > 0.5 and host._shell.position.y > 0.25
+		and absf(host._shell.basis.y.x) > 0.05 and absf(host._shell.basis.y.z) > 0.05
+		and host._wheel_rig.transform.is_equal_approx(host._shell.transform),
+		"The spin lifts, yaws, pitches and rolls the entire kart together") and passed
+
+	# LAN applies the host's stagger, spin duration, pose inputs, and transform.
+	guest.position = host.position
+	guest.progress = host.progress
+	guest.speed = host.speed
+	guest.heading = host.heading
+	guest.rotation.y = guest.heading
+	guest.item_stagger = host.item_stagger
+	guest.apply_contact_snapshot(host.get_contact_snapshot())
+	guest.apply_spinout_snapshot(guest.item_stagger, host.spinout_duration)
+	guest.animate_remote(0.0)
+	passed = _check(is_equal_approx(host._spinout_phase(), guest._spinout_phase())
+		and host._shell.basis.is_equal_approx(guest._shell.basis)
+		and absf(host._shell.position.y - guest._shell.position.y) < 0.06,
+		"The host spinout snapshot recreates the guest's matching animated pose") and passed
+
+	for frame in 23:
+		host.step(STEP, 1.0, 0.0, false, false, false)
+	var coast_speed := host.speed
+	for frame in 14:
+		host.step(STEP, 1.0, 0.3, false, false, false)
+	passed = _check(host.item_stagger > 0.0 and host.speed > coast_speed
+		and absf(angle_difference(start_heading, host.heading)) > 0.02,
+		"Steering and acceleration return before the spinout finishes") and passed
+	for frame in 7:
+		host.step(STEP, 1.0, 0.0, false, false, false)
+	passed = _check(host.item_stagger == 0.0 and host.spinout_duration == 0.0
+		and host._shell.basis.z.z > 0.998 and absf(host._shell.position.y) < 0.08,
+		"The recovered kart settles facing its direction of travel") and passed
+
+	host.receive_item_hit(0.95, 0.49, true)
+	var crash_progress := host.progress
+	passed = _check(host.receive_obstacle_hit(0.6) and host._stopped_by_hit()
+		and host.speed == 0.0 and host.spinout_duration == 0.0,
+		"A hard obstacle can stop a kart that is already spinning") and passed
+	host.step(STEP, 1.0, 1.0, true, false, false)
+	passed = _check(is_equal_approx(host.progress, crash_progress),
+		"A hard stop holds the kart in place while the driver recovers") and passed
+	host.free()
+	guest.free()
+	return passed
+
+
 func _check_drafting() -> bool:
 	var route := PackedVector3Array([Vector3.ZERO, Vector3(0, 0, 150),
 		Vector3(130, 0, 150), Vector3(130, 0, 0)])
@@ -482,6 +551,7 @@ func _check_bot_skill() -> bool:
 
 func _run() -> void:
 	var passed := _check_player_steering_and_contacts()
+	passed = _check_item_spinout() and passed
 	passed = _check_drafting() and passed
 	passed = _check_committed_drifts() and passed
 	passed = _check_bot_tactics() and passed
