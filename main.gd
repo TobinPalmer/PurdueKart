@@ -965,9 +965,21 @@ func _race_order() -> Array:
 
 func refresh_hud():
 	var positions := PackedVector3Array()
-	for kart in karts: positions.append(kart.position)
-	var field := guest_item_field if networked and lan.is_client else item_field
-	ui.set_positions(positions, field.blue_shell_positions())
+	var kart_items := PackedInt32Array()
+	for kart in karts:
+		positions.append(kart.position)
+		var role := Kart.ItemCatalog.Role.NONE
+		if not kart.finished:
+			if kart.item_autopilot > 0.0:
+				role = Kart.ItemCatalog.Role.AUTOPILOT
+			elif kart.star_time > 0.0:
+				role = Kart.ItemCatalog.Role.IMMUNITY
+			elif kart.plant_time > 0.0:
+				role = Kart.ItemCatalog.Role.BITE
+		kart_items.append(role)
+	var guest: bool = networked and lan.is_client
+	var field := guest_item_field if guest else item_field
+	ui.set_positions(positions, field.minimap_items(), kart_items, field.minimap_blasts())
 	var battle_mode := battle.rules.get_mode()
 	var battle_standings: Array[Dictionary] = []
 	if battle_mode >= 0:
@@ -1005,14 +1017,18 @@ func refresh_hud():
 						points = entry.points
 						break
 			ui.show_cup_projection(screen, rank, points)
+		var warning := -1
 		if not watching:
-			var warning := field.warning_kind(i)
-			ui.show_item_status(screen, kart.item_guard, kart.item_obscured, kart.item_stagger, warning,
+			ui.show_item_status(screen, kart.item_guard, kart.item_obscured, kart.item_stagger,
 				kart.item_timers_snapshot(), race_pace, kart.lightning_time, kart.item_trailed)
-			var shell_locked := warning == ItemField.Kind.LEADER_SEEKER
-			if state == "race" and shell_locked and not _shell_warning[screen]:
-				audio.cue(&"item_warning")
-			_shell_warning[screen] = shell_locked
+			if state == "race" and not kart.finished:
+				var velocity: Vector3 = Vector3(sin(kart.heading), 0.0, cos(kart.heading)) * kart.speed \
+					if guest else kart._planar_velocity()
+				warning = field.shell_warning(i, kart.position, velocity)
+		ui.show_shell_warning(screen, warning)
+		if warning >= 0 and not _shell_warning[screen]:
+			audio.cue(&"item_warning")
+		_shell_warning[screen] = warning >= 0
 		for entry in battle_standings:
 			if entry.driver_id == i:
 				ui.show_battle_stats(screen, battle_mode, entry.points, entry.shields, battle.rules.get_time_left() / race_pace, entry.rank)

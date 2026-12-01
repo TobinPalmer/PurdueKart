@@ -284,6 +284,32 @@ class CircuitArtwork extends Control:
 					draw_rect(Rect2(checkpoint + Vector2(col * 5 - 5, row * 5 - 5), Vector2(5, 5)), INK)
 
 
+class ShellAlert extends Control:
+	const DANGER := Color("#ff6266")
+	var kind := -1
+
+	func set_kind(value: int) -> void:
+		if value == kind:
+			return
+		kind = value
+		visible = kind >= 0
+		queue_redraw()
+
+	func _draw() -> void:
+		if kind < 0:
+			return
+		var center := size / 2.0 - Vector2(0, 3)
+		var radius := center.x - 5.0
+		draw_circle(center + Vector2(0, 2), radius + 4.0, Color("#2a1118"), true, -1, true)
+		draw_circle(center, radius, Color("#521c2a"), true, -1, true)
+		draw_arc(center, radius, 0.0, TAU, 40, DANGER, 3.0, true)
+		var icon := HeldItem.icon_for(ItemField.MAP_ROLES[kind])
+		var item_size := Vector2.ONE * (radius * 1.53)
+		draw_texture_rect(icon, Rect2(center - item_size / 2.0, item_size), false)
+		var tip := Vector2(center.x, size.y - 1.0)
+		draw_colored_polygon(PackedVector2Array([tip, tip + Vector2(-6, -7), tip + Vector2(6, -7)]), DANGER)
+
+
 class Minimap extends Control:
 	const LOCAL_RADIUS := 6.5
 	const RIVAL_RADIUS := 4.0
@@ -293,7 +319,10 @@ class Minimap extends Control:
 
 	var route: PackedVector2Array
 	var karts: PackedVector2Array
-	var blue_shells: PackedVector2Array
+	var items: PackedVector4Array
+	var kart_items: PackedInt32Array
+	var blasts: PackedVector4Array
+	var warned := false
 	var local_index := 0
 	var human_count := 1
 	var _bounds: Rect2
@@ -342,6 +371,38 @@ class Minimap extends Control:
 		draw_circle(point, radius, MARKER_OUTLINE, true, -1, true)
 		draw_circle(point, radius - 1.5, tint, true, -1, true)
 
+	func _draw_item(point: Vector2, role: int, radius: float) -> void:
+		var icon := HeldItem.icon_for(role)
+		var tint: Color = ItemCatalog.PRESENTATION[role][1]
+		match role:
+			ItemCatalog.Role.RICOCHET: tint = Color("#6de48a")
+			ItemCatalog.Role.SEEKER: tint = Color("#ff7778")
+			ItemCatalog.Role.LEADER_SEEKER: tint = Color("#7fc8ff")
+			ItemCatalog.Role.IMMUNITY: tint = GOLD
+		_draw_marker(point, radius + 1.0, tint)
+		draw_circle(point, radius - 2.0, MARKER_OUTLINE, true, -1, true)
+		var art := Vector2.ONE * (radius * 1.66)
+		draw_texture_rect(icon, Rect2(point - art / 2.0, art), false)
+
+	func _item_position(anchor: Vector2, occupied: PackedVector2Array, radius: float) -> Vector2:
+		var spacing := pow(radius + 7.0, 2)
+		if not _item_overlaps(anchor, occupied, spacing):
+			return anchor
+		var inset := Vector2.ONE * (radius + 2.0)
+		for distance in [14.0, 22.0]:
+			for direction in 8:
+				var offset := Vector2.UP.rotated(direction * TAU / 8.0) * float(distance)
+				var candidate := (anchor + offset).clamp(inset, size - inset)
+				if not _item_overlaps(candidate, occupied, spacing):
+					return candidate
+		return anchor
+
+	static func _item_overlaps(point: Vector2, occupied: PackedVector2Array, spacing: float) -> bool:
+		for other in occupied:
+			if point.distance_squared_to(other) < spacing:
+				return true
+		return false
+
 	func _draw() -> void:
 		if route.size() < 3:
 			return
@@ -351,6 +412,14 @@ class Minimap extends Control:
 		path.append(path[0])
 		draw_polyline(path, Color("#343f36"), 8, true)
 		draw_polyline(path, Color("#b7b9a2"), 2, true)
+		for blast in blasts:
+			var center := _fit_point(Vector2(blast.x, blast.z))
+			var tint := Color("#85cbff") if int(blast.w) == ItemField.Kind.LEADER_SEEKER else Color("#ffc26a")
+			draw_circle(center, 10.0, Color(tint, 0.28), true, -1, true)
+			draw_arc(center, 10.0, 0.0, TAU, 24, tint, 1.8, true)
+			for index in 6:
+				var ray := Vector2.from_angle(index * TAU / 6.0)
+				draw_line(center + ray * 6.0, center + ray * 13.0, tint, 1.6, true)
 		if local_index >= karts.size():
 			return
 
@@ -379,14 +448,30 @@ class Minimap extends Control:
 				draw_line(anchor, marker, MARKER_OUTLINE, 3.0, true)
 				draw_line(anchor, marker, tint, 1.0, true)
 				draw_circle(anchor, 1.5, tint, true, -1, true)
+		var item_positions := markers.duplicate()
+		for item in items:
+			var role := int(item.w)
+			var radius := 7.4 if role in [ItemCatalog.Role.RICOCHET, ItemCatalog.Role.SEEKER, ItemCatalog.Role.LEADER_SEEKER] else 6.0
+			var inset := Vector2.ONE * (radius + 2.0)
+			var anchor := _fit_point(Vector2(item.x, item.z)).clamp(inset, size - inset)
+			var point := _item_position(anchor, item_positions, radius)
+			item_positions.append(point)
+			if point != anchor:
+				draw_line(anchor, point, PAPER, 1.0, true)
+			_draw_item(point, role, radius)
 		for index in markers.size():
 			if index != local_index:
-				_draw_marker(markers[index], RIVAL_RADIUS, _driver_tint(index))
-		_draw_marker(local, LOCAL_RADIUS, _driver_tint(local_index))
-		for shell in blue_shells:
-			var point := _fit_point(shell)
-			draw_arc(point, 9.0, 0.0, TAU, 24, MARKER_OUTLINE, 5.0, true)
-			draw_arc(point, 9.0, 0.0, TAU, 24, Color("#69baff"), 2.5, true)
+				_draw_kart(index, markers[index], RIVAL_RADIUS)
+		_draw_kart(local_index, local, LOCAL_RADIUS)
+		if warned:
+			draw_arc(local, 11.0, 0.0, TAU, 32, ShellAlert.DANGER, 2.0, true)
+
+	func _draw_kart(index: int, point: Vector2, radius: float) -> void:
+		var role := kart_items[index] if index < kart_items.size() else ItemCatalog.Role.NONE
+		if role == ItemCatalog.Role.NONE:
+			_draw_marker(point, radius, _driver_tint(index))
+		else:
+			_draw_item(point, role, 7.4)
 
 
 class StripeArtwork extends Control:
@@ -1166,12 +1251,20 @@ func _build_hud(player: int, players: int, viewport: Rect2, effects: RaceEffects
 	lane_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_anchor_race(lane_panel, player, Vector2(0.5, 0))
 	lane_panel.hide()
+	var shell_alert := ShellAlert.new()
+	shell_alert.size = Vector2.ONE * (42 if split else 54)
+	shell_alert.position = Vector2(center - shell_alert.size.x / 2.0, notice_bounds.position.y - shell_alert.size.y - 5.0)
+	shell_alert.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	shell_alert.hide()
+	_content.add_child(shell_alert)
+	_anchor_race(shell_alert, player, Vector2(0.5, 1.0))
 	_hud.append({
 		"place": place, "lap": lap, "time": time, "item": item, "reserve": reserve, "speed": speed,
 		"place_heading": place_heading,
 		"time_heading": time_heading, "trial_split": trial_split,
 		"coins": coin_count,
 		"item_status": item_status,
+		"shell_alert": shell_alert,
 		"gauge_width": speed_bounds.size.x - 12,
 		"gauge": gauge, "notice_panel": notice_panel, "notice_label": notice_label,
 		"notice_timer": notice_timer, "effects": effects, "pace_label": pace_label,
@@ -1280,12 +1373,14 @@ func set_course(route: Variant) -> void:
 		minimap.set_route(_race_route)
 
 
-func set_positions(positions: Variant, blue_shells := PackedVector3Array()) -> void:
+func set_positions(positions: Variant, items := PackedVector4Array(), kart_items := PackedInt32Array(),
+		blasts := PackedVector4Array()) -> void:
 	var points := _map_points(positions)
-	var shells := _map_points(blue_shells)
 	for minimap in _minimaps:
 		minimap.karts = points
-		minimap.blue_shells = shells
+		minimap.items = items
+		minimap.kart_items = kart_items
+		minimap.blasts = blasts
 		minimap.queue_redraw()
 
 
@@ -1308,17 +1403,22 @@ func set_item_control(player: int, value: String) -> void:
 		fields.item.empty_caption.text = value
 
 
-func show_item_status(player: int, guard: float, obscured: float, stagger: float, warning_kind: int,
+func show_shell_warning(player: int, kind: int) -> void:
+	if player < 0 or player >= _hud.size():
+		return
+	_hud[player].shell_alert.set_kind(kind)
+	var minimap := _minimaps[player]
+	if minimap.warned != (kind >= 0):
+		minimap.warned = kind >= 0
+		minimap.queue_redraw()
+
+
+func show_item_status(player: int, guard: float, obscured: float, stagger: float,
 		timers := Vector4.ZERO, pace := 1.0, lightning := 0.0, trailing := false) -> void:
 	if player < 0 or player >= _hud.size():
 		return
 	var fields := _hud[player]
 	var indicators := PackedStringArray()
-	match warning_kind:
-		ItemField.Kind.LEADER_SEEKER:
-			indicators.append("BLUE SHELL INCOMING")
-		ItemField.Kind.FORWARD_SEEKER:
-			indicators.append("RED SHELL INCOMING")
 	if trailing:
 		indicators.append("TRAILING")
 	if fields.item.get("trailing", false) != trailing:

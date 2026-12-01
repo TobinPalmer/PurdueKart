@@ -7,8 +7,9 @@ const EXPECTED_STATES := ["grid", "race", "paused", "race", "results"]
 const CONTACT_POSE := Vector4(0.6, 0.8, 0.65, 0.14)
 var _effects := PackedVector4Array([
 	Vector4(3.0, 0.0, 7.0, 1.0), Vector4(Kind.TRAP, 0.0, 0.25, -1.0),
-	Vector4(5.0, 0.0, 9.0, 2.0), Vector4(Kind.FORWARD_SEEKER, 0.0, 0.25, 0.0),
+	Vector4(5.0, 0.0, 9.0, 2.0), Vector4(Kind.FORWARD_SEEKER, 0.0, 0.25, -68.0),
 	Vector4(2.0, 0.0, 4.0, 3.0), Vector4(Kind.LEADER_SEEKER, 0.0, 0.5, 1.0),
+	Vector4(7.0, 0.0, 5.0, 4.0), Vector4(Kind.RICOCHET, 0.0, 0.5, -67.0),
 ])
 var _received_effects := PackedVector4Array()
 

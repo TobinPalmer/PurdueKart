@@ -24,6 +24,7 @@ func _run() -> void:
 	_graded_projectile()
 	_ricochet()
 	_seekers()
+	_shell_proximity()
 	_leader_counters()
 	_areas()
 	_return_disc()
@@ -130,7 +131,7 @@ func _seekers() -> void:
 	offset.position = Vector3(0, 0, 100)
 	_field.advance(0.1, [null, offset])
 	var chase_rows: PackedVector4Array = _field.presentation_snapshot()
-	_expect(chase_rows.size() == 4 and chase_rows[1].w == -1.0 and chase_rows[3].w == 1.0,
+	_expect(chase_rows.size() == 4 and chase_rows[1].w == -2.0 and chase_rows[3].w == 1.0,
 		"Route Finder drops its lock when the target leaves range")
 
 	_reset()
@@ -158,6 +159,48 @@ func _seekers() -> void:
 	rival.finished = true
 	_field.advance(0.2, slots)
 	_expect(_field.presentation_snapshot().is_empty() and _hits.is_empty(), "A seeker expires when its warned target finishes")
+
+
+func _shell_proximity() -> void:
+	_reset()
+	var guest := ItemField.new(true)
+	root.add_child(guest)
+	_field.spawn(Kind.RICOCHET, 2, Vector3(0, 0, -15), Vector3.BACK)
+	_field.advance(0.01, [])
+	var rows: PackedVector4Array = _field.presentation_snapshot()
+	_expect(guest.apply_presentation_snapshot(rows), "Green shells send ownership in their visual snapshots")
+	for field in [_field, guest]:
+		_expect(field.shell_warning(1, Vector3.ZERO, Vector3.ZERO) == Kind.RICOCHET,
+			"A nearby green shell closing on the kart warns on host and guest")
+		_expect(field.shell_warning(2, Vector3.ZERO, Vector3.ZERO) < 0,
+			"The thrower never sees a warning for their own green shell")
+		_expect(field.shell_warning(1, Vector3(0, 0, 20), Vector3.ZERO) < 0
+			and field.shell_warning(1, Vector3(6, 0, 0), Vector3.ZERO) < 0
+			and field.shell_warning(1, Vector3(0, 6, 0), Vector3.ZERO) < 0
+			and field.shell_warning(1, Vector3(0, 0, -16), Vector3.ZERO) < 0
+			and field.shell_warning(1, Vector3.ZERO, Vector3.BACK * 30) < 0,
+			"Distant, off-line, other-level, receding and slowly closing shells stay quiet")
+	rows[1].w -= 1.0
+	_expect(not guest.apply_presentation_snapshot(rows), "A green shell cannot report a locked target")
+
+	_reset()
+	var rival := _kart(Vector3(5, 0, 15), 50.0)
+	_field.spawn(Kind.FORWARD_SEEKER, 0, Vector3.ZERO, Vector3.BACK)
+	_field.advance(0.01, [null, rival])
+	_expect(guest.apply_presentation_snapshot(_field.presentation_snapshot())
+		and guest.shell_warning(1, rival.position, Vector3.ZERO) == Kind.FORWARD_SEEKER,
+		"A nearby red shell warns its target even before turning onto a direct collision course")
+	_field.spawn(Kind.LEADER_SEEKER, 0, Vector3.ZERO)
+	_field.advance(0.01, [null, rival])
+	_expect(guest.apply_presentation_snapshot(_field.presentation_snapshot())
+		and guest.shell_warning(1, rival.position, Vector3.ZERO) == Kind.LEADER_SEEKER,
+		"A locked Blue Shell takes priority over a nearby red shell")
+	_expect(guest.minimap_items().size() == 2 and guest.minimap_items() == _field.minimap_items(),
+		"Host and guest share item minimap markers")
+	guest.apply_presentation_snapshot(PackedVector4Array())
+	_expect(guest.minimap_items().is_empty() and guest.shell_warning(1, rival.position, Vector3.ZERO) < 0,
+		"Removing the corresponding effects clears map items and alerts")
+	guest.free()
 
 
 func _leader_counters() -> void:

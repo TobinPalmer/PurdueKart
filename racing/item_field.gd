@@ -32,6 +32,16 @@ const SWEEP_RADIUS := 7.0
 const LIFETIMES := [2.5, 3.0, 3.0, LEADER_IMPACT_TIME, 12.0, BLAST_FUSE, 0.65, 1.85]
 const SHOT_SPEEDS := [36.0, 34.0, 35.0]
 const SHOT_RADIUS := 0.38
+const GREEN_WARNING_RANGE := 22.0
+const RED_WARNING_RANGE := 26.0
+const GREEN_WARNING_TIME := 0.75
+const RED_WARNING_TIME := 1.0
+const WARNING_RADIUS := 2.55
+const WARNING_HEIGHT := 3.5
+const SHELL_SLOT_STRIDE := MAX_SLOTS + 1
+const MAP_ROLES := [ItemCatalog.Role.RAPID_FIRE, ItemCatalog.Role.RICOCHET, ItemCatalog.Role.SEEKER,
+	ItemCatalog.Role.LEADER_SEEKER, ItemCatalog.Role.TRAP, ItemCatalog.Role.BLAST,
+	ItemCatalog.Role.SWEEP, ItemCatalog.Role.RETURN_THROW]
 const AIM_EPSILON := 0.0001
 const WALL_NUDGE := 0.012
 const SNAPSHOT_STRIDE := 2
@@ -90,6 +100,8 @@ class Detonation:
 
 class EffectVisual extends Node3D:
 	var kind: int
+	var owner_slot := -1
+	var target_slot := -1
 	var body: Node3D
 	var accent: Node3D
 	var wake: Node3D
@@ -377,6 +389,8 @@ func show_explosion(point: Vector3, kind: int, effect_id := 0) -> void:
 			burst = ItemExplosion.new(BLAST_RADIUS, Color("#ffc44f"), Color("#ff6c39"), Color("#513145"))
 		Kind.RADIUS_SWEEP:
 			burst = ItemExplosion.new(3.6, Color("#9dffe0"), Color("#72c7ff"), Color.TRANSPARENT)
+	if kind != Kind.RADIUS_SWEEP:
+		burst.set_meta(&"map_explosion", kind)
 	burst.position = _explosions.to_local(point)
 	_explosions.add_child(burst)
 
@@ -502,7 +516,8 @@ func dodge_leader_shell(slot: int, dt: float = 0.0) -> bool:
 
 
 ## Complete visual state, ordered by ID. Each effect takes two Vector4s:
-## (world x, y, z, id), (kind, yaw radians, normalized age, warned slot or -1).
+## (world x, y, z, id), (kind, yaw radians, normalized age, slot data).
+## Green and red shells encode both the owner and optional target in the last component.
 ## A leader seeker row follows the locked leader, then descends onto the kart.
 ## The effect appears after a target is selected in advance(). The same
 ## ID identifies an effect from its first row through expiry.
@@ -514,8 +529,11 @@ func presentation_snapshot() -> PackedVector4Array:
 		var warning := effect.kind == Kind.LEADER_SEEKER and effect.age < LEADER_WARNING
 		var point := effect.target_point if warning else effect.at
 		rows.append(Vector4(point.x, point.y, point.z, effect.id))
+		var slots := effect.target_slot
+		if effect.kind == Kind.RICOCHET or effect.kind == Kind.FORWARD_SEEKER:
+			slots = -2 - effect.owner_slot * SHELL_SLOT_STRIDE - (effect.target_slot + 1)
 		rows.append(Vector4(effect.kind, atan2(effect.direction.x, effect.direction.z),
-			effect.age / LIFETIMES[effect.kind], effect.target_slot))
+			effect.age / LIFETIMES[effect.kind], slots))
 	return rows
 
 
@@ -544,7 +562,13 @@ static func validate_presentation_snapshot(rows: Variant) -> bool:
 			return false
 		if absf(state.y) > PI + 0.00001 or state.z < 0.0 or state.z > 1.0:
 			return false
-		if state.w != -1.0:
+		if state.w < -1.0:
+			if (int(state.x) != Kind.RICOCHET and int(state.x) != Kind.FORWARD_SEEKER) \
+					or state.w > -2.0 or state.w != floorf(state.w) or state.w < -1 - MAX_SLOTS * SHELL_SLOT_STRIDE:
+				return false
+			if int(state.x) == Kind.RICOCHET and posmod(-2 - int(state.w), SHELL_SLOT_STRIDE) != 0:
+				return false
+		elif state.w != -1.0:
 			if int(state.x) != Kind.LEADER_SEEKER and int(state.x) != Kind.FORWARD_SEEKER:
 				return false
 			if state.w < 0.0 or state.w >= MAX_SLOTS or state.w != floorf(state.w):
@@ -905,6 +929,60 @@ func blue_shell_positions() -> PackedVector3Array:
 	return points
 
 
+func minimap_items() -> PackedVector4Array:
+	var markers := PackedVector4Array()
+	for visual: EffectVisual in _visuals.values():
+		var point := visual.global_position
+		markers.append(Vector4(point.x, point.y, point.z, MAP_ROLES[visual.kind]))
+	return markers
+
+
+func minimap_blasts() -> PackedVector4Array:
+	var markers := PackedVector4Array()
+	if is_instance_valid(_explosions):
+		for burst: Node3D in _explosions.get_children():
+			if not burst.is_queued_for_deletion() and burst.has_meta(&"map_explosion"):
+				var point := burst.global_position
+				markers.append(Vector4(point.x, point.y, point.z, int(burst.get_meta(&"map_explosion"))))
+	return markers
+
+
+func shell_warning(slot: int, position: Vector3, velocity: Vector3) -> int:
+	if warning_kind(slot) == Kind.LEADER_SEEKER:
+		return Kind.LEADER_SEEKER
+	var incoming := -1
+	var soonest := INF
+	for visual: EffectVisual in _visuals.values():
+		if visual.kind != Kind.RICOCHET and visual.kind != Kind.FORWARD_SEEKER:
+			continue
+		var offset := visual.target_position - position
+		if visual.owner_slot == slot or absf(offset.y) > WARNING_HEIGHT:
+			continue
+		var red := visual.kind == Kind.FORWARD_SEEKER
+		var reach := RED_WARNING_RANGE if red else GREEN_WARNING_RANGE
+		var horizon := minf(RED_WARNING_TIME if red else GREEN_WARNING_TIME,
+			float(LIFETIMES[visual.kind]) - visual.target_age)
+		offset.y = 0.0
+		if horizon <= 0.0 or offset.length_squared() > reach * reach:
+			continue
+		var heading := Vector3(sin(visual.target_yaw), 0.0, cos(visual.target_yaw))
+		var relative := heading * float(SHOT_SPEEDS[visual.kind]) - _planar(velocity)
+		if offset.dot(relative) >= 0.0:
+			continue
+		var time := INF
+		if red and visual.target_slot == slot and heading.dot(offset) < 0.0:
+			# A locked red shell steers into the driver instead of following its current ray.
+			var closing := -relative.dot(offset.normalized())
+			if closing > 0.0:
+				time = maxf(0.0, offset.length() - WARNING_RADIUS) / closing
+		else:
+			time = horizon * _first_overlap(offset, relative * horizon, WARNING_RADIUS, 0.0)
+		if time <= horizon and (time < soonest or (is_equal_approx(time, soonest) and visual.kind > incoming)):
+			soonest = time
+			incoming = visual.kind
+	return incoming
+
+
 func warning_kind(slot: int) -> int:
 	return _warned_slots.get(slot, -1)
 
@@ -946,6 +1024,12 @@ func _sync_visuals(rows: PackedVector4Array) -> void:
 				add_child(visual)
 			_visuals[id] = visual
 		var target_slot := int(state.w)
+		visual.owner_slot = -1
+		if target_slot <= -2:
+			var packed_slots := -2 - target_slot
+			visual.owner_slot = floori(float(packed_slots) / SHELL_SLOT_STRIDE)
+			target_slot = posmod(packed_slots, SHELL_SLOT_STRIDE) - 1
+		visual.target_slot = target_slot
 		if target_slot >= 0:
 			# The leader seeker takes priority when both seeker types are inbound.
 			_warned_slots[target_slot] = maxi(kind, warning_kind(target_slot))

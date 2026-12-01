@@ -1,6 +1,8 @@
 extends SceneTree
 
 const STEP := 1.0 / 60.0
+const ItemField := preload("res://racing/item_field.gd")
+const ItemCatalog := preload("res://racing/item_catalog.gd")
 var _failures := 0
 
 
@@ -67,6 +69,7 @@ func _run() -> void:
 	root.focus_exited.emit()
 	_check(game.state == "race", "Losing focus leaves the other LAN driver's race running")
 	game.networked = false
+	_check_threat_hud(game)
 
 	game.finish_times = {0: 45.0, 1: 46.0}
 	game.end_race()
@@ -78,6 +81,29 @@ func _run() -> void:
 	await create_timer(0.3).timeout
 	print("Race input and results verification failures: ", _failures)
 	quit(int(_failures > 0))
+
+
+func _check_threat_hud(game: Node) -> void:
+	var first: Vector3 = game.karts[0].position
+	game.item_field.configure_route(PackedVector3Array())
+	game.item_field.spawn(ItemField.Kind.RICOCHET, 1, first + Vector3.FORWARD * 12.0, Vector3.BACK)
+	game.item_field.advance(STEP, [])
+	game.item_field.show_explosion(first, ItemField.Kind.TIMED_BLAST)
+	game.karts[1].item_autopilot = 1.0
+	game.refresh_hud()
+	_check(game.ui._hud[0].shell_alert.visible and not game.ui._hud[1].shell_alert.visible
+		and game.ui._minimaps[0].warned and not game.ui._minimaps[1].warned,
+		"The shell warning and driver ring appear only in the threatened player's pane")
+	for map in game.ui._minimaps:
+		_check(map.items.size() == 1 and int(map.items[0].w) == ItemCatalog.Role.RICOCHET and map.blasts.size() == 1
+			and map.kart_items[1] == ItemCatalog.Role.AUTOPILOT,
+			"All minimaps show the active shell and the Bullet Bill racer")
+	game.item_field.clear()
+	game.karts[1].item_autopilot = 0.0
+	game.refresh_hud()
+	_check(not game.ui._hud[0].shell_alert.visible and game.ui._minimaps[0].items.is_empty()
+		and game.ui._minimaps[0].blasts.is_empty() and game.ui._minimaps[0].kart_items[1] == ItemCatalog.Role.NONE,
+		"The badge and item markers disappear when the threats expire")
 
 
 func _tap(code: Key) -> void:
