@@ -24,7 +24,7 @@ const DriverRoster := preload("res://racing/driver_roster.gd")
 const KartCatalog := preload("res://racing/kart_catalog.gd")
 const PAINT := KartCatalog.TEAM_COLORS
 const DRIVER_KEYS = [
-	[KEY_W, KEY_S, KEY_A, KEY_D, KEY_SPACE, KEY_E],
+	[KEY_W, KEY_S, KEY_A, KEY_D, KEY_SPACE, KEY_U],
 	[KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_SHIFT, KEY_ENTER],
 ]
 const ARROW_KEYS := [KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT]
@@ -130,6 +130,7 @@ func _ready():
 	world.add_child(_race_sparks)
 	world.add_child(battle)
 	item_field.hit.connect(_on_item_field_hit)
+	item_field.mushroom_contact.connect(_on_mushroom_contact)
 	item_field.blocked.connect(_on_item_field_blocked)
 	item_field.detonated.connect(_on_item_detonated)
 	coin_field.collected.connect(func(slot: int, point: Vector3): _race_cue(Session.RaceCue.COIN, slot, point))
@@ -1204,7 +1205,7 @@ func _step_race(dt: float, wall_dt: float) -> void:
 	item_field.advance(dt, karts, previous_positions, previous_headings)
 	for i in remaining_items:
 		if not karts[i].finished and karts[i].item_requested:
-			ItemRules.release(item_field, karts, i, _apply_item_hit, rearward_items[i] != 0)
+			ItemRules.release(item_field, karts, i, _apply_item_hit, rearward_items[i] != 0, i < players)
 	for i in karts.size():
 		if not karts[i].finished and karts[i].plant_time > 0.0:
 			ItemRules.advance_plant(karts, i, dt, _apply_item_hit)
@@ -1256,14 +1257,21 @@ func _on_item_field_blocked(id: int, kind: int, _owner: int, target: int, at: Ve
 
 
 func _on_item_field_hit(_id: int, kind: int, owner: int, target: int, at: Vector3) -> void:
+	if kind == ItemField.Kind.TRAP:
+		_apply_item_hit(owner, target, 0.70, 0.74, kind, at)
+		return
 	var heavy := kind in [ItemField.Kind.TIMED_BLAST, ItemField.Kind.LEADER_SEEKER]
 	_apply_item_hit(owner, target, 1.45 if heavy else 0.95, 0.32 if heavy else 0.49, kind, at)
+
+func _on_mushroom_contact(target: int, at: Vector3) -> void:
+	ItemRules.apply_mushroom(karts[target])
+	_race_cue(Session.RaceCue.ITEM_USED, target, at, "Turbo")
 
 func _apply_item_hit(owner: int, target: int, duration: float, speed_scale: float,
 		kind := -1, point := Vector3.INF) -> void:
 	var kart = karts[target]
 	var hit: bool = kart.receive_item_hit(duration, speed_scale, ItemRules.causes_spinout(kind),
-		kind == ItemField.Kind.LEADER_SEEKER)
+		kind == ItemField.Kind.LEADER_SEEKER, kind == ItemField.Kind.TRAP)
 	if hit or kart.item_guard > 0.0:
 		var at: Vector3 = point if point.is_finite() else kart.global_position
 		if hit and kind == ItemField.LIGHTNING_HIT:

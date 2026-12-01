@@ -40,7 +40,7 @@ Results go to `build/qa/track-audit/report.json` with a log for each check. The 
 | Steer | A / D | Left / Right | Left stick |
 | Drift | Space | Shift | A |
 | Look behind (hold) | C | / | LB / L1 |
-| Use item | E | Enter | X |
+| Use item | U | Enter | X |
 | Air trick | Space (or Q) | Shift (or Ctrl) | RB / R1 |
 | Pause | Escape | Escape | Start |
 
@@ -56,7 +56,7 @@ The arrow keys also drive in Solo and LAN. To slide, turn while holding the drif
 
 Drive over track pads to boost, bounce, or deploy your glider. Tap Space (Shift for Player 2, RB / R1 on controller) as you take off or while airborne for a boost on a clean landing. On a glider ramp, a tap just before takeoff starts the trick animation and gives a speed burst as the glider opens. Shell-style projectiles and dropped markers send your kart into a spin while it coasts in its direction of travel. Steering and acceleration return as the kart settles. Other item hits slow you down. Service-vehicle collisions and hard head-on wall impacts can bring you to a stop. Follow another kart’s wake to fill the **Slipstream** meter and earn a passing boost. The wake is wider farther back, where it charges more slowly. Briefly weaving out of the wake drains the meter gradually.
 
-Collect item boxes to hold up to two items. Tap **Use Item** to spend a charge. Hold it to trail a Banana, Green Shell, Red Shell, Bob-omb, or every charge in a matching triple behind your kart. This also works when the next Crazy Eight charge is one of those items. Each trailing charge can intercept one incoming shot that reaches it. Blue Shells and blast waves bypass trailing items. Release **Use Item** to use one remaining charge. Hold **Look Behind** as you fire or release a Green Shell, Red Shell, Fire Flower, or Boomerang Flower to aim rearward.
+Collect item boxes to hold up to two items. Tap **Use Item** to spend a charge. Hold it to trail a Banana, Green Shell, Red Shell, Bob-omb, or every charge in a matching triple behind your kart. This also works when the next Crazy Eight charge is one of those items. A trailing Banana that touches a rival is spent and causes the same short, gradual spinout as a dropped Banana. Hold Triple Mushrooms to trail them too. A rival who touches one spends that charge and gets a Mushroom boost. Each defensive charge can intercept one incoming shot that reaches it. Blue Shells and blast waves bypass trailing items. Release **Use Item** to use one remaining charge. Bananas lob forward on release. Hold **Look Behind** to drop one behind you or to aim a Green Shell, Red Shell, Fire Flower, or Boomerang Flower rearward.
 
 The first-place item pool favors Coins, Bananas, and Green Shells, with a rarer Super Horn. Midfield drivers get more attacking items and boosts. Drivers at the back have the best odds for Bullet Bill, Golden Mushroom, and other catch-up items.
 

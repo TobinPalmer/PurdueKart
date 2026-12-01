@@ -51,6 +51,7 @@ const CONTACT_CORNER_CUT := 0.32
 const CONTACT_DURATION := 0.48
 const SPIN_COAST_DRAG := 3.6
 const SPIN_CONTROL_RETURN := 0.62
+const SLIP_BRAKE_TIME := 0.18
 const RAIL_STOP_THRESHOLD := 0.72
 const RAIL_STOP_DURATION := 0.60
 const MIN_HANDLING_SCALE := 0.6
@@ -142,6 +143,7 @@ var _soot_rehit_timer := 0.0
 var item_stagger := 0.0
 var spinout_duration := 0.0
 var _spinout_remaining := 0.0
+var _slip_brake_rate := 0.0
 var _stop_on_hit := false
 var item_autopilot := 0.0
 var item_hop := 0.0
@@ -494,17 +496,19 @@ func receive_soot() -> void:
 	_soot_rehit_timer = SOOT_REHIT_INTERVAL
 
 
-func receive_item_hit(duration: float, speed_scale: float, spins := false, interrupt_recovery := false) -> bool:
+func receive_item_hit(duration: float, speed_scale: float, spins := false, interrupt_recovery := false,
+		ease_speed_loss := false) -> bool:
 	if item_guard > 0.0:
 		return false
-	return _receive_hit(duration, speed_scale, false, spins, interrupt_recovery)
+	return _receive_hit(duration, speed_scale, false, spins, interrupt_recovery, ease_speed_loss)
 
 
 func receive_obstacle_hit(duration: float) -> bool:
 	return _receive_hit(duration, 0.0, true, false, _spinout_remaining > 0.0)
 
 
-func _receive_hit(duration: float, speed_scale: float, stops: bool, spins: bool, interrupt_recovery := false) -> bool:
+func _receive_hit(duration: float, speed_scale: float, stops: bool, spins: bool, interrupt_recovery := false,
+		ease_speed_loss := false) -> bool:
 	if finished or (item_stagger > 0.0 and not interrupt_recovery) or duration <= 0.0:
 		return false
 	if stops and _gliding:
@@ -517,7 +521,9 @@ func _receive_hit(duration: float, speed_scale: float, stops: bool, spins: bool,
 	draft_charge = 0.0
 	_draft_pass_time = 0.0
 	lose_coins()
-	speed = 0.0 if stops else speed * speed_scale
+	_slip_brake_rate = absf(speed) * (1.0 - speed_scale) / SLIP_BRAKE_TIME if ease_speed_loss else 0.0
+	if not ease_speed_loss:
+		speed = 0.0 if stops else speed * speed_scale
 	if stops:
 		_contact_velocity = Vector3.ZERO
 	if stops or spins:
@@ -540,6 +546,8 @@ func _receive_hit(duration: float, speed_scale: float, stops: bool, spins: bool,
 func apply_spinout_snapshot(remaining: float, duration: float) -> void:
 	spinout_duration = maxf(0.0, duration)
 	_spinout_remaining = clampf(remaining, 0.0, spinout_duration)
+	if _spinout_remaining <= 0.0:
+		_slip_brake_rate = 0.0
 
 
 func _spinout_phase() -> float:
@@ -923,6 +931,10 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 		speed_modifier *= 0.78
 	speed_limit *= speed_modifier
 	var drive_dt := dt * spin_control
+	if spinning and _slip_brake_rate > 0.0:
+		var age := spinout_duration - _spinout_remaining
+		var braking_time := minf(age, SLIP_BRAKE_TIME) - minf(maxf(age - dt, 0.0), SLIP_BRAKE_TIME)
+		speed = move_toward(speed, 0.0, braking_time * _slip_brake_rate)
 	if spinning and not _gliding:
 		speed = move_toward(speed, 0.0, dt * SPIN_COAST_DRAG * (1.0 - spin_control))
 	if _gliding:

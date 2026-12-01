@@ -5,6 +5,7 @@ extends Node3D
 signal hit(effect_id: int, kind: int, owner_slot: int, target_slot: int, point: Vector3)
 signal blocked(effect_id: int, kind: int, owner_slot: int, target_slot: int, point: Vector3, defensive_role: int)
 signal detonated(kind: int, owner_slot: int, point: Vector3, effect_id: int)
+signal mushroom_contact(target_slot: int, point: Vector3)
 
 const ItemCatalog := preload("res://racing/item_catalog.gd")
 const ItemModel := preload("res://racing/item_model.gd")
@@ -24,6 +25,7 @@ const LEADER_DESCENT := 0.56
 const LEADER_IMPACT_TIME := LEADER_WARNING + LEADER_DESCENT
 const LEADER_DODGE_WINDOW := 0.23
 const TRAP_ARM_TIME := 0.25
+const TRAP_LOB_HEIGHT := 1.85
 const BLAST_FUSE := 1.0
 const BLAST_RADIUS := 5.0
 const SWEEP_RADIUS := 7.0
@@ -52,6 +54,7 @@ class Driver:
 	var trail_from := PackedVector3Array()
 	var trail_to := PackedVector3Array()
 	var trail_radius := 0.0
+	var trail_role := ItemCatalog.Role.NONE
 
 class Effect:
 	var id: int
@@ -64,6 +67,8 @@ class Effect:
 	var surface_offset := 0.0
 	var target_slot := -1
 	var target_point := Vector3.ZERO
+	var landing_point := Vector3.INF
+	var launch_point := Vector3.ZERO
 	var victims: Dictionary[int, bool] = {}
 
 class Strike:
@@ -72,6 +77,8 @@ class Strike:
 	var time: float
 	var point: Vector3
 	var trail := false
+	var carried_by := -1
+	var charge := -1
 
 class Detonation:
 	var effect: Effect
@@ -105,6 +112,8 @@ class ImpactFlash:
 var _presentation_only: bool
 var _next_id := 1
 var _effects: Array[Effect] = []
+# A rival must separate from the trailing stack before it can spend another charge.
+var _trail_contacts: Dictionary[Vector2i, bool] = {}
 var _route := PackedVector3Array()
 var _has_grade := false
 var _walls: Array[PackedVector2Array] = []
@@ -184,6 +193,17 @@ func spawn_sweep(owner_slot: int, at: Vector3) -> int:
 	return _spawn(Kind.RADIUS_SWEEP, owner_slot, at, Vector3.FORWARD, false)
 
 
+func lob_trap(owner_slot: int, launch: Vector3, landing: Vector3) -> int:
+	if not _valid_point(landing):
+		return 0
+	var id := spawn(Kind.TRAP, owner_slot, launch)
+	if id > 0:
+		var effect := _effects.back() as Effect
+		effect.launch_point = launch
+		effect.landing_point = landing
+	return id
+
+
 func _can_spawn(owner_slot: int, at: Vector3) -> bool:
 	return not _presentation_only and _valid_point(at) and owner_slot >= 0 \
 		and owner_slot < MAX_SLOTS and _next_id <= MAX_ID
@@ -247,6 +267,7 @@ func advance(dt: float, slots: Array, previous_positions: PackedVector3Array = P
 		if kart.has_method("trail_item_count"):
 			var count: int = kart.trail_item_count()
 			if count > 0:
+				driver.trail_role = ItemCatalog.trailing_role(kart.item_name, kart.item_charges)
 				var start_heading: float = previous_headings[slot] if slot < previous_headings.size() else kart.heading
 				driver.trail_radius = ItemCatalog.TRAILING_RADIUS * kart.scale.x
 				for index in count:
@@ -256,6 +277,8 @@ func advance(dt: float, slots: Array, previous_positions: PackedVector3Array = P
 		drivers.append(driver)
 
 	var strikes: Array[Strike] = []
+	var touching := _collect_carried_contacts(drivers, dt, strikes)
+	var spent_charges: Dictionary[Vector2i, bool] = {}
 	var detonations: Array[Detonation] = []
 	var survivors: Array[Effect] = []
 	for effect in _effects:
@@ -279,14 +302,23 @@ func advance(dt: float, slots: Array, previous_positions: PackedVector3Array = P
 	strikes.sort_custom(_strike_before)
 	var resolved: Dictionary[int, bool] = {}
 	for strike in strikes:
+		if not _active(slots[strike.slot]):
+			continue
+		if strike.carried_by >= 0:
+			_resolve_carried_contact(strike, slots, spent_charges)
+			continue
 		var effect := strike.effect
 		if resolved.has(effect.id):
 			continue
 		if strike.trail:
 			if effect.victims.has(strike.slot):
 				continue
+			var charge := Vector2i(strike.slot, strike.charge)
+			if spent_charges.has(charge):
+				continue
 			var role: int = slots[strike.slot].consume_trailed_item()
 			if role != ItemCatalog.Role.NONE:
+				spent_charges[charge] = true
 				resolved[effect.id] = true
 				_effects.erase(effect)
 				blocked.emit(effect.id, effect.kind, effect.owner_slot, strike.slot, strike.point, role)
@@ -298,12 +330,16 @@ func advance(dt: float, slots: Array, previous_positions: PackedVector3Array = P
 		elif effect.kind < Kind.LEADER_SEEKER:
 			resolved[effect.id] = true
 		hit.emit(effect.id, effect.kind, effect.owner_slot, strike.slot, strike.point)
+	for pair in _trail_contacts.keys():
+		if not touching.has(pair):
+			_trail_contacts.erase(pair)
 	_sync_visuals(presentation_snapshot())
 
 
 ## Remove live effects and hide their visuals on race reset or course change.
 func clear() -> void:
 	_effects.clear()
+	_trail_contacts.clear()
 	_impacts.clear()
 	_last_presentation_rows.clear()
 	_retired_visuals.clear()
@@ -603,6 +639,10 @@ func _advance_area(effect: Effect, drivers: Array[Driver], limit: float, dt: flo
 		Kind.TRAP:
 			start = maxf(0.0, TRAP_ARM_TIME - effect.age)
 			radii = Vector2(0.62, 0.62)
+			if effect.landing_point.is_finite():
+				var flight := clampf((effect.age + limit) / TRAP_ARM_TIME, 0.0, 1.0)
+				effect.at = effect.launch_point.lerp(effect.landing_point, flight)
+				effect.at.y += 4.0 * TRAP_LOB_HEIGHT * flight * (1.0 - flight)
 		Kind.TIMED_BLAST:
 			start = BLAST_FUSE - effect.age
 			radii = Vector2(BLAST_RADIUS, BLAST_RADIUS)
@@ -695,15 +735,55 @@ func _course_height(point: Vector3) -> float:
 
 static func _add_trail_contact(effect: Effect, driver: Driver, from: Vector3, to: Vector3, window: Vector2,
 		dt: float, radii: Vector2, strikes: Array[Strike]) -> void:
-	if driver.slot == effect.owner_slot:
+	if driver.slot == effect.owner_slot or driver.trail_role == ItemCatalog.Role.BOOST:
 		return
-	var first: Strike
 	for index in driver.trail_to.size():
 		var candidate := _contact(effect, driver, from, to, window, dt, radii, index)
-		if candidate != null and (first == null or _strike_before(candidate, first)):
-			first = candidate
-	if first != null:
-		strikes.append(first)
+		if candidate != null:
+			strikes.append(candidate)
+
+
+static func _collect_carried_contacts(drivers: Array[Driver], dt: float,
+		strikes: Array[Strike]) -> Dictionary[Vector2i, bool]:
+	var touching: Dictionary[Vector2i, bool] = {}
+	for holder in drivers:
+		if holder.trail_role not in [ItemCatalog.Role.TRAP, ItemCatalog.Role.BOOST]:
+			continue
+		for rival in drivers:
+			if rival == holder:
+				continue
+			var radius := rival.radius + holder.trail_radius
+			for index in holder.trail_to.size():
+				var offset := holder.trail_from[index] - rival.from
+				var end := holder.trail_to[index] - rival.to
+				if end.length_squared() <= radius * radius:
+					touching[Vector2i(holder.slot, rival.slot)] = true
+				var fraction := _first_overlap(offset, end - offset, radius, 0.0)
+				if fraction <= 1.0:
+					var strike := Strike.new()
+					strike.carried_by = holder.slot
+					strike.slot = rival.slot
+					strike.charge = index
+					strike.time = fraction * dt
+					strike.point = rival.from.lerp(rival.to, fraction)
+					strikes.append(strike)
+	return touching
+
+
+func _resolve_carried_contact(strike: Strike, slots: Array, spent_charges: Dictionary[Vector2i, bool]) -> void:
+	var pair := Vector2i(strike.carried_by, strike.slot)
+	var charge := Vector2i(strike.carried_by, strike.charge)
+	if _trail_contacts.has(pair) or spent_charges.has(charge) or not _active(slots[strike.carried_by]):
+		return
+	var role: int = slots[strike.carried_by].consume_trailed_item()
+	if role == ItemCatalog.Role.NONE:
+		return
+	_trail_contacts[pair] = true
+	spent_charges[charge] = true
+	if role == ItemCatalog.Role.TRAP:
+		hit.emit(0, Kind.TRAP, strike.carried_by, strike.slot, strike.point)
+	elif role == ItemCatalog.Role.BOOST:
+		mushroom_contact.emit(strike.slot, strike.point)
 
 
 static func _contact(effect: Effect, driver: Driver, from: Vector3, to: Vector3, window: Vector2, dt: float,
@@ -733,6 +813,7 @@ static func _contact(effect: Effect, driver: Driver, from: Vector3, to: Vector3,
 	strike.time = lerpf(start, window.y, fraction)
 	strike.point = driver_start.lerp(driver_end, fraction)
 	strike.trail = trail
+	strike.charge = trail_index
 	return strike
 
 
@@ -781,11 +862,15 @@ static func _steer(effect: Effect, aim: Vector3, max_turn: float) -> void:
 static func _strike_before(a: Strike, b: Strike) -> bool:
 	if a.time != b.time:
 		return a.time < b.time
+	if a.carried_by != b.carried_by:
+		return a.carried_by < b.carried_by
+	if a.carried_by >= 0:
+		return a.slot < b.slot if a.slot != b.slot else a.charge < b.charge
 	if a.effect.id != b.effect.id:
 		return a.effect.id < b.effect.id
 	if a.trail != b.trail:
 		return a.trail
-	return a.slot < b.slot
+	return a.slot < b.slot if a.slot != b.slot else a.charge < b.charge
 
 
 static func _active(kart: Variant) -> bool:
@@ -930,6 +1015,7 @@ func _animate_visual(visual: EffectVisual) -> void:
 				body.rotation.y = maxf(age - LEADER_WARNING, 0.0) * TAU * 2.0
 		Kind.TRAP:
 			var landing := clampf(age / TRAP_ARM_TIME, 0.0, 1.0)
+			visual.trim.visible = landing >= 1.0
 			var bounce := sin(PI * landing)
 			visual.accent.position.y = 0.36 + 0.24 * bounce
 			visual.accent.rotation.z = sin(age * 6.0) * (0.10 + 0.24 * bounce)

@@ -164,6 +164,8 @@ static func get_description(item: String) -> String:
 	var description: String = PRESENTATION.get(role, EMPTY_PRESENTATION)[0]
 	if role in TRAILING_ROLES:
 		description += "\nHold Use Item to trail for defense"
+	if item == "Turbo Trio":
+		description += "\nHold Use Item to trail. A rival who touches one gets a boost."
 	return description + "\nHold Look Behind to aim rearward" if role in REAR_AIM_ROLES else description
 
 
@@ -191,7 +193,7 @@ static func active_role(item: String, charges: int) -> Role:
 
 static func trailing_role(item: String, charges: int) -> Role:
 	var role := active_role(item, charges)
-	return role if charges > 0 and role in TRAILING_ROLES else Role.NONE
+	return role if charges > 0 and (role in TRAILING_ROLES or item == "Turbo Trio") else Role.NONE
 
 
 static func trailing_count(item: String, charges: int) -> int:

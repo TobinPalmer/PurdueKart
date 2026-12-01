@@ -27,7 +27,13 @@ static func protects_on_release(item: String, charges: int) -> bool:
 		ROLE.BOOST, ROLE.BOOST_RELAY, ROLE.STEAL]
 
 
-static func release(field: Node3D, karts: Array, slot: int, on_hit: Callable, rearward := false) -> bool:
+static func apply_mushroom(kart: Node3D, relay := false) -> void:
+	kart.boost_time = maxf(kart.boost_time, 1.15 if relay else 1.55)
+	kart.mushroom_used = true
+
+
+static func release(field: Node3D, karts: Array, slot: int, on_hit: Callable, rearward := false,
+		throw_banana := false) -> bool:
 	var kart = karts[slot]
 	var item: String = kart.item_name
 	var previous_charges: int = kart.item_charges
@@ -38,23 +44,29 @@ static func release(field: Node3D, karts: Array, slot: int, on_hit: Callable, re
 		if rearward and role in Catalog.REAR_AIM_ROLES:
 			forward = -forward
 		var at: Vector3 = kart.global_position
+		var lob := kind == KIND.TRAP and throw_banana and not rearward
 		if kind in [KIND.TRAP, KIND.TIMED_BLAST]:
-			at = field.clamp_release_point(at, at - forward * 2.1)
-			if kart._airborne():
+			at = field.clamp_release_point(at, at + forward * (7.0 if lob else -2.1))
+			if kart._airborne() or lob:
 				var surface: Vector4 = kart._track_projection(at, kart.progress)
 				var lateral := Vector3(at.x - surface.x, 0.0, at.z - surface.z)
 				at.y = surface.y + kart._bank_height(surface.w, lateral)
 		elif kind != KIND.RADIUS_SWEEP:
 			at = field.clamp_release_point(at, at + forward * 1.8)
-		var id: int = field.spawn_sweep(slot, at) if kind == KIND.RADIUS_SWEEP else field.spawn(kind, slot, at, forward)
+		var id: int
+		if lob:
+			id = field.lob_trap(slot, kart.global_position + Vector3.UP * 0.65, at)
+		elif kind == KIND.RADIUS_SWEEP:
+			id = field.spawn_sweep(slot, at)
+		else:
+			id = field.spawn(kind, slot, at, forward)
 		if id == 0:
 			return false
 		kart.item_cooldown = 0.36 if role == ROLE.RAPID_FIRE else 0.6
 	else:
 		match role:
 			ROLE.BOOST, ROLE.BOOST_RELAY:
-				kart.boost_time = maxf(kart.boost_time, 1.15 if role == ROLE.BOOST_RELAY else 1.55)
-				kart.mushroom_used = true
+				apply_mushroom(kart, role == ROLE.BOOST_RELAY)
 				kart.item_cooldown = 0.85
 			ROLE.AUTOPILOT:
 				kart.item_autopilot = 3.6

@@ -211,7 +211,7 @@ func check_brake_drift_controls() -> void:
 	game._assign_pads(pads)
 	check(game.ui._hud[0].item.caption.text == "X", "Assigning a controller shows its item button")
 	key(KEY_UP, true)
-	check(game.ui._hud[0].item.caption.text == "E", "Solo arrow keys restore the keyboard item prompt")
+	check(game.ui._hud[0].item.caption.text == "U", "Solo arrow keys restore the keyboard item prompt")
 	key(KEY_RIGHT, true)
 	var grip: Array = game.controls(0)
 	check(grip[0] == 1.0 and grip[1] == -1.0 and not grip[2],
@@ -233,7 +233,7 @@ func check_brake_drift_controls() -> void:
 	game._track_driver_input(rear)
 	check(game.ui._hud[0].item.caption.text == "X", "Controller rear view restores the controller item prompt")
 	key(KEY_C, true)
-	check(game.ui._hud[0].item.caption.text == "E", "Keyboard rear view restores the keyboard item prompt")
+	check(game.ui._hud[0].item.caption.text == "U", "Keyboard rear view restores the keyboard item prompt")
 	key(KEY_C, false)
 	game.open_menu()
 
@@ -445,8 +445,8 @@ func run():
 	check(new_target != first_target and game.ui._minimaps[0].local_index == new_target
 		and game.cameras[0].is_position_in_frustum(game.karts[new_target].position + Vector3.UP),
 		"Changing the followed kart switches the camera and minimap together")
-	key(KEY_E, true)
-	key(KEY_E, false)
+	key(KEY_U, true)
+	key(KEY_U, false)
 	check(game.state == "grid" and game._championship.get_round_results().size() == 1
 		and game._spectator_targets[0] == -1,
 		"The solo item key advances from spectating and the next round clears its target")

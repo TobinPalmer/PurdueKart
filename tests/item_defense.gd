@@ -49,6 +49,7 @@ func _run() -> void:
 		"The same shot causes a spinout without a defense")
 
 	_check_trailing_items(game)
+	_check_carried_contacts(game)
 	_check_lightning(game)
 
 	game.queue_free()
@@ -122,6 +123,80 @@ func _check_trailing_items(game: Node) -> void:
 		"A Bob-omb detonates when it blocks a shot and the holder keeps driving")
 	_item_key(false)
 	game.controls(0)
+
+
+func _check_carried_contacts(game: Node) -> void:
+	var holder = game.karts[0]
+	var rival = game.karts[1]
+	for i in game.karts.size():
+		var kart = game.karts[i]
+		kart.progress = 10.0 + i * 20.0
+		kart._place_on_route(kart.progress, 0.0)
+	_set_trailing_item(game, "Marker Trio")
+	var center: Vector3 = holder.global_transform * Kart.ItemCatalog.trailing_offset(1, 3)
+	var across: Vector3 = holder.global_basis.x.normalized()
+	rival.position = center + across * 5.0
+	game.item_field.advance(TICK, [holder, rival], PackedVector3Array([holder.position, center - across * 5.0]))
+	_check(holder.item_trailed and holder.item_charges == 2 and is_equal_approx(rival.spinout_duration, 0.70),
+		"Sweeping through a held banana spends only one charge and triggers the banana spinout")
+	_item_key(false)
+	game.controls(0)
+
+	rival._place_on_route(rival.progress, 0.0)
+	_set_trailing_item(game, "Turbo Trio")
+	center = holder.global_transform * Kart.ItemCatalog.trailing_offset(1, 3)
+	rival.position = center
+	rival.boost_time = 0.0
+	game.item_field.advance(TICK, [holder, rival])
+	game.item_field.advance(TICK, [holder, rival])
+	_check(holder.item_trailed and holder.item_charges == 2 and is_equal_approx(rival.boost_time, 1.55),
+		"A held mushroom gives the rival one boost without burning the stack on sustained contact")
+	rival.position = holder.position + Vector3.UP * 10.0
+	game.item_field.advance(TICK, [holder, rival])
+	rival.position = holder.global_transform * Kart.ItemCatalog.trailing_offset(0, 2)
+	game.item_field.advance(TICK, [holder, rival])
+	_check(holder.item_charges == 1, "The same rival can touch another mushroom after separating")
+	_item_key(false)
+	game.controls(0)
+
+	rival._place_on_route(rival.progress, 0.0)
+	_set_trailing_item(game, "Marker Trio")
+	var forward := Vector3(sin(holder.heading), 0.0, cos(holder.heading))
+	_item_key(false)
+	game._step_race(TICK, TICK)
+	var fired: PackedVector4Array = game.item_field.presentation_snapshot()
+	game.item_field.advance(0.13, [])
+	var airborne: PackedVector4Array = game.item_field.presentation_snapshot()
+	_check(fired.size() == 2 and airborne.size() == 2 and holder.item_charges == 2
+		and (Vector3(airborne[0].x, airborne[0].y, airborne[0].z) - holder.position).dot(forward) > 1.0
+		and airborne[0].y > fired[0].y + 0.5, "Releasing U lobs one banana in a forward arc")
+
+	var banana := Kart.new()
+	var shell := Kart.new()
+	var route := PackedVector3Array([Vector3.ZERO, Vector3(0, 0, 150), Vector3(90, 0, 150), Vector3(90, 0, 0)])
+	for kart in [banana, shell]:
+		root.add_child(kart)
+		kart.setup(route, 0, Color.WHITE, false)
+		kart.progress = 25.0
+		kart._place_on_route(kart.progress, 0.0)
+		kart.speed = 24.0
+	game.item_field.clear()
+	game.item_field.spawn(Kind.TRAP, 0, rival.position)
+	rival.item_stagger = 0.0
+	rival.apply_spinout_snapshot(0.0, 0.0)
+	game.item_field.advance(Field.TRAP_ARM_TIME, [holder, rival])
+	_check(is_equal_approx(rival.spinout_duration, 0.70), "A dropped banana uses the carried hit profile")
+	banana.receive_item_hit(0.70, 0.74, true, false, true)
+	shell.receive_item_hit(0.95, 0.49, true)
+	_check(is_equal_approx(banana.speed, 24.0) and shell.speed < 12.0,
+		"A banana preserves entry velocity while a shell cuts speed on impact")
+	for frame in 12:
+		banana.step(TICK, 1.0, 0.0, false, false, false)
+		shell.step(TICK, 1.0, 0.0, false, false, false)
+	_check(banana.speed > 16.0 and banana.speed < 20.0 and banana.progress > shell.progress,
+		"A banana slows the kart progressively and preserves more travel than a shell hit")
+	banana.queue_free()
+	shell.queue_free()
 
 
 func _set_trailing_item(game: Node, item: String) -> void:
@@ -208,7 +283,7 @@ func _arrive_this_tick(game: Node, item: String, charges := 1) -> void:
 	game.controls(0)
 
 
-func _item_key(pressed: bool, key := KEY_E) -> void:
+func _item_key(pressed: bool, key := KEY_U) -> void:
 	var event := InputEventKey.new()
 	event.keycode = key
 	event.pressed = pressed

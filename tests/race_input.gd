@@ -20,7 +20,7 @@ func _run() -> void:
 	game.state = "race"
 
 	_key(KEY_C, true)
-	_tap(KEY_E)
+	_tap(KEY_U)
 	_key(KEY_C, false)
 	_tap(KEY_CTRL)
 	var first: Array = game.controls(0)
@@ -34,10 +34,14 @@ func _run() -> void:
 	game.karts[0].store_item("Turbo")
 	_tap(KEY_E)
 	game._physics_process(STEP)
+	_check(game.karts[0].item_name == "Turbo" and game.karts[0].boost_time == 0.0,
+		"The old E binding leaves the item equipped")
+	_tap(KEY_U)
+	game._physics_process(STEP)
 	_check(game.karts[0].item_name.is_empty() and game.karts[0].boost_time > 0.0,
 		"A complete tap between ticks uses the held item in the actual race loop")
 
-	game.karts[1].store_item("Marker")
+	game.karts[1].store_item("Bank Shot")
 	_key(KEY_ENTER, true)
 	game._physics_process(STEP)
 	_check(game.karts[1].item_trailed and not game.karts[0].item_trailed,
@@ -47,10 +51,10 @@ func _run() -> void:
 	_key(KEY_ENTER, false)
 	game.resume_race()
 	game._physics_process(STEP)
-	_check(not game.karts[1].item_trailed and game.karts[1].item_name == "Marker",
+	_check(not game.karts[1].item_trailed and game.karts[1].item_name == "Bank Shot",
 		"Pausing cancels a held item without spending it on release")
 
-	_tap(KEY_E)
+	_tap(KEY_U)
 	var race_time: float = game.elapsed
 	root.focus_exited.emit()
 	game._physics_process(STEP)

@@ -1320,7 +1320,7 @@ func show_item_status(player: int, guard: float, obscured: float, stagger: float
 		ItemField.Kind.FORWARD_SEEKER:
 			indicators.append("RED SHELL INCOMING")
 	if trailing:
-		indicators.append("REAR GUARD")
+		indicators.append("TRAILING")
 	if fields.item.get("trailing", false) != trailing:
 		fields.item.trailing = trailing
 		var edge := fields.item.panel.get_theme_stylebox("panel") as StyleBoxFlat
