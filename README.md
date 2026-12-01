@@ -145,7 +145,7 @@ Press **Escape** to leave the address dialog or cancel a pending connection.
 
 ## Automated desktop builds
 
-Push a commit that changes the project, then open **Actions → Build desktop packages** on GitHub. Download **Campus-Circuit-desktop-packages** from the run for Windows x86-64 and Apple silicon macOS ZIPs. Packages are kept for 14 days. The workflow skips documentation-only pushes and cancels an older build when you push again to the same branch. You can also run it manually from the Actions tab.
+Push a commit that changes the project, then open **Actions → Build desktop packages** on GitHub. Download **Campus-Circuit-desktop-packages** from the run for Windows x86-64 and universal macOS ZIPs. Packages are kept for 14 days. The workflow skips documentation-only pushes and cancels an older build when you push again to the same branch. You can also run it manually from the Actions tab.
 
 ## Windows build
 
@@ -153,4 +153,4 @@ A packaged build can be launched by running `Campus Circuit.exe` with `Campus Ci
 
 ## macOS build
 
-Extract the ZIP and open `Campus Circuit.app` on an Apple silicon Mac. To export from source, install the matching Godot 4.7.2 export templates and select the macOS Apple Silicon preset. Local builds use an ad-hoc signature.
+Extract the ZIP and open `Campus Circuit.app` on an Apple silicon or Intel Mac. To export from source, install the matching Godot 4.7.2 export templates and select the macOS Universal preset. Builds use an ad-hoc signature.

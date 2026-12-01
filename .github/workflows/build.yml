@@ -23,11 +23,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Cache Godot and release templates
         id: godot-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             ~/.local/bin/campus-circuit-godot
@@ -59,14 +59,14 @@ jobs:
           mkdir -p "$packages" "$windows"
           "$godot" --headless --path . --editor --import --quit
           "$godot" --headless --path . --export-release 'Windows Desktop' "$windows/Campus Circuit.exe"
-          "$godot" --headless --path . --export-release 'macOS Apple Silicon' "$packages/Campus-Circuit-macOS-arm64.zip"
+          "$godot" --headless --path . --export-release 'macOS Universal' "$packages/Campus-Circuit-macOS-universal.zip"
           test -s "$windows/Campus Circuit.exe"
           test -s "$windows/Campus Circuit.pck"
           zip -j "$packages/Campus-Circuit-Windows-x86_64.zip" "$windows/Campus Circuit.exe" "$windows/Campus Circuit.pck"
-          unzip -tq "$packages/Campus-Circuit-macOS-arm64.zip"
+          unzip -tq "$packages/Campus-Circuit-macOS-universal.zip"
 
       - name: Upload desktop packages
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: Campus-Circuit-desktop-packages
           path: ${{ runner.temp }}/packages/*.zip
