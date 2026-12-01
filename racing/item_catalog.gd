@@ -4,6 +4,8 @@ const RaceWeights := preload("res://racing/race_item_weights.gd")
 const GAP_UNITS_PER_METRE := 20.0
 const BULLET_ROLL_SCALE := 0.25
 const BULLET_MAX_ODDS := 0.035
+const MAX_BULLET_USERS := 3
+const MAX_LIGHTNING_HOLDERS := 3
 const REPEAT_COOLDOWNS := {"Chalk Cloud": 30.0, "Lead Signal": 30.0, "Grid Surge": 30.0, "Pit Kit": 30.0}
 
 enum Role {
@@ -185,10 +187,10 @@ static func trailing_offset(index: int, count: int) -> Vector3:
 ## The race authority seeds each successful draw independently. Battle keeps its
 ## separate deck. A pickup that cannot fill an inventory slot never spends a draw.
 static func roll(place: int, field_size: int, driver_id: int, draw_index: int, battle := false,
-		event_seed := 0, gap_metres := 0.0, elapsed := 0.0, held := "", ready_at := {}) -> String:
+		event_seed := 0, gap_metres := 0.0, elapsed := 0.0, held := "", ready_at := {}, field_exclusions: Array[String] = []) -> String:
 	if battle:
 		return _roll_battle(driver_id, draw_index, event_seed)
-	var weights := race_weights(place, field_size, gap_metres, elapsed, held, ready_at, draw_index == 0)
+	var weights := race_weights(place, field_size, gap_metres, elapsed, held, ready_at, draw_index == 0, field_exclusions)
 	var total := 0.0
 	for weight in weights:
 		total += weight
@@ -208,7 +210,7 @@ static func roll(place: int, field_size: int, driver_id: int, draw_index: int, b
 
 
 static func race_weights(place: int, field_size: int, gap_metres: float, elapsed: float,
-		held := "", ready_at := {}, first_pickup := false) -> PackedFloat64Array:
+		held := "", ready_at := {}, first_pickup := false, field_exclusions: Array[String] = []) -> PackedFloat64Array:
 	var group := _race_group(place, field_size)
 	var distance := maxf(0.0, gap_metres) * GAP_UNITS_PER_METRE
 	var bucket := 0
@@ -223,7 +225,7 @@ static func race_weights(place: int, field_size: int, gap_metres: float, elapsed
 	var other_weight := 0.0
 	for index in weights.size():
 		var item: String = RaceWeights.ITEMS[index]
-		if (first_pickup and index == bullet) or item in blocked \
+		if (first_pickup and index == bullet) or item in blocked or item in field_exclusions \
 				or elapsed < maxf(RaceWeights.UNLOCK_SECONDS[index], ready_at.get(item, 0.0)):
 			weights[index] = 0.0
 		if index != bullet:
@@ -232,6 +234,33 @@ static func race_weights(place: int, field_size: int, gap_metres: float, elapsed
 	weights[bullet] = minf(weights[bullet] * BULLET_ROLL_SCALE,
 		other_weight * BULLET_MAX_ODDS / (1.0 - BULLET_MAX_ODDS))
 	return weights
+
+
+## Inspect live inventories at the pickup so two boxes collected on the same
+## tick cannot both claim the last available copy.
+static func race_field_exclusions(karts: Array) -> Array[String]:
+	var excluded: Array[String] = []
+	var bullets := 0
+	var lightning := 0
+	var kit_reserves_blooper := false
+	var blooper_charges := KIT_ITEMS.size() - KIT_ITEMS.find("Chalk Cloud")
+	for kart in karts:
+		if kart.finished:
+			continue
+		var held: String = kart.item_name
+		var reserve: String = kart.reserve_item_name
+		bullets += int(held == "Pace Car" or reserve == "Pace Car" or kart.item_autopilot > 0.0)
+		lightning += int(held == "Grid Surge" or reserve == "Grid Surge")
+		# A Crazy Eight reserves its Blooper until that charge is used.
+		kit_reserves_blooper = kit_reserves_blooper or reserve == "Pit Kit" \
+			or (held == "Pit Kit" and kart.item_charges >= blooper_charges)
+	if kit_reserves_blooper:
+		excluded.append("Chalk Cloud")
+	if bullets >= MAX_BULLET_USERS:
+		excluded.append("Pace Car")
+	if lightning >= MAX_LIGHTNING_HOLDERS:
+		excluded.append("Grid Surge")
+	return excluded
 
 
 static func _race_group(place: int, field_size: int) -> int:

@@ -37,6 +37,7 @@ func _run() -> void:
 	root.add_child(_field)
 	_field.hit.connect(_field_hit)
 	_ranked_pickups()
+	_field_availability()
 	_projectiles()
 	_hit_reactions()
 	_rearward_aim()
@@ -96,6 +97,16 @@ func _ranked_pickups() -> void:
 				total += weight
 			_expect(total > 0.0 and weights[rocket] / total <= Catalog.BULLET_MAX_ODDS + 0.000001,
 				"Every rank and gap has legal loot with Bullet Bill capped at 3.5 percent")
+	# At full eligibility, every non-Bullet column matches its source row.
+	for group in RaceWeights.WEIGHTS.size():
+		var rank: int = RaceWeights.RANK_STARTS.back()[group]
+		for bucket in RaceWeights.WEIGHTS[group].size():
+			var gap := (float(RaceWeights.GAP_THRESHOLDS[bucket]) + 0.01) / Catalog.GAP_UNITS_PER_METRE
+			var weights := Catalog.race_weights(rank, 12, gap, 120.0)
+			for index in weights.size():
+				if index != rocket:
+					_expect(weights[index] == float(RaceWeights.WEIGHTS[group][bucket][index]),
+						"All eligible items use their calculator row's weight")
 	_expect(Catalog.race_weights(1, 12, 0.0, 100.0)[coin] > 0.69
 		and Catalog.race_weights(1, 12, 500.0, 100.0)[rocket] == 0.0,
 		"The leader uses the front-runner row regardless of the gap")
@@ -138,6 +149,33 @@ func _ranked_pickups() -> void:
 	var battle_pool := Catalog.BATTLE_POOL.duplicate()
 	battle_pool.sort()
 	_expect(battle_deck == battle_pool, "Battle deck preserves its original weights")
+
+
+func _field_availability() -> void:
+	_reset()
+	_karts[0].store_item("Grid Surge")
+	_karts[0].store_item("Pace Car")
+	_karts[1].store_item("Pace Car")
+	_karts[1].store_item("Grid Surge")
+	_karts[2].store_item("Grid Surge")
+	_karts[2].store_item("Pit Kit")
+	_karts[2].item_autopilot = 1.0
+	var excluded := Catalog.race_field_exclusions(_karts)
+	_expect(excluded == ["Chalk Cloud", "Pace Car", "Grid Surge"],
+		"Live limits account for front and reserve items, Crazy Eight, and active Bullet Bills")
+	var weights := Catalog.race_weights(12, 12, 700.0, 100.0, "", {}, false, excluded)
+	_expect(weights[RaceWeights.ITEMS.find("Pace Car")] == 0.0
+		and weights[RaceWeights.ITEMS.find("Grid Surge")] == 0.0,
+		"Unavailable Bullet Bill and Lightning are removed before drawing")
+	var blooper := RaceWeights.ITEMS.find("Chalk Cloud")
+	_expect(Catalog.race_weights(8, 12, 320.0, 100.0)[blooper] > 0.0
+		and Catalog.race_weights(8, 12, 320.0, 100.0, "", {}, false, excluded)[blooper] == 0.0,
+		"A reserved Crazy Eight blocks an otherwise eligible Blooper")
+	_karts[2].item_autopilot = 0.0
+	_karts[2].consume_item()
+	_karts[2].item_charges = 1
+	_expect(Catalog.race_field_exclusions(_karts).is_empty(),
+		"Availability updates when the active effect and held charges are gone")
 
 
 func _projectiles() -> void:

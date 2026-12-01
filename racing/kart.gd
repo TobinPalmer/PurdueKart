@@ -136,6 +136,7 @@ var pickup_seed := 0
 var pickup_gap := 0.0
 var pickup_elapsed := 0.0
 var pickup_item_ready_at: Dictionary = {}
+var pickup_field: Array = []
 var battle_mode := false
 var battle_collect_tokens := false
 var item_requested := false
@@ -426,10 +427,15 @@ func sample_route(distance: float) -> Vector3:
 
 
 func give_item() -> bool:
+	if finished or not reserve_item_name.is_empty():
+		return false
 	var item: String = ITEM_SEQUENCE[(_item_count + _grid) % ITEM_SEQUENCE.size()]
 	if ranked_items:
+		var exclusions: Array[String] = []
+		if not battle_mode:
+			exclusions = ItemCatalog.race_field_exclusions(pickup_field)
 		item = ItemCatalog.roll(pickup_place, pickup_field_size, _grid, _item_count, battle_mode, pickup_seed,
-			pickup_gap, pickup_elapsed, item_name, pickup_item_ready_at)
+			pickup_gap, pickup_elapsed, item_name, pickup_item_ready_at, exclusions)
 	if not store_item(item):
 		return false
 	_item_count += 1

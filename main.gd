@@ -626,6 +626,7 @@ func _start_event(index: int, human_count: int) -> void:
 		kart.ranked_items = not _time_trial
 		kart.pickup_seed = pickup_seed
 		kart.pickup_item_ready_at = pickup_item_ready_at
+		kart.pickup_field = karts
 		if kart._bot and not in_battle:
 			# Rotate the tiers among drivers. A Grand Prix replay reuses the round seed.
 			kart.bot_skill = posmod(i - players + pickup_seed + floori(i / 3.0), Kart.BotSkill.size()) as Kart.BotSkill
