@@ -11,6 +11,18 @@ const NewCourses := preload("res://map/new_courses.gd")
 # Authored outdoor sections with room for six rows and a straight launch.
 const CAMPUS_START_SAMPLES := [70, 147]
 const CAMPUS_COURSE_COUNT := 2
+# Lap fractions measured from the starting grid. Four handoffs per route, away
+# from ramps, service crossings, and the tightest part of corners.
+const BULLET_EXITS := [
+	[0.165, 0.415, 0.655, 0.900], # Bell Tower Circuit
+	[0.025, 0.270, 0.520, 0.780], # Union Run
+	[0.000, 0.245, 0.495, 0.755], # Wabash Floodway
+	[0.005, 0.255, 0.505, 0.755], # Foundry Shift
+	[0.225, 0.500, 0.775, 0.995], # Observatory Ridge
+	[0.240, 0.490, 0.740, 0.990], # Atrium Dash
+	[0.155, 0.450, 0.700, 0.955], # Stewart Switchback
+	[0.210, 0.450, 0.685, 0.945], # Union After Hours
+]
 const HIDDEN_COURSES := [CAMPUS_COURSE_COUNT]  # Wabash Floodway
 const CAMPUS_PICKUP_FRACTIONS := [[0.18, 0.41, 0.77], [0.23, 0.48, 0.76]]
 const FEATURED_COURSE_START := InteriorRoutes.FEATURED_COURSE_START

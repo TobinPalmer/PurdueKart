@@ -66,6 +66,7 @@ var route_widths := PackedFloat32Array()
 var course_devices: Array[Vector2i] = []
 var flight := Vector2i.ZERO
 var pickup_fractions: Array = []
+var bullet_exits := PackedFloat64Array()
 var course_banks := PackedFloat32Array()
 var lane_boosts := {}
 var crossing_sample := 0
@@ -152,6 +153,7 @@ func build(index: int) -> void:
 	course_devices = _course_data.devices
 	flight = _course_data.flight
 	pickup_fractions = _course_data.pickup_fractions
+	bullet_exits = PackedFloat64Array(CourseCatalog.BULLET_EXITS[course_index])
 	course_banks = _course_data.banks
 	_road_sides = _course_data.sides
 	_verge_widths = _landscape_verge_widths()

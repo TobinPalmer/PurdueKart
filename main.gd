@@ -588,6 +588,7 @@ func _start_event(index: int, human_count: int) -> void:
 	var devices: Array[Vector2i] = battle.arena.course_devices if in_battle else campus.course_devices
 	item_field.configure_route(route, width, widths)
 	var pickup_seed := maxi(1, randi())
+	var pickup_item_ready_at := {}
 	var previous_grid: Array = []
 	if _championship.get_race_index() >= 0:
 		pickup_seed = maxi(1, absi(hash([_grand_prix_seed, _championship.get_race_index()])))
@@ -615,6 +616,7 @@ func _start_event(index: int, human_count: int) -> void:
 		else:
 			kart.configure_course(widths, devices, landing, glide_span, campus.course_banks, campus.lane_boosts)
 			kart.pickup_fractions = campus.pickup_fractions
+			kart.bullet_exits = campus.bullet_exits
 		if i < players and (not networked or i == local_index):
 			kart.handling = handling
 		if not in_battle and not _time_trial:
@@ -623,6 +625,7 @@ func _start_event(index: int, human_count: int) -> void:
 			kart.place_on_starting_grid(slot)
 		kart.ranked_items = not _time_trial
 		kart.pickup_seed = pickup_seed
+		kart.pickup_item_ready_at = pickup_item_ready_at
 		if kart._bot and not in_battle:
 			# Rotate the tiers among drivers. A Grand Prix replay reuses the round seed.
 			kart.bot_skill = posmod(i - players + pickup_seed + floori(i / 3.0), Kart.BotSkill.size()) as Kart.BotSkill
@@ -1156,10 +1159,19 @@ func _step_race(dt: float, wall_dt: float) -> void:
 	rearward_items.resize(karts.size())
 	var previous_positions := ItemField.capture_positions(karts)
 	var previous_headings := PackedFloat32Array()
-	for i in karts.size():
-		karts[i].pickup_place = race_place(i)
-		karts[i].pickup_field_size = karts.size()
-		previous_headings.append(karts[i].heading)
+	var order := _race_order()
+	var leader_progress := 0.0
+	if not order.is_empty():
+		var leader: Kart = karts[order[0]]
+		leader_progress = minf(leader.progress, Kart.RACE_LAPS * leader.get_route_length())
+	for rank in order.size():
+		var kart: Kart = karts[order[rank]]
+		kart.pickup_place = rank + 1
+		kart.pickup_field_size = order.size()
+		kart.pickup_gap = maxf(0.0, leader_progress - kart.progress)
+		kart.pickup_elapsed = elapsed
+	for kart in karts:
+		previous_headings.append(kart.heading)
 	for i in range(karts.size()):
 		var kart = karts[i]
 		if finish_times.has(i):

@@ -41,9 +41,8 @@ const COIN_LOSS := 3
 const COIN_LOSS_COOLDOWN := 0.45
 const BOOST_SPEED := 32.0
 const BULLET_SPEED := TOP_SPEED * 1.65
-const BULLET_DURATION := 8.0
-const BULLET_MAX_DURATION := 12.0
-const BULLET_HANDOVER := 0.46
+const BULLET_MAX_TIMER := 12.0
+const BULLET_HANDOVER_DISTANCE := 18.0
 const BULLET_IMPACT_RADIUS := 2.1
 const PaceRocket := preload("res://racing/pace_rocket.gd")
 const PICKUP_FRACTIONS := [0.28, 0.65]
@@ -134,6 +133,9 @@ var ranked_items := false
 var pickup_place := 1
 var pickup_field_size := 6
 var pickup_seed := 0
+var pickup_gap := 0.0
+var pickup_elapsed := 0.0
+var pickup_item_ready_at: Dictionary = {}
 var battle_mode := false
 var battle_collect_tokens := false
 var item_requested := false
@@ -153,7 +155,8 @@ var _spinout_remaining := 0.0
 var _slip_brake_rate := 0.0
 var _stop_on_hit := false
 var item_autopilot := 0.0
-var _bullet_extension := 0.0
+var bullet_exits := PackedFloat64Array([0.0, 0.25, 0.50, 0.75])
+var _bullet_exit_progress := 0.0
 var _bullet_moved := false
 var _bullet_hits: Dictionary[int, bool] = {}
 var _pace_rocket: Node3D
@@ -328,7 +331,8 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_m
 	_stop_on_hit = false
 	apply_spinout_snapshot(0.0, 0.0)
 	item_autopilot = 0.0
-	_bullet_extension = 0.0
+	_bullet_exit_progress = 0.0
+	bullet_exits = PackedFloat64Array([0.0, 0.25, 0.50, 0.75])
 	_bullet_moved = false
 	_bullet_hits.clear()
 	item_hop = 0.0
@@ -424,7 +428,8 @@ func sample_route(distance: float) -> Vector3:
 func give_item() -> bool:
 	var item: String = ITEM_SEQUENCE[(_item_count + _grid) % ITEM_SEQUENCE.size()]
 	if ranked_items:
-		item = ItemCatalog.roll(pickup_place, pickup_field_size, _grid, _item_count, battle_mode, pickup_seed)
+		item = ItemCatalog.roll(pickup_place, pickup_field_size, _grid, _item_count, battle_mode, pickup_seed,
+			pickup_gap, pickup_elapsed, item_name, pickup_item_ready_at)
 	if not store_item(item):
 		return false
 	_item_count += 1
@@ -499,13 +504,18 @@ func apply_item_timers_snapshot(timers: Vector4) -> void:
 	item_use_time = timers.x
 	star_time = timers.y
 	plant_time = timers.z
-	item_autopilot = clampf(timers.w, 0.0, BULLET_MAX_DURATION)
+	item_autopilot = clampf(timers.w, 0.0, BULLET_MAX_TIMER)
 	_sync_bullet_visual(0.0)
 
 
 func start_bullet_bill() -> void:
-	item_autopilot = BULLET_DURATION
-	_bullet_extension = BULLET_MAX_DURATION - BULLET_DURATION
+	var distance := _length
+	for fraction in bullet_exits:
+		var ahead := fposmod(fraction * _length - progress, _length)
+		if ahead > 0.001:
+			distance = minf(distance, ahead)
+	_bullet_exit_progress = minf(progress + distance, RACE_LAPS * _length)
+	item_autopilot = clampf(distance / BULLET_SPEED, 0.001, BULLET_MAX_TIMER)
 	_bullet_hits.clear()
 	item_guard = maxf(item_guard, 0.18)
 	item_obscured = 0.0
@@ -1105,33 +1115,21 @@ func _step_bullet_bill(dt: float, wall_dt: float) -> void:
 	boost_time = maxf(0.0, boost_time - dt)
 	var before := progress
 	var tangent := _route_heading(before)
-	if item_autopilot <= BULLET_HANDOVER and _bullet_extension > 0.0 and _bullet_needs_clear_exit(tangent):
-		var extension := minf(0.35, _bullet_extension)
-		item_autopilot += extension
-		_bullet_extension -= extension
-	item_autopilot = maxf(0.0, item_autopilot - wall_dt)
-	var release := smoothstep(0.0, BULLET_HANDOVER, item_autopilot)
+	var remaining := _bullet_exit_progress - before
+	var release := smoothstep(0.0, BULLET_HANDOVER_DISTANCE, remaining)
 	var target_speed := lerpf(_normal_speed_limit(), BULLET_SPEED, release)
 	speed = move_toward(speed, target_speed, 85.0 * dt)
-	var next := before + speed * dt
+	var next := minf(before + speed * dt, _bullet_exit_progress)
 	var lateral := move_toward(_route_offset(position, before, tangent), 0.0, 11.0 * dt)
 	lateral = clampf(lateral, -_corridor_radius(next), _corridor_radius(next))
 	_place_on_route(next, lateral)
 	var center := sample_route(next)
 	_follow_surface(dt, Vector4(center.x, center.y, center.z, fposmod(next, _length)), lateral * lateral)
 	_update_airborne(dt, before, false, 0.0)
-	if finished:
-		item_autopilot = 0.0
+	var distance_left := maxf(0.0, _bullet_exit_progress - next)
+	var pace := dt / maxf(0.0001, wall_dt)
+	item_autopilot = 0.0 if finished else minf(BULLET_MAX_TIMER, distance_left / (target_speed * pace))
 	_animate(dt, 0.0)
-
-
-func _bullet_needs_clear_exit(tangent: float) -> bool:
-	if _airborne() or absf(angle_difference(tangent, _route_heading(progress + 16.0))) > 0.36:
-		return true
-	for device in _course_devices:
-		if device.y == CourseDevice.GLIDER and fposmod(_device_distance(device.x) - progress, _length) < 20.0:
-			return true
-	return false
 
 
 func _charge_corner(entry_progress: float, entry_heading: float) -> void:

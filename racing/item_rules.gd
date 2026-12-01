@@ -127,7 +127,14 @@ static func release(field: Node3D, karts: Array, slot: int, on_hit: Callable, re
 		kart.item_use_time = Catalog.USE_WINDOWS.get(role, 0.0)
 	if role != ROLE.BOOST_RELAY:
 		kart.use_item_charge()
-	kart.item_activated.emit(Catalog.kit_item(Catalog.get_charges(item) - previous_charges) if Catalog.get_role(item) == ROLE.KIT else item)
+	var from_kit := Catalog.get_role(item) == ROLE.KIT
+	var effect_item := Catalog.kit_item(Catalog.get_charges(item) - previous_charges) if from_kit else item
+	if not kart.battle_mode:
+		if Catalog.REPEAT_COOLDOWNS.has(effect_item):
+			kart.pickup_item_ready_at[effect_item] = kart.pickup_elapsed + Catalog.REPEAT_COOLDOWNS[effect_item]
+		if from_kit and previous_charges == 1:
+			kart.pickup_item_ready_at[item] = kart.pickup_elapsed + Catalog.REPEAT_COOLDOWNS[item]
+	kart.item_activated.emit(effect_item)
 	return true
 
 

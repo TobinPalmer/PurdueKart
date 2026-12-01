@@ -1,5 +1,11 @@
 extends RefCounted
 
+const RaceWeights := preload("res://racing/race_item_weights.gd")
+const GAP_UNITS_PER_METRE := 20.0
+const BULLET_ROLL_SCALE := 0.25
+const BULLET_MAX_ODDS := 0.035
+const REPEAT_COOLDOWNS := {"Chalk Cloud": 30.0, "Lead Signal": 30.0, "Grid Surge": 30.0, "Pit Kit": 30.0}
+
 enum Role {
 	NONE,
 	BOOST,
@@ -53,39 +59,6 @@ const ITEMS := {
 	"Vault": [Role.HOP, 1],
 }
 
-# Repeated entries set the odds. The four race bands represent places 1–3,
-# 4–6, 7–9, and 10–12 on a full grid. Give the back of the pack more ways
-# to close gaps, with direct speed boosts more common than field-wide hits.
-const FIRST_POOL := [
-	"Medallion", "Medallion", "Medallion", "Medallion", "Medallion",
-	"Medallion", "Medallion", "Medallion", "Medallion", "Medallion",
-	"Marker", "Marker", "Marker", "Marker", "Marker", "Bank Shot", "Bank Shot", "Bank Shot",
-	"Time Charge", "Bell Burst",
-]
-const LEAD_POOL := [
-	"Medallion", "Medallion", "Medallion", "Medallion", "Medallion",
-	"Medallion", "Medallion", "Medallion", "Marker", "Marker", "Marker", "Marker", "Marker Trio",
-	"Bank Shot", "Bank Shot", "Bank Shot", "Time Charge", "Route Finder", "Turbo", "Bell Burst",
-]
-const PACK_POOL := [
-	"Marker", "Marker Trio", "Bank Shot", "Bank Shot", "Bank Trio",
-	"Turbo", "Turbo", "Turbo Trio", "Route Finder", "Route Finder", "Track Hound",
-	"Route Finder", "Rally Volley", "Chalk Cloud", "Time Charge",
-	"Return Disc", "Bell Burst", "Decoy Pennant", "Medallion", "Medallion",
-]
-const CHASE_POOL := [
-	"Turbo Trio", "Turbo Trio", "Turbo Trio", "Turbo Relay", "Pace Car",
-	"Lead Signal", "Turbo Trio", "Pit Kit", "Turbo", "Turbo",
-	"Route Finder", "Finder Trio", "Finder Trio", "Bank Trio", "Rally Volley",
-	"Track Hound", "Chalk Cloud", "Time Charge", "Return Disc", "Safety Flag",
-]
-const REAR_POOL := [
-	"Turbo Trio", "Turbo Trio", "Turbo Trio", "Turbo Trio", "Turbo Relay",
-	"Turbo Relay", "Turbo Relay", "Pace Car", "Pace Car", "Pace Car",
-	"Lead Signal", "Grid Surge", "Pit Kit", "Safety Flag", "Safety Flag",
-	"Finder Trio", "Rally Volley", "Track Hound", "Safety Flag", "Chalk Cloud",
-]
-const RACE_POOLS := [LEAD_POOL, PACK_POOL, CHASE_POOL, REAR_POOL]
 const BATTLE_POOL := [
 	"Bank Shot", "Marker", "Route Finder", "Vault", "Rally Volley",
 	"Time Charge", "Safety Flag", "Marker Trio", "Bank Trio", "Return Disc",
@@ -129,7 +102,7 @@ const PRESENTATION := {
 	Role.SEEKER: ["Send a glider after a rival", Color("#79e8ff"), ">"],
 	Role.LEADER_SEEKER: ["Strike the race leader from above", Color("#ff786c"), "!"],
 	Role.BLAST: ["Drop a timed blast", Color("#ffae68"), "*"],
-	Role.AUTOPILOT: ["Transform into a rocket, follow the course, and shove rivals aside", Color("#79e8ff"), ">>"],
+	Role.AUTOPILOT: ["Rocket to the next handoff point and shove rivals aside", Color("#79e8ff"), ">>"],
 	Role.OBSCURE: ["Obscure rivals' view with dark smoke", Color("#c2bfce"), "..."],
 	Role.GLOBAL_SLOW: ["Slow every rival", Color("#ffae68"), "*"],
 	Role.IMMUNITY: ["Race faster and avoid hits while the star lasts", Color("#aeea86"), "+"],
@@ -209,11 +182,69 @@ static func trailing_offset(index: int, count: int) -> Vector3:
 	return Vector3(across * 1.46, 0.68, -2.67 + absf(across) * 0.26)
 
 
-## Call on the race authority. Use a stable event seed and driver ID, and
-## increment the driver's draw index only when a pickup fills a slot.
+## The race authority seeds each successful draw independently. Battle keeps its
+## separate deck. A pickup that cannot fill an inventory slot never spends a draw.
 static func roll(place: int, field_size: int, driver_id: int, draw_index: int, battle := false,
-		event_seed := 0) -> String:
-	var pool := BATTLE_POOL if battle else _race_pool(place, field_size)
+		event_seed := 0, gap_metres := 0.0, elapsed := 0.0, held := "", ready_at := {}) -> String:
+	if battle:
+		return _roll_battle(driver_id, draw_index, event_seed)
+	var weights := race_weights(place, field_size, gap_metres, elapsed, held, ready_at)
+	var total := 0.0
+	for weight in weights:
+		total += weight
+	if total <= 0.0:
+		return "Medallion"
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([event_seed, driver_id, draw_index])
+	var target := rng.randf() * total
+	var last := "Medallion"
+	for index in weights.size():
+		if weights[index] > 0.0:
+			last = RaceWeights.ITEMS[index]
+			target -= weights[index]
+			if target <= 0.0:
+				return last
+	return last
+
+
+static func race_weights(place: int, field_size: int, gap_metres: float, elapsed: float,
+		held := "", ready_at := {}) -> PackedFloat64Array:
+	var group := _race_group(place, field_size)
+	var distance := maxf(0.0, gap_metres) * GAP_UNITS_PER_METRE
+	var bucket := 0
+	if group != 0:
+		for index in range(1, RaceWeights.GAP_THRESHOLDS.size()):
+			if distance < RaceWeights.GAP_THRESHOLDS[index]:
+				break
+			bucket = index
+	var weights := PackedFloat64Array(RaceWeights.WEIGHTS[group][bucket])
+	var blocked: Array = RaceWeights.BLOCKED_PAIRS.get(held, [])
+	var bullet := RaceWeights.ITEMS.find("Pace Car")
+	var other_weight := 0.0
+	for index in weights.size():
+		var item: String = RaceWeights.ITEMS[index]
+		if elapsed < maxf(RaceWeights.UNLOCK_SECONDS[index], ready_at.get(item, 0.0)) or item in blocked:
+			weights[index] = 0.0
+		if index != bullet:
+			other_weight += weights[index]
+	# Cap the final probability after the other restrictions have removed weight.
+	weights[bullet] = minf(weights[bullet] * BULLET_ROLL_SCALE,
+		other_weight * BULLET_MAX_ODDS / (1.0 - BULLET_MAX_ODDS))
+	return weights
+
+
+static func _race_group(place: int, field_size: int) -> int:
+	var count := clampi(field_size, 2, 12)
+	var rank := clampi(place, 1, maxi(1, field_size))
+	var starts: Array = RaceWeights.RANK_STARTS[count - 2]
+	for group in range(starts.size() - 1, 0, -1):
+		if starts[group] > 0 and rank >= starts[group]:
+			return group
+	return 0
+
+
+static func _roll_battle(driver_id: int, draw_index: int, event_seed: int) -> String:
+	var pool := BATTLE_POOL
 	var size := pool.size()
 	var draw := posmod(draw_index, size)
 	if event_seed == 0:
@@ -228,13 +259,3 @@ static func roll(place: int, field_size: int, driver_id: int, draw_index: int, b
 		order[i] = order[other]
 		order[other] = entry
 	return pool[order[draw]]
-
-
-static func _race_pool(place: int, field_size: int) -> Array:
-	var count := maxi(1, field_size)
-	var rank := clampi(place, 1, count) - 1
-	if rank == 0:
-		return FIRST_POOL
-	var relative_rank := float(rank) / maxi(1, count - 1)
-	var band := mini(floori(relative_rank * RACE_POOLS.size()), RACE_POOLS.size() - 1)
-	return RACE_POOLS[band]
