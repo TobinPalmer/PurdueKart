@@ -16,7 +16,8 @@ const CampusStreetscape := preload("res://map/campus_streetscape.gd")
 const CourseFeatures := preload("res://map/course_features.gd")
 const CampusExtensions := preload("res://map/campus_extensions.gd")
 const CourseRoute := preload("res://map/course_route.gd")
-const NewCourses := preload("res://map/new_courses.gd")
+const NorthCourses := preload("res://map/north_campus_courses.gd")
+const FestivalScenery := preload("res://map/north_campus_scenery.gd")
 const GrassCover := preload("res://map/grass_cover.gd")
 const CampusTreeInventory := preload("res://map/campus_tree_inventory.gd")
 const InteriorRoutes := preload("res://map/interiors/interior_routes.gd")
@@ -26,12 +27,11 @@ const UnionInterior := preload("res://map/interiors/union_interior.gd")
 const CourseCatalog := preload("res://map/course_catalog.gd")
 const CAMPUS_COURSE_COUNT := CourseCatalog.CAMPUS_COURSE_COUNT
 const FEATURED_COURSE_START := CourseCatalog.FEATURED_COURSE_START
-const HIDDEN_COURSES := CourseCatalog.HIDDEN_COURSES
+const NORTH_COURSE_START := CourseCatalog.NORTH_COURSE_START
 const FEATURED_ACCENTS := [Color("#e7bc81"), Color("#a7b8d8"), Color("#78c5bf")]
-const EXTRA_COURSE_COLORS := [
-	[Color("#81c8a5"), Color("#345d60"), Color("#3e5058")],
-	[Color("#ffae73"), Color("#66362b"), Color("#48434b")],
-	[Color("#b9b9fc"), Color("#443b79"), Color("#3c4155")],
+const NORTH_COURSE_COLORS := [
+	[Color("#efac65"), Color("#854c36"), Color("#464b51")],
+	[Color("#edbd63"), Color("#605645"), Color("#404650")],
 ]
 const FOLIAGE_SHADER := preload("res://map/foliage_cards.gdshader")
 const STEAM_GANTRY := Vector2(56, 0)
@@ -80,7 +80,6 @@ var _verge_centerline := PackedVector2Array()
 var _road_sides := PackedVector3Array()
 var _course_index := 0
 var _layout: Dictionary
-var _static_context: Node3D
 var _content: Node3D
 var _materials: Dictionary
 var _seed := RandomNumberGenerator.new()
@@ -93,7 +92,7 @@ var _race_shells: Dictionary[int, Array] = {}
 
 
 static func is_course_selectable(index: int) -> bool:
-	return index not in HIDDEN_COURSES
+	return index >= 0 and index < CourseCatalog.BULLET_EXITS.size() and index != CourseCatalog.RETIRED_COURSE
 
 
 static func prix_lineup(index: int, count: int) -> Array:
@@ -102,8 +101,8 @@ static func prix_lineup(index: int, count: int) -> Array:
 	if index >= FEATURED_COURSE_START:
 		first = FEATURED_COURSE_START
 		end = count
-	elif index >= CAMPUS_COURSE_COUNT:
-		first = CAMPUS_COURSE_COUNT
+	elif index >= NORTH_COURSE_START:
+		first = NORTH_COURSE_START
 		end = FEATURED_COURSE_START
 	var size := mini(count, end) - first
 	var lineup := []
@@ -114,8 +113,8 @@ static func prix_lineup(index: int, count: int) -> Array:
 	return lineup
 
 
-static func uses_campus(course: int) -> bool:
-	return course < CAMPUS_COURSE_COUNT or course >= FEATURED_COURSE_START
+static func _is_north(course: int) -> bool:
+	return course >= NORTH_COURSE_START and course < FEATURED_COURSE_START
 
 
 func course_previews() -> Array:
@@ -144,8 +143,9 @@ func build(index: int) -> void:
 	_materials.clear()
 	_seed.seed = 1869
 	var course_index := posmod(index, titles.size())
+	if course_index == CourseCatalog.RETIRED_COURSE:
+		course_index = 0
 	_course_index = course_index
-	_static_context.visible = uses_campus(course_index)
 	_update_race_shells(course_index)
 	_course_data = _catalog.course(course_index)
 	route = _course_data.route
@@ -164,24 +164,68 @@ func build(index: int) -> void:
 	lane_boosts = _course_data.get("lane_boosts", {})
 	crossing_sample = _course_data.crossing
 	dynamic_sample = _course_data.get("dynamic_sample", -1)
-	_build_course_ground(course_index)
+	var reservations: Array[Rect2] = []
+	if _is_north(course_index):
+		reservations = NorthCourses.decorate(course_index - NORTH_COURSE_START, _course_data, _content)
+	else:
+		_build_race_day_interludes(course_index, reservations)
+	_build_course_ground(reservations)
 	_build_track(course_index)
 	_build_course_structures(course_index)
 	_build_signs(course_index)
-	if uses_campus(course_index):
-		_build_campus_scenery(course_index)
-	else:
-		NewCourses.decorate(course_index - CAMPUS_COURSE_COUNT, _course_data, _content)
+	_build_campus_scenery(course_index, reservations)
 	_publish_world_route()
 
 
-func _build_campus_scenery(course_index: int) -> void:
+func _build_campus_scenery(course_index: int, reservations: Array[Rect2]) -> void:
 	_build_active_interiors(course_index)
-	var reservations: Array[Rect2] = []
-	if course_index < FEATURED_COURSE_START:
+	if course_index < CAMPUS_COURSE_COUNT:
 		_build_campus_event(course_index, reservations)
 	_build_tree_inventory(reservations)
-	_build_landscape(course_index)
+	_build_landscape(course_index, reservations)
+
+
+func _build_race_day_interludes(course: int, reservations: Array[Rect2]) -> void:
+	var points := CourseRoute.distances(route)
+	var count := 5 if course < CAMPUS_COURSE_COUNT else 3
+	var stands := FestivalScenery.new()
+	stands.name = "Campus student events"
+	_content.add_child(stands)
+	var sites: Array[Transform3D] = []
+	for sector in count:
+		var fraction := (sector + 0.52) / count
+		for index in range(1, route.size() - 1):
+			if absf(points[index] / points[-1] - fraction) > 0.065 or absf(route[index].y) > 0.4:
+				continue
+			if InteriorRoutes.room_at(course, route[index]) != InteriorRoutes.Room.NONE:
+				continue
+			if course < CAMPUS_COURSE_COUNT:
+				var splice: Vector2i = CampusExtensions.SPLICES[course]
+				if index >= splice.x - 2 and index < splice.x + CampusExtensions.SAMPLE_COUNTS[course] + 2:
+					continue
+				var authored_event := [56, 103, 171] if course == 0 else [24, 70, 123, 140]
+				if authored_event.any(func(event_sample): return absi(event_sample - index) < 8):
+					continue
+			var forward := (route[index + 1] - route[index - 1]).slide(Vector3.UP).normalized()
+			var across := forward.cross(Vector3.UP)
+			var selected := false
+			for side: float in [-1.0, 1.0]:
+				var at := route[index] + across * side * (route_widths[index] + 6.5)
+				at.y = GROUND_HEIGHT
+				var plan := Vector2(at.x, at.z)
+				if not _landscape_clear(at, 4.0) or not _context_clear(plan, 4.0):
+					continue
+				if InteriorRoutes.room_at(course, at) != InteriorRoutes.Room.NONE:
+					continue
+				if reservations.any(func(site): return site.grow(4.0).has_point(plan)):
+					continue
+				reservations.append(Rect2(plan - Vector2(3.8, 3.8), Vector2(7.6, 7.6)))
+				sites.append(Transform3D(Basis.looking_at(-across * side), at))
+				selected = true
+				break
+			if selected:
+				break
+	stands.build_central_events(sites, course)
 
 
 func _build_campus_event(course_index: int, reservations: Array[Rect2]) -> void:
@@ -350,7 +394,6 @@ func _build_static_context() -> void:
 	# Keep one copy of the shared landmarks mounted for both courses.
 	_content = Node3D.new()
 	_content.name = "CampusContext"
-	_static_context = _content
 	add_child(_content)
 	_build_context(_layout)
 
@@ -368,7 +411,7 @@ func _build_context(layout: Dictionary) -> void:
 	_build_context_facades(layout["buildings"])
 
 
-func _build_course_ground(course: int) -> void:
+func _build_course_ground(reservations: Array[Rect2]) -> void:
 	var tunnel: Vector4i = _course_data.underpass
 	var opening := PackedVector2Array()
 	var bounds := Rect2()
@@ -392,25 +435,23 @@ func _build_course_ground(course: int) -> void:
 	var exclusions: Array[PackedVector2Array] = []
 	if not opening.is_empty():
 		exclusions.append(opening)
-	if uses_campus(course):
-		exclusions.append_array(_building_outlines)
-		for bounds_3d: AABB in InteriorRoutes.ROOMS.values():
-			exclusions.append(GrassCover.rectangle(Rect2(bounds_3d.position.x, bounds_3d.position.z,
-				bounds_3d.size.x, bounds_3d.size.z)))
-		var paths := _surface()
-		for road in _road_lines.size():
-			var line := _road_lines[road]
-			for i in range(1, line.size()):
-				var a := line[i - 1]
-				var b := line[i]
-				var side := (b - a).normalized().orthogonal() * _road_half_widths[road]
-				var pavement := PackedVector2Array([a + side, a - side, b - side, b + side])
-				_flat_outside(paths, pavement, opening, bounds, -0.068)
-				exclusions.append(pavement)
-		_mesh_node(paths.commit(), _surface_material("Campus paths and plazas", Color("#918779"), Finish.PAVING))
-	elif course == CAMPUS_COURSE_COUNT:
-		# The floodway scenery covers this side of the plot with a river and concrete bank.
-		exclusions.append(GrassCover.rectangle(Rect2(plot.end.x - 177.0, plot.position.y, 177.0, plot.size.y)))
+	exclusions.append_array(_building_outlines)
+	for bounds_3d: AABB in InteriorRoutes.ROOMS.values():
+		exclusions.append(GrassCover.rectangle(Rect2(bounds_3d.position.x, bounds_3d.position.z,
+			bounds_3d.size.x, bounds_3d.size.z)))
+	var paths := _surface()
+	for road in _road_lines.size():
+		var line := _road_lines[road]
+		for i in range(1, line.size()):
+			var a := line[i - 1]
+			var b := line[i]
+			var side := (b - a).normalized().orthogonal() * _road_half_widths[road]
+			var pavement := PackedVector2Array([a + side, a - side, b - side, b + side])
+			_flat_outside(paths, pavement, opening, bounds, -0.068)
+			exclusions.append(pavement)
+	_mesh_node(paths.commit(), _surface_material("Campus paths and plazas", Color("#918779"), Finish.PAVING))
+	for site in reservations:
+		exclusions.append(GrassCover.rectangle(site))
 	var grass_edges := PackedVector3Array()
 	for i in route.size():
 		grass_edges.append(_track_side(i) * (route_widths[i] + 0.34))
@@ -824,7 +865,7 @@ func _verge_distance(point: Vector2, margin: float) -> float:
 	return sqrt(nearest_distance)
 
 
-func _build_landscape(course_index: int) -> void:
+func _build_landscape(course_index: int, reservations: Array[Rect2]) -> void:
 	var leaf_cards: Array[Transform3D] = []
 	var leaf_colors: Array[Color] = []
 	var shrubs: Array[Transform3D] = []
@@ -838,7 +879,7 @@ func _build_landscape(course_index: int) -> void:
 	var union := course_index == 1
 	var flowers := [Color("#ddcab0"), Color("#e6bb8a"), Color("#a68183")] if union else [
 		Color("#f0ac38"), Color("#ffcf58"), Color("#e78a52"), Color("#e6c77d"), Color("#a57cbd")]
-	var featured := course_index >= FEATURED_COURSE_START
+	var featured := course_index >= CAMPUS_COURSE_COUNT
 	var verge_centers := PackedVector3Array()
 	var gantry_center := Vector3.ZERO
 	var fountain_center := Vector3.ZERO
@@ -879,6 +920,11 @@ func _build_landscape(course_index: int) -> void:
 				if course_index == 1 and absf(at.x - 160.55) < 8.0 and at.z > 140.0 and at.z < 214.0:
 					continue
 				var occupied := false
+				var footprint := Vector2(at.x, at.z)
+				for area in reservations:
+					if area.grow(2.0).has_point(footprint):
+						occupied = true
+						break
 				for composition in verge_centers:
 					if at.distance_squared_to(composition) < 31.0:
 						occupied = true
@@ -1164,8 +1210,15 @@ func _build_track(course_index: int) -> void:
 			else:
 				var differentiated := banked or (i >= trench.x and i < trench.w)
 				has_alternate = has_alternate or differentiated
-				_track_quad(alternate if differentiated else road, a + side_a * width_a, a - side_a * width_a,
-					b - side_b * width_b, b + side_b * width_b)
+				var pavement := alternate if differentiated else road
+				if banked:
+					# The twist between adjacent cross-sections bends the road surface.
+					# Pin the seam to the sampled kart centerline.
+					_track_quad(pavement, a + side_a * width_a, a, b, b + side_b * width_b)
+					_track_quad(pavement, a, a - side_a * width_a, b - side_b * width_b, b)
+				else:
+					_track_quad(pavement, a + side_a * width_a, a - side_a * width_a,
+						b - side_b * width_b, b + side_b * width_b)
 		for edge: float in [-1.0, 1.0]:
 			var outer_a := a + side_a * (edge * wall_a)
 			var outer_b := b + side_b * (edge * wall_b)
@@ -1194,8 +1247,8 @@ func _build_track(course_index: int) -> void:
 	var cap_color := Color("#a88756") if union else Color("#ac976e")
 	var barrier_color := Color("#2c6c70") if union else Color("#867557")
 	var asphalt_color := Color("#42444c") if union else Color("#404952")
-	if not uses_campus(course_index):
-		var shades: Array = EXTRA_COURSE_COLORS[course_index - CAMPUS_COURSE_COUNT]
+	if _is_north(course_index):
+		var shades: Array = NORTH_COURSE_COLORS[course_index - NORTH_COURSE_START]
 		kerb_color = shades[0]
 		barrier_color = shades[1]
 		asphalt_color = shades[2]
@@ -1232,29 +1285,8 @@ func _build_track(course_index: int) -> void:
 	_mesh_collision(asphalt, "Track Surface")
 	_mesh_collision(barriers, "Track Barrier")
 	_mesh_collision(camera_wall.commit(), "Course camera boundary", CAMERA_LAYER)
-	if course_index == CAMPUS_COURSE_COUNT:
-		_build_floodway_service_line()
 	_build_turn_markings(course_index)
 	_track_markings(course_index)
-
-
-func _build_floodway_service_line() -> void:
-	var span := NewCourses.WABASH_SERVICE_LINE
-	var lane := NewCourses.WABASH_SERVICE_LANE
-	var paving := _surface()
-	var paint := _surface()
-	for i in range(span.x, span.z):
-		var a := route[i]
-		var b := route[i + 1]
-		var side_a := _road_side(i)
-		var side_b := _road_side(i + 1)
-		_track_strip(paving, a, b, side_a, side_b, 1.0, lane.x - 0.82, lane.x + 0.82, 0.022)
-		for edge: float in [-1.0, 1.0]:
-			var stripe := lane.x + edge * 0.73
-			_track_strip(paint, a, b, side_a, side_b, 1.0, stripe - 0.045, stripe + 0.045, 0.028)
-	_mesh_node(paving.commit(), _surface_material("Floodway service concrete", Color("#aca084"), Finish.PAVING,
-		false, false, false)).name = "Floodway service line"
-	_mesh_node(paint.commit(), _material("Floodway service gold", Color("#e6b85e"))).name = "Floodway service stripes"
 
 
 func _interior_floor_material(room: InteriorRoutes.Room) -> Material:
@@ -1272,25 +1304,20 @@ func _build_course_structures(course: int) -> void:
 	var masonry := _surface_material("Course retaining masonry", Color("#9a745a") if course == 0
 		else Color("#a38f70"), Finish.BRICK if course == 0 else Finish.LIMESTONE)
 	if trench.x >= 0:
-		_build_underpass(trench, masonry, course == CAMPUS_COURSE_COUNT + 1)
+		_build_underpass(trench, masonry)
 	_build_embankments(course, masonry)
 	if flight.x >= 0:
 		_build_flight()
 	_build_course_pads()
 
 
-func _build_underpass(trench: Vector4i, masonry: Material, foundry := false) -> void:
+func _build_underpass(trench: Vector4i, masonry: Material) -> void:
 	var tunnel_edge := _surface()
-	var safety_band := _surface() if foundry else null
 	var roof_underside := _surface()
 	var roof_ground := _surface()
 	var steel := _material("Course works galvanized steel", Color("#465459"))
-	var fixture := _material("Foundry batten", Color("#fde0a7"), 0.62) if foundry \
-		else _material("Underpass fixture", Color("#ffd897"), 1.05)
-	var deep := _material("Foundry soffit", Color("#263235")) if foundry \
-		else _material("Underpass underside", Color("#4e4740"))
-	if foundry:
-		masonry = _surface_material("Foundry poured-concrete walls", Color("#818c84"), Finish.PAVING)
+	var fixture := _material("Underpass fixture", Color("#ffd897"), 1.05)
+	var deep := _material("Underpass underside", Color("#4e4740"))
 	for i in range(trench.x, trench.w):
 		var a := route[i]
 		var b := route[i + 1]
@@ -1305,10 +1332,6 @@ func _build_underpass(trench: Vector4i, masonry: Material, foundry := false) -> 
 				_quad(tunnel_edge, floor_b, floor_a, top_a, top_b)
 			else:
 				_quad(tunnel_edge, floor_a, floor_b, top_b, top_a)
-			if foundry:
-				var mark_a := top_a - _track_side(i) * sign_value * 0.03 - Vector3.UP * 0.24
-				var mark_b := top_b - _track_side(i + 1) * sign_value * 0.03 - Vector3.UP * 0.24
-				_quad(safety_band, mark_a, mark_b, mark_b + Vector3.UP * 0.12, mark_a + Vector3.UP * 0.12)
 		if i < trench.y or i >= trench.z:
 			continue
 		var roof_a := Vector3(a.x, -0.36, a.z)
@@ -1323,51 +1346,23 @@ func _build_underpass(trench: Vector4i, masonry: Material, foundry := false) -> 
 			_oriented_box(middle, Vector3(3.25, 0.09, 0.21), fixture, direction)
 			var light := OmniLight3D.new()
 			light.light_color = Color("#ffddb5")
-			light.light_energy = 0.85 if foundry else 2.6
-			light.omni_range = 8.0 if foundry else 13.5
-			if foundry:
-				light.light_volumetric_fog_energy = 0.0
+			light.light_energy = 2.6
+			light.omni_range = 13.5
 			_content.add_child(light)
 			light.position = middle - Vector3.UP * 0.32
 	_mesh_node(tunnel_edge.commit(), masonry).name = "Underpass retaining walls"
-	if foundry:
-		_mesh_node(safety_band.commit(), _material("Foundry safety yellow", Color("#edb84a"), 0.10)).name = "Foundry wall markings"
 	var ceiling := roof_underside.commit()
 	_mesh_node(ceiling, deep).name = "Underpass ceiling"
 	_mesh_collision(ceiling, "Underpass camera ceiling", CAMERA_LAYER)
-	var roof_finish := _surface_material("Foundry service deck", Color("#555f5d"), Finish.PAVING) if foundry \
-		else _surface_material("Underpass lawn above", Color("#3b6334"), Finish.TURF)
+	var roof_finish := _surface_material("Underpass lawn above", Color("#3b6334"), Finish.TURF)
 	_mesh_node(roof_ground.commit(), roof_finish).name = "Underpass ground cover"
 	var portal := route[trench.y]
 	var portal_forward := route[trench.y].direction_to(route[trench.y + 1])
 	var portal_heading := atan2(portal_forward.x, portal_forward.z)
 	var lintel := Vector3(portal.x, -0.28, portal.z)
-	if foundry:
-		_build_foundry_portal(lintel, portal_heading, route_widths[trench.y])
-		return
 	_oriented_box(lintel, Vector3(route_widths[trench.y] * 2.0 + 0.8, 0.70, 0.38), steel, portal_heading)
 	_label(_course_data.tunnel_name,
 		lintel - portal_forward * 0.21, -portal_forward, 0.024)
-
-
-func _build_foundry_portal(lintel: Vector3, heading: float, half_width: float) -> void:
-	var forward := Vector3(sin(heading), 0.0, cos(heading))
-	var across := Vector3(forward.z, 0.0, -forward.x)
-	var frame := _material("Foundry portal frame", Color("#34454a"))
-	var enamel := _material("Foundry sign enamel", Color("#203438"))
-	var trim := _material("Foundry safety yellow", Color("#edb84a"), 0.10)
-	var edge := half_width + 0.25
-	_oriented_box(lintel, Vector3(edge * 2.0 + 0.65, 0.76, 0.55), frame, heading)
-	_oriented_box(lintel + Vector3.UP * 0.32, Vector3(edge * 2.0 + 0.69, 0.12, 0.70), trim, heading)
-	_oriented_box(lintel - forward * 0.30, Vector3(minf(edge * 1.75, 8.8), 0.46, 0.12), enamel, heading)
-	_label(_course_data.tunnel_name, lintel - forward * 0.37, -forward, 0.020)
-	for side: float in [-1.0, 1.0]:
-		var jamb := lintel + across * (edge * side) - forward * 0.10
-		_oriented_box(jamb - Vector3.UP * 1.06, Vector3(0.29, 2.45, 0.50), frame, heading)
-		for stripe in 3:
-			var slab := _oriented_box(jamb - forward * 0.28 - Vector3.UP * (0.70 + stripe * 0.27),
-				Vector3(0.27, 0.10, 0.05), trim, heading)
-			slab.rotate_object_local(Vector3.BACK, 0.32 * side)
 
 
 func _build_embankments(course: int, masonry: Material) -> void:
@@ -1528,8 +1523,8 @@ func _build_turn_markings(course_index: int) -> void:
 						break
 		previous = span
 	var color := Color("#f0d494") if course_index == 0 else Color("#98ded9")
-	if not uses_campus(course_index):
-		color = EXTRA_COURSE_COLORS[course_index - CAMPUS_COURSE_COUNT][0]
+	if _is_north(course_index):
+		color = NORTH_COURSE_COLORS[course_index - NORTH_COURSE_START][0]
 	elif course_index >= FEATURED_COURSE_START:
 		color = FEATURED_ACCENTS[course_index - FEATURED_COURSE_START]
 	var marks := _mesh_node(surface.commit(), _surface_material("Turn approach paint", color, Finish.TRACK_PAINT, false, false, false))
@@ -1655,7 +1650,7 @@ func _track_markings(course_index: int) -> void:
 	for edge: float in [-1.0, 1.0]:
 		_oriented_box(start + sign_height + Vector3.UP * edge * 0.44, Vector3(11.10, 0.07, 0.59), metal, heading)
 	var face := start + sign_height - forward * 0.29
-	var featured := course_index >= FEATURED_COURSE_START
+	var featured := course_index >= NORTH_COURSE_START
 	var title := titles[course_index].to_upper() if featured else "CAMPUS CIRCUIT"
 	_label(title, face + Vector3.UP * 0.035, -forward, 0.019 if featured else 0.025)
 	for sign_value: float in [-1.0, 1.0]:

@@ -85,6 +85,9 @@ func _build_preview() -> void:
 	container.position = PREVIEW_RECT.position
 	container.size = PREVIEW_RECT.size
 	container.stretch = true
+	if _ui._retro:
+		container.stretch_shrink = 2
+		container.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	container.mouse_filter = Control.MOUSE_FILTER_STOP
 	container.mouse_default_cursor_shape = Control.CURSOR_DRAG
 	container.gui_input.connect(_rotate_preview)
@@ -99,16 +102,16 @@ func _build_preview() -> void:
 	var stage := WorldEnvironment.new()
 	stage.environment = Environment.new()
 	stage.environment.background_mode = Environment.BG_COLOR
-	stage.environment.background_color = Color("#315247")
+	stage.environment.background_color = Color("#1c3253") if _ui._retro else Color("#315247")
 	stage.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	stage.environment.ambient_light_color = Color("#d7ceba")
 	stage.environment.ambient_light_energy = 0.58
 	_viewport.add_child(stage)
 	_add_light(Vector3(-54, -40, 0), Color("#fff0d7"), 1.3, true)
 	_add_light(Vector3(-21, 130, 0), Color("#c1dbff"), 0.85, false)
-	_add_platform(2.08, -0.15, 0.17, Color("#172f28"), 0.1)
+	_add_platform(2.08, -0.15, 0.17, Color("#12233b") if _ui._retro else Color("#172f28"), 0.1)
 	_add_platform(2.03, -0.063, 0.022, Color("#c9a451"), 0.53)
-	_add_platform(1.99, -0.032, 0.06, Color("#55766a"), 0.2)
+	_add_platform(1.99, -0.032, 0.06, Color("#416587") if _ui._retro else Color("#55766a"), 0.2)
 
 	var camera := Camera3D.new()
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
@@ -270,13 +273,13 @@ func _refresh() -> void:
 		row.button.accessibility_name = row.title + (", equipped" if active else "")
 		row.marker.visible = active
 		row.badge.visible = active
-		row.button.get_theme_stylebox("normal").border_color = _ui.GOLD if active else _ui.FRAME
+		_ui._flat_style(row.button, "normal").border_color = _ui.GOLD if active else _ui.FRAME
 	_update_focus_links()
 	_update_preview()
 
 
 func _mark_tab(button: Button, active: bool) -> void:
-	var normal := button.get_theme_stylebox("normal") as StyleBoxFlat
+	var normal: StyleBoxFlat = _ui._flat_style(button, "normal")
 	normal.bg_color = Color("#475a34") if active else _ui.PANEL
 	normal.border_color = _ui.GOLD if active else _ui.FRAME
 	button.add_theme_color_override("font_color", _ui.GOLD if active else _ui.PAPER)

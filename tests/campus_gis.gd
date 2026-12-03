@@ -28,6 +28,8 @@ func _run() -> void:
 	var first_route := PackedVector3Array()
 	var first_widths := PackedFloat32Array()
 	for course in campus.titles.size():
+		if not Campus.is_course_selectable(course):
+			continue
 		campus.build(course)
 		var title := campus.titles[course]
 		var profile := campus._course_data
@@ -43,9 +45,6 @@ func _run() -> void:
 				title + " preview follows the playable centerline")
 			_check(is_equal_approx(widths[(start + sample) % widths.size()] * CourseRoute.WORLD_SCALE,
 				campus.route_widths[sample]), title + " publishes the rendered width")
-		if not Campus.uses_campus(course):
-			_check(campus._trees == null, title + " retains its regional landscape")
-			continue
 		var trees: PackedVector3Array = campus._trees.roots
 		_check(trees.size() >= 800, title + " shows mapped trees across its campus backdrop")
 		for tree: Vector3 in trees:
@@ -57,7 +56,8 @@ func _run() -> void:
 			_check(distance >= 0.0, title + " clears the surveyed tree trunk from the playable verge")
 			if distance < 65.0:
 				near += 1
-		_check(near >= 55, title + " has mapped trees in its immediate surroundings")
+		if course < Campus.NORTH_COURSE_START or course >= Campus.FEATURED_COURSE_START:
+			_check(near >= 55, title + " has mapped trees in its immediate surroundings")
 		print(title, "  ", trees.size(), " GIS trees  |  ", near, " within 65 authored metres")
 		if course == 0:
 			first_roots = trees.duplicate()

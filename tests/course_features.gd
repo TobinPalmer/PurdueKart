@@ -5,7 +5,6 @@ const CourseRoute := preload("res://map/course_route.gd")
 const Kart := preload("res://racing/kart.gd")
 const CourseFeatures := preload("res://map/course_features.gd")
 const CampusExtensions := preload("res://map/campus_extensions.gd")
-const NewCourses := preload("res://map/new_courses.gd")
 const STEP := 1.0 / 60.0
 
 var failures := 0
@@ -24,12 +23,16 @@ func run() -> void:
 	game.set_physics_process(false)
 	check_motion_catalog()
 	for course in game.campus.titles.size():
+		if not Campus.is_course_selectable(course):
+			continue
 		game.start_race(course, 1)
 		var indoor: bool = course >= Campus.FEATURED_COURSE_START
-		check_course(game, game.campus.route, game.campus.route_widths, game.campus.course_devices, indoor)
-		if not indoor:
-			check(game.karts[0].get_route_length() > [980.0, 810.0, 1000.0, 1100.0, 1050.0][course] * CourseRoute.WORLD_SCALE,
-				"Course %s meets its longer lap target" % game.campus.titles[course])
+		var north: bool = course >= Campus.NORTH_COURSE_START and not indoor
+		check_course(game, game.campus.route, game.campus.route_widths, game.campus.course_devices, indoor or north)
+		var length_targets := {0: 980.0, 1: 810.0, 3: 630.0, 4: 1100.0}
+		if length_targets.has(course):
+			check(game.karts[0].get_route_length() > length_targets[course] * CourseRoute.WORLD_SCALE,
+				"Course %s meets its lap target" % game.campus.titles[course])
 		var first: int = game.campus._course_data.get("start_sample", 0)
 		var start: Vector3 = game.campus._course_data.route[first]
 		check(game.campus.route[0].is_equal_approx(game.campus.to_global(start))
@@ -46,9 +49,7 @@ func run() -> void:
 		if course == 0:
 			check_bounce_pickup(game)
 		check_pickup_stations(game)
-		if course == Campus.CAMPUS_COURSE_COUNT:
-			check_floodway_service_line(game)
-		if course == 4:
+		if north and course == Campus.NORTH_COURSE_START + 1:
 			await physics_frame
 			check_finish_stripe(game.campus)
 		await process_frame
@@ -87,8 +88,8 @@ func check_finish_stripe(campus: Node3D) -> void:
 			if hit.has("position"):
 				sampled = true
 				min_clearance = minf(min_clearance, point.y - hit.position.y)
-	check(sampled and min_clearance > 0.005, "The rising Observatory finish stripe stays above the asphalt")
-	check(max_offset > width - 0.2, "The Observatory finish stripe reaches both shoulders")
+	check(sampled and min_clearance > 0.005, "The stadium finish stripe stays above the asphalt")
+	check(max_offset > width - 0.2, "The stadium finish stripe reaches both shoulders")
 
 
 func check_launch_straight(kart: Node3D, course_name: String) -> void:
@@ -265,42 +266,6 @@ func check_banks_and_boost_lane(game: Node) -> void:
 		stage(kart, trigger - 0.07, -lane.x, 17.0)
 		kart.step(STEP, 1.0, 0.0, false, false, false)
 		check(kart.boost_time > 0.0, "The offset lane rewards a deliberate approach")
-
-
-func check_floodway_service_line(game: Node) -> void:
-	var kart: Kart = game.karts[0]
-	var span := NewCourses.WABASH_SERVICE_LINE
-	var lane: Vector2 = game.campus.lane_boosts[span.y]
-	var center := drive_floodway_line(kart, 0.0)
-	var inside := drive_floodway_line(kart, -lane.x)
-	var miss := drive_floodway_line(kart, 1.0 - lane.x)
-	check(center.y == 0.0 and miss.y == 0.0 and inside.y > 0.0,
-		"Only the marked service line grants an apex boost")
-	check(inside.x + 0.15 < center.x and inside.z == 0.0,
-		"A clean service line saves time without rail contact")
-	check(game.campus.find_child("Floodway service line", true, false) != null,
-		"The service line is visibly paved")
-
-
-func drive_floodway_line(kart: Kart, offset: float) -> Vector3:
-	var span := NewCourses.WABASH_SERVICE_LINE
-	kart._recover()
-	stage(kart, kart._distances[span.x] - 4.0, offset, 20.0)
-	var exit_distance := kart._distances[span.z] + 6.0
-	var boost := 0.0
-	var wall := 0.0
-	for tick in 240:
-		var look := kart.progress + 5.0
-		var heading := kart._route_heading(look)
-		var side := Vector3(cos(heading), 0.0, -sin(heading))
-		var aim := kart.sample_route(look) + side * offset - kart.position
-		var steer := clampf(angle_difference(kart.heading, atan2(aim.x, aim.z)) * 5.0, -1.0, 1.0)
-		kart.step(STEP, 1.0, steer, false, false, false)
-		boost = maxf(boost, kart.boost_time)
-		wall = maxf(wall, kart.wall_impact)
-		if kart.progress >= exit_distance:
-			return Vector3((tick + 1) * STEP, boost, wall)
-	return Vector3(INF, boost, wall)
 
 
 func check_alternating_lanes(game: Node) -> void:

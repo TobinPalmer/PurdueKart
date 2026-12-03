@@ -20,6 +20,28 @@ const SCORE := [
 	preload("res://sound/drive.ogg"),
 	preload("res://sound/rush.ogg"),
 ]
+const RETRO_SCORE := [
+	preload("res://sound/retro/score.ogg"),
+	preload("res://sound/retro/drive.ogg"),
+	preload("res://sound/retro/rush.ogg"),
+]
+const RETRO_CUES := {
+	&"menu_move": preload("res://sound/retro/move.wav"),
+	&"menu_confirm": preload("res://sound/retro/confirm.wav"),
+	&"menu_back": preload("res://sound/retro/back.wav"),
+	&"countdown": preload("res://sound/retro/countdown.wav"),
+	&"go": preload("res://sound/retro/go.wav"),
+	&"lap": preload("res://sound/retro/lap.wav"),
+	&"final_lap": preload("res://sound/retro/last_lap.wav"),
+	&"finish": preload("res://sound/retro/finish.wav"),
+	&"finish_win": preload("res://sound/retro/win.wav"),
+	&"finish_podium": preload("res://sound/retro/podium.wav"),
+	&"finish_field": preload("res://sound/retro/field.wav"),
+	&"battle_win": preload("res://sound/retro/win.wav"),
+	&"pickup": preload("res://sound/retro/item.wav"),
+	&"item_ready": preload("res://sound/retro/item.wav"),
+	&"coin": preload("res://sound/retro/coin.wav"),
+}
 const VEHICLE := {
 	&"low": preload("res://sound/engine_low.wav"),
 	&"load": preload("res://sound/engine_load.wav"),
@@ -181,8 +203,9 @@ class VehicleVoice:
 
 
 var music_enabled := true
+var _retro_soundtrack := false
 @onready var _music := AudioStreamPlayer.new()
-var _score := AudioStreamSynchronized.new()
+var _score: AudioStreamSynchronized
 var _landing_sound: AudioStreamWAV
 @onready var _priority := AudioStreamPlayer.new()
 var _ready_at := -1.0
@@ -219,11 +242,6 @@ func _ready() -> void:
 	_max_drift_charge = float(kart_script.get_script_constant_map().get("MAX_DRIFT_CHARGE", INF))
 	_landing_sound = _build_landing_sound()
 	add_child(_priority)
-	_score.stream_count = SCORE.size()
-	for i in SCORE.size():
-		SCORE[i].loop = true
-		_score.set_sync_stream(i, SCORE[i])
-		_score.set_sync_stream_volume(i, _mix[i])
 	_music_bus = StringName("RaceMusic%d" % get_instance_id())
 	AudioServer.add_bus()
 	var bus := AudioServer.bus_count - 1
@@ -231,10 +249,8 @@ func _ready() -> void:
 	_music_filter.cutoff_hz = 20500.0
 	AudioServer.add_bus_effect(bus, _music_filter)
 	_music.bus = _music_bus
-	_music.stream = _score
-	_music.volume_db = SILENT
 	add_child(_music)
-	_music.play()
+	_load_score()
 
 	for stream: AudioStreamWAV in VEHICLE.values():
 		stream.loop_end = roundi(stream.get_length() * stream.mix_rate)
@@ -262,6 +278,7 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	_music.stop()
+	_music.stream = null
 	var bus := AudioServer.get_bus_index(_music_bus)
 	if bus >= 0:
 		AudioServer.remove_bus(bus)
@@ -319,6 +336,29 @@ func _build_landing_sound() -> AudioStreamWAV:
 	stream.mix_rate = RATE
 	stream.data = samples
 	return stream
+
+
+func set_retro_soundtrack(enabled: bool) -> void:
+	if _retro_soundtrack == enabled:
+		return
+	_retro_soundtrack = enabled
+	if is_node_ready():
+		_load_score()
+
+
+func _load_score() -> void:
+	var streams := RETRO_SCORE if _retro_soundtrack else SCORE
+	_score = AudioStreamSynchronized.new()
+	_score.stream_count = streams.size()
+	for i in streams.size():
+		var stream: AudioStreamOggVorbis = streams[i]
+		stream.loop = true
+		_score.set_sync_stream(i, stream)
+		_score.set_sync_stream_volume(i, _mix[i])
+	_music.stop()
+	_music.stream_paused = false
+	_music.stream = _score
+	_music.volume_db = SILENT
 
 
 func music_scene(scene: StringName) -> void:
@@ -526,14 +566,15 @@ func cue(event: Variant, strength: float = 1.0) -> void:
 		return
 	if key in [&"turbo", &"boost", &"slipstream"]:
 		_last_boost = _time
+	var stream: AudioStream = RETRO_CUES.get(key, CUES[key]) if _retro_soundtrack else CUES[key]
 	var level := float(CUE_LEVELS[key]) + linear_to_db(clampf(strength, 0.08, 1.0))
 	if key in [&"go", &"finish", &"final_lap", &"finish_win", &"finish_podium", &"finish_field", &"battle_win"]:
-		_priority.stream = CUES[key]
+		_priority.stream = stream
 		_priority.volume_db = level
 		_priority.play()
 		_duck = 6.0
 	else:
-		_play_cue(CUES[key], level)
+		_play_cue(stream, level)
 	if key == &"item_warning":
 		_duck = maxf(_duck, 2.0)
 
@@ -657,7 +698,7 @@ func _update_music(delta: float) -> void:
 		destination.y += clampf(_speed / 24.0, 0.0, 1.0) * 3.0
 		destination.z += clampf((_speed - 7.0) / 22.0, 0.0, 1.0) * 6.0
 	_mix = _mix.lerp(destination, 1.0 - exp(-2.1 * delta))
-	for i in SCORE.size():
+	for i in _score.stream_count:
 		_score.set_sync_stream_volume(i, _mix[i])
 	_duck = move_toward(_duck, 0.0, 7.5 * delta)
 	_music.volume_db = lerpf(_music.volume_db, -1.0 - _duck if music_enabled else SILENT, 1.0 - exp(-11.0 * delta))

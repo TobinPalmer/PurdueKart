@@ -2,7 +2,10 @@ extends RefCounted
 
 const CourseRoute := preload("res://map/course_route.gd")
 
-enum Quality { PERFORMANCE, BALANCED, HIGH, ULTRA, KYLE }
+enum Quality { PERFORMANCE, BALANCED, HIGH, ULTRA, KYLE, RETRO }
+
+const RETRO_SHADER := preload("res://race_day/retro_arcade.gdshader")
+const RetroRayContacts := preload("res://race_day/retro_ray_contacts.gd")
 
 const PIXEL_VIEW_SIZE := Vector2(640, 360)
 
@@ -74,6 +77,9 @@ var _sun: DirectionalLight3D
 var _environment: Environment
 var _sky_material: ShaderMaterial
 var _panorama_material: PanoramaSkyMaterial
+var _retro_material: ShaderMaterial
+var _retro_contacts: RetroRayContacts
+var _retro_compositor: Compositor
 var _forward_plus: bool
 var _compatibility: bool
 var _quality: int = Quality.BALANCED
@@ -86,8 +92,8 @@ const UNION_DUSK := 5
 const COURSE_LIGHT := [
 	[Color("#b3ced2"), Color("#a8c3c8"), Color("#fff0d2"), Vector3(0.13, 0.35, 0.51), Vector3(0.67, 0.82, 0.83), 0.85],
 	[Color("#dfc6b3"), Color("#bba394"), Color("#ffd0a0"), Vector3(0.20, 0.26, 0.37), Vector3(0.86, 0.66, 0.53), 0.76],
-	[Color("#b8c6f2"), Color("#9faacb"), Color("#ffe1ca"), Vector3(0.16, 0.18, 0.38), Vector3(0.72, 0.68, 0.87), 0.70],
-	[Color("#bbc5e2"), Color("#aaaac1"), Color("#ffcb9a"), Vector3(0.14, 0.20, 0.39), Vector3(0.82, 0.60, 0.54), 0.64],
+	[Color("#cfd8ee"), Color("#c3b8bd"), Color("#ffe2b0"), Vector3(0.17, 0.32, 0.55), Vector3(0.81, 0.70, 0.59), 0.89],
+	[Color("#bdd1f4"), Color("#a3a7c8"), Color("#ffd1a2"), Vector3(0.09, 0.16, 0.39), Vector3(0.84, 0.57, 0.55), 0.76],
 ]
 var _registered_views: Array[WeakRef] = []
 var _view_refresh_pending := false
@@ -114,6 +120,13 @@ func setup(world: Node3D, sun: DirectionalLight3D, environment: Environment) -> 
 	shader.code = SKY_SHADER
 	_sky_material = ShaderMaterial.new()
 	_sky_material.shader = shader
+	_retro_material = ShaderMaterial.new()
+	_retro_material.shader = RETRO_SHADER
+	if RetroRayContacts.is_supported():
+		_retro_contacts = RetroRayContacts.new()
+		_retro_contacts.enabled = false
+		_retro_compositor = Compositor.new()
+		_retro_compositor.compositor_effects = [_retro_contacts]
 	_sky_material.set_shader_parameter("linear_sky", not _compatibility)
 	var sky := Sky.new()
 	sky.process_mode = Sky.PROCESS_MODE_QUALITY
@@ -153,7 +166,6 @@ func set_course_lighting(course_index: int) -> void:
 	_course_style = course_index
 	_environment.ambient_light_color = Color("#d6e2ef") if union else Color("#d4dce8")
 	_environment.fog_light_color = Color("#b4c6d7") if union else Color("#c5bcb4")
-	_environment.fog_density = 0.0011 if union else 0.0018
 	_environment.volumetric_fog_albedo = Color("#e3edf7") if union else Color("#f6ebdf")
 	_environment.volumetric_fog_density = 0.0008 if union else 0.0012
 
@@ -168,12 +180,11 @@ func set_course_lighting(course_index: int) -> void:
 		Vector3(0.99, 0.99, 0.96) if union else Vector3(1.02, 0.89, 0.73))
 	_sky_material.set_shader_parameter("sun_glow_color",
 		Vector3(0.75, 0.72, 0.67) if union else Vector3(0.91, 0.63, 0.36))
-	if _course_style >= 2:
+	if _course_style >= 2 and _course_style - 2 < COURSE_LIGHT.size():
 		var palette: Array = COURSE_LIGHT[_course_style - 2]
 		_environment.ambient_light_color = palette[0]
 		_environment.fog_light_color = palette[1]
 		_environment.volumetric_fog_albedo = palette[0]
-		_environment.fog_density = 0.0013
 		_sky_material.set_shader_parameter("zenith_color", palette[3])
 		_sky_material.set_shader_parameter("horizon_color", palette[4])
 	_apply_daylight()
@@ -181,6 +192,8 @@ func set_course_lighting(course_index: int) -> void:
 
 func _apply_daylight() -> void:
 	var pixelated := _quality == Quality.KYLE
+	var course_fog := 0.0011 if _union else (0.0018 if _course_style == 0 else 0.0013)
+	_environment.fog_density = course_fog * (0.79 if _quality == Quality.RETRO else 1.0)
 	if _features.photographic_sky and _panorama_material == null and ResourceLoader.exists(DAYLIGHT_PANORAMA):
 		var panorama := load(DAYLIGHT_PANORAMA) as Texture2D
 		if panorama != null:
@@ -190,9 +203,11 @@ func _apply_daylight() -> void:
 	_sun.rotation_degrees = Vector3(PANORAMA_SUN_ELEVATION if photographic else (-48.0 if _union else -28.0), -48.0, 0.0)
 	if _course_style == UNION_DUSK:
 		_sun.rotation_degrees.x = -15.0
+	elif _quality == Quality.RETRO:
+		_sun.rotation_degrees = Vector3(-24.0, -64.0, 0.0)
 	_sun.light_color = Color("#fff4e7") if _union else (Color("#ffead7") if photographic else Color("#ffe2c5"))
 	_sun.light_energy = (1.66 if photographic else 1.62) if _forward_plus else (0.89 if photographic else 0.77)
-	if _course_style >= 2:
+	if _course_style >= 2 and _course_style - 2 < COURSE_LIGHT.size():
 		_sun.light_color = COURSE_LIGHT[_course_style - 2][2]
 		_sun.light_energy *= float(COURSE_LIGHT[_course_style - 2][5])
 	if photographic:
@@ -206,7 +221,10 @@ func _apply_daylight() -> void:
 		_environment.sky.sky_material = _sky_material
 		_environment.sky_rotation = Vector3.ZERO
 	_environment.ambient_light_sky_contribution = 0.7 if photographic else (0.5 if _quality == Quality.ULTRA else 0.42)
-	if pixelated:
+	if _quality == Quality.RETRO:
+		_sun.light_color = _sun.light_color.lerp(Color("#ffc28b"), 0.34)
+		_environment.ambient_light_energy = 0.52 if _forward_plus else 0.62
+	elif pixelated:
 		# A broad fill keeps the simplified surfaces readable without bounced lighting.
 		_environment.ambient_light_energy = 0.75
 	elif not _forward_plus:
@@ -229,16 +247,17 @@ func get_feature_defaults(quality: int) -> Dictionary:
 	var pixelated := quality == Quality.KYLE
 	var performance := quality == Quality.PERFORMANCE or pixelated
 	var ultra := quality == Quality.ULTRA
+	var retro := quality == Quality.RETRO
 	var low_cost := pixelated or (performance and OS.has_feature("web"))
 	return {
 		"shadows": not low_cost,
-		"local_shadows": ultra,
+		"local_shadows": ultra or retro,
 		"soft_shadows": not performance,
-		"global_illumination": ultra,
+		"global_illumination": ultra or retro,
 		"screen_indirect": not performance,
-		"reflections": ultra,
+		"reflections": ultra or retro,
 		"ambient_occlusion": not performance,
-		"volumetric_fog": ultra,
+		"volumetric_fog": ultra or retro,
 		"distance_haze": true,
 		"glow": not performance,
 		"photographic_sky": ultra,
@@ -246,14 +265,16 @@ func get_feature_defaults(quality: int) -> Dictionary:
 		"temporal_aa": ultra,
 		"spatial_aa": not low_cost,
 		"film_tonemap": not pixelated,
-		"anisotropy": not pixelated,
-		"full_resolution": not performance,
+		"anisotropy": not pixelated and not retro,
+		"full_resolution": not performance and not retro,
 		"high_geometry": not performance,
 	}
 
 
 func supports_feature(key: String) -> bool:
 	match key:
+		"ray_traced_contacts":
+			return _retro_contacts != null
 		"soft_shadows", "global_illumination", "screen_indirect", "volumetric_fog", "temporal_aa":
 			return _forward_plus
 		"ambient_occlusion":
@@ -265,7 +286,7 @@ func supports_feature(key: String) -> bool:
 
 
 func set_quality(value: int, views: Array[Camera3D], overrides: Dictionary = {}) -> void:
-	_quality = clampi(value, Quality.PERFORMANCE, Quality.KYLE)
+	_quality = clampi(value, Quality.PERFORMANCE, Quality.RETRO)
 	var features := get_feature_defaults(_quality)
 	for key in features:
 		if _quality != Quality.KYLE and overrides.get(key) is bool:
@@ -280,6 +301,20 @@ func set_quality(value: int, views: Array[Camera3D], overrides: Dictionary = {})
 			if view != null:
 				active.append(view)
 	_apply_quality(active)
+
+
+func configure_camera(camera: Camera3D) -> void:
+	if _retro_compositor != null:
+		camera.compositor = _retro_compositor
+
+
+func update_retro_racers(karts: Array) -> void:
+	if _retro_contacts == null or not _retro_contacts.enabled:
+		return
+	var transforms: Array[Transform3D] = []
+	for kart: Node3D in karts:
+		transforms.append(kart.global_transform)
+	_retro_contacts.set_karts(transforms)
 
 
 func configure_view(view: SubViewport) -> void:
@@ -335,7 +370,7 @@ func _apply_view_quality(view: SubViewport, split: bool) -> void:
 		if not container.resized.is_connected(resize):
 			container.resized.connect(resize)
 	var performance := _quality == Quality.PERFORMANCE
-	var scaled: bool = not _features.full_resolution and _quality != Quality.KYLE
+	var scaled: bool = not _features.full_resolution and _quality not in [Quality.KYLE, Quality.RETRO]
 	view.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if scaled and _forward_plus else Viewport.SCALING_3D_MODE_BILINEAR
 	view.scaling_3d_scale = 0.8 if scaled else 1.0
 	view.positional_shadow_atlas_size = (2048 if split else 4096) if _features.local_shadows else 0
@@ -351,15 +386,16 @@ func _apply_view_quality(view: SubViewport, split: bool) -> void:
 		else:
 			view.msaa_3d = Viewport.MSAA_2X
 	view.anisotropic_filtering_level = [
-		Viewport.ANISOTROPY_2X, Viewport.ANISOTROPY_4X, Viewport.ANISOTROPY_8X, Viewport.ANISOTROPY_16X, Viewport.ANISOTROPY_DISABLED,
+		Viewport.ANISOTROPY_2X, Viewport.ANISOTROPY_4X, Viewport.ANISOTROPY_8X, Viewport.ANISOTROPY_16X, Viewport.ANISOTROPY_DISABLED, Viewport.ANISOTROPY_8X,
 	][_quality] if _features.anisotropy else Viewport.ANISOTROPY_DISABLED
 	view.mesh_lod_threshold = 2.4 if _quality == Quality.KYLE else 1.55
 	if _features.high_geometry:
-		view.mesh_lod_threshold = [1.0, 1.0, 0.78, 0.0][_quality]
+		view.mesh_lod_threshold = [1.0, 1.0, 0.78, 0.0, 2.4, 0.74][_quality]
 
 
 func _apply_view_output(container: SubViewportContainer) -> void:
-	var pixelated := _quality == Quality.KYLE
+	var pixelated := _quality == Quality.KYLE or (_quality == Quality.RETRO and not bool(_features.full_resolution))
+	container.material = _retro_material if _quality == Quality.RETRO else null
 	var size := container.get_viewport_rect().size
 	var ratio := maxf(size.x / PIXEL_VIEW_SIZE.x, size.y / PIXEL_VIEW_SIZE.y)
 	container.stretch_shrink = maxi(2, ceili(ratio)) if pixelated else 1
@@ -371,10 +407,16 @@ func _apply_world_quality(split: bool) -> void:
 	_world_split = split
 	var pixelated := _quality == Quality.KYLE
 	var performance := _quality == Quality.PERFORMANCE or pixelated
-	var high := _quality in [Quality.HIGH, Quality.ULTRA]
+	var retro := _quality == Quality.RETRO
+	if _retro_contacts != null:
+		_retro_contacts.enabled = retro and _features.shadows
+		if not _retro_contacts.enabled:
+			_retro_contacts.set_karts([])
+	var high := _quality in [Quality.HIGH, Quality.ULTRA, Quality.RETRO]
 	var ultra := _quality == Quality.ULTRA
 	var photo_detail := (1.0 if ultra else 0.65) if _features.photo_materials else 0.0
 	RenderingServer.global_shader_parameter_set(&"campus_photo_quality", photo_detail)
+	RenderingServer.global_shader_parameter_set(&"retro_arcade_finish", 1.0 if retro else 0.0)
 	_sky_material.set_shader_parameter("simple_sky", pixelated)
 	_sky_material.set_shader_parameter("reflect_clouds", high and _features.reflections)
 	_environment.sky.radiance_size = Sky.RADIANCE_SIZE_256 if ultra else (Sky.RADIANCE_SIZE_128 if high else Sky.RADIANCE_SIZE_64)
@@ -384,7 +426,7 @@ func _apply_world_quality(split: bool) -> void:
 	_sun.shadow_enabled = _features.shadows
 	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if near_shadows else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	var shadow_ranges := [62.0, 95.0, 110.0, 130.0] if split else [78.0, 115.0, 140.0, 170.0]
-	_sun.directional_shadow_max_distance = shadow_ranges[Quality.PERFORMANCE if pixelated else _quality]
+	_sun.directional_shadow_max_distance = shadow_ranges[Quality.HIGH if retro else (Quality.PERFORMANCE if pixelated else _quality)]
 	_sun.directional_shadow_split_1 = 0.17 if split else (0.135 if performance else 0.075)
 	_sun.shadow_bias = 0.035 if high else 0.055
 	_sun.shadow_normal_bias = 0.65 if high else 0.94
@@ -396,14 +438,16 @@ func _apply_world_quality(split: bool) -> void:
 	_environment.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	_environment.tonemap_exposure = 1.0
 	if _features.film_tonemap:
-		_environment.tonemap_mode = Environment.TONE_MAPPER_AGX if ultra else Environment.TONE_MAPPER_FILMIC
+		_environment.tonemap_mode = Environment.TONE_MAPPER_AGX if ultra or retro else Environment.TONE_MAPPER_FILMIC
 		_environment.tonemap_exposure = (1.08 if ultra else 1.05) if _forward_plus else 0.89
+	if retro and _forward_plus:
+		_environment.tonemap_exposure = 1.14
 	_environment.tonemap_white = 1.75 if _forward_plus else 1.0
 	_environment.tonemap_agx_white = 8.0
 	_environment.tonemap_agx_contrast = 1.08
 
 	_environment.fog_enabled = _features.distance_haze
-	_environment.fog_sun_scatter = 0.12 if ultra else 0.0
+	_environment.fog_sun_scatter = 0.16 if retro else (0.12 if ultra else 0.0)
 	_environment.volumetric_fog_enabled = _forward_plus and _features.volumetric_fog
 	_environment.sdfgi_enabled = _forward_plus and _features.global_illumination
 	_environment.ssao_enabled = supports_feature("ambient_occlusion") and _features.ambient_occlusion
@@ -417,13 +461,13 @@ func _apply_world_quality(split: bool) -> void:
 	_environment.ssil_intensity = 0.57 if ultra else 0.43
 	_environment.ssil_sharpness = 0.88
 	_environment.ssr_enabled = _forward_plus and _features.reflections
-	_environment.ssr_max_steps = 80 if ultra and not split else 48
+	_environment.ssr_max_steps = 80 if (ultra or retro) and not split else 48
 	# Blend long screen-space rays toward the cached sky to soften camera-dependent changes.
 	_environment.ssr_fade_out = 2.8
 	_environment.ssr_depth_tolerance = 0.22
 	_environment.glow_enabled = _features.glow
 	_environment.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
-	_environment.glow_intensity = 0.10 if ultra else 0.13
+	_environment.glow_intensity = 0.20 if retro else (0.10 if ultra else 0.13)
 	_environment.glow_hdr_threshold = 1.45
 	if _forward_plus:
 		var full_effect_buffers := ultra and not split

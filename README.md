@@ -76,20 +76,19 @@ Open **Handling** from the main menu or pause screen to adjust steering speed, d
 
 ## Courses and coins
 
-All courses run three laps. The courses and battle arena use a more compact scale, and the karts are smaller relative to the surrounding buildings. Bell Tower Circuit and Union Run make up the Campus Cup. Foundry Shift and Observatory Ridge make up the Regional Cup while Wabash Floodway is temporarily hidden. Atrium Dash, Stewart Switchback, and Union After Hours make up the Indoor Cup. Each cup starts on the course you select.
+All courses run three laps. The courses and battle arena use a more compact scale, and the karts are smaller relative to the surrounding buildings. Bell Tower Circuit and Union Run make up the Campus Cup. Wiley Hall Block Party and Ross–Ade Stadium make up the North Campus Cup. Atrium Dash, Stewart Switchback, and Union After Hours make up the Indoor Cup. Each cup starts on the course you select.
 
 | Course | Approx. lap | Highlights |
 | --- | ---: | --- |
-| Bell Tower Circuit | 961 m | WALC atrium, boiler loading yard, steam tunnel |
-| Union Run | 886 m | Stewart Center foyer, Purdue Memorial Union arcade, lantern garden |
-| Wabash Floodway | 985 m | Purdue River Lab, inside service boost, flood control gallery |
-| Foundry Shift | 1,125 m | Crane crossing, fabrication halls, casting tunnel |
-| Observatory Ridge | 1,043 m | Radio dishes, wooded ridge, glider run |
-| Atrium Dash | 434 m | WALC reading atrium, rising east sweep, Bell Tower return |
-| Stewart Switchback | 251 m | Stewart Center gallery hairpin, Memorial Mall S-bends |
-| Union After Hours | 251 m | PMU’s stained-glass arcade at dusk, banked bend, Grant Street trick crest |
+| Bell Tower Circuit | 1,023 m | WALC atrium, boiler loading yard, steam tunnel |
+| Union Run | 951 m | Stewart Center foyer, Purdue Memorial Union arcade, lantern garden |
+| Wiley Hall Block Party | 597 m | Wiley and Tarkington residence halls, student booths, lawn stage, service crossing |
+| Ross–Ade Stadium | 1,023 m | Tailgate plaza, stadium approach, full interior seating loop, field scoreboard |
+| Atrium Dash | 460 m | WALC reading atrium, rising east sweep, Bell Tower return |
+| Stewart Switchback | 357 m | Stewart Center gallery hairpin, Memorial Mall S-bends |
+| Union After Hours | 499 m | PMU’s stained-glass arcade at dusk, banked bend, Grant Street trick crest |
 
-Cyan edge strips mark magnetic banks. A kart-to-kart bump on the bank gives both drivers a short boost. Narrow speed strips reward lining up on the correct side of the track. On Wabash Floodway, follow the gold-striped service lane inside the bend before the flood control gallery for an extra boost. Watch for marked service crossings where vehicles move across the driving line. On Indoor Cup courses, the green boost lane swaps sides every 3.5 race seconds. The HUD arrow predicts which side will be active when you reach the pad at your current speed. Drive over the lit chevrons to earn one boost per lap.
+Cyan edge strips mark magnetic banks. A kart-to-kart bump on the bank gives both drivers a short boost. Narrow speed strips reward lining up on the correct side of the track. Watch for marked service crossings where vehicles move across the driving line. On Indoor Cup and North Campus Cup courses, the green boost lane swaps sides every 3.5 race seconds. The HUD arrow predicts which side will be active when you reach the pad at your current speed. Drive over the lit chevrons to earn one boost per lap.
 
 Track coins give a small speed kick and raise normal top speed by 0.12 m/s each, up to 5% with ten. The HUD shows your count. Hard hits and recovery cost up to three coins, while track pickups respawn after 24 seconds. Ground coins appear in pairs along alternating sides of the road. A Coin from an item box adds one coin. Time Trial also uses track coins. Battle keeps its own scoring. The widened courses use new records. Older times and ghosts stay in the save file.
 
@@ -109,7 +108,9 @@ Open **Graphics** from the main menu or pause screen. **Kyle's Computer Mode** i
 
 **Kyle's Computer Mode** is the lightest preset. It renders the race at up to 640 × 360 total across all views, then enlarges the pixels with nearest-neighbor sampling. The HUD and menus stay sharp. The preset uses simpler skies and materials and disables dynamic shadows, antialiasing, and expensive lighting effects.
 
-Forward+ supports ray-marched global illumination (SDFGI), screen-space reflections and indirect lighting, contact shading, and volumetric atmosphere. Godot 4.7.2 has no hardware ray-traced rendering mode. The graphics panel marks unavailable effects for the active renderer.
+**Retro Arcade** combines a nearest-neighbor pixel grid and dithered color grading with Forward+ ray-marched bounce lighting, screen-space reflections, soft shadows, and glow. The mode also applies pixel-textured item enamel, an arcade skin for the menus and HUD, and an original chiptune soundtrack with reactive race and final-lap layers. On renderers without Forward+, the pixel graphics, arcade UI, and soundtrack remain available.
+
+On Vulkan devices that support a ray tracing pipeline, Retro Arcade also traces short rays against the karts to shade the road and nearby surfaces under them. Windows selects Vulkan by default and can fall back to Direct3D 12. Forward+ lighting still runs on that fallback, and the graphics panel marks unavailable features on other renderers.
 
 ## Engine classes
 
@@ -137,7 +138,7 @@ Standings appear automatically after everyone finishes or the race time limit ex
 
 ### Battles
 
-Choose **Battle Modes** in Solo or Split Screen to play a 75-second match at Foundry Proving Loop. In **Pennant Survival**, score hits and protect your three shields. In **Checkpoint Sprint**, score by crossing the colored gates in order. In **Token Rally**, gather gold tokens as they respawn. Cyan equipment stations supply battle items.
+Choose **Battle Modes** in Solo or Split Screen to play a 75-second match at Engineering Mall Showdown. In **Pennant Survival**, score hits and protect your three shields. In **Checkpoint Sprint**, score by crossing the colored gates in order. In **Token Rally**, gather gold tokens as they respawn. Cyan equipment stations supply battle items around the Engineering Fountain.
 
 For split-screen play, choose two players. Both players can use the keyboard, or use separate controllers; a single connected controller drives Player 2.
 If Player 2 is already driving with one controller, connecting a second controller gives it to Player 1.

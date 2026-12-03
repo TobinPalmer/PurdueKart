@@ -1,11 +1,12 @@
 extends RefCounted
 ## Original item props shared by the driver's hand and the item field.
 
+const ItemFinish := preload("res://racing/item_finish.gd")
 const Role = preload("res://racing/item_catalog.gd").Role
 const BRASS := Color("#dc9e48")
 const IVORY := Color("#fff0c5")
 const DARK := Color("#252632")
-static var _materials: Dictionary[Color, StandardMaterial3D] = {}
+static var _materials: Dictionary[Color, ShaderMaterial] = {}
 static var _sphere: SphereMesh
 
 
@@ -197,11 +198,8 @@ static func _cylinder(parent: Node3D, at: Vector3, top: float, bottom: float, he
 
 static func _part(parent: Node3D, at: Vector3, mesh: Mesh, color: Color) -> MeshInstance3D:
 	if not _materials.has(color):
-		var material := StandardMaterial3D.new()
-		material.albedo_color = color
-		material.metallic = 0.62 if color == BRASS else 0.13
-		material.roughness = 0.32 if color == BRASS else 0.44
-		_materials[color] = material
+		var brass := color == BRASS
+		_materials[color] = ItemFinish.make(color, 0.62 if brass else 0.13, 0.32 if brass else 0.44)
 	var node := MeshInstance3D.new()
 	node.mesh = mesh
 	node.position = at

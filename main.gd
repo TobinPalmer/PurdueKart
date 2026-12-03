@@ -153,6 +153,7 @@ func _ready():
 	lan.coin_state_received.connect(_apply_coin_state)
 	lan.feedback_received.connect(_play_lan_feedback)
 	lan.race_cue_received.connect(_play_race_cue)
+	audio.set_retro_soundtrack(graphics_quality == Presentation.Quality.RETRO)
 	add_child(audio)
 	add_child(ui)
 	ui.set_racer_selection(_selected_drivers, _selected_karts, _selected_paints)
@@ -338,10 +339,12 @@ func _update_graphics_menu() -> void:
 	var supported: Dictionary = {}
 	for key: String in features:
 		supported[key] = presentation.supports_feature(key)
+	supported["ray_traced_contacts"] = presentation.supports_feature("ray_traced_contacts")
 	ui.set_graphics_quality(graphics_quality, features, supported, not graphics_overrides.is_empty())
 
 func _apply_graphics_settings() -> void:
 	presentation.set_quality(graphics_quality, cameras, graphics_overrides)
+	audio.set_retro_soundtrack(graphics_quality == Presentation.Quality.RETRO)
 	_update_graphics_menu()
 	if not graphics_path.is_empty():
 		var saved := ConfigFile.new()
@@ -374,6 +377,7 @@ func add_view():
 	var camera := Camera3D.new()
 	camera.far = 1100
 	camera.fov = 65
+	presentation.configure_camera(camera)
 	view.add_child(camera)
 	camera.current = true
 	cameras.append(camera)
@@ -495,7 +499,10 @@ func _trial_record_section() -> String:
 
 
 func _record_key() -> String:
-	return str(course) if race_cc == EngineClass.DEFAULT_CC else "%d_%dcc" % [course, race_cc]
+	var key := str(course)
+	if course >= Campus.NORTH_COURSE_START and course < Campus.FEATURED_COURSE_START:
+		key = "north_" + key
+	return key if race_cc == EngineClass.DEFAULT_CC else "%s_%dcc" % [key, race_cc]
 
 
 func start_race(index:int, human_count:int):
@@ -1066,6 +1073,10 @@ func _apply_launch_boosts() -> void:
 		kart.boost_time = LAUNCH_BOOST_TIME * lerpf(0.42, 1.0, quality)
 		if i < players and (not networked or i == local_index):
 			ui.notice(0 if networked else i, "LAUNCH BOOST")
+
+
+func _process(_dt: float) -> void:
+	presentation.update_retro_racers(karts)
 
 
 func _physics_process(dt):

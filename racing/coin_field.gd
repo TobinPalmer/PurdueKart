@@ -3,6 +3,7 @@ extends Node3D
 
 signal collected(slot: int, point: Vector3)
 
+const ItemFinish := preload("res://racing/item_finish.gd")
 const Kart := preload("res://racing/kart.gd")
 const RESPAWN_SECONDS := 24.0
 const GROUP_SPACING := 100.0
@@ -173,14 +174,7 @@ func _draw() -> void:
 static func _make_coin() -> ArrayMesh:
 	var builder := SurfaceTool.new()
 	builder.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var material := StandardMaterial3D.new()
-	material.vertex_color_use_as_albedo = true
-	material.metallic = 0.45
-	material.roughness = 0.38
-	material.emission_enabled = true
-	material.emission = Color("#f5bd35")
-	material.emission_energy_multiplier = 0.24
-	builder.set_material(material)
+	builder.set_material(ItemFinish.make(Color.WHITE, 0.45, 0.38, Color("#f5bd35"), 0.24, true))
 	var gold := Color("#e8a525")
 	var rim := Color("#fff0a2")
 	var relief := Color("#fff8dc")

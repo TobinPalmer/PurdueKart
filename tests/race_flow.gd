@@ -249,15 +249,16 @@ func run():
 	saved.set_value("best_time", "1", 1.0)
 	check(saved.save(record_path) == OK, "Create isolated course records")
 	game.records_path = record_path
+	game.drivers_path = ""
 	game.graphics_path = graphics_path
 	game.handling_path = handling_path
 	root.add_child(game)
 	await process_frame
 	check(game.state == "menu","Initial menu")
 	check(game.campus.titles.size() == 8 and game.ui._content.find_child("Course2", true, false) == null
-		and game.ui._content.find_child("Course3", true, false) != null, "Wabash is hidden without changing course IDs")
+		and game.ui._content.find_child("Course3", true, false) != null, "A retired course never appears in the course selector")
 	check(Campus.prix_lineup(6, game.campus.titles.size()) == [6, 7, 5], "Indoor Cup starts on the selected course")
-	check(Campus.prix_lineup(4, game.campus.titles.size()) == [4, 3], "Regional Cup skips Wabash Floodway")
+	check(Campus.prix_lineup(4, game.campus.titles.size()) == [4, 3], "North Campus Cup starts on either of its two courses")
 	var last_course := game.ui._content.find_child("Course7", true, false) as Button
 	var play_mode := game.ui._content.find_child("PlayModeLabel", true, false) as Label
 	check(last_course != null and play_mode != null
@@ -317,6 +318,8 @@ func run():
 	check(game.state == "menu" and game.ui._overlay == null,
 		"Escape cancels the connection and returns to the menu")
 	for track in range(game.campus.titles.size()):
+		if not Campus.is_course_selectable(track):
+			continue
 		game.ui.start_requested.emit(track,2)
 		check_interior_routes(track)
 		check(Engine.max_fps == 60, "Split-screen caps rendering at 60 FPS")
@@ -444,7 +447,7 @@ func run():
 		and guest.item_name.is_empty() and rival.item_name.is_empty(),
 		"Finished players and CPUs clear the stripe while the remaining player races")
 	game.open_menu()
-	check(game.course == 0 and game.ui._track == 0, "Returning from hidden Wabash selects a visible course")
+	check(game.course == 0 and game.ui._track == 0, "Returning from a retired course ID selects a visible course")
 	game.start_championship(1, 1)
 	var solo = game.karts[0]
 	solo.lap = 3
@@ -528,21 +531,23 @@ func run():
 	game.open_menu()
 	check(game._championship.get_race_index() == -1 and game.ui._track == 1, "Leaving Grand Prix restores the starting course selection")
 	game.start_championship(3, 1)
-	check(game._championship.get_lineup() == [3, 4], "The Regional Cup starts on the selected visible course")
+	check(game._championship.get_lineup() == [3, 4], "The North Campus Cup starts on the selected visible course")
+	check(game._record_key() == "north_3", "New races use a record key separate from retired course records")
 	for round in 2:
 		game.finish_times[0] = 150.0
 		game.end_race()
 		if round == 0:
 			game.advance_championship()
 	check(game._championship.is_complete() and game.course == 4
-		and game._championship.get_round_results().size() == 2, "The Regional Cup scores both visible courses")
+		and game._championship.get_round_results().size() == 2, "The North Campus Cup scores both visible courses")
 	game.open_menu()
 	check(game.course == 3 and game.course_obstacles.get_child_count() == 0,
-		"Leaving the Regional Cup restores its course and clears the service crossing")
+		"Leaving the North Campus Cup restores its course and clears the service crossing")
 	game.queue_free()
 	await create_timer(0.4).timeout
 	game = load("res://main.tscn").instantiate()
 	game.records_path = record_path
+	game.drivers_path = ""
 	game.graphics_path = graphics_path
 	game.handling_path = handling_path
 	root.add_child(game)

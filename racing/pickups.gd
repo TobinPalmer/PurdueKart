@@ -1,6 +1,7 @@
 extends Node3D
 ## Hovering campus medallions mark the two item stations per lap.
 
+const ItemFinish := preload("res://racing/item_finish.gd")
 const Kart = preload("res://racing/kart.gd")
 const ROW_SPACING := 2.38
 
@@ -16,13 +17,10 @@ func build(route: PackedVector3Array, fractions: Array = Kart.PICKUP_FRACTIONS) 
 		var edge := route[(i + 1) % route.size()] - route[i]
 		distances.append(distances[-1] + Vector2(edge.x, edge.z).length())
 	var length := distances[-1]
-	var brass := _material(Color("#d6a448"), 0.52, 0.27)
-	var trim := _material(Color("#fff1a8"), 0.26, 0.23)
-	var obsidian := _material(Color("#293343"), 0.38, 0.42)
-	var glow := _material(Color("#54e3d9"), 0.14, 0.30)
-	glow.emission_enabled = true
-	glow.emission = Color("#40b6bd")
-	glow.emission_energy_multiplier = 0.72
+	var brass := ItemFinish.make(Color("#d6a448"), 0.52, 0.27)
+	var trim := ItemFinish.make(Color("#fff1a8"), 0.26, 0.23)
+	var obsidian := ItemFinish.make(Color("#293343"), 0.38, 0.42)
+	var glow := ItemFinish.make(Color("#54e3d9"), 0.14, 0.30, Color("#40b6bd"), 0.72)
 
 	for fraction in fractions:
 		var at: float = fraction * length
@@ -66,14 +64,6 @@ func _process(dt: float) -> void:
 		token.position.y = 0.83 + sin(_time * 2.75 + index * 0.57) * 0.11
 		token.rotation.y = _time * 1.43 + index * PI / 3.0
 		token.rotation.z = 0.15 * sin(_time * 2.4 + index * 0.68)
-
-
-func _material(color: Color, metallic: float, roughness: float) -> StandardMaterial3D:
-	var material := StandardMaterial3D.new()
-	material.albedo_color = color
-	material.metallic = metallic
-	material.roughness = roughness
-	return material
 
 
 func _mesh(parent: Node3D, point: Vector3, mesh: Mesh, material: Material) -> MeshInstance3D:

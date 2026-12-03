@@ -7,23 +7,24 @@ const CourseFeatures := preload("res://map/course_features.gd")
 const CourseRoute := preload("res://map/course_route.gd")
 const FeaturedCourses := preload("res://map/interiors/featured_courses.gd")
 const InteriorRoutes := preload("res://map/interiors/interior_routes.gd")
-const NewCourses := preload("res://map/new_courses.gd")
+const NorthCourses := preload("res://map/north_campus_courses.gd")
 # Authored outdoor sections with room for six rows and a straight launch.
 const CAMPUS_START_SAMPLES := [70, 147]
 const CAMPUS_COURSE_COUNT := 2
+const RETIRED_COURSE := 2
+const NORTH_COURSE_START := 3
 # Lap fractions measured from the starting grid. Four handoffs per route, away
 # from ramps, service crossings, and the tightest part of corners.
 const BULLET_EXITS := [
 	[0.165, 0.415, 0.655, 0.900], # Bell Tower Circuit
 	[0.025, 0.270, 0.520, 0.780], # Union Run
-	[0.000, 0.245, 0.495, 0.755], # Wabash Floodway
-	[0.005, 0.255, 0.505, 0.755], # Foundry Shift
-	[0.225, 0.500, 0.775, 0.995], # Observatory Ridge
+	[0.165, 0.415, 0.655, 0.900], # Retired ID fallback
+	[0.032, 0.254, 0.514, 0.958], # Wiley Hall Block Party
+	[0.024, 0.282, 0.530, 0.761], # Ross–Ade Stadium
 	[0.240, 0.490, 0.740, 0.990], # Atrium Dash
 	[0.155, 0.450, 0.700, 0.955], # Stewart Switchback
 	[0.210, 0.450, 0.685, 0.945], # Union After Hours
 ]
-const HIDDEN_COURSES := [CAMPUS_COURSE_COUNT]  # Wabash Floodway
 const CAMPUS_PICKUP_FRACTIONS := [[0.18, 0.41, 0.77], [0.23, 0.48, 0.76]]
 const FEATURED_COURSE_START := InteriorRoutes.FEATURED_COURSE_START
 # Segment ranges for the inside kerb, from turn-in through the opening of the exit.
@@ -47,17 +48,19 @@ func _init(layout: Dictionary) -> void:
 
 static func titles() -> Array[String]:
 	var result: Array[String] = []
-	result.assign(["Bell Tower Circuit", "Union Run"] + NewCourses.TITLES + FeaturedCourses.TITLES)
+	result.assign(["Bell Tower Circuit", "Union Run", "Retired Course"] + NorthCourses.TITLES + FeaturedCourses.TITLES)
 	return result
 
 
 func course(index: int) -> Dictionary:
+	if index == RETIRED_COURSE:
+		index = 0
 	if not _courses.has(index):
 		var data: Dictionary
 		if index >= FEATURED_COURSE_START:
 			data = FeaturedCourses.make(index - FEATURED_COURSE_START, _campus_base(0), _campus_base(1))
-		elif index >= CAMPUS_COURSE_COUNT:
-			data = _regional_course(index - CAMPUS_COURSE_COUNT)
+		elif index >= NORTH_COURSE_START:
+			data = NorthCourses.make(index - NORTH_COURSE_START)
 		else:
 			data = _campus_base(index).duplicate()
 		_resolve_profile(index, data)
@@ -105,18 +108,6 @@ static func _resolve_profile(index: int, data: Dictionary) -> void:
 	data.banks = banks
 	data.sides = CourseRoute.road_sides(points)
 	data.width_gains = width_gains
-
-
-static func _regional_course(slot: int) -> Dictionary:
-	var data := NewCourses.make(slot)
-	var crossing: Vector2i = data.straights[[11, 9, 11][slot]]
-	data.crossing = roundi(lerpf(crossing.x, crossing.y, 0.53))
-	# Convert the first speed strip to an optional offset line.
-	for device: Vector2i in data.devices:
-		if device.y == CourseFeatures.Device.BOOST:
-			data.lane_boosts[device.x] = Vector2(-1.9 if slot == 1 else 1.9, 0.87)
-			break
-	return data
 
 
 func _campus_base(index: int) -> Dictionary:

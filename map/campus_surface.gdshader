@@ -16,6 +16,7 @@ uniform vec4 source_emission : source_color = vec4(0.0);
 uniform vec4 race_cut_min = vec4(0.0);
 uniform vec4 race_cut_max = vec4(0.0);
 global uniform float campus_photo_quality;
+global uniform float retro_arcade_finish;
 
 varying vec3 position_world;
 varying vec3 normal_world;
@@ -293,6 +294,24 @@ void fragment() {
 		base = mix(base, vec3(0.38, 0.26, 0.13), bead * 0.83);
 		occlusion *= 1.0 - max(plinth, recess) * 0.30;
 		ROUGHNESS = mix(ROUGHNESS, 0.52, bead);
+	}
+	if (retro_arcade_finish > 0.0) {
+		// Larger hand-tiled marks survive the low-resolution world view.
+		vec2 pixel_uv = ground * vec2(3.0, 2.0);
+		float vertical = 1.0 - abs(normal_world.y);
+		pixel_uv.y = mix(pixel_uv.y, position_world.y * 3.0, vertical);
+		pixel_uv.x = mix(pixel_uv.x, position_world.z * 3.0, abs(normal_world.x));
+		float visibility = detail_visibility(fwidth(pixel_uv));
+		vec2 tile = floor(pixel_uv);
+		float speckle = floor(hash_cell(tile) * 5.0) * 0.25 - 0.5;
+		base *= 1.0 + speckle * visibility * (finish == 0 ? 0.33 : 0.19);
+		if (finish == 1) {
+			// Polished racing line picks up lamps and scenery in screen-space rays.
+			float line = 1.0 - smoothstep(0.06, 0.46, abs(UV.x - 0.5));
+			base *= mix(vec3(0.99, 1.02, 1.11), vec3(0.91, 0.98, 1.12), line);
+			ROUGHNESS = mix(ROUGHNESS, 0.35, line * 0.82);
+			SPECULAR = mix(SPECULAR, 0.48, line);
+		}
 	}
 	if (finish != 5 && finish != 6 && finish != 8) {
 		NORMAL = relief_normal(normalize(NORMAL), VERTEX, relief);

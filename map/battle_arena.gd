@@ -1,14 +1,19 @@
 extends Node3D
-## A closed proving loop with a wide deck for battle modes.
+## The Engineering Mall plaza widens into a closed loop during the race festival.
 
 const SURFACE := preload("res://map/campus_surface.gdshader")
 const CAMPUS_DETAIL := preload("res://art/surface/campus-detail.png")
 const FOLIAGE := preload("res://map/foliage_cards.gdshader")
+const WATER := preload("res://map/fountain_water.gdshader")
+const BANNER := preload("res://map/course_banner.gdshader")
 const CourseRoute := preload("res://map/course_route.gd")
 const GrassCover := preload("res://map/grass_cover.gd")
 const TRACK_PAINT_FINISH := 9
 const KERB_FINISH := 10
-const TITLE := "Foundry Proving Loop"
+const TITLE := "Engineering Mall Showdown"
+const _MALL_OFFSET := Vector2(7.0, 99.0)
+# These campus_layout footprints enclose the north, east, and south approaches.
+const _MALL_CONTEXT := [2, 12, 18, 24, 26, 49, 52, 56, 102, 122, 123]
 const ROAD_HALF_WIDTH := 9.0 + CourseRoute.ROAD_HALF_WIDTH_GAIN
 const CAMERA_COLLISION_MASK := 1 << 2
 const _TURN_RADIUS := 27.0
@@ -162,22 +167,22 @@ func _build_deck() -> void:
 				_trench_side(retaining, ground, edge_start, edge_end, side)
 		if not gap and i % 2 == 0:
 			_strip(paint, a.lerp(b, 0.17), a.lerp(b, 0.64), edge_a, edge_b, -0.068, 0.068, 0.016)
-	_mesh(self, asphalt, _campus_finish("Weathered proving ground asphalt", Color("#535961"), 1))
+	_mesh(self, asphalt, _campus_finish("Weathered mall race asphalt", Color("#535961"), 1))
 	_mesh(self, footing, _campus_finish("Cast retaining ledge", Color("#9f9584"), 4))
 	_mesh(self, curb, _campus_finish("Concrete drain apron", Color("#877f71"), KERB_FINISH))
 	_mesh(self, rail, _material("Galvanized steel guardrails", Color("#7e8b8f"), 0.55, 0.50))
 	_mesh(self, paint, _campus_finish("Worn lane paint", Color("#d8d2be"), TRACK_PAINT_FINISH))
 	_mesh(self, grate, _material("Storm drains", Color("#323b3e"), 0.5, 0.72))
 	_mesh(self, posts, _material("Steel guardrail posts", Color("#555f63"), 0.48, 0.63))
-	_mesh(self, retaining, _campus_finish("Foundry retaining walls", Color("#9e9589"), 4))
+	_mesh(self, retaining, _campus_finish("Mall utility trench retaining walls", Color("#9e9589"), 4))
 	var trench_near := route[_TRENCH_START].z
 	var trench_far := route[_TRENCH_END].z
 	_grade_tile(ground, -600.0, _TRENCH_LEFT, -600.0, 600.0)
 	_grade_tile(ground, _TRENCH_RIGHT, 600.0, -600.0, 600.0)
 	_grade_tile(ground, _TRENCH_LEFT, _TRENCH_RIGHT, -600.0, trench_far)
 	_grade_tile(ground, _TRENCH_LEFT, _TRENCH_RIGHT, trench_near, 600.0)
-	var turf := Color("#616743")
-	_mesh(self, ground, _campus_finish("Foundry verge", turf, 0))
+	var turf := Color("#567044")
+	_mesh(self, ground, _campus_finish("Engineering Mall lawn", turf, 0))
 	var grass_edges := PackedVector3Array()
 	for i in route.size():
 		grass_edges.append(_edge_at(i) * (route_widths[i] + 0.48))
@@ -304,7 +309,9 @@ func _build_track_features() -> void:
 	_mesh(self, frames, _material("Track feature structural steel", Color("#454948"), 0.53, 0.48), true)
 	_mesh(self, concrete, _campus_finish("Utility gallery cast concrete", Color("#8e887c"), 4), true)
 	_mesh(self, pipes, _material("Gallery service conduits", Color("#936343"), 0.54, 0.56))
-	_mesh(self, water, _material("Foundry cooling pool", Color("#285b63"), 0.65, 0.20))
+	var pool := ShaderMaterial.new()
+	pool.shader = WATER
+	_mesh(self, water, pool)
 	_mesh(self, lamps, _emissive_material("Approach and utility lamps", Color("#ffe0aa")))
 	for index in panels.size():
 		_mesh(self, panels[index], _emissive_material("Track device " + captions[index], colors[index]))
@@ -326,158 +333,267 @@ func _emissive_material(title: String, color: Color) -> StandardMaterial3D:
 
 
 func _build_facilities() -> void:
+	_build_engineering_landmarks()
+	_build_mall_context()
+	_build_engineering_fountain()
+	_build_mall_festival()
+
+
+func _build_engineering_landmarks() -> void:
+	var scene := load("res://map/campus_buildings.glb") as PackedScene
+	if scene == null:
+		return
+	var landmarks := scene.instantiate() as Node3D
+	landmarks.name = "EngineeringMallLandmarks"
+	# Center this copy of the campus on the fountain. The flanking halls
+	# step back from the real plaza to make room for the wide battle loop.
+	landmarks.position = Vector3(_MALL_OFFSET.x, 0.0, _MALL_OFFSET.y)
+	for landmark: Node3D in landmarks.get_children():
+		var building := str(landmark.name)
+		if building.begins_with("hovde_hall"):
+			landmark.position.x -= 34.0
+		elif building.begins_with("mechanical_engineering"):
+			landmark.position.x += 25.0
+		elif building.begins_with("walc"):
+			landmark.position.z += 14.0
+		elif not (building.begins_with("potter_engineering") or building.begins_with("bell_tower")):
+			landmark.free()
+	add_child(landmarks)
+
+
+func _build_mall_context() -> void:
+	var layout: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://map/campus_layout.json"))
+	if not layout is Dictionary:
+		return
+	var walls := _surface()
+	var windows := _surface()
+	var stone := _surface()
+	var roofs := _surface()
+	for id: int in _MALL_CONTEXT:
+		var building: Array = layout.buildings[id]
+		var height: float = building[0] * 1.43
+		var footprint := PackedVector2Array()
+		for vertex: Array in building.slice(1):
+			var at := Vector2(vertex[0], vertex[1]) + _MALL_OFFSET
+			if id == 2:
+				at.y -= 13.0
+			footprint.append(at)
+		var triangles := Geometry2D.triangulate_polygon(footprint)
+		for index in range(0, triangles.size(), 3):
+			var a := footprint[triangles[index]]
+			var b := footprint[triangles[index + 1]]
+			var c := footprint[triangles[index + 2]]
+			_tri(roofs, Vector3(a.x, height, a.y), Vector3(b.x, height, b.y), Vector3(c.x, height, c.y))
+		var clockwise := Geometry2D.is_polygon_clockwise(footprint)
+		for index in footprint.size():
+			var a := footprint[index]
+			var b := footprint[(index + 1) % footprint.size()]
+			_context_wall(walls, windows, stone, a, b, height, clockwise)
+	_mesh(self, walls, _campus_finish("Engineering district brickwork", Color("#ab7f67"), 3))
+	_mesh(self, stone, _campus_finish("Engineering district cornices", Color("#9f9687"), 4))
+	_mesh(self, windows, _campus_finish("Engineering district windows", Color("#697e89"), 5))
+	_mesh(self, roofs, _campus_finish("Engineering district roofs", Color("#666462"), 2))
+
+
+func _context_wall(walls: SurfaceTool, windows: SurfaceTool, stone: SurfaceTool, a: Vector2,
+		b: Vector2, height: float, clockwise: bool) -> void:
+	var vector := b - a
+	var length := vector.length()
+	if length < 0.01:
+		return
+	var p := Vector3(a.x, _GRADE, a.y)
+	var q := Vector3(b.x, _GRADE, b.y)
+	var top := Vector3.UP * height
+	var facing := Vector2(vector.y, -vector.x).normalized() * (-1.0 if clockwise else 1.0)
+	var trim := Vector3(facing.x, 0.0, facing.y) * 0.18
+	var tangent := Vector3(vector.x, 0.0, vector.y) / length
+	_quad(walls, p, q, q + top, p + top)
+	_quad(stone, p + top + trim - Vector3.UP * 0.46, q + top + trim - Vector3.UP * 0.46,
+		q + top + trim, p + top + trim)
+	var columns := floori(length / 3.55)
+	for column in columns:
+		var step := length / float(columns)
+		var center := p + tangent * (column + 0.5) * step + trim
+		var left := center - tangent * minf(0.98, step * 0.27)
+		var right := center + tangent * minf(0.98, step * 0.27)
+		for floor in floori((height - 0.90) / 3.44):
+			var bottom := Vector3.UP * (1.11 + floor * 3.44)
+			var window_top := bottom + Vector3.UP * 1.82
+			_quad(windows, left + bottom, right + bottom, right + window_top, left + window_top)
+
+
+func _build_engineering_fountain() -> void:
+	var fountain := Node3D.new()
+	fountain.name = "EngineeringFountain"
+	add_child(fountain)
+	var stone := _surface()
+	var grate := _surface()
 	var paving := _surface()
-	var brick := _surface()
-	var concrete := _surface()
-	var glass := _surface()
-	var steel := _surface()
-	var zinc := _surface()
-	var timber := _surface()
+	_box(paving, Vector3(0.0, -0.065, 0.0), Vector3(29.5, 0.16, 55.0))
+	# Four curved concrete fins enclose the jet. Water falls back to a floor
+	# grate, with the original low peripheral fins framing the plaza.
+	for side in 4:
+		var face := Basis(Vector3.UP, PI * 0.25 + TAU * side / 4.0)
+		_fountain_fin(stone, face, 1.3, 7.2, 11.6, 0.85, 0.64)
+		_fountain_fin(stone, face, 10.2, 8.0, 2.8, 0.30, 0.52)
+		for row in 15:
+			var near := 1.9 + (7.0 - 1.9) * float(row) / 15.0
+			var along := face.x * near
+			_box(stone, along + Vector3.UP * (0.21 + (15.0 - float(row)) * 0.125),
+				Vector3(0.20, 0.24, 0.63), face)
+		var bench := face.x * 8.77 + face.z * 2.05
+		_box(stone, bench + Vector3.UP * 0.13, Vector3(2.40, 0.26, 0.62), face)
+		_box(stone, bench + Vector3.UP * 0.48, Vector3(3.50, 0.27, 0.87), face)
+	for offset in range(-8, 9):
+		_box(grate, Vector3(float(offset) * 0.29, 0.035, 0.0), Vector3(0.20, 0.032, 5.13))
+	_mesh(fountain, stone, _campus_finish("Fountain cast concrete", Color("#d8c8ad"), 4), true)
+	_mesh(fountain, grate, _material("Fountain drainage grate", Color("#565752"), 0.47, 0.46))
+	_mesh(fountain, paving, _campus_finish("Engineering Mall herringbone paving", Color("#a78b74"), 2))
+
+	var column := CylinderMesh.new()
+	column.top_radius = 0.15
+	column.bottom_radius = 0.27
+	column.height = 10.75
+	column.radial_segments = 12
+	var streaks := ShaderMaterial.new()
+	streaks.shader = WATER
+	streaks.set_shader_parameter("jet", true)
+	var jet := MeshInstance3D.new()
+	jet.mesh = column
+	jet.material_override = streaks
+	jet.position.y = column.height * 0.5
+	jet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	fountain.add_child(jet)
+
+	var drops := GPUParticles3D.new()
+	drops.name = "FountainSpray"
+	drops.amount = 90
+	drops.lifetime = 2.4
+	drops.preprocess = 2.4
+	drops.position.y = 9.6
+	drops.visibility_aabb = AABB(Vector3(-4.0, -10.0, -4.0), Vector3(8.0, 15.0, 8.0))
+	var motion := ParticleProcessMaterial.new()
+	motion.direction = Vector3.UP
+	motion.spread = 65.0
+	motion.initial_velocity_min = 1.2
+	motion.initial_velocity_max = 3.25
+	motion.gravity = Vector3(0.0, -5.0, 0.0)
+	drops.process_material = motion
+	var drop := SphereMesh.new()
+	drop.radial_segments = 5
+	drop.rings = 2
+	drop.height = 0.21
+	drop.radius = 0.057
+	drop.material = _emissive_material("Fountain spray", Color("#afedfe"))
+	drops.draw_pass_1 = drop
+	drops.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	fountain.add_child(drops)
+
+
+func _fountain_fin(stone: SurfaceTool, face: Basis, inner: float, reach: float,
+	height: float, tip: float, thickness: float) -> void:
+	for step in 12:
+		var a := float(step) / 12.0
+		var b := float(step + 1) / 12.0
+		var top_a := face * Vector3(inner + reach * a, lerpf(height, tip, pow(a, 0.53)), thickness * 0.5)
+		var top_b := face * Vector3(inner + reach * b, lerpf(height, tip, pow(b, 0.53)), thickness * 0.5)
+		var bottom_a := Vector3(top_a.x, 0.04, top_a.z)
+		var bottom_b := Vector3(top_b.x, 0.04, top_b.z)
+		var depth := -face.z * thickness
+		_quad(stone, bottom_a, bottom_b, top_b, top_a)
+		_quad(stone, bottom_b + depth, bottom_a + depth, top_a + depth, top_b + depth)
+		_quad(stone, top_a, top_b, top_b + depth, top_a + depth)
+		if step == 0:
+			_quad(stone, bottom_a + depth, bottom_a, top_a, top_a + depth)
+		elif step == 11:
+			_quad(stone, bottom_b, bottom_b + depth, top_b + depth, top_b)
+
+
+func _build_mall_festival() -> void:
+	var festival := Node3D.new()
+	festival.name = "EngineeringMallFestival"
+	add_child(festival)
+	var truss := _surface()
+	var gold := _surface()
+	var teal := _surface()
+	var coral := _surface()
+	var skin := _surface()
 	var foliage := _surface()
 	var leaf_dark := _surface()
+	var bark := _surface()
 	var leaf_cards: Array[Transform3D] = []
-	# The east side is a brick foundry with north-facing roof lights and tall
-	# steel windows. The west side is the low, open inspection gallery.
-	var hall := Vector3(45.0, 0.0, 1.0)
-	_box(paving, Vector3(44.0, -0.03, 1.0), Vector3(14.5, 0.11, 39.0))
-	_box(concrete, hall + Vector3.UP * 0.23, Vector3(12.4, 0.50, 34.6))
-	_box(brick, hall + Vector3.UP * 3.44, Vector3(12.0, 6.35, 34.0))
-	for bay in 6:
-		var z := hall.z + (float(bay) - 2.5) * 5.4
-		_box(brick, Vector3(38.83, 3.42, z - 2.54), Vector3(0.56, 6.28, 0.42))
-		_box(concrete, Vector3(38.84, 1.24, z), Vector3(0.37, 0.22, 3.73))
-		_box(concrete, Vector3(38.85, 5.72, z), Vector3(0.36, 0.27, 3.73))
-		_box(steel, Vector3(38.88, 3.49, z), Vector3(0.15, 4.38, 3.56))
-		_box(glass, Vector3(38.78, 3.49, z), Vector3(0.08, 4.19, 3.36))
-		for mullion: float in [-0.84, 0.0, 0.84]:
-			_box(steel, Vector3(38.71, 3.49, z + mullion), Vector3(0.09, 4.18, 0.059))
-		for transom: float in [2.45, 3.82, 4.81]:
-			_box(steel, Vector3(38.69, transom, z), Vector3(0.095, 0.068, 3.43))
+	var colors: Array[SurfaceTool] = [gold, teal, coral]
+	for stand in 4:
+		var side := 1.0 if stand < 2 else -1.0
+		var z := 22.5 if stand % 2 == 0 else -23.0
+		var at := Vector3(side * 10.1, 0.0, z)
+		for post_x: float in [-1.80, 1.80]:
+			for post_z: float in [-1.28, 1.28]:
+				_box(truss, at + Vector3(post_x, 1.36, post_z), Vector3(0.14, 2.72, 0.14))
+		var awning := colors[stand % colors.size()]
+		_quad(awning, at + Vector3(-2.12, 2.57, -1.57), at + Vector3(2.12, 2.57, -1.57),
+			at + Vector3(2.12, 3.30, 1.57), at + Vector3(-2.12, 3.30, 1.57))
+		_box(awning, at + Vector3.UP * 0.98, Vector3(3.55, 0.19, 1.28))
+		_box(truss, at + Vector3.UP * 0.42, Vector3(3.40, 0.84, 1.10))
+		for spectator in 6:
+			var row := Vector3(side * (11.3 + float(spectator % 3) * 0.57), 0.03,
+				z + 2.3 + float(spectator / 3) * 1.0)
+			var shirt := colors[(stand + spectator) % colors.size()]
+			_box(truss, row + Vector3.UP * 0.40, Vector3(0.34, 0.80, 0.21))
+			_box(shirt, row + Vector3.UP * 1.06, Vector3(0.56, 0.57, 0.27))
+			_box(skin, row + Vector3.UP * 1.49, Vector3(0.32, 0.33, 0.31))
+			if spectator % 2 == 0:
+				_beam(shirt, row + Vector3(0.20, 1.10, 0.0), row + Vector3(0.44, 1.54, 0.0), 0.15)
+		var title: String = ["ROBOTICS", "ELECTRIC KARTS", "DESIGN EXPO", "BOILERMAKER CREW"][stand]
+		_sign(festival, title, at + Vector3(0.0, 2.44, 1.62), 0.0, 0.30, Color("#fff4d2"))
+		_festival_flag(festival, at + Vector3(side * 2.28, 3.45, 0.26), stand)
+		_box(truss, at + Vector3(side * 2.28, 2.17, 0.26), Vector3(0.09, 4.34, 0.09))
 
-	for bay in 3:
-		var z := hall.z + (float(bay) - 1.0) * 11.25
-		var ridge_start := Vector3(38.72, 8.35, z + 3.8)
-		var ridge_end := Vector3(51.28, 8.35, z + 3.8)
-		var eave_start := Vector3(38.72, 6.54, z - 5.56)
-		var eave_end := Vector3(51.28, 6.54, z - 5.56)
-		_quad(zinc, eave_start, eave_end, ridge_end, ridge_start)
-		_quad(glass, ridge_start, ridge_end, Vector3(51.28, 6.54, z + 5.6), Vector3(38.72, 6.54, z + 5.6))
-		_tri(brick, eave_start, ridge_start, Vector3(38.72, 6.54, z + 5.6))
-		_tri(brick, Vector3(51.28, 6.54, z + 5.6), ridge_end, eave_end)
-		for seam in range(1, 12):
-			var x := 38.72 + float(seam) * 1.04
-			_beam(zinc, Vector3(x, 6.57, z - 5.56), Vector3(x, 8.38, z + 3.8), 0.075)
-			_beam(steel, Vector3(x, 8.39, z + 3.8), Vector3(x, 6.57, z + 5.6), 0.072)
-		_beam(steel, ridge_start + Vector3.UP * 0.03, ridge_end + Vector3.UP * 0.03, 0.15)
-
-	_box(brick, Vector3(54.0, 5.82, 13.4), Vector3(2.35, 11.8, 2.35))
-	_box(brick, Vector3(54.0, 14.2, 13.4), Vector3(1.52, 6.35, 1.52))
-	_box(concrete, Vector3(54.0, 11.72, 13.4), Vector3(2.51, 0.45, 2.51))
-	_box(concrete, Vector3(54.0, 17.44, 13.4), Vector3(1.76, 0.32, 1.76))
-
-	_box(paving, Vector3(-43.0, -0.03, 2.0), Vector3(12.0, 0.12, 32.0))
-	_box(concrete, Vector3(-42.2, 0.31, 2.0), Vector3(8.0, 0.66, 28.4))
-	for row in 4:
-		var x := -39.8 - float(row) * 1.6
-		var y := 0.64 + float(row) * 0.34
-		_box(concrete, Vector3(x, y - 0.17, 2.0), Vector3(1.61, 0.35, 26.5))
-		_box(timber, Vector3(x - 0.21, y + 0.19, 2.0), Vector3(0.39, 0.11, 24.2))
-		_box(steel, Vector3(x - 0.37, y + 0.04, 2.0), Vector3(0.07, 0.25, 24.2))
-	for bay in 7:
-		var z := -11.2 + float(bay) * 4.4
-		_box(steel, Vector3(-45.9, 2.65, z), Vector3(0.17, 5.35, 0.18))
-		_beam(steel, Vector3(-45.9, 4.21, z), Vector3(-40.3, 5.39, z), 0.14)
-		_beam(steel, Vector3(-46.7, 5.0, z), Vector3(-38.7, 5.60, z), 0.23)
-	_quad(zinc, Vector3(-46.7, 5.08, -12.4), Vector3(-38.7, 5.67, -12.4),
-		Vector3(-38.7, 5.67, 16.4), Vector3(-46.7, 5.08, 16.4))
-	_beam(steel, Vector3(-38.7, 5.59, -12.4), Vector3(-38.7, 5.59, 16.4), 0.18)
-
-	_build_infield(paving, brick, concrete, steel, zinc)
-	_build_service_yards(paving, brick, concrete, glass, steel, zinc)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 5294
-	# Small landscaped breaks between rail and buildings. Outer trees move
-	# the horizon away from the road while leaving the corner sightlines open.
-	for i in 24:
-		var angle := TAU * float(i) / 24.0
-		var radius := rng.randf_range(0.91, 1.10)
-		var at := Vector3(cos(angle) * 65.0 * radius, -0.05, sin(angle) * 77.0 * radius)
-		_tree(timber, foliage, leaf_dark, leaf_cards, at, rng.randf_range(4.7, 8.0))
-	for at: Vector3 in [Vector3(13, 0, -22), Vector3(-13, 0, -16), Vector3(11, 0, 22),
-			Vector3(-11.5, 0, 25), Vector3(4, 0, 30), Vector3(-8, 0, -29)]:
-		_tree(timber, foliage, leaf_dark, leaf_cards, at, rng.randf_range(3.9, 6.0))
-	for cluster: Vector3 in [Vector3(24, 0, 59), Vector3(-31, 0, -54),
-			Vector3(-41, 0, 41), Vector3(43, 0, -34), Vector3(37, 0, 54)]:
-		for tree in 4:
-			var angle := rng.randf() * TAU
-			var at := cluster + Vector3(cos(angle), 0.0, sin(angle)) * rng.randf_range(1.5, 5.0)
-			_tree(timber, foliage, leaf_dark, leaf_cards, at, rng.randf_range(4.2, 6.2))
-
-	_mesh(self, paving, _campus_finish("Exposed-aggregate paving", Color("#979182"), 2))
-	_mesh(self, brick, _campus_finish("Foundry running-bond brick", Color("#8e5342"), 3), true)
-	_mesh(self, concrete, _campus_finish("Inspection gallery stone", Color("#9e9688"), 4), true)
-	_mesh(self, glass, _campus_finish("Steel-window glazing", Color("#475d68"), 5))
-	_mesh(self, steel, _material("Oxidized structural steel", Color("#343e3c"), 0.53, 0.50))
-	_mesh(self, zinc, _material("Weathered standing-seam zinc", Color("#76887d"), 0.60, 0.55), true)
-	_mesh(self, timber, _material("Oiled timber and bark", Color("#675441"), 0.0, 0.86))
-	_mesh(self, foliage, _campus_finish("Sunlit crown", Color("#657c45"), 6))
-	_mesh(self, leaf_dark, _campus_finish("Shaded crown", Color("#445836"), 6))
+	for at: Vector3 in [Vector3(11, -0.05, -33), Vector3(-11, -0.05, -33),
+		Vector3(11, -0.05, 33), Vector3(-11, -0.05, 33), Vector3(26, -0.05, 54),
+		Vector3(-27, -0.05, 55), Vector3(30, -0.05, -54), Vector3(-31, -0.05, -52)]:
+		_tree(bark, foliage, leaf_dark, leaf_cards, at, 5.5 + absf(at.x) * 0.06)
+	_mesh(festival, bark, _material("Mall trees", Color("#6d5440"), 0.0, 0.82))
+	_mesh(festival, foliage, _campus_finish("Mall sunlit canopy", Color("#658449"), 6))
+	_mesh(festival, leaf_dark, _campus_finish("Mall shaded canopy", Color("#456139"), 6))
 	_build_leaf_cards(leaf_cards)
 
-	_sign(self, "FOUNDRY  /  PROVING LOOP", Vector3(38.57, 6.37, 0.0), -PI * 0.5, 0.37)
-	_sign(self, "INSPECTION GALLERY", Vector3(-38.55, 5.45, 2.0), PI * 0.5, 0.33)
+	var gate_at := Vector3(0.0, 0.0, -63.5)
+	_box(truss, gate_at + Vector3.UP * 4.2, Vector3(29.5, 1.34, 0.60))
+	for side: float in [-1.0, 1.0]:
+		_box(truss, gate_at + Vector3(side * 14.38, 2.0, 0.0), Vector3(0.74, 4.0, 0.74))
+		_box(gold, gate_at + Vector3(side * 11.85, 4.73, 0.34), Vector3(3.65, 0.18, 0.09))
+	_sign(festival, "ENGINEERING  MALL", gate_at + Vector3(0.0, 4.22, 0.33), 0.0, 0.74, Color("#fff0bb"))
+	var landing_at := Vector3(27.0, 0.0, 14.25)
+	_box(truss, landing_at + Vector3.UP * 6.80, Vector3(22.05, 1.48, 0.65))
+	for side: float in [-1.0, 1.0]:
+		_box(truss, landing_at + Vector3(side * 10.76, 3.1, 0.0), Vector3(0.53, 6.2, 0.65))
+		_box(gold, landing_at + Vector3(side * 7.60, 7.35, -0.38), Vector3(5.75, 0.19, 0.10))
+		_box(teal, landing_at + Vector3(side * 10.76, 4.0, -0.36), Vector3(0.26, 2.90, 0.10))
+	_sign(festival, "ENGINEERING  MALL", landing_at + Vector3(0.0, 6.75, -0.38), PI, 0.87, Color("#fff0bb"))
+	_mesh(festival, truss, _material("Festival frame", Color("#27333c"), 0.40, 0.58), true)
+	_mesh(festival, gold, _material("Gold pennants", Color("#e7b95e"), 0.05, 0.70))
+	_mesh(festival, teal, _material("Teal club tents", Color("#36979c"), 0.08, 0.74))
+	_mesh(festival, coral, _material("Coral club tents", Color("#bd6550"), 0.06, 0.74))
+	_mesh(festival, skin, _material("Crowd detail", Color("#c69068"), 0.0, 0.84))
 
 
-func _build_service_yards(paving: SurfaceTool, brick: SurfaceTool, concrete: SurfaceTool,
-	glass: SurfaceTool, steel: SurfaceTool, zinc: SurfaceTool) -> void:
-	# Survey and maintenance buildings give each end of the loop a different
-	# horizon. Their paved aprons start behind the existing guardrail.
-	_box(paving, Vector3(-13.0, -0.025, 66.5), Vector3(35.0, 0.13, 18.0))
-	_box(brick, Vector3(-18.0, 2.5, 70.0), Vector3(24.0, 5.0, 10.0))
-	_box(zinc, Vector3(-18.0, 5.09, 70.0), Vector3(24.7, 0.26, 10.6))
-	_box(concrete, Vector3(-18.0, 0.40, 64.97), Vector3(24.2, 0.84, 0.18))
-	for bay in 5:
-		var x := -28.2 + float(bay) * 5.0
-		_box(steel, Vector3(x, 3.36, 64.89), Vector3(3.32, 1.88, 0.14))
-		_box(glass, Vector3(x, 3.36, 64.80), Vector3(3.14, 1.70, 0.09))
-		_box(steel, Vector3(x, 3.36, 64.74), Vector3(0.09, 1.76, 0.10))
-	_box(brick, Vector3(-0.9, 1.68, 71.4), Vector3(10.2, 3.36, 7.0))
-	_box(zinc, Vector3(-0.9, 3.41, 71.4), Vector3(10.7, 0.22, 7.5))
-	_box(steel, Vector3(-1.0, 1.48, 67.86), Vector3(3.2, 2.88, 0.12))
-	_beam(steel, Vector3(-10.4, 5.25, 69.5), Vector3(-10.4, 6.6, 69.5), 0.36)
-	_box(zinc, Vector3(-10.4, 6.53, 69.5), Vector3(0.86, 0.19, 0.72))
-	_sign(self, "SURVEY LAB", Vector3(-18.0, 4.67, 64.87), PI, 0.28)
-
-	_box(paving, Vector3(9.0, -0.025, -65.6), Vector3(43.0, 0.13, 17.0))
-	_box(brick, Vector3(9.4, 2.45, -69.2), Vector3(33.8, 4.9, 8.3))
-	_box(concrete, Vector3(9.4, 4.89, -69.2), Vector3(34.0, 0.31, 8.47))
-	_box(zinc, Vector3(9.4, 5.11, -69.2), Vector3(34.7, 0.16, 8.7))
-	for bay in 4:
-		var x := -2.75 + float(bay) * 8.1
-		_box(steel, Vector3(x, 1.98, -64.98), Vector3(5.1, 3.87, 0.18))
-		_box(zinc, Vector3(x, 1.92, -64.87), Vector3(4.87, 3.68, 0.11))
-		for slat in 11:
-			_box(steel, Vector3(x, 0.39 + float(slat) * 0.31, -64.80), Vector3(4.82, 0.035, 0.036))
-		_box(concrete, Vector3(x - 2.72, 0.32, -64.30), Vector3(0.30, 0.70, 0.30))
-		_box(concrete, Vector3(x + 2.72, 0.32, -64.30), Vector3(0.30, 0.70, 0.30))
-	_sign(self, "TRACK MAINTENANCE", Vector3(9.4, 4.46, -64.93), 0.0, 0.31)
-
-
-func _build_infield(paving: SurfaceTool, brick: SurfaceTool, concrete: SurfaceTool,
-	steel: SurfaceTool, zinc: SurfaceTool) -> void:
-	_box(paving, Vector3(0.0, -0.025, 0.0), Vector3(27.0, 0.15, 19.5))
-	_box(concrete, Vector3(0.0, 0.27, 0.0), Vector3(13.9, 0.54, 10.5))
-	_box(brick, Vector3(0.0, 1.66, -4.95), Vector3(13.8, 2.48, 0.56))
-	for x: float in [-6.57, -2.19, 2.19, 6.57]:
-		for z: float in [-4.5, 4.5]:
-			_box(steel, Vector3(x, 2.44, z), Vector3(0.22, 4.84, 0.22))
-		_beam(steel, Vector3(x, 4.12, -5.35), Vector3(x, 5.2, 5.35), 0.22)
-	_quad(zinc, Vector3(-7.45, 4.21, -5.62), Vector3(7.45, 4.21, -5.62),
-		Vector3(7.45, 5.3, 5.62), Vector3(-7.45, 5.3, 5.62))
-	_beam(steel, Vector3(-7.45, 5.19, 5.62), Vector3(7.45, 5.19, 5.62), 0.16)
-	for x: float in [-10.5, 10.5]:
-		for z: float in [-6.3, 6.3]:
-			_box(concrete, Vector3(x, 0.24, z), Vector3(3.7, 0.49, 3.4))
+func _festival_flag(parent: Node3D, at: Vector3, index: int) -> void:
+	var flag := PlaneMesh.new()
+	flag.size = Vector2(1.15, 1.43)
+	flag.orientation = PlaneMesh.FACE_Z
+	flag.subdivide_width = 6
+	flag.subdivide_depth = 8
+	var fabric := ShaderMaterial.new()
+	fabric.shader = BANNER
+	fabric.set_shader_parameter("field", [Color("#233548"), Color("#75513f"), Color("#225653")][index % 3])
+	fabric.set_shader_parameter("phase", float(index) * 1.15)
+	var instance := MeshInstance3D.new()
+	instance.mesh = flag
+	instance.material_override = fabric
+	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	instance.position = at
+	parent.add_child(instance)
 
 
 func _tree(bark: SurfaceTool, leaves: SurfaceTool, shade: SurfaceTool,

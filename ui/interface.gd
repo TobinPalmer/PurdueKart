@@ -39,19 +39,22 @@ const PLAYER_TINTS := [GOLD, BLUE]
 const BOOST := Color("#99eed8")
 const MAP_PAPER := Color("#f6e9bf")
 const Kart := preload("res://racing/kart.gd")
+const BattleArena := preload("res://map/battle_arena.gd")
 const DriverRoster := preload("res://racing/driver_roster.gd")
 const KartCatalog := preload("res://racing/kart_catalog.gd")
 const RacerSelect := preload("res://ui/racer_select.gd")
 const ItemCatalog := preload("res://racing/item_catalog.gd")
-const HeldItem := preload("res://racing/held_item.gd")
+const RetroSprites := preload("res://ui/retro_sprites.gd")
+const RetroSurface := preload("res://ui/retro_surface.gd")
 const GraphicsQuality := preload("res://presentation.gd").Quality
-const GRAPHICS_NAMES := ["Performance", "Balanced", "High", "Ultra", "Kyle's Computer Mode"]
+const GRAPHICS_NAMES := ["Performance", "Balanced", "High", "Ultra", "Kyle's Computer Mode", "Retro Arcade"]
 const GRAPHICS_DESCRIPTIONS := [
 	"Lower 3D resolution and lighter shadows for slower GPUs.",
 	"Native 3D resolution with moderate shadows and shading.",
 	"Photographic surfaces and stronger shadow detail.",
 	"Full photographic materials and the highest supported lighting detail.",
 	"Low-resolution 3D with crisp pixels and a sharp HUD.",
+	"Pixel art and chiptunes with Forward+ ray-marched lighting.",
 ]
 const GRAPHICS_FEATURES := [
 	["shadows", "Shadows", "Directional shadows cast by the sun"],
@@ -127,8 +130,12 @@ var _page := ""
 var _heading_font := FontVariation.new()
 var _body_font := FontVariation.new()
 var _label_font := FontVariation.new()
+var _retro_heading_font := FontVariation.new()
 var _theme := Theme.new()
+var _retro_theme := Theme.new()
 var _backdrop_material := ShaderMaterial.new()
+var _retro_backdrop := ShaderMaterial.new()
+var _retro := false
 
 
 class RaceEffects extends Control:
@@ -252,14 +259,18 @@ func _effects(parent: Control, region: Rect2) -> RaceEffects:
 
 class CircuitArtwork extends Control:
 	var route: Array = []
+	var retro := false
 
 	func _draw() -> void:
 		var tile := Rect2(Vector2.ZERO, size)
-		var grid := Color("#d6c698")
-		draw_rect(tile, Color("#ecdfb4"))
+		var grid := Color("#426884") if retro else Color("#d6c698")
+		draw_rect(tile, Color("#162b47") if retro else Color("#ecdfb4"))
 		for x in range(0, int(size.x), 17):
 			for y in range(0, int(size.y), 17):
-				draw_circle(Vector2(x + 6, y + 6), 1.25, grid, true, -1.0, true)
+				if retro:
+					draw_rect(Rect2(x + 6, y + 6, 2, 2), grid)
+				else:
+					draw_circle(Vector2(x + 6, y + 6), 1.25, grid, true, -1.0, true)
 		if route.size() < 3:
 			return
 		var bounds := Rect2(Vector2(route[0][0], route[0][1]), Vector2.ZERO)
@@ -275,13 +286,17 @@ class CircuitArtwork extends Control:
 		var shadow := path.duplicate()
 		for i in shadow.size():
 			shadow[i] += Vector2(0, 4)
-		draw_polyline(shadow, Color("#ad9c70"), 15, true)
-		draw_polyline(path, Color("#192d26"), 18, true)
-		draw_polyline(path, Color("#4c6d5c"), 12, true)
-		draw_polyline(path, Color("#fff4c0"), 1.5, true)
+		draw_polyline(shadow, Color("#060e23") if retro else Color("#ad9c70"), 15, not retro)
+		draw_polyline(path, Color("#0a172a") if retro else Color("#192d26"), 18, not retro)
+		draw_polyline(path, Color("#315b77") if retro else Color("#4c6d5c"), 12, not retro)
+		draw_polyline(path, Color("#81e9f0") if retro else Color("#fff4c0"), 2 if retro else 1.5, not retro)
 		var checkpoint := path[0]
-		draw_circle(checkpoint, 13, INK, true, -1, true)
-		draw_circle(checkpoint, 10, GOLD, true, -1, true)
+		if retro:
+			draw_rect(Rect2(checkpoint - Vector2.ONE * 12, Vector2.ONE * 24), INK)
+			draw_rect(Rect2(checkpoint - Vector2.ONE * 9, Vector2.ONE * 18), GOLD)
+		else:
+			draw_circle(checkpoint, 13, INK, true, -1, true)
+			draw_circle(checkpoint, 10, GOLD, true, -1, true)
 		for row in range(2):
 			for col in range(2):
 				if (row + col) % 2 == 0:
@@ -291,6 +306,7 @@ class CircuitArtwork extends Control:
 class ShellAlert extends Control:
 	const DANGER := Color("#ff6266")
 	var kind := -1
+	var retro := false
 
 	func set_kind(value: int) -> void:
 		if value == kind:
@@ -307,7 +323,7 @@ class ShellAlert extends Control:
 		draw_circle(center + Vector2(0, 2), radius + 4.0, Color("#2a1118"), true, -1, true)
 		draw_circle(center, radius, Color("#521c2a"), true, -1, true)
 		draw_arc(center, radius, 0.0, TAU, 40, DANGER, 3.0, true)
-		var icon := HeldItem.icon_for(ItemField.MAP_ROLES[kind])
+		var icon := RetroSprites.item_icon(retro, ItemField.MAP_ROLES[kind])
 		var item_size := Vector2.ONE * (radius * 1.53)
 		draw_texture_rect(icon, Rect2(center - item_size / 2.0, item_size), false)
 		var tip := Vector2(center.x, size.y - 1.0)
@@ -330,6 +346,7 @@ class Minimap extends Control:
 	var local_index := 0
 	var human_count := 1
 	var _bounds: Rect2
+	var retro := false
 
 	func set_view(view: int, view_count: int, network_index: int) -> void:
 		local_index = network_index if network_index >= 0 else view
@@ -372,11 +389,15 @@ class Minimap extends Control:
 		return PLAYER_TINTS[index]
 
 	func _draw_marker(point: Vector2, radius: float, tint: Color) -> void:
+		if retro:
+			draw_rect(Rect2(point - Vector2.ONE * radius, Vector2.ONE * radius * 2.0), MARKER_OUTLINE)
+			draw_rect(Rect2(point - Vector2.ONE * (radius - 1.5), Vector2.ONE * (radius - 1.5) * 2.0), tint)
+			return
 		draw_circle(point, radius, MARKER_OUTLINE, true, -1, true)
 		draw_circle(point, radius - 1.5, tint, true, -1, true)
 
 	func _draw_item(point: Vector2, role: int, radius: float) -> void:
-		var icon := HeldItem.icon_for(role)
+		var icon := RetroSprites.item_icon(retro, role)
 		var tint: Color = ItemCatalog.PRESENTATION[role][1]
 		match role:
 			ItemCatalog.Role.RICOCHET: tint = Color("#6de48a")
@@ -414,8 +435,8 @@ class Minimap extends Control:
 		for point in route:
 			path.append(_fit_point(point))
 		path.append(path[0])
-		draw_polyline(path, Color("#343f36"), 8, true)
-		draw_polyline(path, Color("#b7b9a2"), 2, true)
+		draw_polyline(path, Color("#22334d") if retro else Color("#343f36"), 8, not retro)
+		draw_polyline(path, Color("#81bed4") if retro else Color("#b7b9a2"), 2, not retro)
 		for blast in blasts:
 			var center := _fit_point(Vector2(blast.x, blast.z))
 			var tint := Color("#85cbff") if int(blast.w) == ItemField.Kind.LEADER_SEEKER else Color("#ffc26a")
@@ -479,7 +500,16 @@ class Minimap extends Control:
 
 
 class StripeArtwork extends Control:
+	var retro := false
+
 	func _draw() -> void:
+		if retro:
+			for row in 4:
+				for column in 16:
+					if (row + column) % 2 == 0:
+						draw_rect(Rect2(column * 12 - row * 5, row * 12, 12, 12),
+							Color("#406988").lerp(Color("#152844"), float(column) / 16.0))
+			return
 		var stripe := Color("#314f40")
 		for i in range(12):
 			var offset := i * 18.0
@@ -490,9 +520,18 @@ class StripeArtwork extends Control:
 
 
 class TrackBand extends Control:
+	var retro := false
+
 	func _draw() -> void:
 		var w := size.x
 		var h := size.y
+		if retro:
+			draw_rect(Rect2(0, 0, w - h, h), GOLD)
+			draw_rect(Rect2(w - h, 0, h, h * 0.5), GOLD)
+			draw_rect(Rect2(0, h - 3, w - h, 3), Color("#b87633"))
+			for index in 5:
+				draw_rect(Rect2(w - h - 8 - index * 12, 2, 5, h - 5), Color("#fff2d163"))
+			return
 		var cut := minf(h * 0.55, 36.0)
 		var shape := PackedVector2Array([Vector2.ZERO, Vector2(w, 0), Vector2(w - cut, h), Vector2(0, h)])
 		draw_colored_polygon(shape, GOLD)
@@ -505,6 +544,7 @@ class TrackBand extends Control:
 
 func _track_band(parent: Control, bounds: Rect2) -> void:
 	var band := TrackBand.new()
+	band.retro = _retro
 	band.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	band.position = bounds.position
 	band.size = bounds.size
@@ -517,6 +557,7 @@ func _ready() -> void:
 	var backdrop_shader := Shader.new()
 	backdrop_shader.code = BACKDROP_SHADER
 	_backdrop_material.shader = backdrop_shader
+	_retro_backdrop.shader = preload("res://ui/retro_backdrop.gdshader")
 	var symbols := preload("res://ui/fonts/NotoSansSymbols2-UI.ttf")
 	_body_font.base_font = preload("res://ui/fonts/PlusJakartaSans.ttf")
 	_body_font.fallbacks = [symbols]
@@ -527,6 +568,9 @@ func _ready() -> void:
 	_label_font.fallbacks = _body_font.fallbacks
 	_label_font.variation_opentype = _body_font.variation_opentype
 	_label_font.opentype_features = {"tnum": 1}
+	_retro_heading_font.base_font = preload("res://ui/fonts/PixelifySans.ttf")
+	_retro_heading_font.variation_opentype = {"wght": 700}
+	_retro_heading_font.fallbacks = [_heading_font.base_font, symbols]
 	_build_theme()
 	_screen = Control.new()
 	_screen.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -621,12 +665,77 @@ func _build_theme() -> void:
 	focus.set_expand_margin_all(2)
 	_theme.set_stylebox("focus", "Button", focus)
 	_theme.set_stylebox("focus", "LineEdit", focus)
+	_retro_theme = _theme.duplicate()
+	for state in ["normal", "hover", "pressed", "disabled", "focus"]:
+		_retro_theme.set_stylebox(state, "Button", RetroSurface.new(_theme.get_stylebox(state, "Button")))
+	_retro_theme.set_stylebox("focus", "LineEdit", RetroSurface.new(focus))
+
+
+func _install_style(node: Control, state: String, source: StyleBoxFlat) -> void:
+	node.add_theme_stylebox_override(state, RetroSurface.new(source) if _retro else source)
+
+
+func _flat_style(node: Control, state: String) -> StyleBoxFlat:
+	var current := node.get_theme_stylebox(state)
+	return current.source if current is RetroSurface else current as StyleBoxFlat
+
+
+func _set_item_icon(icon: TextureRect, role: ItemCatalog.Role, item := "") -> void:
+	icon.set_meta("item_role", role)
+	icon.set_meta("item_name", item)
+	icon.texture = RetroSprites.item_icon(_retro, role, item)
+	icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if _retro else CanvasItem.TEXTURE_FILTER_PARENT_NODE
+
+
+func _set_display_heading(label: Label) -> void:
+	label.add_theme_font_override("font", _retro_heading_font if _retro else _heading_font)
+	var pixels: int = label.get_meta("heading_pixels")
+	if _retro:
+		pixels = label.get_meta("retro_heading_pixels", pixels)
+	label.add_theme_font_size_override("font_size", pixels)
+	if label.has_meta("retro_heading_position"):
+		label.position.x = label.get_meta("retro_heading_position") if _retro else label.get_meta("heading_position")
+
+
+func _use_skin(node: Control) -> void:
+	var states: Array[String]
+	if node is Button:
+		states = ["normal", "hover", "pressed", "disabled", "focus"]
+	elif node is LineEdit:
+		states = ["normal", "focus"]
+	elif node is Panel:
+		states = ["panel"]
+	for state in states:
+		if node.has_theme_stylebox_override(state):
+			_install_style(node, state, _flat_style(node, state))
+	if node is Label and node.has_meta("heading_pixels"):
+		_set_display_heading(node)
+	if node is ColorRect:
+		if node.name == "Background":
+			node.material = _retro_backdrop if _retro else _backdrop_material
+		if node.has_meta("theme_tint"):
+			var color: Color = node.get_meta("theme_tint")
+			node.color = RetroSurface.tint(color) if _retro else color
+	if node is TextureRect and node.has_meta("item_role"):
+		_set_item_icon(node, node.get_meta("item_role"), node.get_meta("item_name"))
+	if node is CircuitArtwork or node is Minimap or node is ShellAlert or node is TrackBand or node is StripeArtwork:
+		node.retro = _retro
+		node.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if _retro else CanvasItem.TEXTURE_FILTER_PARENT_NODE
+		node.queue_redraw()
+	for child in node.get_children():
+		if child is Control and not child.is_queued_for_deletion():
+			_use_skin(child)
 
 
 func _rect(parent: Control, bounds: Rect2, color: Color) -> ColorRect:
 	var node := ColorRect.new()
 	node.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	node.color = color
+	var retro_tint := RetroSurface.tint(color)
+	if retro_tint != color and color.v < 0.65:
+		node.set_meta("theme_tint", color)
+		node.color = retro_tint if _retro else color
+	else:
+		node.color = color
 	node.position = bounds.position
 	node.size = bounds.size
 	parent.add_child(node)
@@ -638,7 +747,7 @@ func _box(parent: Control, bounds: Rect2, color: Color, stroke := FRAME) -> Pane
 	node.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	node.position = bounds.position
 	node.size = bounds.size
-	node.add_theme_stylebox_override("panel", _style(color, stroke))
+	_install_style(node, "panel", _style(color, stroke))
 	parent.add_child(node)
 	return node
 
@@ -671,8 +780,12 @@ func _text(parent: Control, value: String, bounds: Rect2, pixels: int, color := 
 	node.size = bounds.size
 	node.text = value
 	node.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	node.add_theme_font_override("font", font if font else _body_font)
-	node.add_theme_font_size_override("font_size", pixels)
+	if font == _heading_font:
+		node.set_meta("heading_pixels", pixels)
+		_set_display_heading(node)
+	else:
+		node.add_theme_font_override("font", font if font else _body_font)
+		node.add_theme_font_size_override("font_size", pixels)
 	node.add_theme_color_override("font_color", color)
 	parent.add_child(node)
 	return node
@@ -686,14 +799,14 @@ func _button(parent: Control, value: String, bounds: Rect2, action: Callable, em
 	node.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	node.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	if emphasized:
-		node.add_theme_stylebox_override("normal", _button_style(GOLD, Color("#b7762b")))
-		node.add_theme_stylebox_override("hover", _button_style(Color("#ffe197"), Color("#c88c43")))
-		node.add_theme_stylebox_override("pressed", _button_style(Color("#eba943"), Color("#945c24"), true))
+		_install_style(node, "normal", _button_style(GOLD, Color("#b7762b")))
+		_install_style(node, "hover", _button_style(Color("#ffe197"), Color("#c88c43")))
+		_install_style(node, "pressed", _button_style(Color("#eba943"), Color("#945c24"), true))
 		for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]:
 			node.add_theme_color_override(state, INK)
 	else:
 		# Selection pages customize this style instance without changing other buttons.
-		node.add_theme_stylebox_override("normal", _theme.get_stylebox("normal", "Button").duplicate())
+		_install_style(node, "normal", _theme.get_stylebox("normal", "Button").duplicate())
 	node.pressed.connect(action)
 	parent.add_child(node)
 	return node
@@ -724,7 +837,7 @@ func _clear(page: String) -> void:
 	if page != "race":
 		var background := _rect(_content, _backdrop, INK)
 		background.name = "Background"
-		background.material = _backdrop_material
+		background.material = _retro_backdrop if _retro else _backdrop_material
 		background.z_index = -1
 	if previous_page != page and not previous_page.is_empty():
 		if is_instance_valid(_curtain):
@@ -769,9 +882,13 @@ func _render_menu(focus_name := "") -> void:
 	left.size = Vector2(568, 549)
 	left.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_page_surface.add_child(left)
-	_text(left, "CAMPUS", Rect2(0, 0, 258, 94), 78, PAPER, _heading_font)
+	var campus := _text(left, "CAMPUS", Rect2(0, 0, 258, 94), 78, PAPER, _heading_font)
 	var circuit := _text(left, "CIRCUIT", Rect2(246, 0, 305, 94), 78, GOLD, _heading_font)
-	for title in [circuit, left.get_child(0)]:
+	circuit.set_meta("heading_position", 246.0)
+	circuit.set_meta("retro_heading_position", 267.0)
+	for title in [campus, circuit]:
+		title.set_meta("retro_heading_pixels", 68)
+		_set_display_heading(title)
 		title.add_theme_color_override("font_shadow_color", Color("#102119"))
 		title.add_theme_constant_override("shadow_offset_x", 2)
 		title.add_theme_constant_override("shadow_offset_y", 5)
@@ -792,9 +909,9 @@ func _render_menu(focus_name := "") -> void:
 		choice.custom_minimum_size = Vector2(280, 41)
 		choice.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		for state in ["normal", "hover", "pressed"]:
-			var style := choice.get_theme_stylebox(state).duplicate() as StyleBoxFlat
+			var style := _flat_style(choice, state).duplicate() as StyleBoxFlat
 			style.content_margin_left = 13
-			choice.add_theme_stylebox_override(state, style)
+			_install_style(choice, state, style)
 		choice.accessibility_name = "%s, selected" % _titles[course] if selected else str(_titles[course])
 
 	var mode_y := 155.0 + maxi(2, ceili(courses.size() / 2.0)) * 47.0
@@ -882,7 +999,7 @@ func _build_course_ticket(frame: Vector2, outer: float) -> void:
 	_page_surface.add_child(right)
 	var ticket_bounds := Rect2(0, 0, 568, 421)
 	var ticket := _box(right, ticket_bounds, MAP_PAPER, Color("#252e22"))
-	var paper_style := ticket.get_theme_stylebox("panel") as StyleBoxFlat
+	var paper_style := _flat_style(ticket, "panel")
 	paper_style.set_border_width_all(3)
 	paper_style.set_corner_radius_all(19)
 	paper_style.shadow_color = Color("#101c14")
@@ -896,6 +1013,7 @@ func _build_course_ticket(frame: Vector2, outer: float) -> void:
 	var lap_label := _text(laps, "3 LAPS", Rect2(3, 0, 68, 62), 20, INK, _heading_font)
 	lap_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var artwork := CircuitArtwork.new()
+	artwork.retro = _retro
 	artwork.position = Vector2(20, 114)
 	artwork.size = Vector2(528, 281)
 	artwork.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -913,7 +1031,7 @@ func _build_menu_footer(frame: Vector2, outer: float) -> void:
 	var y := 1241.0 if _portrait_menu else 651.0
 	var width := frame.x - outer * 2
 	var footer := _box(_page_surface, Rect2(outer, y, width, 48 if not _portrait_menu else 62), GLASS)
-	var p1 := "WASD or Arrows  Drive     Space  Drift     E  Use / hold item     C  Look back"
+	var p1 := "WASD or Arrows  Drive     Space  Drift     U  Use / hold item     C  Look back"
 	var p2 := "Arrows  Drive     Shift  Drift     Enter  Use / hold item     /  Look back"
 	var hint := p1
 	if _players > 1:
@@ -1013,7 +1131,9 @@ func _host() -> void:
 
 
 func _battle_menu() -> void:
-	_modal("BATTLE MODES", hide_pause)
+	_modal("", hide_pause)
+	_text(_overlay, "BATTLE MODES", Rect2(417, 177, 446, 44), 42, GOLD, _heading_font)
+	_text(_overlay, BattleArena.TITLE, Rect2(417, 220, 446, 23), 16, MUTED)
 	var titles := ["Pennant Survival", "Checkpoint Sprint", "Token Rally"]
 	var details := ["Land hits and protect your shields", "Cross gates in order to score", "Collect gold tokens before time runs out"]
 	for mode in titles.size():
@@ -1040,10 +1160,10 @@ func _join_dialog() -> void:
 	address.placeholder_text = "For example, 192.168.1.20"
 	address.add_theme_font_override("font", _body_font)
 	address.add_theme_font_size_override("font_size", 21)
-	address.add_theme_stylebox_override("normal", _style(INK, FRAME))
+	_install_style(address, "normal", _style(INK, FRAME))
 	var focus := _style(Color.TRANSPARENT, GOLD)
 	focus.set_border_width_all(2)
-	address.add_theme_stylebox_override("focus", focus)
+	_install_style(address, "focus", focus)
 	_overlay.add_child(address)
 	var join := _button(_overlay, "JOIN RACE   →", Rect2(419, 373, 268, 52), _join.bind(address), true)
 	join.disabled = address.text.strip_edges().is_empty()
@@ -1188,7 +1308,7 @@ func _build_hud(player: int, players: int, viewport: Rect2, effects: RaceEffects
 		var coin_panel := _box(_content, coin_bounds, translucent)
 		_anchor_race(coin_panel, player, Vector2(0, 1))
 		var coin_icon := TextureRect.new()
-		coin_icon.texture = HeldItem.icon_for(ItemCatalog.Role.TOKEN)
+		_set_item_icon(coin_icon, ItemCatalog.Role.TOKEN)
 		coin_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		coin_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		coin_icon.position = Vector2(5, 7) if split else Vector2(7, 12)
@@ -1269,6 +1389,9 @@ func _build_hud(player: int, players: int, viewport: Rect2, effects: RaceEffects
 	_anchor_race(lane_panel, player, Vector2(0.5, 0))
 	lane_panel.hide()
 	var shell_alert := ShellAlert.new()
+	shell_alert.retro = _retro
+	if _retro:
+		shell_alert.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	shell_alert.size = Vector2.ONE * (42 if split else 54)
 	shell_alert.position = Vector2(center - shell_alert.size.x / 2.0, notice_bounds.position.y - shell_alert.size.y - 5.0)
 	shell_alert.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1293,6 +1416,9 @@ func _build_hud(player: int, players: int, viewport: Rect2, effects: RaceEffects
 	var map_panel := _box(_content, map_bounds, Color("#192b23cb"))
 	_anchor_race(map_panel, player, Vector2.ONE)
 	var minimap := Minimap.new()
+	minimap.retro = _retro
+	if _retro:
+		minimap.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	minimap.position = map_bounds.position
 	minimap.size = map_bounds.size
@@ -1311,7 +1437,7 @@ func _item_slot(bounds: Rect2, tint: Color, active: bool, split: bool) -> Dictio
 	bezel.corner_radius_top_left = 18 if split else 24
 	bezel.corner_radius_bottom_right = bezel.corner_radius_top_left
 	bezel.border_width_left = 3 if active else 1
-	panel.add_theme_stylebox_override("panel", bezel)
+	_install_style(panel, "panel", bezel)
 
 	var icon := TextureRect.new()
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1338,7 +1464,7 @@ func _item_slot(bounds: Rect2, tint: Color, active: bool, split: bool) -> Dictio
 	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var empty_key := _box(panel, Rect2(0, 0, 54 if split else 61, 25 if split else 30),
 		Color("#1c2e27c9"), Color(tint, 0.61))
-	var empty_style := empty_key.get_theme_stylebox("panel") as StyleBoxFlat
+	var empty_style := _flat_style(empty_key, "panel")
 	empty_style.set_corner_radius_all(8)
 	var empty_caption := _text(empty_key, caption.text, Rect2(Vector2.ZERO, empty_key.size),
 		12 if split else 13, tint, _label_font)
@@ -1367,7 +1493,7 @@ func _update_item_slot(slot: Dictionary, item: String, charges: int, use_time :=
 		var icon: TextureRect = slot.icon
 		if slot.tween != null:
 			slot.tween.kill()
-		icon.texture = HeldItem.icon_for(role, item)
+		_set_item_icon(icon, role, item)
 		_style_item_slot(slot, icon.texture != null)
 		slot.panel.tooltip_text = "" if role == ItemCatalog.Role.NONE else (
 			ItemCatalog.get_display_name(item) + "\n" + ItemCatalog.get_description(item))
@@ -1440,7 +1566,7 @@ func show_item_status(player: int, guard: float, obscured: float, stagger: float
 		indicators.append("TRAILING")
 	if fields.item.get("trailing", false) != trailing:
 		fields.item.trailing = trailing
-		var edge := fields.item.panel.get_theme_stylebox("panel") as StyleBoxFlat
+		var edge := _flat_style(fields.item.panel, "panel")
 		edge.border_color = BOOST if trailing else Color(fields.tint, 0.88)
 	if timers.y > 0.0:
 		indicators.append("SUPER STAR %ds" % ceili(timers.y / pace))
@@ -1638,7 +1764,7 @@ func _modal(title: String, cancel := Callable(), bounds := Rect2(384, 156, 512, 
 	shade.mouse_filter = Control.MOUSE_FILTER_STOP
 	_resize()
 	var frame := _box(_overlay, bounds, PANEL, Color("#a7b89c"))
-	var frame_style := frame.get_theme_stylebox("panel") as StyleBoxFlat
+	var frame_style := _flat_style(frame, "panel")
 	frame_style.set_corner_radius_all(20)
 	frame_style.set_border_width_all(3)
 	frame_style.shadow_color = Color("#091510cc")
@@ -1714,6 +1840,11 @@ func set_graphics_quality(value: int, features: Dictionary, supported: Dictionar
 	_graphics_features = features
 	_graphics_supported = supported
 	_graphics_custom = custom
+	var retro := value == GraphicsQuality.RETRO
+	if _retro != retro:
+		_retro = retro
+		_screen.theme = _retro_theme if retro else _theme
+		_use_skin(_screen)
 
 
 func _show_graphics(from_pause: bool, focus_key := "") -> void:
@@ -1722,11 +1853,12 @@ func _show_graphics(from_pause: bool, focus_key := "") -> void:
 	var top := 184 if pixelated else 72
 	_modal("GRAPHICS", _close_graphics, Rect2(202, top, 876, 352 if pixelated else 576))
 	var x := 237
+	var widths := [130, 103, 76, 78, 228, 151]
 	for quality: int in [GraphicsQuality.KYLE, GraphicsQuality.PERFORMANCE, GraphicsQuality.BALANCED,
-			GraphicsQuality.HIGH, GraphicsQuality.ULTRA]:
+			GraphicsQuality.HIGH, GraphicsQuality.ULTRA, GraphicsQuality.RETRO]:
 		var selected := quality == _graphics_quality
 		var caption: String = GRAPHICS_NAMES[quality]
-		var width := 246 if quality == GraphicsQuality.KYLE else 132
+		var width: int = widths[quality]
 		var row := _button(_overlay, caption, Rect2(x, top + 89, width, 40), _choose_graphics.bind(quality), selected)
 		x += width + 8
 		row.tooltip_text = GRAPHICS_DESCRIPTIONS[quality]
@@ -1757,6 +1889,11 @@ func _show_graphics(from_pause: bool, focus_key := "") -> void:
 		if focus_key == key and supported:
 			row.grab_focus()
 	var details: String = GRAPHICS_DESCRIPTIONS[_graphics_quality]
+	if _retro:
+		if _graphics_supported.get("ray_traced_contacts", false):
+			details = "Pixel art and chiptunes with Vulkan ray-traced kart shadows."
+		elif not _graphics_supported.get("global_illumination", false):
+			details = "Pixel art and chiptunes. Forward+ adds ray-marched lighting."
 	if _graphics_custom:
 		details = "Custom settings · Select the preset again to restore its defaults."
 	_text(_overlay, details, Rect2(237, 582, 620, 40), 16, MUTED)
@@ -1828,7 +1965,7 @@ func show_trial_results(lines: Array) -> void:
 
 
 func show_battle_results(lines: Array, title: String) -> void:
-	_show_results(lines, title.to_upper(), "FOUNDRY PROVING LOOP", "PLAY AGAIN")
+	_show_results(lines, title.to_upper(), BattleArena.TITLE.to_upper(), "PLAY AGAIN")
 
 func set_grand_prix_round(round_number: int, round_count: int) -> void:
 	var split := _hud.size() > 1
@@ -1973,6 +2110,7 @@ func _show_results(lines: Array, title: String, subtitle := "",
 	_text(_content, "CAMPUS CIRCUIT", Rect2(92, 29, 420, 32), 17, GOLD, _label_font)
 	_rect(_content, Rect2(52, 76, 1176, 1), FRAME)
 	var stripes := StripeArtwork.new()
+	stripes.retro = _retro
 	stripes.position = Vector2(1002, 123)
 	stripes.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_content.add_child(stripes)

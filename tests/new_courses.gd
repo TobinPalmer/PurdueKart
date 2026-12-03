@@ -1,12 +1,15 @@
 extends SceneTree
-## Standalone layout, scenery, and full-field driving smoke for the three new courses.
+## Verify road topology, landmarks, and a complete grid on both north campus courses.
 
-const NewCourses := preload("res://map/new_courses.gd")
+const Campus := preload("res://map/campus.gd")
+const CourseRoute := preload("res://map/course_route.gd")
+const NorthCourses := preload("res://map/north_campus_courses.gd")
 const Kart := preload("res://racing/kart.gd")
+
 var failures := 0
 
 
-func _initialize():
+func _initialize() -> void:
 	run.call_deferred()
 
 
@@ -16,70 +19,146 @@ func check(ok: bool, description: String) -> void:
 		failures += 1
 
 
-func run():
-	for slot in 3:
-		var scenery := Node3D.new()
-		root.add_child(scenery)
-		var data := NewCourses.make(slot)
-		NewCourses.decorate(slot, data, scenery)
-		var batches := scenery.find_children("*", "MultiMeshInstance3D", true, false).size()
-		check(batches > 6, "Expect themed scenery")
-		var route: PackedVector3Array = data.route
-		var widths: PackedFloat32Array = data.widths
-		var distances := PackedFloat32Array([0.0])
-		var minimum := INF
-		var maximum := -INF
-		var grade := 0.0
-		var plan := PackedVector2Array()
-		for i in route.size():
-			var next := (i + 1) % route.size()
-			var segment := route[i].distance_to(route[next])
-			distances.append(distances[-1] + segment)
-			plan.append(Vector2(route[i].x, route[i].z))
-			minimum = minf(minimum, route[i].y)
-			maximum = maxf(maximum, route[i].y)
-			grade = maxf(grade, absf(route[next].y - route[i].y) / segment)
-		check(widths.size() == route.size(), "Each road sample needs a width")
-		check(distances[-1] > 1000.0, "New lap should be at least a kilometer")
-		check(minimum <= -5.79 and maximum > 4.5 and grade < 0.46, "Course should use distinct but drivable vertical profiles")
-		check(data.devices.size() == (8 if slot == 0 else 7) and data.bank_spans.size() >= 3, "Course should have varied racing features")
-		for i in plan.size():
-			for j in range(i + 2, plan.size()):
-				if i == 0 and j == plan.size() - 1:
-					continue
-				var intersection = Geometry2D.segment_intersects_segment(plan[i], plan[(i + 1) % plan.size()], plan[j], plan[(j + 1) % plan.size()])
-				check(intersection == null, "New route centerline should not cross itself")
-		var field := Node3D.new()
-		root.add_child(field)
-		var karts: Array[Kart] = []
-		for i in 6:
-			var kart := Kart.new()
-			field.add_child(kart)
-			kart.setup(route, i, Color("#ffcc86"), true)
-			kart.configure_course(widths, data.devices, data.flight.y, 40.0, PackedFloat32Array(), data.lane_boosts)
-			kart.pickup_fractions = data.pickup_fractions
-			karts.append(kart)
-		var glided := {}
-		var hit_count := 0
-		var completed := 0
-		var snapshots: Array[float] = []
-		for frame in 240 * 60:
-			for kart in karts:
-				if kart.finished:
-					continue
-				kart.step(1.0 / 60.0, 0.0, 0.0, false, false, false)
-				if kart._gliding:
-					glided[kart] = true
-				hit_count += int(kart.wall_impact > 0.25)
-				if kart.finished:
-					completed += 1
-					snapshots.append(frame / 60.0)
-			Kart.resolve_contacts(karts)
-			if completed == 6:
-				break
-		print("%s %dm/lap %d samples, %d scenery batches, grade %.0f%%, %d finished %s, %d gliders, %d severe hits" %
-			[NewCourses.TITLES[slot], distances[-1], route.size(), batches, grade * 100.0, completed, snapshots, glided.size(), hit_count])
-		check(completed == 6 and glided.size() == 6, "Every kart finishes under the limit and hits its glider")
-		field.free()
-		scenery.free()
+func run() -> void:
+	var campus := Campus.new()
+	root.add_child(campus)
+	var titles := campus.titles
+	check(titles.size() == 8 and not Campus.is_course_selectable(2)
+		and titles.slice(3, 5) == NorthCourses.TITLES, "North Campus Cup keeps the existing central course IDs")
+	check(Campus.prix_lineup(3, titles.size()) == [3, 4], "The north campus venues race as a two-course cup")
+	for slot in NorthCourses.TITLES.size():
+		var course := Campus.NORTH_COURSE_START + slot
+		campus.build(course)
+		var scenery := campus.find_child("North campus race festival", true, false)
+		check(scenery != null, "Build the correct course-side district")
+		if scenery != null:
+			check(scenery.find_children("*", "MultiMeshInstance3D", false, false).size() > 12,
+				"The district has batched material and crowd detail")
+			var signs := scenery.find_children("*", "Label3D", true, false)
+			var words := []
+			for sign_node in signs:
+				words.append(sign_node.text)
+			if slot == NorthCourses.WILEY:
+				check(["WILEY HALL", "TARKINGTON HALL", "WILEY LIVE", "OWEN HALL", "RANKIN TRACK & FIELD"].all(
+					func(title): return title in words), "Residence halls, athletic grounds and the outdoor music stage are present")
+			else:
+				check(["BOWL ENTRY  •  GATE A", "EXIT  •  GATE B", "PURDUE FOOTBALL",
+					"MACKEY ARENA", "DRIVING PRACTICE"].all(func(title): return title in words),
+					"Ross–Ade has identifiable bowl gates, a home scoreboard, and stadium district landmarks")
+				check_grandstand(campus, scenery.stadium_spectators)
+		check(campus.crossing_sample >= 0 and campus.dynamic_sample >= 0 and campus.course_devices.size() >= 5,
+			"Each district has both live hazards and racing devices")
+		check_plan(campus.route, campus.route_widths)
+		if slot == NorthCourses.ROSS_ADE:
+			check_stadium(campus.route)
+		await physics_frame
+		check_surface(campus)
+		var finish := drive_grid(campus)
+		print("%s, %dm/lap, %d samples, grid finished %s" %
+			[titles[course], CourseRoute.distances(campus.route)[-1], campus.route.size(), finish])
+		await process_frame
+	campus.free()
 	quit(int(failures > 0))
+
+
+func check_plan(route: PackedVector3Array, widths: PackedFloat32Array) -> void:
+	check(route.size() > 150 and widths.size() == route.size(), "Enough samples to align the road, rails and kart route")
+	var plan := PackedVector2Array()
+	var grade := 0.0
+	var largest_gap := 0.0
+	for index in route.size():
+		var point := route[index]
+		var next := route[(index + 1) % route.size()]
+		var length := point.distance_to(next)
+		plan.append(Vector2(point.x, point.z))
+		grade = maxf(grade, absf(point.y - next.y) / length)
+		largest_gap = maxf(largest_gap, length)
+	check(grade < 0.32 and largest_gap < 4.8, "New courses keep drivable and continuous grades (%.2f, %.2f)" % [grade, largest_gap])
+	for index in plan.size():
+		for other in range(index + 2, plan.size()):
+			if index == 0 and other == plan.size() - 1:
+				continue
+			var intersection = Geometry2D.segment_intersects_segment(plan[index], plan[(index + 1) % plan.size()],
+				plan[other], plan[(other + 1) % plan.size()])
+			check(intersection == null, "Course centerline crosses itself at %d and %d" % [index, other])
+
+
+func check_stadium(route: PackedVector3Array) -> void:
+	var sides := [false, false, false, false]
+	var visited := [false, false]
+	var inside_count := 0
+	var outside_count := 0
+	for world in route:
+		var point := NorthCourses.stadium_plan(world / CourseRoute.WORLD_SCALE)
+		if NorthCourses.STADIUM_BOWL.has_point(point):
+			inside_count += 1
+			sides[0] = sides[0] or (point.x > 36 and absf(point.y) < 27)
+			sides[1] = sides[1] or (point.y < -68 and absf(point.x) < 17)
+			sides[2] = sides[2] or (point.x < -36 and absf(point.y) < 27)
+			sides[3] = sides[3] or (point.y > 55 and absf(point.x) < 30)
+		else:
+			outside_count += 1
+		visited[0] = visited[0] or point.distance_to(NorthCourses.STADIUM_ENTRY) < 3.5
+		visited[1] = visited[1] or point.distance_to(NorthCourses.STADIUM_EXIT) < 3.5
+	check(sides.all(func(side): return side) and visited.all(func(gate): return gate)
+		and inside_count > 80 and outside_count > 100,
+		"One lap visits all four inside stands, separate gates, and a substantial outdoor section")
+
+
+func check_grandstand(campus: Node3D, spectators: PackedVector3Array) -> void:
+	var scale_factor := CourseRoute.WORLD_SCALE
+	check(spectators.size() > 1000, "Keep a full stadium crowd outside the route")
+	var route: PackedVector3Array = campus.route
+	var widths: PackedFloat32Array = campus.route_widths
+	for spectator in spectators:
+		var plan := Vector2(spectator.x, spectator.z) * scale_factor
+		for index in route.size():
+			var next := (index + 1) % route.size()
+			var a := Vector2(route[index].x, route[index].z)
+			var b := Vector2(route[next].x, route[next].z)
+			var closest := Geometry2D.get_closest_point_to_segment(plan, a, b)
+			var radius := maxf(widths[index], widths[next]) + 0.50
+			if plan.distance_squared_to(closest) < radius * radius:
+				check(false, "Keep every grandstand spectator behind the lane rail")
+				return
+
+
+func check_surface(campus: Node3D) -> void:
+	var space := campus.get_world_3d().direct_space_state
+	var scale_factor := CourseRoute.WORLD_SCALE
+	var data: Dictionary = campus._course_data
+	for i in range(0, campus.route.size(), 4):
+		var next: int = (i + 1) % campus.route.size()
+		var at: Vector3 = campus.route[i].lerp(campus.route[next], 0.5)
+		var query := PhysicsRayQueryParameters3D.create(at + Vector3.UP, at + Vector3.DOWN, 1)
+		var hit := space.intersect_ray(query)
+		check(hit.has("position") and absf(hit.position.y - at.y) < 0.045,
+			"Each course centerline matches its collision surface at %d" % i)
+	check(is_equal_approx(data.widths[0] * scale_factor, campus.route_widths[0]),
+		"World simulation and authored rails use the same width")
+
+
+func drive_grid(campus: Node3D) -> Array[float]:
+	var field := Node3D.new()
+	root.add_child(field)
+	var karts: Array[Kart] = []
+	for i in range(Kart.RACE_GRID_SIZE):
+		var kart := Kart.new()
+		field.add_child(kart)
+		kart.setup(campus.route, i, Color("#ffcc86"), true)
+		kart.configure_course(campus.route_widths, campus.course_devices, -1, 0.0, campus.course_banks, campus.lane_boosts)
+		kart.pickup_fractions = campus.pickup_fractions
+		karts.append(kart)
+	var completed: Array[float] = []
+	for frame in 240 * 60:
+		for kart in karts:
+			if not kart.finished:
+				kart.step(1.0 / 60.0, 0.0, 0.0, false, false, false)
+				if kart.finished:
+					completed.append(frame / 60.0)
+		Kart.resolve_contacts(karts)
+		if completed.size() == karts.size():
+			break
+	check(completed.size() == karts.size(), "Every kart finishes under the limit")
+	field.free()
+	return completed

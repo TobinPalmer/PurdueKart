@@ -237,7 +237,7 @@ def feather(icon):
     icon.star(51, 44, 8, 3, GOLD, 4, None)
 
 
-def build_atlas():
+def build_atlas(retro=False):
     art = [
         mushroom, lambda icon: mushroom(icon, True), slipstream, grip, peel,
         lambda icon: puck(icon, "#4ab587", "#a4e5a7", "#286d66"),
@@ -245,22 +245,37 @@ def build_atlas():
         lambda icon: puck(icon, "#4d88d5", "#96d8ec", "#344d88", True),
         bomb, rocket, ink, lightning, super_star, fire, boomerang, plant, horn, eight, coin, ghost, feather,
     ]
-    atlas = Image.new("RGBA", (COLUMNS * CELL, 4 * CELL))
+    cell = 32 if retro else CELL
+    resampling = Image.Resampling.NEAREST if retro else Image.Resampling.LANCZOS
+    atlas = Image.new("RGBA", (COLUMNS * cell, 4 * cell))
     for i, draw in enumerate(art):
         icon = Icon()
         draw(icon)
-        atlas.paste(icon.image_cell(), (i % COLUMNS * CELL, i // COLUMNS * CELL))
+        atlas.paste(icon.image.resize((cell, cell), resampling), (i % COLUMNS * cell, i // COLUMNS * cell))
     for offset, single in enumerate((0, 4, 5, 6)):
-        x, y = single % COLUMNS * CELL, single // COLUMNS * CELL
-        image = atlas.crop((x, y, x + CELL, y + CELL))
-        stack = Image.new("RGBA", (CELL, CELL))
-        small = image.resize((56, 56), Image.Resampling.LANCZOS)
-        stack.alpha_composite(small, (0, 1))
-        stack.alpha_composite(small, (40, 1))
-        stack.alpha_composite(image.resize((73, 73), Image.Resampling.LANCZOS), (11, 22))
-        atlas.paste(stack, (offset * CELL, 3 * CELL))
+        x, y = single % COLUMNS * cell, single // COLUMNS * cell
+        image = atlas.crop((x, y, x + cell, y + cell))
+        stack = Image.new("RGBA", (cell, cell))
+        small_size = round(56 * cell / CELL)
+        front_size = round(73 * cell / CELL)
+        small = image.resize((small_size, small_size), resampling)
+        stack.alpha_composite(small, (0, round(cell / CELL)))
+        stack.alpha_composite(small, (cell - small_size, round(cell / CELL)))
+        stack.alpha_composite(image.resize((front_size, front_size), resampling),
+                              (round(11 * cell / CELL), round(22 * cell / CELL)))
+        atlas.paste(stack, (offset * cell, 3 * cell))
     return atlas
 
 
+def panel_grain():
+    texture = Image.new("RGBA", (8, 8))
+    for point, alpha in [((0, 0), 32), ((4, 4), 30), ((2, 6), 25), ((6, 2), 23), ((1, 3), 21), ((5, 7), 18)]:
+        texture.putpixel(point, (214, 231, 255, alpha))
+    return texture
+
+
 if __name__ == "__main__":
-    build_atlas().save(Path(__file__).resolve().parent.parent / "campus-item-icons.png", optimize=True)
+    destination = Path(__file__).resolve().parent.parent
+    build_atlas().save(destination / "campus-item-icons.png", optimize=True)
+    build_atlas(retro=True).save(destination / "retro-item-icons.png", optimize=True)
+    panel_grain().save(destination / "retro-panel-grain.png", optimize=True)

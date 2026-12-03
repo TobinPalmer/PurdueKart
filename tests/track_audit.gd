@@ -30,12 +30,14 @@ func run() -> void:
 	game.set_engine_class(cc)
 	var runs := []
 	for course in game.campus.titles.size():
+		if not game.campus.is_course_selectable(course):
+			continue
 		var first_failure := failures.size()
 		var title: String = game.campus.titles[course]
 		print("Auditing ", title, " (seed ", args[1], ")")
 		seed(args[1].to_int())
-		# Use Grand Prix rules so all 12 karts can finish. A private lineup
-		# audits the course by ID even when it is hidden from public cups.
+		# Use Grand Prix rules so all 12 karts can finish. Repeat the selected
+		# course in an internal lineup to keep the audit independent.
 		if not game._championship.start([course, course], range(Kart.RACE_GRID_SIZE), game.campus.titles.size()):
 			check(false, title, "could not create the audit race")
 			continue

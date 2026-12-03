@@ -3,6 +3,7 @@ extends SceneTree
 
 const Campus := preload("res://map/campus.gd")
 const Interface := preload("res://ui/interface.gd")
+const Presentation := preload("res://presentation.gd")
 const DriverRoster := preload("res://racing/driver_roster.gd")
 const KartCatalog := preload("res://racing/kart_catalog.gd")
 const SIZES := [Vector2i(1280, 720), Vector2i(2560, 1080), Vector2i(1080, 2340)]
@@ -99,11 +100,47 @@ func _run() -> void:
 	await process_frame
 	_check_focus(viewport, ui._content, "results")
 	_check_controls_fit(viewport, ui._content, "results")
+	await _check_retro_skin(viewport, ui)
 	viewport.queue_free()
 	await process_frame
 	if _failures == 0:
 		print("Interface focus and viewport layout passed at desktop, ultrawide, and portrait sizes")
 	quit(int(_failures > 0))
+
+
+func _check_retro_skin(viewport: SubViewport, ui: CanvasLayer) -> void:
+	var campus := Campus.new()
+	ui.show_menu(campus.titles)
+	campus.free()
+	ui.graphics_quality_requested.connect(func(quality: int) -> void:
+		ui.set_graphics_quality(quality, Presentation.new().get_feature_defaults(quality), {}, false))
+	ui._show_graphics(false)
+	for child in ui._overlay.get_children():
+		if child is Button and child.text == "Retro Arcade":
+			child.pressed.emit()
+			break
+	_check(ui._retro, "Graphics can select Retro Arcade")
+	_check_focus(viewport, ui._overlay, "retro graphics")
+	_check_controls_fit(viewport, ui._overlay, "retro graphics")
+	ui.hide_pause()
+	ui._choose_players(2)
+	ui._show_drivers(0)
+	await process_frame
+	_check_focus(viewport, ui._overlay, "retro racer setup")
+	ui.hide_pause()
+
+	ui.show_race(2)
+	for fields in ui._hud:
+		ui._update_item_slot(fields.item, "Turbo Trio", 3)
+		_check(fields.item.icon.texture.atlas.resource_path.ends_with("/retro-item-icons.png"),
+			"Both drivers have pixel item icons")
+		_check(fields.item.panel.get_theme_stylebox("panel") is Interface.RetroSurface,
+			"Both drivers have retro item bezels")
+	ui.set_graphics_quality(Presentation.Quality.BALANCED, {}, {}, false)
+	for fields in ui._hud:
+		_check(fields.item.icon.texture.atlas.resource_path.ends_with("/campus-item-icons.png"),
+			"Returning to a standard preset updates equipped item art")
+		_check(fields.item.count.text == "×3", "Preset changes preserve live HUD state")
 
 
 func _joypad_press(viewport: SubViewport, button: JoyButton) -> void:

@@ -110,6 +110,10 @@ func _build_preview() -> void:
 	var container := SubViewportContainer.new()
 	container.position = PREVIEW_RECT.position
 	container.size = PREVIEW_RECT.size
+	if _ui._retro:
+		container.stretch = true
+		container.stretch_shrink = 2
+		container.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	container.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(container)
 	_viewport = SubViewport.new()
@@ -123,7 +127,7 @@ func _build_preview() -> void:
 	var world := WorldEnvironment.new()
 	var environment := Environment.new()
 	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = Color("#242b27")
+	environment.background_color = Color("#1c3253") if _ui._retro else Color("#242b27")
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = Color("#cecfdf")
 	environment.ambient_light_energy = 0.58
@@ -141,7 +145,7 @@ func _build_preview() -> void:
 	platform.position.y = -0.09
 	platform.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var concrete := StandardMaterial3D.new()
-	concrete.albedo_color = Color("#454d45")
+	concrete.albedo_color = Color("#416587") if _ui._retro else Color("#454d45")
 	concrete.roughness = 0.86
 	platform.material_override = concrete
 	_viewport.add_child(platform)
@@ -196,7 +200,7 @@ func _refresh() -> void:
 	_options = _profile.get_catalog(CATEGORIES[_category])
 	for category in _tabs.size():
 		var color: Color = _ui.GOLD if category == _category else _ui.FRAME
-		_tabs[category].get_theme_stylebox("normal").border_color = color
+		_ui._flat_style(_tabs[category], "normal").border_color = color
 		_tabs[category].add_theme_color_override("font_color", _ui.GOLD if category == _category else _ui.PAPER)
 	for index in _rows.size():
 		var row := _rows[index]

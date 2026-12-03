@@ -18,6 +18,8 @@ const DriverRoster := preload("res://racing/driver_roster.gd")
 const KartCatalog := preload("res://racing/kart_catalog.gd")
 const ItemField := preload("res://racing/item_field.gd")
 const DEFAULT_PORT := 24680
+# Both peers must resolve the same numeric course IDs to the same route.
+const COURSE_ROSTER_VERSION := "campus-circuit/north-campus-1"
 const JOIN_TIMEOUT_MS := 8000
 const SNAPSHOT_INTERVAL := 1.0 / 24.0
 const COIN_STATE_INTERVAL := 0.10
@@ -67,6 +69,11 @@ var _remote_trick := false
 
 func _ready() -> void:
 	set_process(false)
+	var scene_multiplayer := multiplayer as SceneMultiplayer
+	scene_multiplayer.auth_callback = _check_course_roster
+	scene_multiplayer.auth_timeout = 3.0
+	scene_multiplayer.peer_authenticating.connect(_send_course_roster)
+	scene_multiplayer.peer_authentication_failed.connect(_on_course_roster_failed)
 	multiplayer.peer_connected.connect(_on_peer_connected)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 	multiplayer.connected_to_server.connect(_on_connected_to_server)
@@ -429,6 +436,28 @@ func _reset_race_streams() -> void:
 	_sent_item_held = false
 	_sent_cancel_item = false
 	_remote_trick = false
+
+
+func _send_course_roster(peer_id: int) -> void:
+	var scene_multiplayer := multiplayer as SceneMultiplayer
+	scene_multiplayer.send_auth(peer_id, COURSE_ROSTER_VERSION.to_utf8_buffer())
+
+
+func _check_course_roster(peer_id: int, data: PackedByteArray) -> void:
+	var scene_multiplayer := multiplayer as SceneMultiplayer
+	if data == COURSE_ROSTER_VERSION.to_utf8_buffer():
+		scene_multiplayer.complete_auth(peer_id)
+	else:
+		scene_multiplayer.disconnect_peer(peer_id)
+		_on_course_roster_failed(peer_id)
+
+
+func _on_course_roster_failed(_peer_id: int) -> void:
+	if is_client:
+		close()
+		connection_changed.emit(false, "Incompatible course roster. Use the same build as the host.")
+	elif is_host:
+		connection_changed.emit(false, "Player 2 needs the same build as the host.")
 
 
 func _on_peer_connected(peer_id: int) -> void:

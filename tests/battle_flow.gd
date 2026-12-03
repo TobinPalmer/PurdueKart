@@ -31,6 +31,10 @@ func _run() -> void:
 			if game.state == "results":
 				break
 		_check(game.state == "results", "Battle reaches a classification")
+		var arena_named := false
+		for label: Label in game.ui._content.find_children("*", "Label", false, false):
+			arena_named = arena_named or label.text == Battle.Arena.TITLE.to_upper()
+		_check(arena_named, "Battle results display the active arena title")
 		var order: Array = game.battle.rules.get_standings()
 		_check(order[0].points > 0, "%s awards points to a driving kart" % Battle.TITLES[mode])
 		game.ui.restart_requested.emit()
@@ -40,7 +44,7 @@ func _run() -> void:
 		_check(game.state == "menu" and game.campus.visible and not game.battle.visible, "Menu restores campus")
 		await process_frame
 	game.queue_free()
-	await process_frame
+	await create_timer(0.15).timeout
 	if _errors == 0:
 		print("Battle flow checks passed")
 	quit(int(_errors > 0))
@@ -48,6 +52,10 @@ func _run() -> void:
 
 func _check_scaled_layout(battle: Node3D) -> void:
 	var arena: Node3D = battle.arena
+	var fountain := arena.get_node_or_null("EngineeringFountain/FountainSpray")
+	var landmarks := arena.get_node_or_null("EngineeringMallLandmarks")
+	_check(fountain is GPUParticles3D and landmarks != null and landmarks.get_child_count() > 0,
+		"Battle assembles the Engineering Fountain and its surrounding campus buildings")
 	var lane_scale := Battle.CourseRoute.WORLD_SCALE
 	var road_point: Vector3 = arena.route[1]
 	var ray := PhysicsRayQueryParameters3D.create(road_point + Vector3.UP,

@@ -1,6 +1,8 @@
 extends Node3D
 ## Full-size racing rocket with a machined nose, team-color fairing, and a twin-color exhaust.
 
+const ItemFinish := preload("res://racing/item_finish.gd")
+
 var _exhaust: Node3D
 var _age := 0.0
 
@@ -52,15 +54,8 @@ func animate(dt: float, lean: float) -> void:
 	_exhaust.scale = Vector3(1.05 - flicker * 0.08, 1.05 - flicker * 0.08, flicker)
 
 
-static func _material(tint: Color, metal: float, roughness: float, emission := 0.0) -> StandardMaterial3D:
-	var material := StandardMaterial3D.new()
-	material.albedo_color = tint
-	material.metallic = metal
-	material.roughness = roughness
-	material.emission_enabled = emission > 0.0
-	material.emission = tint
-	material.emission_energy_multiplier = emission
-	return material
+static func _material(tint: Color, metal: float, roughness: float, emission := 0.0) -> ShaderMaterial:
+	return ItemFinish.make(tint, metal, roughness, tint, emission)
 
 
 static func _part(parent: Node3D, mesh: Mesh, material: Material, at: Vector3) -> MeshInstance3D:
