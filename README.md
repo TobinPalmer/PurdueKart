@@ -82,15 +82,15 @@ All courses run three laps. The courses and battle arena use a more compact scal
 | --- | ---: | --- |
 | Bell Tower Circuit | 1,023 m | WALC atrium, boiler loading yard, steam tunnel |
 | Union Run | 951 m | Stewart Center foyer, Purdue Memorial Union arcade, lantern garden |
-| Wiley Hall Block Party | 597 m | Wiley and Tarkington residence halls, student booths, lawn stage, service crossing |
-| Ross–Ade Stadium | 1,023 m | Tailgate plaza, stadium approach, full interior seating loop, field scoreboard |
+| Wiley Hall Block Party | 506 m | Boost ramps onto the Tarkington and Wiley roofs, courtyard skybridge, rooftop watch parties, dining plaza |
+| Ross–Ade Stadium | 1,033 m | Tailgate slalom, ticket plaza, separate stadium gates, full interior seating loop and field warmups |
 | Atrium Dash | 460 m | WALC reading atrium, rising east sweep, Bell Tower return |
 | Stewart Switchback | 357 m | Stewart Center gallery hairpin, Memorial Mall S-bends |
 | Union After Hours | 499 m | PMU’s stained-glass arcade at dusk, banked bend, Grant Street trick crest |
 
 Cyan edge strips mark magnetic banks. A kart-to-kart bump on the bank gives both drivers a short boost. Narrow speed strips reward lining up on the correct side of the track. Watch for marked service crossings where vehicles move across the driving line. On Indoor Cup and North Campus Cup courses, the green boost lane swaps sides every 3.5 race seconds. The HUD arrow predicts which side will be active when you reach the pad at your current speed. Drive over the lit chevrons to earn one boost per lap.
 
-Track coins give a small speed kick and raise normal top speed by 0.12 m/s each, up to 5% with ten. The HUD shows your count. Hard hits and recovery cost up to three coins, while track pickups respawn after 24 seconds. Ground coins appear in pairs along alternating sides of the road. A Coin from an item box adds one coin. Time Trial also uses track coins. Battle keeps its own scoring. The widened courses use new records. Older times and ghosts stay in the save file.
+Track coins give a small speed kick and raise normal top speed by 0.12 m/s each, up to 5% with ten. The HUD shows your count. Hard hits and recovery cost up to three coins, while track pickups respawn after 24 seconds. Ground coins appear in pairs along alternating sides of the road. A Coin from an item box adds one coin. Time Trial also uses track coins. Battle keeps its own scoring. The redesigned North Campus routes have separate records. Earlier times and ghosts stay in the save file.
 
 ### Campus interior projects
 

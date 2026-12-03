@@ -2,6 +2,7 @@ extends SceneTree
 ## Verify road topology, landmarks, and a complete grid on both north campus courses.
 
 const Campus := preload("res://map/campus.gd")
+const CourseFeatures := preload("res://map/course_features.gd")
 const CourseRoute := preload("res://map/course_route.gd")
 const NorthCourses := preload("res://map/north_campus_courses.gd")
 const Kart := preload("res://racing/kart.gd")
@@ -49,10 +50,15 @@ func run() -> void:
 		check(campus.crossing_sample >= 0 and campus.dynamic_sample >= 0 and campus.course_devices.size() >= 5,
 			"Each district has both live hazards and racing devices")
 		check_plan(campus.route, campus.route_widths)
-		if slot == NorthCourses.ROSS_ADE:
+		check_straightaways(campus.route)
+		if slot == NorthCourses.WILEY:
+			check_rooftops(campus)
+		else:
 			check_stadium(campus.route)
 		await physics_frame
 		check_surface(campus)
+		if slot == NorthCourses.WILEY:
+			check_roof_recovery(campus)
 		var finish := drive_grid(campus)
 		print("%s, %dm/lap, %d samples, grid finished %s" %
 			[titles[course], CourseRoute.distances(campus.route)[-1], campus.route.size(), finish])
@@ -81,6 +87,73 @@ func check_plan(route: PackedVector3Array, widths: PackedFloat32Array) -> void:
 			var intersection = Geometry2D.segment_intersects_segment(plan[index], plan[(index + 1) % plan.size()],
 				plan[other], plan[(other + 1) % plan.size()])
 			check(intersection == null, "Course centerline crosses itself at %d and %d" % [index, other])
+
+
+func check_straightaways(route: PackedVector3Array) -> void:
+	var anchor := Vector2.ZERO
+	var length := 0.0
+	var longest := 0.0
+	# Pass the start stripe twice so a straight that wraps the lap is counted.
+	for sample in route.size() * 2:
+		var index := sample % route.size()
+		var edge := route[(index + 1) % route.size()] - route[index]
+		var plan := Vector2(edge.x, edge.z)
+		if anchor == Vector2.ZERO or absf(anchor.angle_to(plan)) > deg_to_rad(10.0):
+			anchor = plan
+			length = 0.0
+		length += plan.length()
+		longest = maxf(length, longest)
+	check(longest < 48.0, "North Campus breaks up long straights (longest straight %.1f m)" % longest)
+
+
+func check_rooftops(campus: Campus) -> void:
+	var data: Dictionary = campus._course_data
+	var route: PackedVector3Array = data.route
+	var roof_sections: Array = data.roof_sections
+	check(roof_sections.size() == 2 and not data.viaduct_spans.is_empty()
+		and campus.find_child("Viaduct deck", true, false) != null, "The elevated track has two residence roofs and a skybridge")
+	for roof: Rect2 in roof_sections:
+		var distance := 0.0
+		for index in route.size():
+			var a := route[index]
+			var b := route[(index + 1) % route.size()]
+			var mid := a.lerp(b, 0.5)
+			if mid.y > 10.5 and roof.has_point(Vector2(mid.x, mid.z)):
+				distance += a.distance_to(b) * CourseRoute.WORLD_SCALE
+		check(distance > 24.0, "A substantial driveable section runs on each residence roof")
+	var climb_boosts := 0
+	for device: Vector2i in data.devices:
+		if device.y != CourseFeatures.Device.BOOST or data.lane_boosts.has(device.x):
+			continue
+		var after := route[mini(route.size() - 1, device.x + 5)]
+		if after.y - route[device.x].y > 1.0:
+			climb_boosts += 1
+	check(climb_boosts >= 2, "Two full-width boost pads feed the rooftop approach")
+
+
+func check_roof_recovery(campus: Campus) -> void:
+	var kart := Kart.new()
+	root.add_child(kart)
+	kart.setup(campus.route, 0, Color.GOLD, false)
+	kart.configure_course(campus.route_widths, campus.course_devices, -1, 0.0, campus.course_banks, campus.lane_boosts)
+	for roof: Rect2 in campus._course_data.roof_sections:
+		var roof_center := roof.get_center() * CourseRoute.WORLD_SCALE
+		var best := INF
+		var sample := -1
+		for i in campus.route.size():
+			var at := campus.route[i]
+			var distance := Vector2(at.x, at.z).distance_squared_to(roof_center)
+			if at.y > 9.4 and distance < best:
+				sample = i
+				best = distance
+		check(sample >= 0, "A roof has a valid recovery sample")
+		if sample < 0:
+			continue
+		kart._recovery_progress = kart._distances[sample]
+		kart._recover()
+		var at := kart.position / CourseRoute.WORLD_SCALE
+		check(at.y > 10.5 and roof.has_point(Vector2(at.x, at.z)), "Recovery on the roof stays on the elevated track")
+	kart.free()
 
 
 func check_stadium(route: PackedVector3Array) -> void:
@@ -127,7 +200,7 @@ func check_surface(campus: Node3D) -> void:
 	var space := campus.get_world_3d().direct_space_state
 	var scale_factor := CourseRoute.WORLD_SCALE
 	var data: Dictionary = campus._course_data
-	for i in range(0, campus.route.size(), 4):
+	for i in campus.route.size():
 		var next: int = (i + 1) % campus.route.size()
 		var at: Vector3 = campus.route[i].lerp(campus.route[next], 0.5)
 		var query := PhysicsRayQueryParameters3D.create(at + Vector3.UP, at + Vector3.DOWN, 1)

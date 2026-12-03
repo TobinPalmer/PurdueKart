@@ -37,6 +37,8 @@ var _seed := RandomNumberGenerator.new()
 var _stage_axis := Vector3.ZERO
 var _stage_origin := Vector3.ZERO
 var _score: Label3D
+var _warmup_runners: Array[Node3D] = []
+var _warmup_lane := Transform3D.IDENTITY
 var _clock := 0.0
 
 
@@ -96,6 +98,20 @@ func _process(delta: float) -> void:
 		var item := int(_clock / 4.0) % GAME_TICKER.size()
 		if _score.text != GAME_TICKER[item]:
 			_score.text = GAME_TICKER[item]
+	for index in _warmup_runners.size():
+		var lane := float(index % 3) - 1.0
+		var sideline := -1.0 if index < 3 else 1.0
+		var phase := _clock * 0.63 + lane * 0.77 + sideline * 0.82
+		var stride := sin(phase)
+		var gait := sin(_clock * 9.0 + index)
+		var at := Vector3(sideline * (21.1 - 1.3 * lane), absf(gait) * 0.13,
+			lane * 10.5 + 9.4 * stride)
+		var heading := 0.0 if cos(phase) < 0.0 else PI
+		var runner := _warmup_runners[index]
+		runner.transform = _warmup_lane * Transform3D(Basis(Vector3.UP, heading), at)
+		for limb in 4:
+			var rig := runner.get_child(limb + 3) as Node3D
+			rig.rotation.x = gait * (0.46 if limb in [0, 3] else -0.46)
 	for index in _shelf_nodes.size():
 		var bar := _shelf_nodes[index]
 		var beat := 0.22 + 0.76 * absf(sin(_clock * (6.0 + index * 0.13) + index * 0.74))
@@ -116,15 +132,87 @@ func _wiley(data: Dictionary) -> void:
 		_tree(Vector3(-349.0, 0.0, -122.0 - index * 31.0), float((index + 1) % 3) * 0.85)
 	_wiley_stage()
 	_residential_district()
-	# Keep each cluster in sight for a whole approach and give the outside
-	# plazas distinct color, signs, crowd poses, and trackside lighting.
-	_course_market(data, Vector2(-433.5, -236), -1.0, "TARKINGTON ROW", "gold", 3)
-	_course_market(data, Vector2(-392, -294), -1.0, "RES HALL RADIO", "jade", 3)
-	_course_market(data, Vector2(-341, -133), -1.0, "CLUB FAIR", "lavender", 4)
-	_course_market(data, Vector2(-394, -78), 1.0, "WILEY DINING", "orange", 3)
-	_course_market(data, Vector2(-480, -80), -1.0, "MOVE-IN MIX", "red", 2)
-	_gantry(data, Vector2(-341, -190), "TARKINGTON DRIVE", "jade")
-	_gantry(data, Vector2(-388, -78), "WILEY HALL", "gold")
+	_wiley_viaduct(data)
+	_skybridge_lights(_track_frame(data, Vector2(-381, -207)), "RESIDENCE SKYBRIDGE")
+	_roof_watch_party(Vector3(-385, 9.83, -234), "RES HALL RADIO", "jade", Vector3.RIGHT)
+	_roof_watch_party(Vector3(-385, 9.83, -149), "WILEY ROOF GARDEN", "lavender", Vector3.LEFT)
+	_course_market(data, Vector2(-434, -227), -1.0, "TARKINGTON ROW", "gold", 3)
+	_course_market(data, Vector2(-427, -262), 1.0, "CLUB FAIR", "lavender", 2)
+	_course_market(data, Vector2(-487, -118), -1.0, "WILEY DINING", "orange", 3)
+	_course_market(data, Vector2(-452, -150), -1.0, "MOVE-IN MIX", "red", 2)
+	_gantry(data, Vector2(-432, -254), "STADIUM AVE LAUNCH", "gold")
+	_gantry(data, Vector2(-361, -254), "TARKINGTON SKY DECK", "jade")
+	_gantry(data, Vector2(-411, -163), "WILEY ROOFTOP", "gold")
+
+
+func _wiley_viaduct(data: Dictionary) -> void:
+	var route: PackedVector3Array = data.route
+	var roof_rects: Array = data.roof_sections
+	var span: Vector2i = data.viaduct_spans.front()
+	for index in range(span.x, span.y):
+		var a := route[index]
+		var b := route[index + 1]
+		var center := a.lerp(b, 0.5)
+		var plan := Vector2(center.x, center.z)
+		if center.y < 0.75 or roof_rects.any(func(roof: Rect2): return roof.grow(0.6).has_point(plan)):
+			continue
+		var forward := a.direction_to(b)
+		var basis := Basis.looking_at(forward)
+		var cross := data.sides[index] as Vector3
+		var beam_at := center - Vector3.UP * 0.85
+		for edge: float in [-1.0, 1.0]:
+			var side_at := beam_at + cross * edge * 3.35
+			_lump(Transform3D.IDENTITY, "iron", side_at, Vector3(0.36, 0.61, a.distance_to(b) + 0.20), basis)
+			_lump(Transform3D.IDENTITY, "gold", side_at - Vector3.UP * 0.19,
+				Vector3(0.38, 0.07, a.distance_to(b) + 0.10), basis)
+		if index % 3 != 0:
+			continue
+		var pier_height := center.y - 1.03
+		if pier_height <= 0.4:
+			continue
+		var pier := Transform3D(Basis.looking_at(forward.slide(Vector3.UP).normalized()),
+			Vector3(center.x, 0.0, center.z))
+		_lump(pier, "concrete", Vector3(0, minf(0.36, pier_height * 0.4), 0), Vector3(3.1, minf(0.72, pier_height), 3.20))
+		_lump(pier, "concrete", Vector3(0, pier_height * 0.5, 0), Vector3(1.82, pier_height, 1.66))
+		_lump(pier, "iron", Vector3(0, pier_height, 0), Vector3(8.2, 0.58, 1.20))
+		for edge: float in [-1.0, 1.0]:
+			_lump(pier, "amber lamp", Vector3(edge * 3.60, pier_height - 0.34, 0), Vector3(0.44, 0.16, 0.58))
+
+
+func _skybridge_lights(frame: Transform3D, title: String) -> void:
+	for edge: float in [-1.0, 1.0]:
+		for row: float in [-4.9, 4.9]:
+			_lump(frame, "iron", Vector3(edge * 6.35, 2.88, row), Vector3(0.28, 5.76, 0.29))
+			_lump(frame, "gold", Vector3(edge * 6.35, 5.72, row), Vector3(0.41, 0.24, 0.43))
+		_lump(frame, "iron", Vector3(edge * 6.35, 5.57, 0), Vector3(0.24, 0.28, 10.0))
+	for row: float in [-4.9, 0.0, 4.9]:
+		_lump(frame, "iron", Vector3(0, 5.54, row), Vector3(12.9, 0.33, 0.25))
+		for index in 7:
+			var x := (index - 3.0) * 1.72
+			_lump(frame, "mint lamp" if index % 2 else "amber lamp",
+				Vector3(x, 5.33, row), Vector3(0.53, 0.11, 0.30))
+	_lump(frame, "onyx", Vector3(0, 5.55, 5.07), Vector3(8.3, 0.52, 0.14))
+	_sign(frame, title, Vector3(0, 5.55, 5.16), Vector3.BACK, 0.022, "cream")
+
+
+func _roof_watch_party(point: Vector3, title: String, color: String, toward: Vector3) -> void:
+	var frame := Transform3D(Basis.looking_at(toward, Vector3.UP, true), point)
+	_lump(frame, "onyx", Vector3(0, 0.15, 0), Vector3(15.5, 0.30, 7.5))
+	_lump(frame, color, Vector3(0, 1.1, -1.3), Vector3(10.6, 1.6, 2.3))
+	_lump(frame, "cream", Vector3(0, 1.94, -1.3), Vector3(10.85, 0.15, 2.4))
+	_sign(frame, title, Vector3(0, 1.24, -0.11), Vector3.BACK, 0.022, "cream")
+	for side: float in [-1.0, 1.0]:
+		_flag(frame, Vector3(side * 6.35, 0.25, -2.28), color, 1.08)
+		var deck := Vector3(side * 6.20, 0.44, 2.25)
+		_lump(frame, "concrete", deck, Vector3(1.7, 0.46, 1.64))
+		_lump(frame, "leaf light", deck + Vector3.UP * 0.54, Vector3(1.4, 0.72, 1.45))
+		for height: float in [0.9, 1.69, 2.48]:
+			_lump(frame, "iron", Vector3(side * 4.1, height, 0.04), Vector3(1.04, 0.62, 0.39))
+			_lump(frame, "mint lamp" if color == "jade" else "amber lamp",
+				Vector3(side * 4.1, height, 0.25), Vector3(0.32, 0.32, 0.085))
+	for spectator in 15:
+		var at := Vector3((spectator % 8 - 3.5) * 1.33, 0.31, 0.97 + spectator / 8 * 1.55)
+		_person(frame, at, spectator, spectator % 3 == 0)
 
 
 func _residential_district() -> void:
@@ -237,6 +325,17 @@ func _residence(title: String, z: float, south: bool) -> void:
 		_lump(root, "brick", Vector3(wing * 25.0, roof * 0.50, 0), Vector3(8.4, roof, 65))
 		_lump(root, "cream", Vector3(wing * 25.0, roof - 0.12, 0), Vector3(8.7, 0.36, 65.2))
 		_lump(root, "concrete", Vector3(wing * 25.0, 0.32, 0), Vector3(8.6, 0.6, 65.2))
+		if wing == -direction:
+			# A temporary platform widens this original wing for two lanes of racing.
+			_lump(root, "iron", Vector3(wing * 25.0, roof + 0.11, 0), Vector3(20.2, 0.50, 66.2))
+			_lump(root, "parking", Vector3(wing * 25.0, roof + 0.40, 0), Vector3(20.0, 0.14, 66.0))
+			for bay in 7:
+				var along := (bay - 3) * 8.55
+				_lump(root, "iron", Vector3(wing * 25.0, roof - 0.55, along), Vector3(20.05, 0.34, 0.28))
+				for side: float in [-1.0, 1.0]:
+					var brace := Basis(Vector3.BACK, side * -0.83)
+					_lump(root, "iron", Vector3(wing * 25.0 + side * 7.7, roof - 2.19, along),
+						Vector3(0.22, 6.4, 0.25), brace)
 		for level in range(1, 5):
 			for bay in 20:
 				var at := Vector3(wing * 29.25, level * 2.10 + 0.6, -29.8 + bay * 3.13)
@@ -286,15 +385,21 @@ func _wiley_stage() -> void:
 func _stadium(data: Dictionary, at: Vector2, angle: float) -> void:
 	var frame := Transform3D(Basis(Vector3.UP, -angle), Vector3(at.x, 0, at.y))
 	_field(frame)
+	_stadium_warmups(frame)
 	_stands(frame)
 	_stadium_front(frame)
 	_scoreboard(frame)
 	_athletic_district(frame)
+	_ticket_plaza(frame, data)
+	_stadium_plaza_shelter(frame.translated_local(Vector3(-80, 0, -137)), "PEP RALLY TERRACE", "gold")
+	var south_walk := frame * Transform3D(Basis(Vector3.UP, PI), Vector3(-27, 0, 146))
+	_stadium_plaza_shelter(south_walk, "GAME DAY SHUTTLE", "onyx")
+	_stadium_concourse(frame)
 	_reservations.append(_footprint(frame, Vector2(157.0, 223.0)))
-	_course_market(data, _stadium_marker(frame, -87, -12), 1.0, "TAILGATE ROW", "gold", 4)
-	_course_market(data, _stadium_marker(frame, 53, -114), 1.0, "BOILER ALLEY", "red", 3)
-	_course_market(data, _stadium_marker(frame, 88, 32), 1.0, "STUDENT GATE", "onyx", 3)
-	_gantry(data, _stadium_marker(frame, -87, -54), "ROSS–ADE DRIVE", "gold")
+	_course_market(data, _stadium_marker(frame, -91, -12), 1.0, "TAILGATE ROW", "gold", 4)
+	_course_market(data, _stadium_marker(frame, 54, -110), 1.0, "BOILER ALLEY", "red", 3)
+	_course_market(data, _stadium_marker(frame, 89, 35), 1.0, "STUDENT GATE", "onyx", 3)
+	_gantry(data, _stadium_marker(frame, -84, -53), "ROSS–ADE DRIVE", "gold")
 	for x in [-66.0, 66.0]:
 		for z in [-64.0, 59.0]:
 			_floodlight(frame, x, z)
@@ -341,6 +446,87 @@ func _athletic_district(frame: Transform3D) -> void:
 		_boulevard_lamp(frame, Vector3(x, 0, -126.5), Vector3.BACK)
 		_tree(frame * Vector3(x, 0, -157.0), 2.1)
 	_reservations.append(_footprint(frame.translated_local(Vector3(0, 0, -126.5)), Vector2(170, 2.5)))
+
+
+func _ticket_plaza(frame: Transform3D, data: Dictionary) -> void:
+	var kiosk := frame.translated_local(Vector3(-38.0, 0.0, -139.6))
+	_lump(kiosk, "concrete", Vector3(0, 0.05, 0), Vector3(40.0, 0.16, 19.2))
+	_lump(kiosk, "brick", Vector3(0, 2.03, -3.8), Vector3(22.4, 4.0, 6.3))
+	_lump(kiosk, "onyx", Vector3(0, 4.04, -2.5), Vector3(24.5, 0.45, 10.3))
+	_lump(kiosk, "gold", Vector3(0, 3.74, 2.62), Vector3(24.5, 0.33, 0.14))
+	_sign(kiosk, "ROSS–ADE TICKET PLAZA", Vector3(0, 4.34, 2.76), Vector3.BACK, 0.036, "gold")
+	for bay in range(-2, 3):
+		var x := bay * 4.15
+		_lump(kiosk, "dark glass", Vector3(x, 2.18, -0.57), Vector3(2.72, 1.84, 0.21))
+		_lump(kiosk, "cream", Vector3(x, 1.31, -0.39), Vector3(2.87, 0.13, 0.49))
+		_lump(kiosk, "amber lamp", Vector3(x, 3.54, 1.7), Vector3(2.62, 0.14, 0.21))
+		for visitor in 3:
+			_person(kiosk, Vector3(x - 0.65 + visitor * 0.57, 0.10, 1.54 + visitor * 1.18), bay + 3 + visitor,
+				visitor == 0 and bay % 2 == 0)
+	for side in [-1.0, 1.0]:
+		_flag(kiosk, Vector3(side * 14.3, 0.12, 4.4), "gold" if side < 0 else "onyx", 1.35)
+		_lump(kiosk, "concrete", Vector3(side * 17, 0.31, 0.3), Vector3(4.8, 0.58, 13.0))
+		for index in 3:
+			_tree(kiosk * Vector3(side * 17, 0.62, index * 4.0 - 3.65), 0.8)
+	_reservations.append(_footprint(kiosk, Vector2(40, 19.2)))
+	# Follow the outside of the bend from the tailgate into the ticket queues.
+	var markers := [Vector2(-78, -93), Vector2(-71, -103), Vector2(-60, -110), Vector2(-48, -114)]
+	for index in markers.size():
+		var marker: Vector2 = markers[index]
+		var walk := _track_frame(data, _stadium_marker(frame, marker.x, marker.y))
+		walk = walk.translated_local(Vector3(-9.7, 0, 0))
+		walk.origin.y = 0.0
+		if not _clear_of_road(walk * Vector3(0, 0, -5.4), 2.0) or not _clear_of_road(walk * Vector3(0, 0, 5.4), 2.0):
+			continue
+		_lump(walk, "concrete", Vector3(0, 0.07, 0), Vector3(4.55, 0.17, 12.3))
+		_lump(walk, "brick trim", Vector3(-2.03, 0.18, 0), Vector3(0.44, 0.08, 12.3))
+		_lump(walk, "concrete", Vector3(-2.53, 0.42, -1.3), Vector3(1.3, 0.79, 4.6))
+		for plant in 3:
+			_lump(walk, "leaf light", Vector3(-2.52, 0.91, -2.8 + plant * 1.47), Vector3(1.16, 0.83, 1.61),
+				Basis.IDENTITY, _crown_mesh)
+		_person(walk, Vector3(-0.95, 0.18, 2.15), index + 6, index % 2 == 0)
+		_person(walk, Vector3(0.56, 0.18, 3.88), index + 4, index % 3 == 0)
+		_reservations.append(_footprint(walk, Vector2(7.1, 12.7)))
+	for index in 12:
+		var x := -117.0 + index * 6.6
+		_tree(frame * Vector3(x, 0, -158.0 - float(index % 3) * 3.9), 1.1 + float(index % 4) * 0.5)
+
+
+func _stadium_plaza_shelter(frame: Transform3D, title: String, canopy: String) -> void:
+	_lump(frame, "concrete", Vector3(0, 0.12, 0), Vector3(29.0, 0.28, 17.0))
+	_lump(frame, "brick", Vector3(0, 0.26, 1.65), Vector3(24.0, 0.22, 12.7))
+	_lump(frame, "brick", Vector3(0, 0.52, -2.9), Vector3(19.4, 0.8, 10.5))
+	_lump(frame, "cream", Vector3(0, 0.94, -2.9), Vector3(19.6, 0.16, 10.7))
+	_lump(frame, "onyx", Vector3(0.0, 4.7, -3.1), Vector3(20.2, 0.31, 9.9))
+	_lump(frame, canopy, Vector3(0.0, 4.55, -2.8), Vector3(19.9, 0.35, 9.9))
+	_sign(frame, title, Vector3(0, 4.94, 2.31), Vector3.BACK, 0.032, "gold")
+	for column in range(-2, 3):
+		var x := float(column) * 4.63
+		for z: float in [-7.2, 1.95]:
+			_lump(frame, "iron", Vector3(x, 2.79, z), Vector3(0.20, 3.59, 0.24))
+			_lump(frame, "concrete", Vector3(x, 1.07, z), Vector3(0.48, 0.22, 0.49))
+		_lump(frame, "amber lamp", Vector3(x, 4.32, -1.25), Vector3(1.25, 0.07, 0.22))
+		_lump(frame, "wood", Vector3(x, 1.43, -3.5), Vector3(2.28, 0.25, 0.72))
+		_person(frame, Vector3(x - 0.65, 1.02, -1.62), column + 2, column % 3 == 0)
+		_person(frame, Vector3(x + 0.79, 0.34, 4.81), column + 4, column % 2 != 0)
+	for side: float in [-1.0, 1.0]:
+		_flag(frame, Vector3(side * 12.1, 0.33, 5.47), "gold", 1.28)
+		_tree(frame * Vector3(side * 12.8, 0.37, -2.76), 1.4)
+	_reservations.append(_footprint(frame, Vector2(30.0, 18.0)))
+
+
+func _stadium_concourse(frame: Transform3D) -> void:
+	for side: float in [-1.0, 1.0]:
+		for index in 10:
+			var bay := frame.translated_local(Vector3(side * 77.0, 0, -61.0 + index * 11.5))
+			if not _clear_of_road(bay.origin, 2.9):
+				continue
+			_lump(bay, "concrete", Vector3(0, 0.073, 0), Vector3(4.8, 0.12, 11.25))
+			_lump(bay, "brick trim", Vector3(side * 1.85, 0.14, 0), Vector3(0.43, 0.05, 11.25))
+			_lump(bay, "wood", Vector3(-side * 1.12, 0.55, -1), Vector3(0.61, 0.16, 2.55))
+			_lump(bay, "onyx", Vector3(-side * 1.12, 0.28, -1), Vector3(0.28, 0.43, 2.13))
+			_person(bay, Vector3(-0.5, 0.14, -3.25), index + int(side) + 2, index % 3 == 0)
+			_person(bay, Vector3(0.45, 0.14, 3.15), index + 4, index % 4 == 0)
 
 
 func _parking(frame: Transform3D, center: Vector2, size: Vector2) -> void:
@@ -481,6 +667,42 @@ func _field(frame: Transform3D) -> void:
 		for post: float in [-1.0, 1.0]:
 			_lump(frame, "gold", Vector3(post * 2.75, 4.9, side * 55.9), Vector3(0.17, 4.4, 0.17))
 	_sign(frame, "P", Vector3(0, 0.20, 0), Vector3.UP, 0.180, "gold")
+
+
+func _stadium_warmups(frame: Transform3D) -> void:
+	_warmup_lane = frame
+	var gold := _material("gold")
+	var white := _material("white")
+	var iron := _material("onyx")
+	var pads := _material("cream")
+	for index in 6:
+		var runner := Node3D.new()
+		runner.name = "Pregame warmup runner"
+		add_child(runner)
+		_warmup_runners.append(runner)
+		var uniform := gold if index < 3 else white
+		_stadium_runner_part(runner, Vector3(0, 1.01, 0), Vector3(0.70, 0.51, 0.43), uniform)
+		_stadium_runner_part(runner, Vector3(0, 1.55, -0.03), Vector3(0.34, 0.40, 0.39), gold)
+		_stadium_runner_part(runner, Vector3(0, 1.51, -0.23), Vector3(0.32, 0.12, 0.12), pads)
+		for side: float in [-1.0, 1.0]:
+			_stadium_runner_part(runner, Vector3(side * 0.17, 0.45, side * 0.12), Vector3(0.22, 0.69, 0.21), iron)
+			_stadium_runner_part(runner, Vector3(side * 0.44, 0.95, -side * 0.17), Vector3(0.19, 0.53, 0.21), uniform)
+	for side: float in [-1.0, 1.0]:
+		for index in 7:
+			var z := -24.0 + index * 8.0
+			_lump(frame, "orange", Vector3(side * 24.5, 0.20, z), Vector3(0.27, 0.32, 0.27), Basis.IDENTITY, _drum)
+			if index % 2 == 0:
+				_person(frame, Vector3(side * 24.95, 0.1, z + 1.2), index + 2, index % 3 == 0)
+
+
+func _stadium_runner_part(runner: Node3D, at: Vector3, size: Vector3, material: Material) -> void:
+	var part := MeshInstance3D.new()
+	part.mesh = _box_mesh
+	part.material_override = material
+	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	runner.add_child(part)
+	part.position = at
+	part.scale = size
 
 
 func _stands(frame: Transform3D) -> void:

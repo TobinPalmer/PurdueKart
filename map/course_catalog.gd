@@ -19,7 +19,7 @@ const BULLET_EXITS := [
 	[0.165, 0.415, 0.655, 0.900], # Bell Tower Circuit
 	[0.025, 0.270, 0.520, 0.780], # Union Run
 	[0.165, 0.415, 0.655, 0.900], # Retired ID fallback
-	[0.032, 0.254, 0.514, 0.958], # Wiley Hall Block Party
+	[0.032, 0.324, 0.514, 0.958], # Wiley Hall Block Party
 	[0.024, 0.282, 0.530, 0.761], # Ross–Ade Stadium
 	[0.240, 0.490, 0.740, 0.990], # Atrium Dash
 	[0.155, 0.450, 0.700, 0.955], # Stewart Switchback

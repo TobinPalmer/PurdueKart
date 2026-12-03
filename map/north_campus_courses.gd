@@ -15,41 +15,63 @@ const STADIUM_ENTRY := Vector2(13.5, 82.0)
 const STADIUM_EXIT := Vector2(-13.5, 82.0)
 const _STEP := 3.5
 
+# Widened race platforms are carried by the two residence wings.
+const WILEY_ROOFS := [
+	Rect2(-372.1, -263.5, 20.2, 66.2), # East Tarkington wing
+	Rect2(-422.1, -184.5, 20.2, 66.2), # West Wiley wing
+]
 const _WILEY_GUIDES := [
-	# North up Martin Jischke Drive, past the Wiley and Tarkington dorms.
-	Vector4(-433.5, -205, 0.14, -90), Vector4(-433.5, -264, 0.14, -90),
-	Vector4(-425, -287, 0.14, -41), Vector4(-401, -294, 0.14, 0),
-	Vector4(-371, -294, 0.14, 0), Vector4(-348, -284, 0.14, 55),
-	# Tarkington Drive and the student organization booths.
-	Vector4(-341, -260, 0.14, 90), Vector4(-341, -212, 1.56, 90),
-	Vector4(-341, -172, 0.13, 90), Vector4(-341, -110, 0.13, 90),
-	Vector4(-349, -87, 0.13, 135), Vector4(-372, -78, 0.13, 180),
-	Vector4(-408, -78, 0.13, 180),
-	# Wiley dining plaza, front lawn stage, and a wide arc toward the grid.
-	Vector4(-444, -69, 0.13, 162), Vector4(-477, -76, 0.13, -135),
-	Vector4(-491, -110, 1.15, -90), Vector4(-477, -140, 1.15, -38),
-	Vector4(-453, -149, 0.45, -13), Vector4(-433.5, -178, 0.14, -90),
+	# Martin Jischke Drive, between Rankin and the residence entrances.
+	Vector4(-433, -205, 0.14, -84), Vector4(-432.5, -226, 0.14, -89),
+	Vector4(-429, -250, 0.14, -95), Vector4(-434, -273, 3.10, -77),
+	# Banked switchback onto the east wing of Tarkington.
+	Vector4(-417, -292, 7.70, -30), Vector4(-390, -297, 11.25, 4),
+	Vector4(-367, -285, 11.25, 51), Vector4(-362, -264, 11.25, 84),
+	Vector4(-360.5, -246, 11.25, 95), Vector4(-364, -229, 11.25, 111),
+	# The elevated courtyard crossing leads to the opposite Wiley wing.
+	Vector4(-374, -212, 11.25, 131), Vector4(-393, -199, 11.25, 145),
+	Vector4(-408, -184, 11.25, 112), Vector4(-413, -166, 11.25, 89),
+	Vector4(-409.5, -149, 11.25, 79), Vector4(-409, -133, 11.25, 100),
+	Vector4(-416, -119, 11.25, 125), Vector4(-434, -104, 8.65, 150),
+	# Step down into the dining plaza and the front lawn stage.
+	Vector4(-455, -91, 5.80, 161), Vector4(-479, -89, 2.40, -154),
+	Vector4(-491, -111, 0.14, -86), Vector4(-477, -140, 0.14, -38),
+	Vector4(-453, -149, 0.14, -23), Vector4(-437.3, -174, 0.14, -80),
 ]
 const _STADIUM_GUIDES := [
-	# Tailgate straight, practice fields, and the exterior stadium walk.
-	Vector4(-87, 28, 0.14, -90), Vector4(-87, -71, 0.14, -90),
-	Vector4(-72, -103, 0.14, -43), Vector4(-39, -116, 1.26, 0),
-	Vector4(39, -116, 0.14, 0), Vector4(75, -101, 0.14, 45),
-	Vector4(89, -68, 0.14, 90), Vector4(88, 56, 0.14, 92),
+	# The grid runs straight into a sweep through the west tailgate lots.
+	Vector4(-87, 28, 0.14, -90), Vector4(-88, 14, 0.14, -98),
+	Vector4(-90.65, -2, 0.14, -100), Vector4(-92, -15, 0.14, -85),
+	Vector4(-86, -35, 0.14, -69),
+	Vector4(-84, -52, 0.14, -90), Vector4(-86, -72, 0.14, -73),
+	# A rise behind the scoreboard feeds into the ticket plaza and east walk.
+	Vector4(-72, -103, 0.14, -43), Vector4(-39, -116, 1.26, -6),
+	Vector4(-13, -119, 0.35, 2), Vector4(11, -115, 0.14, 17),
+	Vector4(34, -111, 0.14, 2), Vector4(56, -110, 0.14, 9),
+	Vector4(75, -101, 0.14, 45), Vector4(88, -76, 0.14, 80),
+	Vector4(91, -54, 0.14, 86), Vector4(86, -29, 0.14, 105),
+	Vector4(86, -10, 0.14, 70), Vector4(92, 15, 0.14, 92),
+	Vector4(85, 35, 0.14, 100), Vector4(89, 51, 0.14, 79),
+	Vector4(88, 67, 0.14, 109),
 	Vector4(71, 94, 0.14, 134), Vector4(36, 109, 0.14, 180),
 	Vector4(19, 100, 0.75, -134), Vector4(13.5, 81, 2.35, -90),
-	# On the seating ring, race the east, north, west, and both south stands.
+	# The seating ring winds between the lower rows and the main concourse.
 	Vector4(16, 61, 3.65, -24), Vector4(33, 58, 3.65, -30),
-	Vector4(43, 34, 3.65, -90), Vector4(43, -47, 3.65, -90),
+	Vector4(43, 34, 3.65, -90), Vector4(42, 16, 3.65, -104),
+	Vector4(39, 0, 3.65, -90), Vector4(44, -20, 3.65, -76),
+	Vector4(46, -39, 3.65, -90), Vector4(43, -47, 3.65, -114),
 	Vector4(34, -65, 3.65, -135), Vector4(17, -73, 3.65, 180),
 	Vector4(-17, -73, 3.65, 180), Vector4(-34, -65, 3.65, 135),
-	Vector4(-43, -47, 3.65, 90), Vector4(-43, 34, 3.65, 90),
+	Vector4(-43, -47, 3.65, 90), Vector4(-46, -30, 3.65, 90),
+	Vector4(-43, -12, 3.65, 75), Vector4(-39, 7, 3.65, 90),
+	Vector4(-42, 23, 3.65, 106), Vector4(-43, 34, 3.65, 89),
 	Vector4(-33, 58, 3.65, 30), Vector4(-16, 61, 3.65, 24),
 	Vector4(-13.5, 81, 2.35, 90), Vector4(-20, 101, 0.75, 128),
 	Vector4(-44, 113, 0.14, 180), Vector4(-74, 98, 0.14, -134),
-	Vector4(-87, 63, 0.14, -90),
+	Vector4(-89, 76, 0.14, -111), Vector4(-91.2, 58, 0.14, -80),
+	Vector4(-88.4, 43, 0.14, -80),
 ]
-const _PICKUPS := [[0.19, 0.43, 0.61, 0.83], [0.19, 0.37, 0.59, 0.77, 0.91]]
+const _PICKUPS := [[0.13, 0.34, 0.52, 0.69, 0.90], [0.19, 0.37, 0.59, 0.77, 0.91]]
 
 
 static func stadium_point(point: Vector2) -> Vector2:
@@ -87,29 +109,30 @@ static func make(slot: int) -> Dictionary:
 	if stadium:
 		_add_bank(bank_spans, route, Vector2(88, 64), Vector2(37, 108), 8.0, true)
 		_add_bank(bank_spans, route, Vector2(36, -64), Vector2(8, -73), -9.0, true)
-		_add_bank(bank_spans, route, Vector2(-41, -52), Vector2(-43, -26), -7.0, true)
+		_add_bank(bank_spans, route, Vector2(-44, -48), Vector2(-46, -31), -7.0, true)
 		_add_grade(rolling_grades, route, Vector2(32, 108), Vector2(33, 58), true)
 		_add_grade(rolling_grades, route, Vector2(-33, 58), Vector2(-45, 113), true)
 		_add_grade(rolling_grades, route, Vector2(-72, -103), Vector2(39, -116), true)
 	else:
-		_add_bank(bank_spans, route, Vector2(-423, -289), Vector2(-380, -294), 9.0, false)
-		_add_bank(bank_spans, route, Vector2(-343, -115), Vector2(-367, -79), 8.0, false)
-		_add_bank(bank_spans, route, Vector2(-478, -77), Vector2(-484, -132), 11.0, false)
-		_add_grade(rolling_grades, route, Vector2(-341, -265), Vector2(-341, -176), false)
-		_add_grade(rolling_grades, route, Vector2(-471, -73), Vector2(-438, -148), false)
+		_add_bank(bank_spans, route, Vector2(-434, -273), Vector2(-378, -295), 9.0, false)
+		_add_bank(bank_spans, route, Vector2(-369, -285), Vector2(-362, -261), 8.0, false)
+		_add_bank(bank_spans, route, Vector2(-397, -197), Vector2(-412, -176), -7.0, false)
+		_add_bank(bank_spans, route, Vector2(-463, -88), Vector2(-489, -105), 11.0, false)
 
-	var boost_locations := [Vector2(-87, -38), Vector2(78, -95), Vector2(43, -30), Vector2(-43, -6)] if stadium else [
-		Vector2(-433.5, -245), Vector2(-341, -147), Vector2(-398, -78)]
+	var boost_locations := [Vector2(-88, -35), Vector2(78, -95), Vector2(46, -30), Vector2(-42, -8)] if stadium else [
+		Vector2(-431, -253), Vector2(-409, -295), Vector2(-382, -206), Vector2(-465, -88)]
 	var devices: Array[Vector2i] = []
 	var lane_boosts := {}
 	for index in boost_locations.size():
 		var boost := _nearest_segment(route, boost_locations[index], stadium)
 		devices.append(Vector2i(boost, CourseFeatures.Device.BOOST))
-		lane_boosts[boost] = Vector2(-2.15 if index % 2 == 0 else 2.15, 1.0)
-	var hill := Vector2(-51, -113) if stadium else Vector2(-341, -219)
+		# Both Wiley climb boosts span the road so any racing line can reach the roof.
+		if stadium or index >= 2:
+			lane_boosts[boost] = Vector2(-2.15 if index % 2 == 0 else 2.15, 1.0)
+	var hill := Vector2(-51, -113) if stadium else Vector2(-367, -284)
 	devices.append(Vector2i(_nearest_segment(route, hill, stadium), CourseFeatures.Device.HILL))
 	if not stadium:
-		devices.append(Vector2i(_nearest_segment(route, Vector2(-490, -108), false), CourseFeatures.Device.BOUNCE))
+		devices.append(Vector2i(_nearest_segment(route, Vector2(-481, -92), false), CourseFeatures.Device.BOUNCE))
 	devices.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.x < b.x)
 	return {
 		"route": route, "widths": widths, "devices": devices,
@@ -118,8 +141,12 @@ static func make(slot: int) -> Dictionary:
 		"bank_spans": bank_spans, "pickup_fractions": _PICKUPS[slot],
 		"ground_bounds": Rect2(-585, -730, 1105, 1225) if stadium else Rect2(-615, -445, 1135, 940),
 		"ground_color": Color("#46683d") if stadium else Color("#45683c"),
-		"crossing": _nearest_segment(route, Vector2(89, 16) if stadium else Vector2(-341, -237), stadium),
-		"dynamic_sample": _nearest_segment(route, Vector2(43, 12) if stadium else Vector2(-341, -189), stadium),
+		"crossing": _nearest_segment(route, Vector2(92, 16) if stadium else Vector2(-466, -145), stadium),
+		"dynamic_sample": _nearest_segment(route, Vector2(40, 13) if stadium else Vector2(-410, -147), stadium),
+		"roof_sections": [] if stadium else WILEY_ROOFS,
+		"viaduct_spans": [] if stadium else [Vector2i(
+			_nearest_segment(route, Vector2(-429, -250), false),
+			_nearest_segment(route, Vector2(-491, -111), false) + 1)],
 	}
 
 

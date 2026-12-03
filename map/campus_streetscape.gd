@@ -10,12 +10,91 @@ const HEDGE := Color("#586d32")
 const SHELTER_HALF_SPAN := 5.38
 
 var _paint := StandardMaterial3D.new()
+var _displays: Array[Node3D] = []
 
 
 func _init() -> void:
 	_paint.vertex_color_use_as_albedo = true
 	_paint.vertex_color_is_srgb = true
 	_paint.roughness = 0.78
+
+
+func build_demonstrations(sites: Array[Transform3D], course: int) -> void:
+	const TITLES := ["SOLAR CAR LAB", "FLIGHT CLUB", "MAKER FAIR", "MALL RADIO", "UNION LIGHT SHOW"]
+	const ACCENTS := [COPPER, CORAL, Color("#c49a48"), BLUE, Color("#825487")]
+	var neon := StandardMaterial3D.new()
+	neon.albedo_color = Color("#82e8dc")
+	neon.emission_enabled = true
+	neon.emission = neon.albedo_color
+	neon.emission_energy_multiplier = 1.5
+	for frame in sites:
+		var subject := (course + _displays.size()) % TITLES.size()
+		var accent: Color = ACCENTS[subject]
+		var site := _site(TITLES[subject], frame)
+		var booth := _surface()
+		_box(booth, Vector3(0, 0.05, 0), Vector3(3.45, 0.18, 2.50), STONE)
+		_box(booth, Vector3(0, 0.58, 0.16), Vector3(2.80, 0.92, 1.23), BLUE)
+		_box(booth, Vector3(0, 1.08, 0.16), Vector3(2.96, 0.14, 1.41), SILL)
+		_box(booth, Vector3(0, 2.99, 0.16), Vector3(3.09, 0.34, 1.71), accent)
+		for side: float in [-1.0, 1.0]:
+			_box(booth, Vector3(side * 1.39, 1.51, 0.62), Vector3(0.14, 2.79, 0.15), accent)
+			_box(booth, Vector3(side * 1.48, 0.62, -0.75), Vector3(0.65, 1.15, 0.35), accent)
+			_box(booth, Vector3(side * 1.48, 1.35, -0.75), Vector3(0.40, 0.41, 0.34), SILL)
+		_commit(site, "Student booth", booth, _paint)
+		var sign := Label3D.new()
+		sign.text = TITLES[subject]
+		sign.pixel_size = 0.012
+		sign.font_size = 24
+		sign.modulate = IVORY
+		sign.outline_size = 0
+		sign.position = Vector3(0, 2.99, -0.71)
+		sign.rotation.y = PI
+		site.add_child(sign)
+		var exhibit := Node3D.new()
+		exhibit.position = Vector3(0, 1.92, 0.04)
+		site.add_child(exhibit)
+		var model := _surface()
+		_build_student_project(model, subject, accent)
+		_commit(exhibit, "Rotating student project", model, _paint)
+		var lights := _surface()
+		for side: float in [-1.0, 1.0]:
+			_box(lights, Vector3(side * 1.35, 2.71, -0.54), Vector3(0.17, 0.14, 0.28), IVORY)
+		_commit(site, "Exhibit running lights", lights, neon)
+		_displays.append(exhibit)
+
+
+func _build_student_project(surface: SurfaceTool, subject: int, accent: Color) -> void:
+	match subject:
+		0:
+			_box(surface, Vector3.ZERO, Vector3(0.95, 0.26, 1.52), BLUE)
+			_box(surface, Vector3(0, 0.22, 0.02), Vector3(0.54, 0.15, 1.08), IVORY)
+			for x: float in [-0.49, 0.49]:
+				for z: float in [-0.48, 0.48]:
+					_box(surface, Vector3(x, -0.19, z), Vector3(0.22, 0.34, 0.33), COPPER)
+		1:
+			_box(surface, Vector3.ZERO, Vector3(0.42, 0.42, 1.45), IVORY)
+			_box(surface, Vector3(0, -0.07, 0.05), Vector3(1.66, 0.14, 0.44), accent)
+			_box(surface, Vector3(0, 0.24, 0.59), Vector3(0.13, 0.32, 0.22), BLUE)
+		2:
+			_box(surface, Vector3(0, 0.13, 0), Vector3(0.44, 0.62, 0.34), accent)
+			_box(surface, Vector3(0, 0.55, 0), Vector3(0.40, 0.29, 0.36), IVORY)
+			for side: float in [-1.0, 1.0]:
+				_beam(surface, Vector3(side * 0.22, 0.33, 0), Vector3(side * 0.48, 0.08, -0.25), 0.12, BLUE)
+				_box(surface, Vector3(side * 0.16, -0.29, -0.08), Vector3(0.16, 0.31, 0.28), BLUE)
+		3:
+			_box(surface, Vector3.ZERO, Vector3(1.16, 0.62, 0.43), accent)
+			for side: float in [-1.0, 1.0]:
+				_box(surface, Vector3(side * 0.37, -0.02, -0.25), Vector3(0.32, 0.40, 0.12), IVORY)
+			_beam(surface, Vector3(0.46, 0.26, 0.03), Vector3(0.61, 0.78, 0.03), 0.045, IVORY)
+		_:
+			_beam(surface, Vector3(-0.61, -0.32, 0), Vector3(0.51, 0.25, 0), 0.14, accent)
+			_beam(surface, Vector3(-0.51, 0.25, 0), Vector3(0.61, -0.32, 0), 0.14, IVORY)
+			_box(surface, Vector3(0, 0.31, 0), Vector3(0.42, 0.32, 0.38), accent)
+
+
+func _process(delta: float) -> void:
+	for display in _displays:
+		display.rotate_y(delta * 1.9)
 
 
 func build_conservatories(frame: Transform3D, glass: Material) -> void:

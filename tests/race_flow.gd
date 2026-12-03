@@ -532,7 +532,7 @@ func run():
 	check(game._championship.get_race_index() == -1 and game.ui._track == 1, "Leaving Grand Prix restores the starting course selection")
 	game.start_championship(3, 1)
 	check(game._championship.get_lineup() == [3, 4], "The North Campus Cup starts on the selected visible course")
-	check(game._record_key() == "north_3", "New races use a record key separate from retired course records")
+	check(game._record_key() == "north_v2_3", "Redesigned routes keep records separate from earlier layouts")
 	for round in 2:
 		game.finish_times[0] = 150.0
 		game.end_race()

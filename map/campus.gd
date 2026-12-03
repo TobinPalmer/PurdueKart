@@ -171,7 +171,10 @@ func build(index: int) -> void:
 	if _is_north(course_index):
 		reservations = NorthCourses.decorate(course_index - NORTH_COURSE_START, _course_data, _content)
 	else:
+		if course_index < CAMPUS_COURSE_COUNT:
+			_build_campus_event(course_index, reservations)
 		_build_race_day_interludes(course_index, reservations)
+		_build_straightaway_exhibits(course_index, reservations)
 	_build_course_ground(reservations)
 	_build_track(course_index)
 	_build_course_structures(course_index)
@@ -182,8 +185,6 @@ func build(index: int) -> void:
 
 func _build_campus_scenery(course_index: int, reservations: Array[Rect2]) -> void:
 	_build_active_interiors(course_index)
-	if course_index < CAMPUS_COURSE_COUNT:
-		_build_campus_event(course_index, reservations)
 	_build_tree_inventory(reservations)
 	_build_landscape(course_index, reservations)
 
@@ -229,6 +230,59 @@ func _build_race_day_interludes(course: int, reservations: Array[Rect2]) -> void
 			if selected:
 				break
 	stands.build_central_events(sites, course)
+
+
+func _build_straightaway_exhibits(course: int, reservations: Array[Rect2]) -> void:
+	var distances := CourseRoute.distances(route)
+	var sites: Array[Transform3D] = []
+	var start := 0
+	var direction := (route[1] - route[0]).slide(Vector3.UP).normalized()
+	for index in range(1, route.size() + 1):
+		var forward := (route[(index + 1) % route.size()] - route[index % route.size()]).slide(Vector3.UP).normalized()
+		if index < route.size() and direction.dot(forward) > 0.97:
+			continue
+		var length := distances[index] - distances[start]
+		if length > 36.0:
+			var sections := maxi(2, ceili(length / 42.0))
+			for beat in range(1, sections):
+				var target := lerpf(distances[start], distances[index], float(beat) / sections)
+				_place_straightaway_exhibit(course, target, start, index, distances, reservations, sites)
+		start = index
+		direction = forward
+	if not sites.is_empty():
+		var exhibits := CampusStreetscape.new()
+		exhibits.name = "Student demonstration stands"
+		_content.add_child(exhibits)
+		exhibits.build_demonstrations(sites, course)
+
+
+func _place_straightaway_exhibit(course: int, target: float, start: int, end: int,
+		distances: PackedFloat32Array, reservations: Array[Rect2], sites: Array[Transform3D]) -> void:
+	var best_gap := 17.0
+	var saving := Transform3D.IDENTITY
+	for i in range(maxi(1, start), mini(route.size() - 1, end)):
+		var gap := absf(distances[i] - target)
+		if gap >= best_gap or route[i].y < -0.16 or route[i].y > 2.4 or _flight_gap(i):
+			continue
+		if InteriorRoutes.room_at(course, route[i]) != InteriorRoutes.Room.NONE:
+			continue
+		var forward := (route[i + 1] - route[i - 1]).slide(Vector3.UP).normalized()
+		var across := forward.cross(Vector3.UP)
+		for side: float in [-1.0, 1.0]:
+			var at := route[i] + across * side * (route_widths[i] + 4.3)
+			at.y = GROUND_HEIGHT
+			var plan := Vector2(at.x, at.z)
+			if not _plantable(at, 2.1) or InteriorRoutes.room_at(course, at) != InteriorRoutes.Room.NONE:
+				continue
+			if reservations.any(func(site: Rect2): return site.grow(3.1).has_point(plan)):
+				continue
+			best_gap = gap
+			saving = Transform3D(Basis.looking_at(-across * side), at)
+			break
+	if saving != Transform3D.IDENTITY:
+		sites.append(saving)
+		var plan := Vector2(saving.origin.x, saving.origin.z)
+		reservations.append(Rect2(plan - Vector2.ONE * 2.2, Vector2.ONE * 4.4))
 
 
 func _build_campus_event(course_index: int, reservations: Array[Rect2]) -> void:
@@ -1236,23 +1290,26 @@ func _build_track(course_index: int) -> void:
 		var banked := absf(course_banks[i]) > 0.035 or absf(course_banks[next]) > 0.035
 		var room := InteriorRoutes.room_at(course_index, a.lerp(b, 0.5))
 		if not gap:
+			var pavement: SurfaceTool
 			if room != InteriorRoutes.Room.NONE:
 				if not interior_decks.has(room):
 					interior_decks[room] = _surface()
-				_track_quad(interior_decks[room], a + side_a * wall_a, a - side_a * wall_a,
-					b - side_b * wall_b, b + side_b * wall_b)
+				pavement = interior_decks[room]
+				width_a = wall_a
+				width_b = wall_b
 			else:
 				var differentiated := banked or (i >= trench.x and i < trench.w)
 				has_alternate = has_alternate or differentiated
-				var pavement := alternate if differentiated else road
-				if banked:
-					# The twist between adjacent cross-sections bends the road surface.
-					# Pin the seam to the sampled kart centerline.
-					_track_quad(pavement, a + side_a * width_a, a, b, b + side_b * width_b)
-					_track_quad(pavement, a, a - side_a * width_a, b - side_b * width_b, b)
-				else:
-					_track_quad(pavement, a + side_a * width_a, a - side_a * width_a,
-						b - side_b * width_b, b + side_b * width_b)
+				pavement = alternate if differentiated else road
+			var graded := not is_equal_approx(a.y, b.y)
+			var tilted := not is_zero_approx(course_banks[i]) or not is_zero_approx(course_banks[next])
+			if graded or tilted:
+				# Split at the sampled centerline so a grade across a turn does not twist the pavement.
+				_track_quad(pavement, a + side_a * width_a, a, b, b + side_b * width_b, Vector2(0.0, 0.5))
+				_track_quad(pavement, a, a - side_a * width_a, b - side_b * width_b, b, Vector2(0.5, 1.0))
+			else:
+				_track_quad(pavement, a + side_a * width_a, a - side_a * width_a,
+					b - side_b * width_b, b + side_b * width_b)
 		for edge: float in [-1.0, 1.0]:
 			var outer_a := a + side_a * (edge * wall_a)
 			var outer_b := b + side_b * (edge * wall_b)
@@ -1401,6 +1458,8 @@ func _build_underpass(trench: Vector4i, masonry: Material) -> void:
 
 func _build_embankments(course: int, masonry: Material) -> void:
 	var foundation := _surface()
+	var viaduct := _surface()
+	var viaduct_spans: Array = _course_data.get("viaduct_spans", [])
 	var earthworks := _surface()
 	var bank_foot := _surface()
 	for i in route.size():
@@ -1409,11 +1468,15 @@ func _build_embankments(course: int, masonry: Material) -> void:
 		var b := route[next]
 		if maxf(a.y, b.y) <= 0.12 or _flight_gap(i):
 			continue
-		var landscaped := false
-		for span: Vector2i in _course_data.rolling_grades:
-			if i >= span.x and i < span.y:
-				landscaped = true
-				break
+		var raised_deck := _segment_in_spans(i, viaduct_spans)
+		var landscaped := not raised_deck and _segment_in_spans(i, _course_data.rolling_grades)
+		if raised_deck:
+			var underside_a := a - Vector3.UP * 0.46
+			var underside_b := b - Vector3.UP * 0.46
+			_quad(viaduct, underside_a + _road_side(i) * route_widths[i],
+				underside_b + _road_side(next) * route_widths[next],
+				underside_b - _road_side(next) * route_widths[next],
+				underside_a - _road_side(i) * route_widths[i])
 		for side: float in [-1.0, 1.0]:
 			var outward_a := _road_side(i) * side
 			var outward_b := _road_side(next) * side
@@ -1430,15 +1493,28 @@ func _build_embankments(course: int, masonry: Material) -> void:
 				_course_bank_quad(earthworks, top_a, top_b, ledge_a, ledge_b, side)
 				_course_bank_quad(bank_foot, ledge_a, ledge_b, foot_a, foot_b, side)
 				continue
+			var surface := viaduct if raised_deck else foundation
+			if raised_deck:
+				bottom_a = top_a - Vector3.UP * 0.48
+				bottom_b = top_b - Vector3.UP * 0.48
 			if side > 0.0:
-				_quad(foundation, bottom_b, bottom_a, top_a, top_b)
+				_quad(surface, bottom_b, bottom_a, top_a, top_b)
 			else:
-				_quad(foundation, bottom_a, bottom_b, top_b, top_a)
+				_quad(surface, bottom_a, bottom_b, top_b, top_a)
+	if not viaduct_spans.is_empty():
+		_mesh_node(viaduct.commit(), _material("Elevated deck steel", Color("#494f55"))).name = "Viaduct deck"
 	_mesh_node(foundation.commit(), masonry).name = "Raised deck foundations"
 	var bank_color := Color("#486139") if course == 0 else Color("#546843")
 	_mesh_node(earthworks.commit(), _surface_material("Crest bank grass", bank_color, Finish.TURF)).name = "Crest embankments"
 	var gravel_color := Color("#75715c") if course == 0 else Color("#8d8370")
 	_mesh_node(bank_foot.commit(), _surface_material("Crest bank gravel", gravel_color, Finish.LIMESTONE)).name = "Embankment rock toes"
+
+
+func _segment_in_spans(segment: int, spans: Array) -> bool:
+	for span: Vector2i in spans:
+		if segment >= span.x and segment < span.y:
+			return true
+	return false
 
 
 func _embankment_toe_offset(height: float) -> float:
@@ -1630,11 +1706,17 @@ func _turn_board(backing: SurfaceTool, arrows: SurfaceTool, approach: Transform3
 	return true
 
 
-func _track_quad(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
+func _track_quad(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3,
+		across := Vector2(0.0, 1.0)) -> void:
 	var normal := (c - a).cross(b - a).normalized()
-	for vertex: Vector3 in [a, b, c, a, c, d]:
+	for vertex: Vector3 in [a, b, c]:
 		surface.set_normal(normal)
-		surface.set_uv(Vector2(1, 0) if vertex == b or vertex == c else Vector2.ZERO)
+		surface.set_uv(Vector2(across.x if vertex == a else across.y, 0.0))
+		surface.add_vertex(vertex)
+	normal = (d - a).cross(c - a).normalized()
+	for vertex: Vector3 in [a, c, d]:
+		surface.set_normal(normal)
+		surface.set_uv(Vector2(across.y if vertex == c else across.x, 0.0))
 		surface.add_vertex(vertex)
 
 

@@ -501,7 +501,7 @@ func _trial_record_section() -> String:
 func _record_key() -> String:
 	var key := str(course)
 	if course >= Campus.NORTH_COURSE_START and course < Campus.FEATURED_COURSE_START:
-		key = "north_" + key
+		key = "north_v2_" + key
 	return key if race_cc == EngineClass.DEFAULT_CC else "%s_%dcc" % [key, race_cc]
 
 
