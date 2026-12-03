@@ -15,6 +15,7 @@ const KartMotion = preload("res://racing/kart_motion.gd")
 const StarShader := preload("res://racing/star_rainbow.gdshader")
 const DriverRoster = preload("res://racing/driver_roster.gd")
 const KartCatalog := preload("res://racing/kart_catalog.gd")
+const CourseRoute := preload("res://map/course_route.gd")
 const BODYWORK := [
 	preload("res://art/karts/gold-rush.glb"),
 	preload("res://art/karts/riptide.glb"),
@@ -47,6 +48,9 @@ const BULLET_IMPACT_RADIUS := 2.1
 const PaceRocket := preload("res://racing/pace_rocket.gd")
 const PICKUP_FRACTIONS := [0.28, 0.65]
 const RACE_BODY_SCALE := 0.82
+const TIRE_RADIUS := 0.326
+const TIRE_INNER_RADIUS := 0.146
+const TIRE_TREAD_CLEARANCE := 0.008
 const KART_RADIUS := 1.42
 const RAIL_MARKER_DEPTH := 0.11
 const MAX_SWEEP_STEP := 0.55
@@ -260,6 +264,7 @@ var _contact_yaw := 0.0
 var _contact_roll := 0.0
 var _driver_steer_roll := 0.0
 var _tires: Array[Node3D] = []
+var _wheel_probe := PhysicsRayQueryParameters3D.new()
 var _steering: Array[Node3D] = []
 var _boost_flames: Array[MeshInstance3D] = []
 var _skids: Node3D
@@ -1870,14 +1875,14 @@ func _draw_draft(rival: Node3D) -> void:
 
 func _build_wheel(side: float, axle: float, rubber: Material, metal: Material, graphite: Material, accent: Material) -> void:
 	var pivot := Node3D.new()
-	pivot.position = Vector3(side * 0.79, 0.326, axle)
+	pivot.position = Vector3(side * 0.79, TIRE_RADIUS, axle)
 	_wheel_rig.add_child(pivot)
 	if axle > 0.0:
 		_steering.append(pivot)
 	var wheel := Node3D.new()
 	pivot.add_child(wheel)
 	_tires.append(wheel)
-	var tire := _ring(wheel, Vector3.ZERO, 0.146, 0.326, rubber)
+	var tire := _ring(wheel, Vector3.ZERO, TIRE_INNER_RADIUS, TIRE_RADIUS, rubber)
 	tire.rotation.z = PI * 0.5
 	tire.scale.y = 1.88 if axle < 0.0 else 1.58
 	var face_offset := side * (0.158 if axle < 0.0 else 0.13)
@@ -2292,7 +2297,8 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 	for tire in _tires:
 		if moving:
 			var wheel_speed := 11.0 if burnout and tire.get_parent().position.z < 0.0 else speed
-			tire.rotation.x = wrapf(tire.rotation.x + wheel_speed * dt / (0.326 * scale.x), -PI, PI)
+			tire.rotation.x = wrapf(tire.rotation.x + wheel_speed * dt / (TIRE_RADIUS * scale.x), -PI, PI)
+	_seat_tires(grounded, spinning)
 	var boosting := moving and boost_time > 0.0
 	for i in _boost_flames.size():
 		var flame := _boost_flames[i]
@@ -2313,3 +2319,53 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 		effects.y = absf(_contact_hit.x) * _contact_hit.z
 	_skids.drive(dt, _wheel_rig.global_transform, moving and grounded and drifting and absf(speed) > 6.0,
 		drift_charge, spark_tint, effects if moving and grounded else Vector3.ZERO, burnout, boosting)
+
+
+# The visual tires need a contact at each axle end. A smoothed chassis grade
+# alone cannot follow uneven road triangles, especially across a bank or crest.
+func _seat_tires(grounded: bool, spinning: bool) -> void:
+	var space: PhysicsDirectSpaceState3D
+	if grounded and is_inside_tree() and not _course_widths.is_empty():
+		space = get_world_3d().direct_space_state
+		_wheel_probe.collision_mask = (CourseRoute.BATTLE_WHEEL_SURFACE_LAYER if battle_mode
+			else CourseRoute.CAMPUS_WHEEL_SURFACE_LAYER)
+		_wheel_probe.hit_back_faces = false
+	var axle_pose := _wheel_rig.global_transform if space != null else Transform3D.IDENTITY
+	for tire in _tires:
+		var pivot := tire.get_parent() as Node3D
+		pivot.position.y = TIRE_RADIUS
+		if space == null:
+			continue
+		var center := axle_pose * pivot.position
+		var tread := tire.get_child(0) as MeshInstance3D
+		# A tread can straddle a grade change. Probe toward both ends of the
+		# contact patch and let the highest supporting triangle seat the tire.
+		var roll := Vector3.UP.cross(pivot.global_basis.x).normalized()
+		var reach := roll * (TIRE_RADIUS * scale.x * 0.78)
+		var adjustment := -INF
+		for offset: Vector3 in [Vector3.ZERO, -reach, reach]:
+			adjustment = maxf(adjustment, _tire_support(space, center, offset, axle_pose.basis.y, tread.global_basis))
+		if not is_finite(adjustment):
+			continue
+		# Keep the wheel lift of a grounded spin, while stopping its low side sinking.
+		pivot.position.y += maxf(0.0, adjustment) if spinning else adjustment
+
+
+func _tire_support(space: PhysicsDirectSpaceState3D, center: Vector3, offset: Vector3,
+		suspension_axis: Vector3, tread_basis: Basis) -> float:
+	_wheel_probe.from = center + offset + Vector3.UP * 0.65
+	_wheel_probe.to = center + offset - Vector3.UP * 1.5
+	var hit := space.intersect_ray(_wheel_probe)
+	if hit.is_empty():
+		return -INF
+	var normal: Vector3 = hit.normal
+	var normal_travel := normal.dot(suspension_axis)
+	if normal_travel <= 0.1:
+		return -INF
+	# Project the round tread and its wider sidewall onto the road normal.
+	var support := tread_basis.transposed() * normal
+	var radial := Vector2(support.x, support.z).length()
+	var radius := radial * (TIRE_RADIUS + TIRE_INNER_RADIUS) * 0.5 \
+		+ support.length() * (TIRE_RADIUS - TIRE_INNER_RADIUS) * 0.5
+	var road: Vector3 = hit.position
+	return (radius + TIRE_TREAD_CLEARANCE - normal.dot(center - road)) / normal_travel

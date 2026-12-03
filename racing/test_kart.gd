@@ -2,6 +2,8 @@ extends SceneTree
 ## Run with godot --headless --path . --script racing/test_kart.gd.
 
 const Kart = preload("res://racing/kart.gd")
+const Campus := preload("res://map/campus.gd")
+const CourseRoute := preload("res://map/course_route.gd")
 const Pickups = preload("res://racing/pickups.gd")
 const STEP := 1.0 / 60.0
 const RACE_FRAMES := 180 * 60
@@ -548,8 +550,93 @@ func _check_bot_skill() -> bool:
 	return passed
 
 
+func _check_tire_clearance(kart: Kart, label: String) -> bool:
+	var minimum := INF
+	var maximum := -INF
+	var space := kart.get_world_3d().direct_space_state
+	for tire in kart._tires:
+		var tread := tire.get_child(0) as MeshInstance3D
+		var center := tire.global_position
+		var ray := PhysicsRayQueryParameters3D.create(center + Vector3.UP * 0.35, center - Vector3.UP * 0.75)
+		var hit := space.intersect_ray(ray)
+		if hit.is_empty():
+			return _check(false, "%s has pavement below every tire" % label)
+		var normal: Vector3 = hit.normal
+		var road: Vector3 = hit.position
+		var clearance := INF
+		for vertex in tread.mesh.get_faces():
+			clearance = minf(clearance, normal.dot(tread.global_transform * vertex - road))
+		minimum = minf(minimum, clearance)
+		maximum = maxf(maximum, clearance)
+	return _check(minimum >= -0.002 and maximum < 0.03,
+		"%s seats tread against pavement (clearance %.3f–%.3f m)" % [label, minimum, maximum])
+
+
+func _check_tread_across_crest(kart: Kart) -> bool:
+	var query := PhysicsRayQueryParameters3D.new()
+	query.collision_mask = CourseRoute.CAMPUS_WHEEL_SURFACE_LAYER
+	query.hit_back_faces = false
+	var space := kart.get_world_3d().direct_space_state
+	var minimum := INF
+	for lane: float in [-2.5, 2.5]:
+		for distance: float in [356.48, 356.88, 357.28]:
+			kart._place_on_route(distance, lane)
+			kart.progress = distance
+			kart.animate_stopped(STEP)
+			for tire in kart._tires:
+				var tread := tire.get_child(0) as MeshInstance3D
+				for vertex in tread.mesh.get_faces():
+					var point := tread.global_transform * vertex
+					if point.y > tire.global_position.y - 0.10:
+						continue
+					query.from = point + Vector3.UP * 0.55
+					query.to = point - Vector3.UP * 0.60
+					var hit := space.intersect_ray(query)
+					if not hit.is_empty():
+						minimum = minf(minimum, point.y - hit.position.y)
+	return _check(is_finite(minimum) and minimum >= -0.002,
+		"Union crest tread is clear across road triangles (minimum %.3f m)" % minimum)
+
+
+func _check_grounded_tires() -> bool:
+	var campus := Campus.new()
+	root.add_child(campus)
+	campus.build(1)
+	await physics_frame
+	var kart := Kart.new()
+	root.add_child(kart)
+	kart.setup(campus.route, 0, Color.GOLD, false)
+	kart.configure_course(campus.route_widths, campus.course_devices, campus.flight.y,
+		40.0, campus.course_banks, campus.lane_boosts)
+	kart.scale = Vector3.ONE * Kart.RACE_BODY_SCALE
+	_stage_kart(kart, 20.0, 0.0, 0.0)
+	kart.animate_stopped(STEP)
+	var passed := _check_tire_clearance(kart, "Flat Union pavement")
+	passed = _check_tread_across_crest(kart) and passed
+	_stage_kart(kart, 356.0, -2.0, 0.0)
+	kart.heading += PI * 0.5
+	kart.rotation.y = kart.heading
+	kart.animate_stopped(STEP)
+	passed = _check_tire_clearance(kart, "Crosswise on the Union crest") and passed
+
+	# Airborne wheels follow the trick pose instead of extending to the road.
+	kart.item_hop = 0.325
+	kart.animate_stopped(STEP)
+	passed = _check(kart._wheel_rig.transform.is_equal_approx(kart._shell.transform)
+		and is_equal_approx(kart._tires[0].get_parent().position.y, Kart.TIRE_RADIUS),
+		"Airborne pose restores the wheel mounting positions") and passed
+	kart.item_hop = 0.0
+	kart._recover()
+	kart.animate_stopped(STEP)
+	passed = _check_tire_clearance(kart, "Recovery on the Union crest") and passed
+	kart.free()
+	campus.free()
+	return passed
+
+
 func _run() -> void:
-	var passed := _check_player_steering_and_contacts()
+	var passed := await _check_grounded_tires()
+	passed = _check_player_steering_and_contacts() and passed
 	passed = _check_item_spinout() and passed
 	passed = _check_drafting() and passed
 	passed = _check_committed_drifts() and passed

@@ -2,6 +2,9 @@ extends RefCounted
 ## Shared profiles for road geometry and the authoritative kart simulation.
 
 const WORLD_SCALE := 0.90
+# Both courses and the Battle arena stay mounted when their meshes are hidden.
+const CAMPUS_WHEEL_SURFACE_LAYER := 1 << 3
+const BATTLE_WHEEL_SURFACE_LAYER := 1 << 4
 const ROAD_HALF_WIDTH_GAIN := 0.34
 const INDOOR_HALF_WIDTH_GAIN := 0.16
 

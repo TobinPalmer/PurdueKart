@@ -79,6 +79,9 @@ var _verge_widths := PackedFloat32Array()
 var _verge_centerline := PackedVector2Array()
 var _road_sides := PackedVector3Array()
 var _course_index := 0
+var _tunnel_camera_start := 0.0
+var _tunnel_camera_length := 0.0
+var _tunnel_lap_length := 0.0
 var _layout: Dictionary
 var _content: Node3D
 var _materials: Dictionary
@@ -297,6 +300,37 @@ func _publish_world_route() -> void:
 	lane_boosts = lane_boosts.duplicate()
 	for segment: int in lane_boosts:
 		lane_boosts[segment] *= CourseRoute.WORLD_SCALE
+
+	_set_tunnel_camera_span(first)
+
+
+func _set_tunnel_camera_span(first: int) -> void:
+	var trench: Vector4i = _course_data.underpass
+	_tunnel_lap_length = 0.0
+	if trench.x < 0:
+		return
+	var entry := posmod(trench.x - first, route.size())
+	var exit := posmod(trench.w - first, route.size())
+	var exit_distance := 0.0
+	for i in route.size():
+		if i == entry:
+			_tunnel_camera_start = _tunnel_lap_length
+		if i == exit:
+			exit_distance = _tunnel_lap_length
+		var offset := route[(i + 1) % route.size()] - route[i]
+		_tunnel_lap_length += Vector2(offset.x, offset.z).length()
+	_tunnel_camera_length = fposmod(exit_distance - _tunnel_camera_start, _tunnel_lap_length)
+
+
+func tunnel_camera_weight(progress: float) -> float:
+	if _tunnel_lap_length <= 0.0:
+		return 0.0
+	# Start easing in before the descent and hold the short rig until it has
+	# cleared the uphill exit. Progress wraps at the starting stripe.
+	var approach := 24.0 * CourseRoute.WORLD_SCALE
+	var at := fposmod(progress - _tunnel_camera_start + approach, _tunnel_lap_length) - approach
+	return smoothstep(-approach, 0.0, at) * (1.0 - smoothstep(_tunnel_camera_length,
+		_tunnel_camera_length + approach, at))
 
 
 func _rotate_race_route(first: int) -> void:
@@ -1264,13 +1298,13 @@ func _build_track(course_index: int) -> void:
 		for room in interior_decks:
 			var deck: Mesh = interior_decks[room].commit()
 			_mesh_node(deck, _interior_floor_material(room)).name = "Indoor race floor"
-			_mesh_collision(deck, "Indoor track surface")
+			_mesh_collision(deck, "Indoor track surface", 1 | CourseRoute.CAMPUS_WHEEL_SURFACE_LAYER)
 		_mesh_node(interior_wall.commit(), edging)
 		_mesh_node(interior_rail.commit(), cap)
 	if has_alternate:
 		var surface := alternate.commit()
 		_mesh_node(surface, _surface_material("Tunnel and bank pavement", asphalt_color.lightened(0.14), Finish.PAVING))
-		_mesh_collision(surface, "Alternate track surface")
+		_mesh_collision(surface, "Alternate track surface", 1 | CourseRoute.CAMPUS_WHEEL_SURFACE_LAYER)
 	if has_magnets:
 		var strips := _mesh_node(magnets.commit(), _material("Magnetic bank edge strips", Color("#65e9f2"), 0.64))
 		strips.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1282,7 +1316,7 @@ func _build_track(course_index: int) -> void:
 	var facing := _surface_material("Course barrier facing", barrier_color, barrier_finish, false, true)
 	facing.set_shader_parameter("barrier_profile", 2 if union else 1)
 	_mesh_node(barriers, facing)
-	_mesh_collision(asphalt, "Track Surface")
+	_mesh_collision(asphalt, "Track Surface", 1 | CourseRoute.CAMPUS_WHEEL_SURFACE_LAYER)
 	_mesh_collision(barriers, "Track Barrier")
 	_mesh_collision(camera_wall.commit(), "Course camera boundary", CAMERA_LAYER)
 	_build_turn_markings(course_index)

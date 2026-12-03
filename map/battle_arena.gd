@@ -190,12 +190,12 @@ func _build_deck() -> void:
 	GrassCover.build(self, route, grass_edges, Rect2(-600, -600, 1200, 1200), _GRADE + 0.003,
 		turf, [GrassCover.rectangle(cutout)])
 	_camera_collision(camera_wall)
-	_camera_collision(asphalt)
+	_camera_collision(asphalt, CourseRoute.BATTLE_WHEEL_SURFACE_LAYER)
 
 
-func _camera_collision(surface: SurfaceTool) -> void:
+func _camera_collision(surface: SurfaceTool, extra_layer := 0) -> void:
 	var body := StaticBody3D.new()
-	body.collision_layer = CAMERA_COLLISION_MASK
+	body.collision_layer = CAMERA_COLLISION_MASK | extra_layer
 	body.collision_mask = 0
 	var shape := surface.commit().create_trimesh_shape()
 	shape.backface_collision = true
