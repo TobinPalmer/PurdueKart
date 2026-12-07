@@ -155,6 +155,7 @@ func _run() -> void:
 	_check_count_opens_race(ui)
 	_check_minimap_dots(ui)
 	await _check_results_chips(viewport, ui)
+	await _check_retro_numbers(viewport, ui)
 	viewport.queue_free()
 	await process_frame
 	if _failures == 0:
@@ -410,6 +411,103 @@ func _check_results_chips(viewport: SubViewport, ui: CanvasLayer) -> void:
 				2.0 * plate.chip_radius()])
 	chips.sort()
 	_check(", ".join(chips) == "P1, P2, R", "split-screen results chips read P1, P2 and an initial, not %s" % [chips])
+
+
+## Retro Arcade letters numbers in the HUD's Nunito: Pixelify's 5 reads as an S and its C
+## as an O, so only text of 33 px or more without digits stays pixel lettered. The place,
+## coins, lap, clock and countdown digits measure in Nunito, as do the results' numerals,
+## chips, times, small labels and tags, while GO! and the champion's name keep Pixelify.
+func _check_retro_numbers(viewport: SubViewport, ui: CanvasLayer) -> void:
+	viewport.size = SIZES[0]
+	ui.set_graphics_quality(Presentation.Quality.RETRO, {}, {}, false)
+	ui.show_race(1)
+	await process_frame
+	var fields: Dictionary = ui._hud[0]
+	var place: RaceHud.PlaceBadge = fields.place
+	var strip: RaceHud.CoinLapStrip = fields.strip
+	var clock: RaceHud.RaceClock = fields.time
+	var banner: RaceHud.RaceBanner = fields.banner
+	place.set_place(5, false)
+	strip.set_coins(5)
+	strip.set_lap(2, 3)
+	clock.set_text("0:55.555")
+	_check(place.retro and strip.retro and clock.retro and banner.retro, "Retro Arcade reaches the race HUD")
+	_check(is_equal_approx(place._digit_width, _width_in(place.font, "5", place.digit_pixels))
+		and is_equal_approx(place._suffix_width, _width_in(place.font, "th", place.suffix_pixels)),
+		"the retro place \"5th\" letters in Nunito, not Pixelify")
+	_check(is_equal_approx(strip._first_width, _width_in(strip.font, "00", strip._pixels))
+		and is_equal_approx(strip._second_width, _width_in(strip.font, "8", strip._pixels)),
+		"the retro coin count and lap letter in Nunito, not Pixelify")
+	_check(is_equal_approx(clock._width, _width_in(clock.font, clock.text, clock._pixels)),
+		"the retro race clock letters in Nunito, not Pixelify")
+	ui.banner("3")
+	_check(banner.text == "3" and is_equal_approx(banner._width, _width_in(banner.font, "3", banner._pixels)),
+		"the retro countdown letters its digits in Nunito, not Pixelify")
+	ui.banner("GO!")
+	_check(banner.text == "GO!" and is_equal_approx(banner._width, _width_in(banner.retro_font, "GO!", banner._pixels)),
+		"the retro countdown keeps GO! in Pixelify")
+
+	ui.show_results([
+		{"place": 1, "name": "Purdue Pete", "value": "2:15.555", "local": true, "player": 0, "screen": 0,
+			"tint": Color("#d84a3a"), "tag": "RECORD"},
+		{"place": 2, "name": "Rowan", "value": "2:15.905", "detail": "+0:00.350", "tone": "behind",
+			"tint": Color("#3a7bd8")}])
+	await process_frame
+	_check_retro_labels(ui, "retro race results")
+	var numerals := 0
+	var chips := 0
+	for node: Node in ui._content.find_children("*", "Control", true, false):
+		var numeral := node as ResultsBoard.RankNumeral
+		if numeral != null and not numeral._text.is_empty():
+			numerals += 1
+			_check(numeral.retro and is_equal_approx(numeral._width, _width_in(numeral.font, numeral._text, numeral.pixels)),
+				"the retro results place %s letters in Nunito, not Pixelify" % numeral._text)
+		var plate := node as ResultsBoard.RowPlate
+		if plate != null and not plate.chip_text.is_empty():
+			chips += 1
+			_check(plate.retro and is_equal_approx(plate._chip_width,
+				_width_in(plate.font, plate.chip_text, plate._chip_pixels)),
+				"the retro results chip \"%s\" letters in Nunito, not Pixelify" % plate.chip_text)
+	_check(numerals == 2 and chips == 2, "retro race results show two place numerals and two chips, not %d and %d"
+		% [numerals, chips])
+
+	var standings: Array[Dictionary] = [
+		{"name": "Purdue Pete", "points": 25, "round_points": 15, "round_place": 1, "rank": 1,
+			"finish": "2:15.555", "local": true, "player": 0, "screen": 0},
+		{"name": "Rowan", "points": 22, "round_points": 12, "round_place": 2, "rank": 2, "finish": "2:15.905"}]
+	ui.show_championship_results(standings, 2, 2, "", "")
+	await process_frame
+	_check_retro_labels(ui, "retro final standings")
+	var champion := false
+	for label: Label in ui._content.find_children("*", "Label", true, false):
+		if label.text == "Purdue Pete" and label.get_theme_font_size("font_size") >= RaceHud.HudWidget.PIXEL_FONT_MIN:
+			champion = label.get_theme_font("font") == ui._retro_display_font
+	_check(champion, "retro final standings keep the champion's name in Pixelify")
+	ui.set_graphics_quality(Presentation.Quality.BALANCED, {}, {}, false)
+
+
+## Labels on the results page use Pixelify only for text of 33 px or more without digits.
+func _check_retro_labels(ui: CanvasLayer, name: String) -> void:
+	var wrong: Array[String] = []
+	for label: Label in ui._content.find_children("*", "Label", true, false):
+		if label.text.is_empty() or label.get_theme_font("font") != ui._retro_display_font:
+			continue
+		var pixels := label.get_theme_font_size("font_size")
+		if pixels < RaceHud.HudWidget.PIXEL_FONT_MIN or _has_digit(label.text):
+			wrong.append("\"%s\" %d px" % [label.text, pixels])
+	_check(wrong.is_empty(), "%s letter numbers and small text in Nunito, not Pixelify: %s" % [name, ", ".join(wrong)])
+
+
+func _has_digit(text: String) -> bool:
+	for index in text.length():
+		var code := text.unicode_at(index)
+		if code >= 48 and code <= 57:
+			return true
+	return false
+
+
+func _width_in(font: Font, text: String, pixels: int) -> float:
+	return font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x
 
 
 ## The results answer the menu kit's guide bar rather than focused buttons: Menu on Esc,

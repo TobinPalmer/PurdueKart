@@ -160,12 +160,12 @@ class RankNumeral extends RaceHud.HudWidget:
 	func _apply() -> void:
 		var pair: Array = RaceHud.PLACE_COLORS[clampi(place - 1, 0, RaceHud.PLACE_COLORS.size() - 1)]
 		Ink.set_gradient(_gradient, pair[0], pair[1], 3 if retro else 0)
-		var display := active_font()
+		var display := face_for(_text, pixels)
 		_width = display.get_string_size(_text, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x if display else 0.0
 		queue_redraw()
 
 	func _draw() -> void:
-		var display := active_font()
+		var display := face_for(_text, pixels)
 		if display == null or _text.is_empty():
 			return
 		var baseline := roundf(size.y * 0.5 + pixels * 0.36)
@@ -222,7 +222,7 @@ class RowPlate extends RaceHud.HudWidget:
 
 	func _measure() -> void:
 		_chip_pixels = maxi(CHIP_TEXT_MIN, roundi(chip_radius() * (1.15 if chip_text.length() < 2 else 0.86)))
-		var display := active_font()
+		var display := face_for(chip_text, _chip_pixels)
 		_chip_width = display.get_string_size(chip_text, HORIZONTAL_ALIGNMENT_LEFT, -1, _chip_pixels).x if display else 0.0
 		queue_redraw()
 
@@ -252,7 +252,7 @@ class RowPlate extends RaceHud.HudWidget:
 			draw_circle(center, radius + 0.5, Color.WHITE, true, -1.0, true)
 			draw_circle(center, radius - 1.5, chip_color, true, -1.0, true)
 			draw_circle(center + Vector2(-0.28, -0.32) * radius, radius * 0.34, Color(1, 1, 1, 0.28), true, -1.0, true)
-		var display := active_font()
+		var display := face_for(chip_text, _chip_pixels)
 		if display == null or chip_text.is_empty():
 			return
 		var at := Vector2(center.x - _chip_width * 0.5, center.y + _chip_pixels * 0.36)
@@ -468,9 +468,6 @@ class SpectatorCue extends RaceHud.HudWidget:
 	const FACE := Color(0.06, 0.06, 0.08)
 	const RETRO_EDGE := Color("#8d8a78")
 	const RETRO_RIM := Color("#406988")
-	## Smallest size the retro skin letters in Pixelify. Below it Pixelify's C closes up
-	## ("CPU" read "OPU" at 21 px), so smaller text keeps Nunito 900.
-	const PIXEL_FONT_MIN := 33
 	## The driver being followed, such as "CPU · Ellis".
 	var text := ""
 	## The keys for the previous and next driver, such as "A" and "D" or "Left" and "Right".
@@ -516,7 +513,8 @@ class SpectatorCue extends RaceHud.HudWidget:
 	func _skin_changed() -> void:
 		_measure()
 
-	## The font for text at pixels: Pixelify in the retro skin from PIXEL_FONT_MIN up, else Nunito 900.
+	## The font for text at pixels: Pixelify in the retro skin from PIXEL_FONT_MIN up, else
+	## Nunito 900, since smaller Pixelify closes its C up ("CPU" read "OPU" at 21 px).
 	func _face(pixels: int) -> Font:
 		return MenuKit.Pen.pixel_font() if retro and pixels >= PIXEL_FONT_MIN else MenuKit.Pen.font(900)
 

@@ -2899,13 +2899,20 @@ func _results_top(slot: int, step: float) -> float:
 
 ## A results label in the display face; light text gets a soft drop shadow.
 func _results_label(parent: Control, value: String, bounds: Rect2, pixels: int, color: Color, digits := false) -> Label:
-	var face: Font = _retro_display_font if _retro else (_digits_font if digits else _display_font)
-	var node := _text(parent, value, bounds, pixels, color, face)
+	var node := _text(parent, value, bounds, pixels, color, _results_face(value, pixels, digits))
 	if color.get_luminance() > 0.5:
 		node.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.55))
 		node.add_theme_constant_override("shadow_offset_x", 1)
 		node.add_theme_constant_override("shadow_offset_y", 2)
 	return node
+
+
+## The face for a results value at pixels. Retro Arcade letters only large text without
+## digits in Pixelify, as the HUD does; times, points, places and small text stay in Nunito.
+func _results_face(value: String, pixels: int, digits := false) -> Font:
+	if _retro and not digits and RaceHud.HudWidget.pixel_legible(value, pixels):
+		return _retro_display_font
+	return _digits_font if digits else _display_font
 
 
 ## A small rounded tag such as RECORD or +15, 24 px tall with 16 px lettering.
@@ -2919,7 +2926,7 @@ func _results_pill(parent: Control, value: String, fill: Color, ink: Color) -> P
 	label.text = value
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	label.add_theme_font_override("font", _retro_display_font if _retro else _display_font)
+	label.add_theme_font_override("font", _results_face(value, 16))
 	label.add_theme_font_size_override("font_size", 16)
 	label.add_theme_color_override("font_color", ink)
 	pill.add_child(label)
