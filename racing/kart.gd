@@ -89,7 +89,7 @@ const DRAFT_CHARGE_DECAY := 2.5
 const DRAFT_MIN_SPEED := 10.0
 const DRAFT_CHARGE_TIME := 0.75
 const DRAFT_BOOST_TIME := 0.65
-const SOOT_DURATION := 8.0
+const SOOT_DURATION := 5.0
 const SOOT_REHIT_INTERVAL := 12.0
 ## Boosting wipes ink this many times faster instead of clearing it at once.
 const SOOT_BOOST_FADE := 4.0
@@ -1818,6 +1818,14 @@ func _material(color: Color, metallic: float = 0.0, roughness: float = 0.55) -> 
 	return material
 
 
+func _lacquer(color: Color, metallic: float, roughness: float, coat: float) -> StandardMaterial3D:
+	var material := _material(color, metallic, roughness)
+	material.clearcoat_enabled = true
+	material.clearcoat = coat
+	material.clearcoat_roughness = 0.05
+	return material
+
+
 func _glow(color: Color, energy: float) -> StandardMaterial3D:
 	var material := _material(color, 0.0, 0.30)
 	material.emission_enabled = true
@@ -1914,13 +1922,14 @@ func _build_body(color: Color) -> void:
 	_skids = SkidEffects.new()
 	_shell.add_child(_skids)
 
-	var paint := _material(color, 0.12, 0.24)
-	paint.clearcoat_enabled = true
-	paint.clearcoat = 0.62
-	paint.clearcoat_roughness = 0.18
-	var pearl := _material(color.lightened(0.52), 0.24, 0.26)
-	var shadow := _material(color.darkened(0.47), 0.22, 0.33)
-	var graphite := _material(Color("#232838"), 0.18, 0.68)
+	# Lacquered paint: a metallic base under a glossy clear coat, with a soft rim light.
+	var paint := _lacquer(color, 0.3, 0.35, 1.0)
+	paint.rim_enabled = true
+	paint.rim = 0.2
+	paint.rim_tint = 0.6
+	var pearl := _lacquer(color.lightened(0.52), 0.24, 0.26, 0.8)
+	var shadow := _lacquer(color.darkened(0.47), 0.22, 0.33, 0.8)
+	var graphite := _lacquer(Color("#232838"), 0.18, 0.45, 0.3)
 	var metal := _material(Color("#cbd7e5"), 0.65, 0.27)
 	var cream := _material(Color("#fff3da"), 0.12, 0.35)
 	var visor := _material(Color("#162842"), 0.33, 0.19)
