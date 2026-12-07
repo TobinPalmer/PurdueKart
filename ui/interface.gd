@@ -165,7 +165,7 @@ class RaceEffects extends Control:
 	## Fastest the drips run, in fractions of their full length per second.
 	const SOOT_DRIP_RATE := 0.6
 	## Seconds a lightning strike whites out the view.
-	const FLASH_TIME := 0.12
+	const FLASH_TIME := 0.25
 	var obscured := 0.0
 	var _burst := -1.0
 	var _lap_flash := 0.0
