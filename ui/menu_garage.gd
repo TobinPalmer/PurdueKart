@@ -23,7 +23,6 @@ const TYRE := Color("#202128")
 const HUB := Color("#c9ced8")
 const GOLD := Color("#d9a92e")
 const BLACK := Color("#1c1c24")
-const CHECK_GREEN := Color("#22b34a")
 ## Helmet shell and stripe colours by driver id.
 const HELMETS := [
 	[Color("#ff9a1f"), Color("#ffe14d")], [Color("#ff74b4"), Color("#e0284a")], [Color("#e0333c"), Color("#f6f6f6")],
@@ -292,8 +291,8 @@ class Pick extends MenuKit.Tile:
 		_caption(Rect2(4.0, size.y - 42.0, size.x - 8.0, 40.0))
 		if marked:
 			if retro:
-				draw_rect(Rect2(size.x - 26.0, 6.0, 20.0, 20.0), MenuKit.RETRO_INK)
-				draw_rect(Rect2(size.x - 22.0, 10.0, 12.0, 12.0), CHECK_GREEN)
+				var side := MenuKit.Pen.retro_check_side(2.0)
+				MenuKit.Pen.retro_check(self, Vector2(size.x - 16.0, 16.0) - Vector2(side, side) * 0.5, 2.0)
 			else:
 				_check(Vector2(size.x - 17.0, 17.0), 12.0)
 
