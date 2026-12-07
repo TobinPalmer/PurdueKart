@@ -138,6 +138,9 @@ const MIN_DRIFT_CHARGE := 0.42
 const FULL_DRIFT_CHARGE := 0.95
 ## A long, clean slide keeps charging past orange into the pink third tier.
 const MAX_DRIFT_CHARGE := 1.6
+## Releasing a drift pays MINI_TURBO_PAYOUTS[tier] seconds of boost: tier 1 (blue) from MIN_DRIFT_CHARGE,
+## tier 2 (orange) from FULL_DRIFT_CHARGE and tier 3 (pink) at MAX_DRIFT_CHARGE.
+const MINI_TURBO_PAYOUTS: Array[float] = [0.0, 0.46, 1.0, 1.45]
 const DRIFT_TINT := Color("#f3e9d2")
 const READY_DRIFT_TINT := Color("#3d9bff")
 const FULL_DRIFT_TINT := Color("#ff7a1f")
@@ -171,8 +174,11 @@ const DRIFT_COUNTER_STEER := 0.30
 const DRIFT_CARRY_SWING := Vector3(0.0, 0.7, 0.0)
 ## The chassis rolls out of a corner by this many radians per unit of corner load.
 const CORNER_ROLL := 0.15
-## A boost that starts this soon after a charged drift ends is its mini-turbo and wears the tier colour.
+## A boost that starts this soon after a charged drift ends is its mini-turbo and wears the tier colour, as
+## long as it is a mini-turbo payout with at most MINI_TURBO_MATCH seconds spent (a LAN guest sees it up to a
+## snapshot late). Any other boost, such as an item Turbo used just after a drift, burns plain orange.
 const MINI_TURBO_WINDOW := 0.15
+const MINI_TURBO_MATCH := 0.05
 ## A fresh boost shoves the nose up by BOOST_SQUAT radians over BOOST_PUNCH_TIME.
 const BOOST_PUNCH_TIME := 0.15
 const BOOST_SQUAT := 0.06
@@ -400,7 +406,6 @@ var _drift_yaw_rate := DRIFT_YAW_RATE
 var _drift_act := 0.0
 var _flames: BoostFlames
 var _flame_boost := 0.0
-var _release_tier := 0
 var _release_window := 0.0
 var _boost_punch := 0.0
 ## The item kind whose hit reaction is playing (a lightning strike is -3), or -1 for none.
@@ -1333,12 +1338,12 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	if drifting:
 		_charge_corner(entry_progress, entry_heading)
 	elif release_charge >= MIN_DRIFT_CHARGE and not touched_rail:
-		var payout := 0.46
+		var tier := 1
 		if release_charge >= MAX_DRIFT_CHARGE:
-			payout = 1.45
+			tier = 3
 		elif release_charge >= FULL_DRIFT_CHARGE:
-			payout = 1.0
-		boost_time = maxf(boost_time, payout)
+			tier = 2
+		boost_time = maxf(boost_time, MINI_TURBO_PAYOUTS[tier])
 	_update_airborne(dt, entry_progress, trick_pressed, steer)
 	rotation.y = heading
 	_animate(dt, wheel_input)
@@ -2759,7 +2764,6 @@ func _drift_turn(dt: float, grounded: bool, spinning: bool) -> Basis:
 	if _drift_visual and not active:
 		_drift_yaw_rate = DRIFT_YAW_RATE if _drift_tier > 0 else DRIFT_YAW_RETURN
 		if _drift_tier > 0:
-			_release_tier = _drift_tier
 			_release_window = MINI_TURBO_WINDOW
 	if active and not _drift_visual and grounded and not _gliding:
 		_drift_hop = DRIFT_HOP_TIME
@@ -3062,7 +3066,7 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 
 
 # Every fresh boost lights the exhaust flames with a punch and shoves the nose up.
-# A mini-turbo's flames wear the drift tier colour for their first moments.
+# A mini-turbo's flames wear its tier colour for their first moments; any other boost burns plain.
 func _animate_boost(dt: float, boosting: bool) -> void:
 	if not is_instance_valid(_flames) or _flames.get_parent() != _shell:
 		_flames = BoostFlames.new(_exhaust_tips())
@@ -3072,14 +3076,21 @@ func _animate_boost(dt: float, boosting: bool) -> void:
 	_release_window = maxf(0.0, _release_window - dt)
 	_boost_punch = maxf(0.0, _boost_punch - dt)
 	if boosting and boost_time > _flame_boost + 0.05:
-		var tint := Color.TRANSPARENT
-		if _release_window > 0.0:
-			tint = _tier_tint(maxi(_release_tier, 1))
-			_release_window = 0.0
-		_flames.ignite(boost_time, tint)
+		var tier := _mini_turbo_tier(boost_time) if _release_window > 0.0 else 0
+		_release_window = 0.0
+		_flames.ignite(boost_time, _tier_tint(tier) if tier > 0 else Color.TRANSPARENT)
 		_boost_punch = BOOST_PUNCH_TIME
 	_flame_boost = boost_time
 	_flames.drive(dt, boosting)
+
+
+## The tier whose mini-turbo payout a fresh boost of this many seconds is, allowing up to MINI_TURBO_MATCH
+## seconds already spent, or 0 for any other boost.
+static func _mini_turbo_tier(amount: float) -> int:
+	for tier in range(MINI_TURBO_PAYOUTS.size() - 1, 0, -1):
+		if amount <= MINI_TURBO_PAYOUTS[tier] + 0.005 and amount > MINI_TURBO_PAYOUTS[tier] - MINI_TURBO_MATCH:
+			return tier
+	return 0
 
 
 # Drift sparks and mini-turbo flames: blue, orange, then pink as the charge climbs.
