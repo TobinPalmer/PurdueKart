@@ -79,6 +79,14 @@ func _item_art() -> void:
 		held.show_item(item, Catalog.get_charges(item))
 		_expect(held.visible and not held.find_children("*", "MeshInstance3D", true, false).is_empty(),
 			item + " has a 3D hand prop")
+	# A gold prop's glints are small and pale gold and ride along with it, so none is left on the road as a flare.
+	for item: String in ["Turbo Relay", "Medallion"]:
+		held.show_item(item, Catalog.get_charges(item))
+		var glints := held.find_children("Glints", "CPUParticles3D", true, false)
+		var glint := glints[0] as CPUParticles3D if not glints.is_empty() else null
+		_expect(glint != null and glint.local_coords and (glint.mesh as QuadMesh).size.x < 0.2
+			and glint.color.is_equal_approx(ItemModel.GLINT_TINT.srgb_to_linear()),
+			item + "'s glints are small, pale gold and ride along with the prop")
 	held.show_item("Bank Trio", 2)
 	_expect(held._model.get_child_count() == 2, "The number of shells in a hand prop follows remaining charges")
 	held.show_item("")
