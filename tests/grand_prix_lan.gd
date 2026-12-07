@@ -96,9 +96,9 @@ func _host() -> bool:
 		kart.progress = progress
 		kart.lap = 3
 	_game.refresh_hud()
-	if not _check_projection("1ST  ·  23 PTS"):
+	if not _check_projection(0, 1, 23):
 		return false
-	if not await _wait_for(func(): return _game.lan.remote_controls()[3], "Guest receives its final-lap cup projection"):
+	if not await _wait_for(func(): return _game.lan.remote_controls()[3], "Guest checks its final-lap cup projection"):
 		return false
 	_stage_finish(FINAL_ORDER, FINAL_ORDER.size())
 	if not await _host_results([FIRST_ORDER, FINAL_ORDER], true, [0, 1, 3, 2, 4, 5, 6, 7, 8, 9, 10, 11], [23, 23, 19, 19, 16, 14, 12, 10, 8, 6, 4, 2]):
@@ -158,10 +158,10 @@ func _guest(address: String) -> bool:
 		and _game.records.get_value("best_time", "1") == 0.75,
 		"Guest receives the closed round and resets the spectator camera for the new grid"):
 		return false
-	if not await _wait_for(func(): return _game.ui._hud[0].cup_projection.visible,
-			"Guest shows its projected cup position in the final lap"):
+	if not await _wait_for(func(): return _game.state == "race" and _game.karts[1].lap >= Kart.RACE_LAPS,
+			"Guest reaches the final lap of the second race"):
 		return false
-	if not _check_projection("2ND  ·  23 PTS"):
+	if not _check_projection(1, 2, 23):
 		return false
 	_acknowledge()
 	if not await _guest_results([FIRST_ORDER, FINAL_ORDER], true, [0, 1, 3, 2, 4, 5, 6, 7, 8, 9, 10, 11], [23, 23, 19, 19, 16, 14, 12, 10, 8, 6, 4, 2]):
@@ -202,8 +202,6 @@ func _check_round(course: int, round_index: int, prior_results: Array) -> bool:
 	if prior_results.is_empty():
 		return _check(_game.race_place(0) == 1 and _game.race_place(1) == 2,
 			"The first Grand Prix grid puts both human drivers at the front")
-	if not _check(not _game.ui._hud[0].cup_projection.visible, "Grid hides any previous projection"):
-		return false
 	for grid_slot in FIRST_ORDER.size():
 		var kart = _game.karts[FIRST_ORDER[grid_slot]]
 		var column := grid_slot % 6
@@ -217,11 +215,15 @@ func _check_round(course: int, round_index: int, prior_results: Array) -> bool:
 	return true
 
 
-func _check_projection(value: String) -> bool:
-	var fields: Dictionary = _game.ui._hud[0]
-	return _check(fields.cup_projection.visible and fields.cup_projection_value.text == value
+## The live cup projection ranks a driver mid-race without scoring the round.
+func _check_projection(driver: int, rank: int, points: int) -> bool:
+	var entry := {}
+	for standing: Dictionary in _game._championship.projected_standings(_game._race_order()):
+		if standing.driver_id == driver:
+			entry = standing
+	return _check(entry.get("rank", 0) == rank and entry.get("points", 0) == points
 		and _game._championship.get_round_results() == [FIRST_ORDER],
-		"Cup projection shows this driver's live rank and points without scoring the round")
+		"Cup projection ranks P%d %d with %d points without scoring the round" % [driver + 1, rank, points])
 
 
 func _guest_round(course: int, round_index: int, prior_results: Array) -> bool:

@@ -324,7 +324,7 @@ func _client() -> void:
 	if not await _wait_until(func(): return _game.karts[1].coins == 6 and not _game.coin_field.is_available(0)):
 		_fail("Guest did not receive the coin count and consumed pickup from the host")
 		return
-	if _game.ui._hud[0].coins.text != "06 / 10":
+	if _game.ui._hud[0].coins.coin_text != "06":
 		_fail("The guest HUD did not display the authoritative coin count")
 		return
 	if _game.audio.starting_cues != ["3", "2", "1", "GO"]:

@@ -56,10 +56,10 @@ func _run() -> void:
 		_check(not ghost.visible, "The ghost disappears after its finish")
 	if splits.size() == 3:
 		_cross_lap(game, 1, splits[0] - 1.0)
-		_check(game.ui._hud[0].trial_split.text == "1.00 s AHEAD",
+		_check(game.ui._hud[0].trial_split.split_text == "1.00 s AHEAD",
 			"A faster split appears alongside the live clock")
 		_cross_lap(game, 2, splits[1] + 0.65)
-		_check(game.ui._hud[0].trial_split.text == "0.65 s BEHIND",
+		_check(game.ui._hud[0].trial_split.split_text == "0.65 s BEHIND",
 			"The next split replaces the previous comparison")
 	var best: float = game.records.get_value(game._trial_record_section(), key)
 	game.finish_times[0] = best + 1.0
@@ -74,7 +74,7 @@ func _run() -> void:
 		"A slower result preserves both the personal best and its ghost")
 	game.restart()
 	await create_timer(0.35).timeout
-	_check(is_instance_valid(game._ghost_kart) and game.ui._hud[0].trial_split.text.is_empty(),
+	_check(is_instance_valid(game._ghost_kart) and game.ui._hud[0].trial_split.split_text.is_empty(),
 		"Replay keeps the reference and clears the current split display")
 	game.open_menu()
 	game.set_engine_class(200)

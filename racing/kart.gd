@@ -17,6 +17,8 @@ const DriverRoster = preload("res://racing/driver_roster.gd")
 const KartCatalog := preload("res://racing/kart_catalog.gd")
 const CourseRoute := preload("res://map/course_route.gd")
 const BoostFlames := preload("res://racing/boost_flames.gd")
+const ItemRules := preload("res://racing/item_rules.gd")
+const DizzyStars := preload("res://racing/dizzy_stars.gd")
 const BODYWORK := [
 	preload("res://art/karts/gold-rush.glb"),
 	preload("res://art/karts/riptide.glb"),
@@ -142,6 +144,28 @@ const BOOST_PUNCH_TIME := 0.15
 const BOOST_SQUAT := 0.06
 ## Shell-space exhaust tip on the left, used when the bodywork has no tip markers.
 const EXHAUST_TIP := Vector3(0.23, 0.402, -1.235)
+## Visual-only item hit reactions, played from the replicated impact cue. A launching hit
+## throws the kart up for its air time (s) and peak rise (m) while it turns whole forward
+## flips and barrel rolls, then it squashes on landing.
+const HIT_LAUNCHES := {
+	ItemRules.KIND.STRAIGHT: Vector4(0.74, 0.72, 0.0, 1.0),
+	ItemRules.KIND.RICOCHET: Vector4(0.8, 0.85, 1.0, 0.0),
+	ItemRules.KIND.FORWARD_SEEKER: Vector4(0.8, 0.85, 1.0, 0.0),
+	ItemRules.KIND.LEADER_SEEKER: Vector4(1.0, 1.2, 1.0, 0.0),
+	ItemRules.KIND.TIMED_BLAST: Vector4(0.95, 1.1, 1.0, 0.0),
+	ItemRules.KIND.RADIUS_SWEEP: Vector4(0.82, 0.85, 0.0, 1.0),
+	ItemRules.KIND.RETURN_DISC: Vector4(0.78, 0.8, 0.0, 1.0),
+}
+const HIT_LAND_TIME := 0.26
+const HIT_LAND_SQUASH := 0.16
+## A banana spins the kart through its turns, most of them in the first half, over a small hop.
+const BANANA_SPIN_TIME := 0.9
+const BANANA_SPIN_TURNS := 2.0
+const BANANA_HOP := 0.15
+const BANANA_HOP_TIME := 0.32
+## Stars circle the driver's head for DIZZY_TIME from a landing, or from partway through a spin.
+const BANANA_DIZZY_AT := 0.45
+const DIZZY_TIME := 0.85
 
 static var _unit_sphere: SphereMesh
 static var _star_material: ShaderMaterial
@@ -264,6 +288,14 @@ var _carry_socket: Node3D
 var _driver_model := 0
 var _driver_materials: Array[Material] = []
 var _helmet: Node3D
+# Mounted rest poses; driver acting is layered on top so rigs can move their joints.
+var _driver_rest := Transform3D.IDENTITY
+var _helmet_rest := Transform3D.IDENTITY
+var _wheel_arm_rest := Basis.IDENTITY
+var _carry_arm_rest := Basis.IDENTITY
+var _head_turn := 0.0
+var _wheel_arm_pose := Vector3.ZERO
+var _carry_arm_pose := Vector3.ZERO
 var _steering_wheel: Node3D
 var _visual_heading := 0.0
 var _visual_age := 0.0
@@ -296,6 +328,14 @@ var _flame_boost := 0.0
 var _release_tier := 0
 var _release_window := 0.0
 var _boost_punch := 0.0
+var _hit_kind := -1
+var _hit_age := 0.0
+var _hit_shell := 0
+var _hit_side := 1.0
+var _hit_launch := Vector4.ZERO
+var _hit_touchdown := false
+var _dizzy: DizzyStars
+var _dizzy_time := 0.0
 var _tires: Array[Node3D] = []
 var _wheel_probe := PhysicsRayQueryParameters3D.new()
 var _steering: Array[Node3D] = []
@@ -689,6 +729,30 @@ func animate_stopped(dt: float, rev := 0.0) -> void:
 	_trick_pose = maxf(0.0, _trick_pose - dt)
 	_advance_contact_reaction(dt)
 	_animate(dt, 0.0, false, rev)
+
+
+## Plays the visual reaction to an item hit. Every peer calls this from the impact cue.
+## Shells, blasts and fire launch the kart into a tumble away from [param point]; a
+## banana spins it out over a small hop. Physics, stun timing and snapshots are unchanged.
+func play_hit_reaction(kind: int, point := Vector3.INF) -> void:
+	var launch := ItemRules.causes_launch(kind)
+	if finished or not is_instance_valid(_shell) or not (launch or kind == ItemRules.KIND.TRAP):
+		return
+	var local := to_local(point) if point.is_finite() and is_inside_tree() else Vector3.ZERO
+	# Roll away from a clear side hit. Flips always go nose first: a LAN client sees karts a
+	# little behind along the road, so only the sideways offset agrees between peers.
+	_hit_side = signf(local.x) if absf(local.x) > 0.3 else (1.0 if _grid % 2 == 0 else -1.0)
+	_hit_launch = HIT_LAUNCHES.get(kind, Vector4(0.8, 0.85, 1.0, 0.0)) if launch else Vector4.ZERO
+	_hit_kind = kind
+	_hit_age = 0.0
+	_hit_shell = _shell.get_instance_id()
+	_hit_touchdown = false
+
+
+func _clear_hit_reaction() -> void:
+	_hit_kind = -1
+	_hit_touchdown = false
+	_dizzy_time = 0.0
 
 
 func tire_feedback() -> Vector4:
@@ -1571,6 +1635,7 @@ func _recover() -> void:
 	item_stagger = 0.0
 	_stop_on_hit = false
 	apply_spinout_snapshot(0.0, 0.0)
+	_clear_hit_reaction()
 	lose_coins()
 	if _gliding:
 		_last_device -= 1
@@ -2016,6 +2081,7 @@ func _mount_driver() -> void:
 		_wheel_arm = rig.get_node("WheelArm")
 		_carry_arm = rig.get_node("CarryArm")
 		_carry_socket = _carry_arm.get_node("CarrySocket")
+		_store_rig_rest()
 		return
 
 	var paint := _driver_materials[0]
@@ -2048,6 +2114,18 @@ func _mount_driver() -> void:
 	_helmet.position = Vector3(0.0, 0.545, 0.055)
 	_driver.add_child(_helmet)
 	_build_helmet(paint, accent, cream, visor, suit, lamp)
+	_store_rig_rest()
+
+
+## Remembers the mounted driver joints so the acting poses are offsets from them.
+func _store_rig_rest() -> void:
+	_driver_rest = _driver.transform
+	_helmet_rest = _helmet.transform
+	_wheel_arm_rest = _wheel_arm.basis
+	_carry_arm_rest = _carry_arm.basis
+	_head_turn = 0.0
+	_wheel_arm_pose = Vector3.ZERO
+	_carry_arm_pose = Vector3.ZERO
 
 
 func _animate_driver_arms(held: bool, steer: float, dt: float) -> void:
@@ -2055,13 +2133,20 @@ func _animate_driver_arms(held: bool, steer: float, dt: float) -> void:
 	var trick_reach := sin(PI * _trick_pose / TRICK_DURATION) if _trick_pose > 0.0 else 0.0
 	var wheel_pose := Vector3(-0.64, -0.22, -0.36) * trick_reach
 	wheel_pose.z += steer * 0.13
-	_wheel_arm.rotation = _wheel_arm.rotation.lerp(wheel_pose, response)
+	_wheel_arm_pose = _wheel_arm_pose.lerp(wheel_pose, response)
 	var pose := Vector3(-0.57, 1.02, 0.26) if held else Vector3(0.0, 0.0, steer * 0.13)
 	if not held and _finish_motion > 0.0:
 		var phase := 1.0 - _finish_motion / FINISH_MOTION
 		var lift := sin(phase * PI)
 		pose = Vector3(-1.3, 0.84, 0.36 + 0.28 * sin(phase * TAU * 3.0)) * lift
-	_carry_arm.rotation = _carry_arm.rotation.lerp(pose, response)
+	_carry_arm_pose = _carry_arm_pose.lerp(pose, response)
+	# A hit throws both arms up: flailing through a tumble, held high through a spin.
+	var flail := _hit_flail()
+	var tumble := _hit_launch != Vector4.ZERO
+	var wave := sin(_hit_age * TAU * (8.0 if tumble else 6.0)) * (0.45 if tumble else 0.2)
+	var raise := -1.25 if tumble else -1.5
+	_wheel_arm.basis = _wheel_arm_rest * Basis.from_euler(_wheel_arm_pose.lerp(Vector3(raise + wave, -0.4, 0.0), flail))
+	_carry_arm.basis = _carry_arm_rest * Basis.from_euler(_carry_arm_pose.lerp(Vector3(raise - wave, 0.4, 0.0), flail))
 
 
 func _build_helmet(paint: Material, accent: Material, cream: Material, visor: Material, suit: Material, lamp: Material) -> void:
@@ -2295,8 +2380,111 @@ func _drift_turn(dt: float, grounded: bool, spinning: bool) -> Basis:
 	return Basis.IDENTITY if _drift_yaw == 0.0 else Basis(Vector3.UP, _drift_yaw)
 
 
+# Ages the hit reaction. It owns the shell until it ends and any spin it claimed settles.
+func _advance_hit_reaction(dt: float, spinning: bool) -> bool:
+	_hit_touchdown = false
+	if _hit_kind < 0:
+		return false
+	if not is_instance_valid(_shell) or _shell.get_instance_id() != _hit_shell:
+		_clear_hit_reaction()
+		return false
+	var before := _hit_age
+	_hit_age += dt
+	var dizzy_at := _hit_launch.x if _hit_launch != Vector4.ZERO else BANANA_DIZZY_AT
+	if before < dizzy_at and _hit_age >= dizzy_at:
+		_dizzy_time = DIZZY_TIME
+		_hit_touchdown = _hit_launch != Vector4.ZERO
+	if _hit_age >= _hit_length() and not spinning:
+		_hit_kind = -1
+		return false
+	return true
+
+
+func _hit_length() -> float:
+	return _hit_launch.x + HIT_LAND_TIME if _hit_launch != Vector4.ZERO else BANANA_SPIN_TIME
+
+
+# The hit reaction's motion pose: pitch, yaw, roll, lift, driver pitch and driver roll.
+func _hit_pose() -> Array:
+	if _hit_age >= _hit_length():
+		return KartMotion.NEUTRAL
+	if _hit_launch == Vector4.ZERO:
+		var u := _hit_age / BANANA_SPIN_TIME
+		var lean := sin(PI * u)
+		var hop := sin(PI * minf(_hit_age / BANANA_HOP_TIME, 1.0)) * BANANA_HOP / scale.y
+		return [0.05 * lean, _hit_side * TAU * BANANA_SPIN_TURNS * sin(u * PI * 0.5), -_hit_side * 0.12 * lean,
+			hop, -0.12 * lean, _hit_side * 0.2 * lean]
+	var air := _hit_launch.x
+	if _hit_age < air:
+		var u := _hit_age / air
+		# Whole turns that start fast and finish just before touchdown, so the kart lands upright.
+		var x := minf(u / 0.92, 1.0)
+		var turn := TAU * lerpf(x, sin(x * PI * 0.5), 0.6)
+		var arc := sin(PI * u)
+		return [_hit_launch.z * turn, _hit_side * 0.3 * arc, _hit_side * _hit_launch.w * turn,
+			_hit_launch.y / scale.y * 4.0 * u * (1.0 - u), -0.22 * arc, -_hit_side * 0.18 * arc]
+	var v := (_hit_age - air) / HIT_LAND_TIME
+	var bounce := sin(PI * clampf((v - 0.3) / 0.7, 0.0, 1.0)) * 0.1 / scale.y
+	return [0.0, 0.0, 0.0, bounce, 0.12 * sin(PI * minf(v / 0.42, 1.0)), 0.0]
+
+
+func _hit_road_load() -> float:
+	if _hit_launch == Vector4.ZERO:
+		return smoothstep(0.6, 1.0, _hit_age / BANANA_SPIN_TIME)
+	return smoothstep(0.5, 1.0, (_hit_age - _hit_launch.x) / HIT_LAND_TIME)
+
+
+# The landing squash: down hard as the kart lands, then a small stretch on the rebound.
+func _hit_squash() -> float:
+	if _hit_kind < 0 or _hit_launch == Vector4.ZERO or _hit_age < _hit_launch.x:
+		return 0.0
+	var v := (_hit_age - _hit_launch.x) / HIT_LAND_TIME
+	if v >= 1.0:
+		return 0.0
+	return HIT_LAND_SQUASH * sin(PI * v / 0.42) if v < 0.42 else -0.05 * sin(PI * (v - 0.42) / 0.58)
+
+
+# How far a hit throws the driver's arms up, easing in and back out.
+func _hit_flail() -> float:
+	if _hit_kind < 0:
+		return 0.0
+	var end := _hit_launch.x + HIT_LAND_TIME * 0.5 if _hit_launch != Vector4.ZERO else BANANA_SPIN_TIME * 0.85
+	return smoothstep(0.0, 0.08, _hit_age) * (1.0 - smoothstep(end - 0.22, end, _hit_age))
+
+
+func _dizzy_amount() -> float:
+	if finished or _dizzy_time <= 0.0:
+		return 0.0
+	return minf(minf((DIZZY_TIME - _dizzy_time) / 0.1, _dizzy_time / 0.18), 1.0)
+
+
+# Stars circle over the driver's head while it shakes off a hit.
+func _animate_dizzy(dt: float) -> void:
+	_dizzy_time = maxf(0.0, _dizzy_time - dt)
+	var amount := _dizzy_amount()
+	var ready := is_instance_valid(_dizzy) and _dizzy.get_parent() == _shell
+	if amount <= 0.0:
+		if ready:
+			_dizzy.drive(dt, Vector3.ZERO, 0.0)
+		return
+	if not ready:
+		_dizzy = DizzyStars.new()
+		_shell.add_child(_dizzy)
+	_dizzy.drive(dt, _shell_space(_helmet).origin + Vector3.UP * 0.38, amount)
+
+
+# The transform of a node under the shell, relative to the shell.
+func _shell_space(node: Node3D) -> Transform3D:
+	var place := Transform3D.IDENTITY
+	while node != null and node != _shell:
+		place = node.transform * place
+		node = node.get_parent() as Node3D
+	return place
+
+
 func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 	if _sync_bullet_visual(dt if moving else 0.0):
+		_clear_hit_reaction()
 		return
 	_set_star_visual(star_time > 0.0 and not finished)
 	_visual_age += dt
@@ -2331,8 +2519,15 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 	_contact_shell = Transform3D(Basis.from_euler(Vector3(base_pitch, _contact_yaw, _contact_roll + bank)), base_origin)
 	var pose := _motion_pose(dt, moving, not grounded)
 	var spinning := _spinout_remaining > 0.0
+	# A replicated hit reaction owns the shell in place of the plain spinout.
+	var reacting := _advance_hit_reaction(dt, spinning)
+	var tumbling := spinning or reacting
+	var hit_air := reacting and _hit_launch != Vector4.ZERO and _hit_age < _hit_launch.x
 	var road_load := smoothstep(0.65, 1.0, _spinout_phase()) if spinning else 1.0
-	if spinning:
+	if reacting:
+		pose = _hit_pose()
+		road_load = _hit_road_load()
+	elif spinning:
 		var phase := _spinout_phase()
 		var direction := -1.0 if _grid % 2 == 0 else 1.0
 		var launch := smoothstep(0.0, 0.11, phase) * (1.0 - smoothstep(0.19, 0.59, phase))
@@ -2342,7 +2537,7 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 		var roll_kick := direction * (0.31 * launch - 0.22 * settle)
 		pose = [pitch_kick, yaw, roll_kick, (0.44 if grounded else 0.17) * launch,
 			-pitch_kick * 0.59, -roll_kick * 0.62]
-	var landing_pose := not spinning and _landing_motion > 0.0 and _trick_pose <= 0.0
+	var landing_pose := not tumbling and _landing_motion > 0.0 and _trick_pose <= 0.0
 	var pose_strength := lerpf(0.65, 1.13, _landing_load) if landing_pose else 1.0
 	var motion_basis := Basis.from_euler(Vector3(pose[0], pose[1], pose[2]) * pose_strength, EULER_ORDER_YXZ)
 	var motion := Transform3D(motion_basis,
@@ -2358,16 +2553,20 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 		base_origin + Vector3.UP * (curb_ripple * 0.023 - compression))
 	_shell.transform = (chassis if grounded else _contact_shell) * motion
 	# The drift yaw turns the body in place, so contact reactions keep their offsets.
-	var drift_turn := _drift_turn(dt, grounded, spinning)
+	var drift_turn := _drift_turn(dt, grounded, tumbling)
 	if drift_turn != Basis.IDENTITY:
 		_shell.basis = drift_turn * _shell.basis
 	# Under load the shell moves against the axles. Airborne wheels follow the entire trick pose.
 	var axle_rest := Transform3D(drift_turn * Basis.from_euler(Vector3(_axle_attitude.x, 0.0, _axle_attitude.y)),
 		Vector3.ZERO)
-	_wheel_rig.transform = axle_rest if grounded and not spinning else _shell.transform
-	if _drift_squash > 0.0 and grounded and not spinning:
+	_wheel_rig.transform = axle_rest if grounded and not tumbling else _shell.transform
+	if _drift_squash > 0.0 and grounded and not tumbling:
 		var squash := sin(PI * (1.0 - _drift_squash / DRIFT_SQUASH_TIME)) * DRIFT_SQUASH
 		_shell.transform = _shell.transform.scaled_local(Vector3(1.0 + squash * 0.5, 1.0 - squash, 1.0 + squash * 0.5))
+	var hit_squash := _hit_squash()
+	if hit_squash != 0.0:
+		_shell.transform = _shell.transform.scaled_local(Vector3(1.0 + hit_squash * 0.5, 1.0 - hit_squash,
+			1.0 + hit_squash * 0.5))
 	var size := LIGHTNING_SCALE if lightning_time > 0.0 and not finished else 1.0
 	_lightning_scale = move_toward(_lightning_scale, size, dt * (4.2 if size < 1.0 else 1.3))
 	var visual_scale := Vector3.ONE * _lightning_scale
@@ -2377,11 +2576,20 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 	_air_visual.update_glider(_gliding, dt)
 	var driver_roll := -_corner_load * 0.14 - _contact_hit.x * recoil * 0.38
 	_driver_steer_roll = lerpf(_driver_steer_roll, driver_roll, minf(dt * 10.0, 1.0))
-	_driver.rotation.x = float(pose[4]) * pose_strength - _longitudinal_load * 0.045 + 0.018 * sin(_visual_age * 4.0)
-	_driver.rotation.z = _driver_steer_roll + float(pose[5]) * pose_strength
-	_helmet.rotation.y = lerpf(_helmet.rotation.y, steer * 0.28, minf(dt * 7.0, 1.0))
-	_helmet.position.y = 0.545 + 0.014 * sin(_visual_age * (3.5 + absf(speed) * 0.09))
+	var driver_pitch := float(pose[4]) * pose_strength - _longitudinal_load * 0.045 + 0.018 * sin(_visual_age * 4.0)
+	var driver_lean := _driver_steer_roll + float(pose[5]) * pose_strength
+	_driver.transform = Transform3D(_driver_rest.basis * Basis.from_euler(Vector3(driver_pitch, 0.0, driver_lean)),
+		_driver_rest.origin)
+	_head_turn = lerpf(_head_turn, steer * 0.28, minf(dt * 7.0, 1.0))
+	var head_bob := 0.014 * sin(_visual_age * (3.5 + absf(speed) * 0.09))
+	# Shake the head through a hit, then roll it woozily while the stars circle.
+	var dazed := _dizzy_amount()
+	var head_shake := 0.28 * sin(_hit_age * TAU * 5.5) * _hit_flail() + 0.2 * sin(_visual_age * TAU * 1.8) * dazed
+	var head_roll := 0.14 * cos(_visual_age * TAU * 1.8) * dazed
+	_helmet.transform = Transform3D(_helmet_rest.basis * Basis.from_euler(Vector3(0.0, _head_turn + head_shake, head_roll)),
+		_helmet_rest.origin + Vector3.UP * head_bob)
 	_animate_driver_arms(not item_name.is_empty() and not finished and not item_trailed, steer, dt)
+	_animate_dizzy(dt)
 	_steering_wheel.rotation.y = lerpf(_steering_wheel.rotation.y, steer * -0.62, minf(dt * 12.0, 1.0))
 	for pivot in _steering:
 		pivot.rotation.y = lerpf(pivot.rotation.y, steer * 0.44, minf(dt * 13.0, 1.0))
@@ -2390,7 +2598,7 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 		if moving:
 			var wheel_speed := 11.0 if burnout and tire.get_parent().position.z < 0.0 else speed
 			tire.rotation.x = wrapf(tire.rotation.x + wheel_speed * dt / (TIRE_RADIUS * scale.x), -PI, PI)
-	_seat_tires(grounded, spinning)
+	_seat_tires(grounded and not hit_air, tumbling)
 	# The hop lifts the seated kart; tyre marks and sparks stay on the road below it.
 	var skid_ground := _wheel_rig.global_transform
 	if _drift_hop > 0.0:
@@ -2405,12 +2613,16 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 	elif _drift_tier == 1:
 		spark_tint = READY_DRIFT_TINT
 	var effects := Vector3(shoulder_side * _shoulder_load, wall_impact, _landing_load if landed else 0.0)
+	if _hit_touchdown:
+		effects.z = maxf(effects.z, 0.85)
 	if effects.y > 0.0 and is_zero_approx(effects.x):
 		effects.x = -signf(_contact_hit.x) * 0.05
 	if moving and grounded and wall_impact == 0.0 and _shoulder_load > 0.2 and age < 0.085:
 		effects.y = absf(_contact_hit.x) * _contact_hit.z
+	# A banana spin smokes the tyres through its fast turns.
+	var smoke := burnout or (moving and grounded and reacting and _hit_launch == Vector4.ZERO and _hit_age < 0.75)
 	_skids.drive(dt, skid_ground, moving and grounded and drifting and absf(speed) > 6.0 and _drift_hop <= 0.0,
-		_drift_tier, spark_tint, effects if moving and grounded else Vector3.ZERO, burnout, boosting)
+		_drift_tier, spark_tint, effects if moving and grounded else Vector3.ZERO, smoke, boosting)
 
 
 # Every fresh boost lights the exhaust flames with a punch and shoves the nose up.
@@ -2439,12 +2651,7 @@ func _animate_boost(dt: float, boosting: bool) -> void:
 func _exhaust_tips() -> PackedVector3Array:
 	var tips := PackedVector3Array()
 	for marker in _shell.find_children("ExhaustTip*", "Marker3D", true, false):
-		var place := Transform3D.IDENTITY
-		var node := marker as Node3D
-		while node != null and node != _shell:
-			place = node.transform * place
-			node = node.get_parent() as Node3D
-		tips.append(place.origin)
+		tips.append(_shell_space(marker as Node3D).origin)
 	if tips.is_empty():
 		for jet in _boost_flames:
 			if is_instance_valid(jet) and jet.get_parent() == _shell:
