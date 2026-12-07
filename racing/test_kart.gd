@@ -372,6 +372,28 @@ func _check_committed_drifts() -> bool:
 	kart._apply_contact_impulse(Vector3.RIGHT, 2.0, 0.5)
 	passed = _check(kart.boost_time > 0.0, "A kart bump on the release tick should preserve the drift reward") and passed
 
+	# A long clean slide keeps charging into the pink tier and stops there.
+	kart.setup(curve, 0, Color.ORANGE, false)
+	_stage_kart(kart, 12.0, 0.0, 16.5)
+	var peak_charge := 0.0
+	var ultra_frames := 0
+	for frame in 420:
+		var target := kart._route_heading(kart.progress + 1.4) + Kart.DRIFT_SLIP_ANGLE
+		var steer := clampf(angle_difference(kart.heading, target) * 2.0, -0.45, 0.45)
+		kart.step(STEP, 1.0, steer, true, false, false)
+		peak_charge = maxf(peak_charge, kart.drift_charge)
+		if kart.drift_charge >= Kart.MAX_DRIFT_CHARGE:
+			ultra_frames += 1
+			if ultra_frames >= 20:
+				break
+	var ultra_tier := kart._drift_tier
+	kart.step(STEP, 1.0, 0.0, false, false, false)
+	passed = _check(ultra_frames >= 20 and peak_charge <= Kart.MAX_DRIFT_CHARGE and ultra_tier == 3,
+		"A long clean drift should reach the pink tier and hold its charge at the cap (peak %.2f, tier %d)"
+			% [peak_charge, ultra_tier]) and passed
+	passed = _check(kart.boost_time >= 1.4 and kart._release_tier == 3,
+		"Releasing a pink-tier drift should pay the long mini-turbo (boost %.2f)" % kart.boost_time) and passed
+
 	kart.setup(straight, 0, Color.ORANGE, false)
 	_stage_kart(kart, 35.0, kart._corridor_radius() - 0.02, 17.0)
 	kart.heading = PI / 3.0

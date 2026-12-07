@@ -503,12 +503,21 @@ const CHASE_SPLIT_LENS := 0.65
 # The kart's rear tyres sit this far down the half-view below the centre (88% of the height).
 const CHASE_BASE_LINE := 0.76
 const CHASE_BASE_SETBACK := 0.8
-const TUNNEL_DISTANCE := 2.35
-const TUNNEL_HEIGHT := 2.95
-# The short tunnel rig needs a wide lens, in split panes too, to keep the whole kart in view.
-const TUNNEL_FOV := 74.0
-# Up close the rear bumper sits well behind the tyres, so the tunnel frames a higher base line.
-const TUNNEL_BASE_LINE := 0.6
+# Underpasses keep the open-road framing. A full view pulls the rig in a little and
+# widens the lens to hold the kart's size, split panes keep their rig, and the sweep
+# in follow() keeps the camera under the ceiling.
+const TUNNEL_REACH := 0.72
+const TUNNEL_RISE := 0.84
+const TUNNEL_LENS := 12.0
+const TUNNEL_BASE_LINE := 0.7
+# Union Run drops 5 m over 8 m into its underpass, steeper than the rig's sight line,
+# so in tunnels the camera rides at least this share of its height above the kart's
+# own track behind it rather than sinking into the ramp, and high enough that its
+# sight line from above the kart clears that track by CREST_CLEARANCE metres.
+const TUNNEL_TRACK_CLEARANCE := 0.4
+const CREST_CLEARANCE := 0.45
+# Metres of the kart's recent path kept for that, enough for the longest rig.
+const TRAIL_LENGTH := 7.5
 const FINISH_ORBIT_TIME := 1.6
 
 
@@ -542,25 +551,30 @@ func follow(camera: Camera3D, kart_position: Vector3, heading: float, speed: flo
 	settle = settle * settle * (3.0 - 2.0 * settle)
 	var look_yaw := yaw + PI * settle
 	var look := Vector3(sin(look_yaw), 0.0, cos(look_yaw))
-	var distance := lerpf((CHASE_SPLIT_DISTANCE if split else CHASE_DISTANCE) * lerpf(1.0, 0.8, settle)
-		+ 0.35 * kick / 9.0, TUNNEL_DISTANCE, tunnel_weight) * CourseRoute.WORLD_SCALE
-	var height := lerpf((CHASE_SPLIT_HEIGHT if split else CHASE_HEIGHT) * lerpf(1.0, 0.75, settle),
-		TUNNEL_HEIGHT, tunnel_weight) * CourseRoute.WORLD_SCALE
-	# Carry the short rig with the kart through the grade so height damping cannot
+	# Split panes keep their open-road rig and lens in underpasses too.
+	var reframe := 0.0 if split else tunnel_weight
+	var distance := ((CHASE_SPLIT_DISTANCE if split else CHASE_DISTANCE) * lerpf(1.0, 0.8, settle)
+		* lerpf(1.0, TUNNEL_REACH, reframe) + 0.35 * kick / 9.0) * CourseRoute.WORLD_SCALE
+	var height := (CHASE_SPLIT_HEIGHT if split else CHASE_HEIGHT) * lerpf(1.0, 0.75, settle) \
+		* lerpf(1.0, TUNNEL_RISE, reframe) * CourseRoute.WORLD_SCALE
+	# Carry the rig with the kart through the underpass grade so height damping cannot
 	# leave it above the descending road and outside the tunnel mouth.
 	var rig_y: float = rig.get(&"y", kart_position.y + height) + (kart_position.y - anchor.y) * tunnel_weight
 	rig_y = lerpf(rig_y, kart_position.y + height, _approach(lerpf(9.0, 31.0, tunnel_weight), step))
 	var candidate := Vector3(kart_position.x, rig_y, kart_position.z) - look * distance
 	var pivot := kart_position + Vector3.UP * (lerpf(1.5, 2.0, tunnel_weight) * CourseRoute.WORLD_SCALE)
+	var trail := _trail_push(PackedVector3Array() if snap else rig.get(&"trail", PackedVector3Array()), kart_position)
+	if tunnel_weight > 0.0 and not rear_view:
+		var track_y := _trail_floor(trail, pivot.y, distance, height * TUNNEL_TRACK_CLEARANCE)
+		candidate.y = lerpf(candidate.y, maxf(candidate.y, track_y), tunnel_weight * (1.0 - settle))
 	# Sweep from above the kart so the rig cannot pass through a wall or ceiling.
 	_camera_query.transform.origin = pivot
 	_camera_query.motion = candidate - pivot
 	_camera_query.collision_mask = collision_mask
 	var hit := camera.get_world_3d().direct_space_state.cast_motion(_camera_query)
 	camera.global_position = pivot + _camera_query.motion * hit[0] if not hit.is_empty() else candidate
-	var lens := lerpf(CHASE_FOV + CHASE_PACE_FOV * pace * (1.0 - settle), TUNNEL_FOV + CHASE_PACE_FOV * pace,
-		tunnel_weight)
-	var narrow := lerpf(CHASE_SPLIT_LENS, 1.0, tunnel_weight) if split else 1.0
+	var lens := CHASE_FOV + TUNNEL_LENS * reframe + CHASE_PACE_FOV * pace * (1.0 - settle)
+	var narrow := CHASE_SPLIT_LENS if split else 1.0
 	var fov := _chase_lens(lens + kick, narrow)
 	camera.fov = fov
 	# Speed lines race out to the view edges while the boost kick holds the lens open.
@@ -577,7 +591,7 @@ func follow(camera: Camera3D, kart_position: Vector3, heading: float, speed: flo
 	flat = flat.normalized() if flat.length_squared() > 0.01 else look
 	var base := kart_position - flat * CHASE_BASE_SETBACK - camera.global_position
 	var pitch := atan2(-base.y, Vector2(base.x, base.z).length()) \
-		- atan(lerpf(CHASE_BASE_LINE, TUNNEL_BASE_LINE, tunnel_weight) * framed)
+		- atan(lerpf(CHASE_BASE_LINE, TUNNEL_BASE_LINE, reframe) * framed)
 	var aim := flat * cos(pitch) + Vector3.DOWN * sin(pitch)
 	# Roll a little into sustained turns, more while drifting.
 	var bank_target := clampf(-angle_difference(yaw, target_yaw) * (0.25 if drifting else 0.1), -0.05, 0.05)
@@ -585,7 +599,35 @@ func follow(camera: Camera3D, kart_position: Vector3, heading: float, speed: flo
 	camera.look_at(camera.global_position + aim, Vector3.UP.rotated(look, bank))
 	camera.set_meta(&"chase_rig", {&"anchor": kart_position, &"travel": travel, &"drift": drift_look,
 		&"yaw": yaw, &"pace": pace, &"peak": peak if boost_time > 0.0 else 0.0, &"boost": boost_time,
-		&"kick": kick, &"orbit_time": orbit_time, &"y": rig_y, &"bank": bank})
+		&"kick": kick, &"orbit_time": orbit_time, &"y": rig_y, &"bank": bank, &"trail": trail})
+
+
+# Append the kart's position to its recent path and drop points past TRAIL_LENGTH.
+func _trail_push(trail: PackedVector3Array, point: Vector3) -> PackedVector3Array:
+	if not trail.is_empty() and Vector2(point.x - trail[-1].x, point.z - trail[-1].z).length_squared() < 0.0025:
+		return trail
+	trail.append(point)
+	var length := 0.0
+	for i in range(trail.size() - 1, 0, -1):
+		length += Vector2(trail[i].x - trail[i - 1].x, trail[i].z - trail[i - 1].z).length()
+		if length > TRAIL_LENGTH:
+			return trail.slice(i - 1)
+	return trail
+
+
+# Lowest camera height `back` metres (on the ground plane) behind the kart's latest
+# point: `clearance` above its path there, with the sight line down to `pivot_y`
+# clearing every point of the path in between by CREST_CLEARANCE.
+func _trail_floor(trail: PackedVector3Array, pivot_y: float, back: float, clearance: float) -> float:
+	var lowest := -INF
+	var length := 0.0
+	for i in range(trail.size() - 1, 0, -1):
+		var span := Vector2(trail[i].x - trail[i - 1].x, trail[i].z - trail[i - 1].z).length()
+		if length + span >= back:
+			return maxf(lowest, lerpf(trail[i].y, trail[i - 1].y, (back - length) / maxf(span, 0.001)) + clearance)
+		length += span
+		lowest = maxf(lowest, pivot_y + (trail[i - 1].y + CREST_CLEARANCE - pivot_y) * back / length)
+	return maxf(lowest, trail[0].y + clearance)
 
 
 # Fraction of the remaining gap closed this frame; an infinite step snaps.
