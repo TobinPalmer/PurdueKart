@@ -20,7 +20,7 @@ const PROPS := {
 	Role.LEADER_SEEKER: &"shell_blue",
 	Role.BLAST: &"bob_omb",
 	Role.AUTOPILOT: &"bullet_bill",
-	Role.OBSCURE: &"blooper",
+	Role.OBSCURE: &"chalk_canister",
 	Role.GLOBAL_SLOW: &"lightning",
 	Role.IMMUNITY: &"star",
 	Role.RAPID_FIRE: &"fire_flower",
@@ -29,12 +29,12 @@ const PROPS := {
 	Role.SWEEP: &"super_horn",
 	Role.KIT: &"crazy_eight",
 	Role.TOKEN: &"coin",
-	Role.STEAL: &"boo",
+	Role.STEAL: &"pennant",
 	Role.HOP: &"feather",
 }
 ## The eight items a Pit Kit hands out, circling its emblem in the same order.
 const KIT_RING: Array[StringName] = [&"banana", &"shell_green", &"mushroom", &"shell_red", &"coin", &"bob_omb",
-	&"blooper", &"star"]
+	&"chalk_canister", &"star"]
 const FUSE_TIP := Vector3(0.10, 0.525, -0.02)
 ## The Track Hound's lower jaw swings about this hinge in the head's space (author_items.py HOUND_HINGE). It
 ## drops JAW_OPEN radians at its widest.
@@ -44,7 +44,7 @@ const JAW_PATH := ^"Hound/HoundJaw"
 ## A jaw nobody drives with set_bite snaps on its own at the Track Hound's beat (held_item.gd BITE_EVERY).
 const JAW_BEAT := 0.85
 ## Small props that must read at a glance from the chase camera carry a stronger rim and glow from inside.
-const BRIGHT_PROPS: Array[StringName] = [&"star", &"fire_flower", &"blooper"]
+const BRIGHT_PROPS: Array[StringName] = [&"star", &"fire_flower", &"chalk_canister"]
 ## Gold props catch the light: the centre and radius of the ball their glints twinkle in.
 const GOLD_GLINTS := {
 	&"mushroom_golden": [Vector3(0.0, 0.12, 0.0), 0.34],
