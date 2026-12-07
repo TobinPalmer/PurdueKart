@@ -149,7 +149,7 @@ func _guest(address: String) -> bool:
 	_game.ui.spectator_cycle_requested.emit(0, 1)
 	_game.ui.championship_advance_requested.emit()
 	if not _check(_game._spectator_targets[0] == 2 and _game.state == "race"
-		and not _game.ui._hud[0].spectator.advance.visible, "Guest can follow a CPU but cannot advance"):
+		and _game.ui._hud[0].spectator.bar.extra_label.is_empty(), "Guest can follow a CPU but cannot advance"):
 		return false
 	_acknowledge()
 	if not await _guest_round(0, 1, [FIRST_ORDER]):

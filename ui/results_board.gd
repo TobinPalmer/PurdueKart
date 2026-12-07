@@ -4,8 +4,11 @@ extends RefCounted
 ## colour chip, slanted header plates (red and checkered for Grand Prix standings)
 ## and a gold trophy for the champion. The interface keeps all text in ordinary
 ## Label nodes laid over these pieces, so checks and screen readers still find it.
+## The spectator cue is the exception: like the guide bar it sits in, it draws its
+## own text and keeps it in properties for checks.
 
 const RaceHud := preload("res://ui/race_hud.gd")
+const MenuKit := preload("res://ui/menu_kit.gd")
 const Ink := RaceHud.Ink
 
 const SHADE := Color("#060b20")
@@ -434,3 +437,176 @@ class Trophy extends RaceHud.HudWidget:
 			draw_set_transform(_twinkle_spots[index], phase * 0.8, Vector2.ONE * (3.0 + 7.0 * glow) * _scale)
 			draw_colored_polygon(_twinkle, Color(1, 1, 0.92, glow))
 		draw_set_transform(Vector2.ZERO)
+
+
+## The left end of the guide bar a finished Grand Prix driver watches the rest of the
+## round over: the keys that switch to the previous or next driver, then the driver being
+## followed, on a slanted plate like the bar's own. It sits inside a MenuKit.BottomBar and
+## moves the bar's left inset to the end of its plate, so the bar's checkers start after
+## it. A controller shows the D-pad instead of the keys. Clicking a key switches drivers.
+class SpectatorCue extends RaceHud.HudWidget:
+	signal cycle_requested(direction: int)
+	const PLATE_TOP := 6.0
+	const PLATE_HEIGHT := MenuKit.BAR_HEIGHT - 12.0
+	const PLATE_SLANT := 16.0
+	## The driver's name, the size of the bar's own labels and above the HUD's 18 pixel floor.
+	const TEXT_PIXELS := 21
+	const KEY_PIXELS := 18
+	const KEY_HEIGHT := 26.0
+	const KEY_GAP := 6.0
+	const DPAD_WIDTH := 28.0
+	## Longest name, in pixels, before the label shrinks to fit.
+	const MAX_TEXT_WIDTH := 420.0
+	const CAP := Color("#f3f4f9")
+	const CAP_EDGE := Color("#8f97b0")
+	const FACE := Color(0.06, 0.06, 0.08)
+	const RETRO_EDGE := Color("#8d8a78")
+	const RETRO_RIM := Color("#406988")
+	## The driver being followed, such as "CPU · Ellis".
+	var text := ""
+	## The keys for the previous and next driver, such as "A" and "D" or "Left" and "Right".
+	var keys := PackedStringArray()
+	## Shows the D-pad instead of the keys.
+	var pad := false
+	## Distance from the bar's left edge to the safe area, in bar pixels.
+	var inset := 0.0
+	var _keys: Array[Rect2] = [Rect2(), Rect2()]
+	var _plate := PackedVector2Array()
+	var _outline := PackedVector2Array()
+	var _cross := PackedVector2Array()
+	var _cross_outline := PackedVector2Array()
+	var _label_box := Rect2()
+	var _end := 0.0
+
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		_measure()
+
+	## Shows driver beside the keys for cycle_keys, or the D-pad with use_pad. Returns false
+	## when nothing changed, so the HUD can call it every frame.
+	func configure(driver: String, cycle_keys: PackedStringArray, use_pad: bool) -> bool:
+		if driver == text and cycle_keys == keys and use_pad == pad:
+			return false
+		text = driver
+		keys = cycle_keys
+		pad = use_pad
+		accessibility_name = driver
+		_measure()
+		return true
+
+	## Lines the keys up with the safe area, safe_inset pixels in from the bar's left edge.
+	func fit_to(safe_inset: float) -> void:
+		inset = safe_inset
+		_measure()
+
+	## Where the plate's lower edge ends, in bar pixels.
+	func plate_end() -> float:
+		return _end
+
+	func _skin_changed() -> void:
+		_measure()
+
+	func _face() -> Font:
+		return MenuKit.Pen.pixel_font() if retro else MenuKit.Pen.font(900)
+
+	func _key_width(key: String) -> float:
+		if key.length() <= 1 or key == "Left" or key == "Right":
+			return KEY_HEIGHT
+		return maxf(KEY_HEIGHT, MenuKit.Pen.text_width(_face(), key, 14) + 18.0)
+
+	func _measure() -> void:
+		var x := inset + 18.0
+		var top := PLATE_TOP + (PLATE_HEIGHT - KEY_HEIGHT) * 0.5
+		if pad:
+			_keys[0] = Rect2(x, top, DPAD_WIDTH * 0.5, KEY_HEIGHT)
+			_keys[1] = Rect2(x + DPAD_WIDTH * 0.5, top, DPAD_WIDTH * 0.5, KEY_HEIGHT)
+			x += DPAD_WIDTH
+		else:
+			for index in 2:
+				var width := _key_width(keys[index] if index < keys.size() else "")
+				_keys[index] = Rect2(x, top, width, KEY_HEIGHT)
+				x += width + (KEY_GAP if index == 0 else 0.0)
+		x += 12.0
+		var width := minf(MenuKit.Pen.text_width(_face(), text, TEXT_PIXELS), MAX_TEXT_WIDTH)
+		_label_box = Rect2(x, PLATE_TOP, width + 2.0, PLATE_HEIGHT)
+		_end = roundf(x + width + 22.0)
+		_plate = PackedVector2Array([Vector2(-4.0, PLATE_TOP), Vector2(_end + PLATE_SLANT, PLATE_TOP),
+			Vector2(_end, PLATE_TOP + PLATE_HEIGHT), Vector2(-4.0, PLATE_TOP + PLATE_HEIGHT)])
+		_outline = _plate.duplicate()
+		_outline.append(_plate[0])
+		if _cross.is_empty():
+			var arm := 4.5
+			var reach := 12.5
+			_cross = PackedVector2Array([Vector2(-arm, -reach), Vector2(arm, -reach), Vector2(arm, -arm),
+				Vector2(reach, -arm), Vector2(reach, arm), Vector2(arm, arm), Vector2(arm, reach),
+				Vector2(-arm, reach), Vector2(-arm, arm), Vector2(-reach, arm), Vector2(-reach, -arm),
+				Vector2(-arm, -arm)])
+			_cross_outline = _cross.duplicate()
+			_cross_outline.append(_cross[0])
+		size = Vector2(ceilf(_end + PLATE_SLANT), MenuKit.BAR_HEIGHT)
+		# The bar starts its checkers after the plate, as it does after its own Back plate.
+		var bar := get_parent() as MenuKit.BottomBar
+		if bar != null and bar.inset_left != _end:
+			bar.inset_left = _end
+			bar.queue_redraw()
+		queue_redraw()
+
+	func _draw() -> void:
+		if _plate.is_empty():
+			return
+		draw_colored_polygon(_plate, MenuKit.RETRO_INK if retro else MenuKit.PLATE)
+		draw_polyline(_outline, RETRO_RIM if retro else Color(1.0, 1.0, 1.0, 0.26), 2.0, not retro)
+		if pad:
+			_draw_dpad(Vector2(_keys[0].end.x, _keys[0].get_center().y))
+		else:
+			for index in 2:
+				_draw_key(_keys[index], keys[index] if index < keys.size() else "")
+		MenuKit.Pen.label(self, _face(), text, _label_box, TEXT_PIXELS, Color.WHITE, 0.0, 0.0)
+
+	## A key cap in the guide bar's style; the arrow keys carry arrows instead of names.
+	func _draw_key(box: Rect2, key: String) -> void:
+		if retro:
+			draw_rect(box, MenuKit.RETRO_PAPER)
+			draw_rect(Rect2(box.position.x, box.end.y - 4.0, box.size.x, 4.0), RETRO_EDGE)
+		else:
+			MenuKit.Pen.fill(self, Rect2(box.position + Vector2(0.0, 3.0), box.size), 6.0, CAP_EDGE)
+			MenuKit.Pen.fill(self, box, 6.0, CAP)
+		if key == "Left" or key == "Right":
+			_draw_arrow(box.get_center(), -1 if key == "Left" else 1, 5.0)
+		else:
+			MenuKit.Pen.label(self, _face(), key, box, KEY_PIXELS if key.length() <= 1 else 14, MenuKit.INK, 0.0)
+
+	## A solid arrow centred on center, pointing left for -1 and right for 1.
+	func _draw_arrow(center: Vector2, direction: int, half: float) -> void:
+		var tip := center + Vector2(direction * half * 1.1, 0.0)
+		var back := -direction * half
+		var points := PackedVector2Array([tip, tip + Vector2(back * 1.2, -half), tip + Vector2(back * 1.2, -half * 0.45),
+			tip + Vector2(back * 2.2, -half * 0.45), tip + Vector2(back * 2.2, half * 0.45),
+			tip + Vector2(back * 1.2, half * 0.45), tip + Vector2(back * 1.2, half)])
+		draw_colored_polygon(points, MenuKit.INK)
+		if not retro:
+			points.append(points[0])
+			draw_polyline(points, MenuKit.INK, 1.0, true)
+
+	## A D-pad with both side arms lit, for switching drivers either way.
+	func _draw_dpad(center: Vector2) -> void:
+		draw_set_transform(center + Vector2(0.0, 2.0))
+		draw_colored_polygon(_cross, RETRO_DROP if retro else Color(0.0, 0.0, 0.0, 0.35))
+		draw_set_transform(center)
+		draw_colored_polygon(_cross, MenuKit.RETRO_INK if retro else FACE)
+		draw_rect(Rect2(-12.5, -4.5, 8.0, 9.0), MenuKit.YELLOW)
+		draw_rect(Rect2(4.5, -4.5, 8.0, 9.0), MenuKit.YELLOW)
+		draw_polyline(_cross_outline, MenuKit.YELLOW, 2.0, not retro)
+		draw_set_transform(Vector2.ZERO)
+
+	func _has_point(point: Vector2) -> bool:
+		return _keys[0].grow(3.0).has_point(point) or _keys[1].grow(3.0).has_point(point)
+
+	func _gui_input(event: InputEvent) -> void:
+		var click := event as InputEventMouseButton
+		if click == null or not click.pressed or click.button_index != MOUSE_BUTTON_LEFT:
+			return
+		accept_event()
+		var middle := (_keys[0].end.x + _keys[1].position.x) * 0.5
+		cycle_requested.emit(-1 if click.position.x < middle else 1)

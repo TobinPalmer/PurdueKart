@@ -4,6 +4,7 @@ const InteriorRoutes := preload("res://map/interiors/interior_routes.gd")
 const Campus := preload("res://map/campus.gd")
 const CourseRoute := preload("res://map/course_route.gd")
 const RaceHud := preload("res://ui/race_hud.gd")
+const ResultsBoard := preload("res://ui/results_board.gd")
 
 var game
 var failures := 0
@@ -196,6 +197,67 @@ func check_held_item() -> void:
 		kart._update_held_item()
 		check(not carried.visible, "An empty inventory hides the held prop")
 
+
+## A finished Grand Prix driver watches from the menu kit's guide bar: the keys that switch
+## drivers and the driver being followed on the left, the key that moves on at the right,
+## with the coins, place and map lifted clear of the bar.
+func check_spectator_bar(screen: int, label: String, advance_key: Key, cycle: PackedStringArray,
+		prefix: String) -> void:
+	var fields: Dictionary = game.ui._hud[screen]
+	var view: Dictionary = fields.get("spectator", {})
+	var bar: Control = view.get("bar")
+	var cue: Control = view.get("cue")
+	check(bar != null and cue != null, "P%d spectates from a guide bar with a driver cue" % (screen + 1))
+	if bar == null or cue == null:
+		return
+	var pad: bool = game._using_pad[screen]
+	check(bar.name == "SpectatorBar" and bar.extra_label == label and bar.extra_key == advance_key
+		and bar.extra_button == JOY_BUTTON_A and not bar.back_enabled and not bar.accept_enabled
+		and not bar.handles_input and bar.title.is_empty() and bar.uses_pad == pad,
+		"P%d's spectator bar offers only %s on %s or A (got \"%s\")"
+			% [screen + 1, label, OS.get_keycode_string(advance_key), bar.extra_label])
+	check(cue.keys == cycle and cue.text.begins_with(prefix) and cue.pad == pad
+		and ResultsBoard.SpectatorCue.TEXT_PIXELS >= 18 and bar.inset_left >= cue.plate_end(),
+		"P%d's spectator cue shows %s and the followed driver before the bar's checkers (got %s, \"%s\")"
+			% [screen + 1, "/".join(cycle), "/".join(cue.keys), cue.text])
+	var strip: Control = fields.strip
+	var place: Control = fields.place
+	var minimap: Control = fields.minimap
+	var top: float = bar.position.y
+	check(strip.get_rect().end.y <= top and place.get_rect().end.y <= top
+		and minimap.get_rect().end.y <= place.position.y + place.size.y * 0.12,
+		"P%d's coins and place sit above the spectator bar, and the map above the place" % (screen + 1))
+	check(not has_label_text(game.ui._content, "SPECTATING") and not has_label_text(game.ui._content, "YOUR FINISH"),
+		"Spectating shows no SPECTATING or YOUR FINISH captions")
+
+func has_label_text(node: Node, needle: String) -> bool:
+	if node is Label and (node as Label).text.contains(needle):
+		return true
+	for child in node.get_children():
+		if has_label_text(child, needle):
+			return true
+	return false
+
+## On the last round the solo guide bar offers the final results, and a pad's A takes it.
+func check_final_round_spectator() -> void:
+	check(game.state == "grid" and game._championship.get_race_index() + 1 == game._championship.get_lineup().size(),
+		"The second grid is the cup's final round")
+	var pads: Array[int] = [9]
+	game._assign_pads(pads)
+	game.state = "race"
+	game.finish_times = {0: 91.0}
+	game.elapsed = 100.0
+	game.refresh_hud()
+	check_spectator_bar(0, "Final Results", KEY_ENTER, PackedStringArray(["Left", "Right"]), "CPU · ")
+	var press := InputEventJoypadButton.new()
+	press.device = 9
+	press.button_index = JOY_BUTTON_A
+	press.pressed = true
+	game._input(press)
+	check(game.state == "results" and game._championship.is_complete(),
+		"A pad's A on the final round's guide bar opens the final results")
+	pads.clear()
+	game._assign_pads(pads)
 
 func check_start_lights_countdown() -> void:
 	# The gantry follows the countdown: one more red column per count, then green at GO.
@@ -497,11 +559,13 @@ func run():
 	check(new_target != first_target and game.ui._minimaps[0].local_index == new_target
 		and game.cameras[0].is_position_in_frustum(game.karts[new_target].position + Vector3.UP),
 		"Changing the followed kart switches the camera and minimap together")
-	key(KEY_U, true)
-	key(KEY_U, false)
+	check_spectator_bar(0, "Next Race", KEY_ENTER, PackedStringArray(["Left", "Right"]), "CPU · ")
+	key(KEY_ENTER, true)
+	key(KEY_ENTER, false)
 	check(game.state == "grid" and game._championship.get_round_results().size() == 1
 		and game._spectator_targets[0] == -1,
-		"The solo item key advances from spectating and the next round clears its target")
+		"Enter advances a solo driver from spectating and the next round clears its target")
+	check_final_round_spectator()
 	game.open_menu()
 	game.ui.championship_requested.emit(1, 2)
 	check(game.course == 1 and game.cameras.size() == 2 and game._championship.get_race_index() == 0,
@@ -520,10 +584,13 @@ func run():
 	check(not game._grand_prix_finished() and game._spectator_targets[0] == 1
 		and game._spectator_targets[1] == -1,
 		"The first finished split-screen driver can follow a human who is still racing")
+	check_spectator_bar(0, "Next Race", KEY_U, PackedStringArray(["A", "D"]), "P2 · ")
+	check(not game.ui._hud[1].has("spectator"), "A driver still racing has no spectator bar")
 	key(KEY_D, true)
 	key(KEY_D, false)
 	check(game._spectator_targets[0] == 2 and game._spectator_targets[1] == -1,
 		"Keyboard spectator selection only affects the finished player's view")
+	check(game.ui._hud[0].spectator.cue.text.begins_with("CPU · "), "The spectator bar names the newly followed CPU")
 	game.elapsed = 136.0
 	check(game._grand_prix_finished(), "The finish window prevents an unfinished driver from holding up the round")
 	# The second driver finished 3.5 s ago, so their own finish has played out.
@@ -540,6 +607,7 @@ func run():
 	game.refresh_hud()
 	check(game.state == "race" and game.finish_times.size() == 2 and game._spectator_targets[1] >= 2,
 		"Both finished players can continue watching independently")
+	check_spectator_bar(1, "Next Race", KEY_ENTER, PackedStringArray(["Left", "Right"]), "CPU · ")
 	game.ui.championship_advance_requested.emit()
 	check(game.state == "grid" and game.course == 0 and game._championship.get_race_index() == 1
 		and game._championship.get_round_results() == [[0, 1, 4, 3, 2, 5, 6, 7, 8, 9, 10, 11]]
