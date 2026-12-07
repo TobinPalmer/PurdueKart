@@ -112,6 +112,11 @@ var _trial_ghost := TrialGhost.new()
 var _ghost_kart: Node3D
 var _ghost_finish := 0.0
 var _ghost_layout := 0
+## Seconds the race has kept running behind the results board.
+var _results_clock := 0.0
+## Route progress each kart drives on behind the results board. Their scored
+## progress stays as the race left it, so places and the guest's order hold.
+var _results_route := PackedFloat64Array()
 
 func _ready():
 	Input.joy_connection_changed.connect(_on_pad_connection_changed)
@@ -1122,8 +1127,14 @@ func _physics_process(dt):
 				if state == "grid":
 					kart.animate_stopped(dt, rev if i == local_index else 0.0)
 				else:
-					kart.animate_remote(dt * race_pace, state == "race")
-			course_obstacles.animate(elapsed * race_pace)
+					# Race karts keep rolling behind the results board, as they do on the host.
+					kart.animate_remote(dt * race_pace, state == "race"
+						or (state == "results" and battle.rules.get_mode() < 0))
+			var scene_time := elapsed
+			if state == "results":
+				_results_clock += dt
+				scene_time += _results_clock
+			course_obstacles.animate(scene_time * race_pace)
 			Kart.update_item_visuals(karts)
 			update_camera(0,dt)
 			# Between snapshots the map markers follow the smoothed karts.
@@ -1175,8 +1186,43 @@ func _physics_process(dt):
 		if state == "race":
 			refresh_hud()
 	elif state == "results":
+		_step_results_scene(dt)
+
+## The race keeps running behind the results board for show. Every kart drives on
+## autopilot and the cameras follow, but nothing that scores can change: no laps,
+## places, records, items, pickups, hazards or race cues. Battles stay still.
+func _step_results_scene(dt: float) -> void:
+	_results_clock += dt
+	if battle.rules.get_mode() >= 0:
 		for kart in karts:
 			kart.animate_stopped(dt)
+		return
+	if _results_route.size() != karts.size():
+		_results_route.resize(karts.size())
+		for i in karts.size():
+			_results_route[i] = karts[i].progress
+	var steps := ceili(race_pace)
+	var wall_step: float = dt / steps
+	for _pass in steps:
+		for i in karts.size():
+			var kart = karts[i]
+			var finished: bool = kart.finished
+			var scored: float = kart.progress
+			if not finish_times.has(i) and i < players:
+				# A driver caught by the Grand Prix deadline cruises on without a finish pose.
+				kart._visual_finished = true
+			# Finished karts follow the route on autopilot and skip laps and pickups.
+			kart.finished = true
+			kart.progress = _results_route[i]
+			kart.step(wall_step * race_pace, 0.0, 0.0, false, false, false, false, wall_step)
+			_results_route[i] = kart.progress
+			kart.progress = scored
+			kart.finished = finished
+	course_obstacles.animate((elapsed + _results_clock) * race_pace)
+	if _time_trial:
+		_update_trial_ghost(_results_clock)
+	for i in cameras.size():
+		update_camera(i, dt)
 
 func _step_race(dt: float, wall_dt: float) -> void:
 	var in_battle := battle.rules.get_mode() >= 0
@@ -1463,6 +1509,8 @@ func _play_lan_feedback(contacts: PackedVector4Array, recovered: bool) -> void:
 func end_race():
 	client_overlay = false
 	state = "results"
+	_results_clock = 0.0
+	_results_route.clear()
 	audio.engine(0,false)
 	audio.music_scene(&"results")
 	if battle.rules.get_mode() >= 0:
@@ -1483,10 +1531,9 @@ func end_race():
 		for slot in players:
 			local_place = mini(local_place, race_place(slot))
 	audio.cue(&"finish_win" if local_place == 1 else (&"finish_podium" if local_place <= 3 else &"finish_field"))
-	var lines := []
+	var rows: Array[Dictionary] = []
 	for i in order:
-		var who:String = ("P%d · " % (i+1) if i<players else "") + _driver_name(i)
-		var score := "%.2f s" % float(finish_times[i]) if finish_times.has(i) else "Unfinished · Lap %d" % karts[i].lap
+		var row := _result_row(i, rows.size() + 1)
 		if finish_times.has(i) and i < players and (not networked or i == local_index):
 			var record_key := _record_key()
 			var record_section := _race_record_section()
@@ -1497,38 +1544,59 @@ func end_race():
 			if finish_times[i] < best:
 				records.set_value(record_section, record_key, finish_times[i])
 				if not records_path.is_empty(): records.save(records_path)
-				score += "    COURSE BEST"
-			else:
-				score += "    Best %.2f s" % best
-		lines.append("%d.   %s     %s" % [lines.size()+1,who,score])
+				row.tag = "RECORD"
+		rows.append(row)
 	if _championship.get_race_index() >= 0:
 		if _championship.has_result() or _championship.record_result(order):
-			_show_championship_results()
+			_show_championship_results(rows)
 			return
-	ui.show_results(lines)
+	ui.show_results(rows)
+
+## Seconds a driver still on course would take for the whole race at their pace so
+## far, or INF before they have covered a lap.
+func _projected_finish(driver: int) -> float:
+	var kart = karts[driver]
+	var length: float = kart.get_route_length()
+	if elapsed <= 0.0 or length <= 0.0 or kart.progress < length:
+		return INF
+	return elapsed * Kart.RACE_LAPS * length / kart.progress
+
+## One driver's line on the results board. Drivers still on course show a
+## projected time, muted, or no time before they have covered a lap.
+func _result_row(driver: int, place: int) -> Dictionary:
+	var finished := finish_times.has(driver)
+	var time: float = float(finish_times[driver]) if finished else _projected_finish(driver)
+	var screen := _local_screen_for(driver)
+	return {"driver": driver, "place": place, "name": _driver_name(driver), "player": driver if driver < players else -1,
+		"screen": screen, "local": screen >= 0, "tint": karts[driver]._chassis_color, "muted": not finished,
+		"value": Interface.format_race_time(time) if is_finite(time) else Interface.NO_TIME}
 
 func _show_battle_results() -> void:
-	var lines := []
+	var rows: Array[Dictionary] = []
 	for entry in battle.rules.get_standings():
-		var driver: int = entry.driver_id
-		var prefix := "P%d · " % (driver + 1) if driver < players else ""
-		lines.append("%d.   %s%s     %d PTS" % [entry.rank, prefix, _driver_name(driver), entry.points])
-	ui.show_battle_results(lines, BattleRound.TITLES[battle.rules.get_mode()])
+		var row := _result_row(entry.driver_id, entry.rank)
+		row.value = "%d PTS" % entry.points
+		row.muted = false
+		rows.append(row)
+	ui.show_battle_results(rows, BattleRound.TITLES[battle.rules.get_mode()])
 
-func _show_championship_results() -> void:
+func _show_championship_results(round_rows: Array[Dictionary] = []) -> void:
 	if cameras.size() == 2:
 		screens.get_child(1).hide()
-	var entries: Array[Dictionary] = []
+	var finishes := {}
+	for row in round_rows:
+		finishes[row.driver] = row
 	var awards := {}
 	for entry in _championship.get_round_awards():
 		awards[entry.driver_id] = entry
+	var entries: Array[Dictionary] = []
 	for entry in _championship.get_standings():
 		var driver: int = entry.driver_id
-		var prefix := "P%d · " % (driver + 1) if driver < players else ""
 		var award: Dictionary = awards[driver]
-		var finish := "%.2f s" % float(finish_times[driver]) if finish_times.has(driver) else "BY PROGRESS"
-		entries.append({"rank": entry.rank, "driver": prefix + _driver_name(driver), "finish": finish,
-			"round_place": award.rank, "round_points": award.points, "points": entry.points})
+		var row: Dictionary = finishes[driver] if finishes.has(driver) else _result_row(driver, award.rank)
+		row.merge({"rank": entry.rank, "driver": row.name, "finish": row.value, "round_place": award.rank,
+			"round_points": award.points, "points": entry.points}, true)
+		entries.append(row)
 	var round_number := _championship.get_race_index() + 1
 	var lineup := _championship.get_lineup()
 	var next_course: String = "" if _championship.is_complete() else campus.titles[lineup[round_number]]
@@ -1536,7 +1604,8 @@ func _show_championship_results() -> void:
 	if next_course.is_empty() and entries.size() >= 2 and entries[0].points == entries[1].points:
 		var standings := _championship.get_standings()
 		tie_note = _grand_prix_tie_note(standings[0].driver_id, standings[1].driver_id)
-	ui.show_championship_results(entries, round_number, lineup.size(), next_course, tie_note)
+	var cup := "CAMPUS CUP" if lineup[0] < Campus.FEATURED_COURSE_START else "INDOOR CUP"
+	ui.show_championship_results(entries, round_number, lineup.size(), next_course, tie_note, cup)
 
 func _grand_prix_tie_note(leader: int, challenger: int) -> String:
 	var finishes := _championship.get_round_results()
@@ -1585,15 +1654,16 @@ func _prepare_trial_ghost() -> void:
 	world.add_child(_ghost_kart)
 
 
-func _update_trial_ghost() -> void:
+func _update_trial_ghost(extra_time := 0.0) -> void:
 	if not is_instance_valid(_ghost_kart):
 		return
-	var pose := _trial_ghost.pose_at(elapsed)
+	var time := elapsed + extra_time
+	var pose := _trial_ghost.pose_at(time)
 	var point := Vector3(pose.x, pose.y, pose.z)
 	var kart = karts[0]
 	_ghost_kart.position = point
 	_ghost_kart.rotation.y = pose.w
-	_ghost_kart.visible = elapsed <= _ghost_finish and point.distance_squared_to(kart.position) > 2.25
+	_ghost_kart.visible = time <= _ghost_finish and point.distance_squared_to(kart.position) > 2.25
 
 
 func _show_trial_results() -> void:
@@ -1604,24 +1674,25 @@ func _show_trial_results() -> void:
 	var best := INF
 	if (previous is float or previous is int) and is_finite(previous) and previous > 0:
 		best = float(previous)
-	var lines := ["TIME   %.2f s" % time]
+	var rows: Array[Dictionary] = [{"name": "TIME", "value": Interface.format_race_time(time), "local": true}]
 	if time < best:
 		records.set_value(section, key, time)
 		var replay := _trial_ghost.record(_ghost_layout, time, _trial_splits) if _trial_laps.size() == Kart.RACE_LAPS else {}
 		records.set_value(_trial_ghost_section(), key, replay)
 		if not records_path.is_empty():
 			records.save(records_path)
-		lines.append("PERSONAL BEST")
+		rows[0].tag = "RECORD"
 	else:
-		lines.append("PERSONAL BEST   %.2f s" % best)
+		rows.append({"name": "PERSONAL BEST", "value": Interface.format_race_time(best)})
 	for index in _trial_laps.size():
-		var line := "LAP %d   %.2f s" % [index + 1, _trial_laps[index]]
+		var row := {"name": "LAP %d" % (index + 1), "value": Interface.format_race_time(_trial_laps[index])}
 		if index < _trial_splits.size():
 			var delta := _trial_ghost.split_delta(index, _trial_splits[index])
 			if is_finite(delta):
-				line += "     " + Interface.format_trial_delta(delta)
-		lines.append(line)
-	ui.show_trial_results(lines)
+				row.detail = Interface.format_trial_delta(delta)
+				row.tone = "" if Interface.is_trial_even(delta) else ("ahead" if delta < 0.0 else "behind")
+		rows.append(row)
+	ui.show_trial_results(rows)
 
 func restart():
 	if networked and lan.is_client:

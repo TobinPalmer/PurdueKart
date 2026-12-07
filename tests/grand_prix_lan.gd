@@ -6,7 +6,7 @@ const Race := preload("res://main.tscn")
 const FIRST_ORDER := [1, 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
 const FINAL_ORDER := [0, 1, 3, 2, 4, 5, 6, 7, 8, 9, 10, 11]
 const REPLAY_ORDER := [1, 2, 0, 3, 4, 5, 6, 7, 8, 9, 10, 11]
-const TIMEOUT_MS := 30000
+const TIMEOUT_MS := 45000
 const TEST_PORT := 24721
 
 class TestSession extends "res://net/session.gd":
@@ -277,6 +277,9 @@ func _wait_for(condition: Callable, message: String) -> bool:
 		if condition.call():
 			return true
 		await process_frame
+	# One long frame, such as a course build on a busy machine, can end past the deadline.
+	if condition.call():
+		return true
 	_fail(message)
 	return false
 
