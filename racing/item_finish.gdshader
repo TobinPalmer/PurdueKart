@@ -44,9 +44,10 @@ void fragment() {
 	float rough = roughness;
 	float metallic = metal;
 	vec3 glow = glow_ink.rgb * glow_energy;
+	float glowing = 0.0;
 	if (vertex_finish) {
 		float code = COLOR.a;
-		float glowing = 1.0 - step(0.3, code);
+		glowing = 1.0 - step(0.3, code);
 		float gold = step(0.3, code) * (1.0 - step(0.5, code));
 		float matte = step(0.5, code) * (1.0 - step(0.7, code));
 		float satin = step(0.7, code) * (1.0 - step(0.85, code));
@@ -58,9 +59,10 @@ void fragment() {
 		SPECULAR = 0.6;
 		// Gold stays bright under a dim sky; lit and glow parts read as lit from inside.
 		glow += base * (gold * 0.3 + lit * 0.6 + glowing * 1.35);
-		float facing = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
-		glow += mix(base, vec3(1.0), 0.3) * rim_light * pow(1.0 - facing, 3.0) * (1.0 - glowing);
 	}
+	// A rim light outlines the shape. Parts that glow from inside need none.
+	float facing = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+	glow += mix(base, vec3(1.0), 0.3) * rim_light * pow(1.0 - facing, 3.0) * (1.0 - glowing);
 	ALBEDO = base;
 	METALLIC = metallic;
 	ROUGHNESS = rough;
