@@ -149,6 +149,7 @@ func _run() -> void:
 		ui.hide_pause()
 
 	await _check_results_bar(viewport, ui)
+	await _check_grand_prix_results_escape(viewport, ui)
 	await _check_retro_skin(viewport, ui)
 	viewport.queue_free()
 	await process_frame
@@ -350,6 +351,36 @@ func _check_results_bar(viewport: SubViewport, ui: CanvasLayer) -> void:
 	_key_press(viewport, KEY_ENTER)
 	_check(restarts[0] == 1, "a LAN guest's Enter does not restart the race")
 	ui.set_local_index(-1)
+
+
+## A Grand Prix keeps its cup until the final standings: a round's results show no Menu,
+## and Esc or B there does nothing, for the host and for a LAN guest. The final standings
+## offer Menu again.
+func _check_grand_prix_results_escape(viewport: SubViewport, ui: CanvasLayer) -> void:
+	var menus := [0]
+	ui.menu_requested.connect(func() -> void: menus[0] += 1)
+	var entries: Array[Dictionary] = [
+		{"name": "Purdue Pete", "points": 15, "round_points": 15, "round_place": 1, "rank": 1,
+			"finish": "2:10.645", "local": true, "player": 0, "screen": 0},
+		{"name": "Rowan", "points": 12, "round_points": 12, "round_place": 2, "rank": 2, "finish": "2:11.002"}]
+	for guest: bool in [false, true]:
+		var who := "a LAN guest's" if guest else "the"
+		ui.set_local_index(1 if guest else -1)
+		ui.show_championship_results(entries, 1, 2, "Union Run", "")
+		var bar: MenuKit.BottomBar = ui._results_bar
+		_check(is_instance_valid(bar) and not bar.back_enabled, "%s Grand Prix round results hide Menu" % who)
+		await create_timer(RESULTS_BAR_WAIT).timeout
+		_key_press(viewport, KEY_ESCAPE)
+		_joypad_press(viewport, JOY_BUTTON_B)
+		_check(menus[0] == 0, "Esc and B on %s Grand Prix round results keep the cup" % who)
+	ui.set_local_index(-1)
+	ui.show_championship_results(entries, 2, 2, "", "")
+	var final_bar: MenuKit.BottomBar = ui._results_bar
+	_check(is_instance_valid(final_bar) and final_bar.back_enabled and final_bar.back_label == "Menu",
+		"the Grand Prix final standings offer Menu")
+	await create_timer(RESULTS_BAR_WAIT).timeout
+	_key_press(viewport, KEY_ESCAPE)
+	_check(menus[0] == 1, "Esc on the Grand Prix final standings asks for the menu once")
 
 
 func _key_press(viewport: SubViewport, key: Key) -> void:

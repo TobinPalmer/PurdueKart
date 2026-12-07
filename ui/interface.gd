@@ -2749,6 +2749,10 @@ func show_championship_results(entries: Array[Dictionary], round_number: int, ro
 	else:
 		_results_actions("Next Race", championship_advance_requested.emit, "Restart", _restart,
 			"Next  ·  " + next_course)
+	if not final:
+		# Menu would drop the cup and nothing asks first, so a stray Esc or B does nothing
+		# until the final standings. The pause menu in the next race still quits.
+		_results_bar.back_enabled = false
 
 
 func _show_results(rows: Array, tag: String, title: String, retry_label: String, trial := false) -> void:
