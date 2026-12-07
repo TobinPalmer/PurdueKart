@@ -433,8 +433,14 @@ class ShellAlert extends Control:
 
 
 class Minimap extends Control:
-	const LOCAL_RADIUS := 7.0
-	const RIVAL_RADIUS := 4.4
+	const LOCAL_RADIUS := 8.0
+	## A computer driver's dot: its fill radius on the solo map and on a split map, inside a
+	## MARKER_RIM of RIVAL_RIM_COLOR, so other karts stand out on the light ribbon.
+	const RIVAL_RADIUS := 6.0
+	const RIVAL_RADIUS_COMPACT := 5.0
+	const RIVAL_RIM_COLOR := Color("#1b1b2a")
+	## The dark edge around a marker's fill.
+	const MARKER_RIM := 1.5
 	const MARKER_OUTLINE := Color("#121614")
 	const AI_TINT := Color("#c9ccbf")
 	const RIBBON := Color("#eef1ea")
@@ -454,6 +460,8 @@ class Minimap extends Control:
 	var local_index := 0
 	var human_count := 1
 	var retro := false
+	## A split-screen map, which draws smaller rival dots.
+	var compact := false
 	var _bounds: Rect2
 	var _scale := 1.0
 	var _origin := Vector2.ZERO
@@ -507,13 +515,26 @@ class Minimap extends Control:
 			return AI_TINT
 		return PLAYER_TINTS[index]
 
-	func _draw_marker(point: Vector2, radius: float, tint: Color) -> void:
+	## The fill radius of a computer driver's dot, inside its MARKER_RIM.
+	func rival_radius() -> float:
+		return RIVAL_RADIUS_COMPACT if compact else RIVAL_RADIUS
+
+	## This player's marker radius, which stays larger than any rival's.
+	func local_radius() -> float:
+		return LOCAL_RADIUS * _badge_unit()
+
+	## How large badges draw; small maps keep them legible.
+	func _badge_unit() -> float:
+		return maxf(_unit(), 0.78)
+
+	func _draw_marker(point: Vector2, radius: float, tint: Color, rim := MARKER_OUTLINE) -> void:
 		if retro:
-			draw_rect(Rect2(point - Vector2.ONE * radius, Vector2.ONE * radius * 2.0), MARKER_OUTLINE)
-			draw_rect(Rect2(point - Vector2.ONE * (radius - 1.5), Vector2.ONE * (radius - 1.5) * 2.0), tint)
+			draw_rect(Rect2(point - Vector2.ONE * radius, Vector2.ONE * radius * 2.0), rim)
+			var fill := radius - MARKER_RIM
+			draw_rect(Rect2(point - Vector2.ONE * fill, Vector2.ONE * fill * 2.0), tint)
 			return
-		draw_circle(point, radius, MARKER_OUTLINE, true, -1, true)
-		draw_circle(point, radius - 1.5, tint, true, -1, true)
+		draw_circle(point, radius, rim, true, -1, true)
+		draw_circle(point, radius - MARKER_RIM, tint, true, -1, true)
 
 	## A person's marker: a dark edge, a ring in their color and a white face.
 	func _draw_badge(point: Vector2, radius: float, tint: Color) -> void:
@@ -557,7 +578,7 @@ class Minimap extends Control:
 		draw_polyline(_path, RETRO_EDGE if retro else RIBBON_EDGE, edge, smooth)
 		draw_polyline(_path, RETRO_RIBBON if retro else RIBBON, road, smooth)
 		_draw_start_line(edge)
-		var badge_unit := maxf(unit, 0.78)
+		var badge_unit := _badge_unit()
 		for blast in blasts:
 			var center := _fit_point(Vector2(blast.x, blast.z))
 			var tint := Color("#85cbff") if int(blast.w) == ItemField.Kind.LEADER_SEEKER else Color("#ffc26a")
@@ -577,14 +598,14 @@ class Minimap extends Control:
 			return
 		# Markers stay on the course where the karts are, like the classic racers: computer
 		# drivers first, then the other people, then this player on top.
-		var rival_radius := RIVAL_RADIUS * badge_unit
+		var rival := rival_radius()
 		for index in range(human_count, count):
 			if index != local_index:
-				_draw_kart(index, rival_radius, badge_unit)
+				_draw_kart(index, rival, badge_unit)
 		for index in mini(human_count, count):
 			if index != local_index:
-				_draw_kart(index, rival_radius + 0.8 * badge_unit, badge_unit)
-		_draw_local(LOCAL_RADIUS * badge_unit, badge_unit)
+				_draw_kart(index, rival + 0.8 * badge_unit, badge_unit)
+		_draw_local(local_radius(), badge_unit)
 
 	func _draw_kart(index: int, radius: float, badge_unit: float) -> void:
 		var point := _fit_point(karts[index])
@@ -594,7 +615,7 @@ class Minimap extends Control:
 		elif index < human_count:
 			_draw_badge(point, radius, _driver_tint(index))
 		else:
-			_draw_marker(point, radius, AI_TINT)
+			_draw_marker(point, radius + MARKER_RIM, AI_TINT, RIVAL_RIM_COLOR)
 
 	func _draw_local(radius: float, badge_unit: float) -> void:
 		var point := _fit_point(karts[local_index])
@@ -1909,6 +1930,7 @@ func _build_hud(player: int, players: int, viewport: Rect2, effects: RaceEffects
 		else Rect2(right - margin.x - 196, bottom - margin.y - 352, 196, 186)
 	var minimap := Minimap.new()
 	minimap.retro = _retro
+	minimap.compact = split
 	if _retro:
 		minimap.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -2160,16 +2182,6 @@ func show_battle_stats(player: int, mode: int, points: int, shields: int, remain
 	clock.warning = seconds <= 10
 
 
-static func _ordinal(place: int) -> String:
-	var suffix := "TH"
-	if place % 100 < 11 or place % 100 > 13:
-		match place % 10:
-			1: suffix = "ST"
-			2: suffix = "ND"
-			3: suffix = "RD"
-	return "%d%s" % [place, suffix]
-
-
 ## Race time as m:ss.mmm, the one format the HUD and results share.
 static func format_race_time(seconds: float) -> String:
 	var millis := roundi(maxf(seconds, 0.0) * 1000.0)
@@ -2195,24 +2207,14 @@ func update_hud(player: int, lap: int, _speed: float, place: int, item: String, 
 	_update_items(fields, item, charges, item_use_time, reserve_item)
 
 
-## The first countdown digit arrives while the page curtain is still fading in the race.
-## The banner rides above the curtain until it is gone, so the digit pops in fully visible
-## and in step with the gantry lights and the countdown beep, which all follow `countdown`.
-func _lift_over_curtain(banner: Control) -> void:
-	if not is_instance_valid(_curtain) or not _curtain.visible or banner.z_index > _curtain.z_index:
-		return
-	banner.z_index = _curtain.z_index + 1
-	if not _curtain.tree_exiting.is_connected(_settle_banners):
-		_curtain.tree_exiting.connect(_settle_banners.bind(_curtain), CONNECT_ONE_SHOT)
-
-
-## Puts the countdown back into the race page once the curtain it rode over is gone.
-func _settle_banners(curtain: Control) -> void:
-	if curtain != _curtain:
-		return
-	for banner in _banners:
-		if is_instance_valid(banner):
-			banner.z_index = 0
+## The race opens on its first countdown digit. The page curtain is still fading in the race
+## when the "3" arrives, so it goes at once: the digit pops over an open course in step with
+## the gantry lights and the countdown beep, which all follow `countdown`.
+func _open_curtain() -> void:
+	if is_instance_valid(_curtain):
+		_curtain.hide()
+		_curtain.queue_free()
+	_curtain = null
 
 
 ## Per-player announcements. The race shows most events through the HUD itself, so only these
@@ -2227,7 +2229,7 @@ func announce(screen: int, kind: int, value := "") -> void:
 			message.clear_banner()
 		Announcement.COUNT:
 			message.show_banner(kind, value)
-			_lift_over_curtain(message)
+			_open_curtain()
 		Announcement.GO:
 			message.show_banner(kind, "GO!" if value.is_empty() else value)
 			_reveal_hud(fields)
@@ -2911,13 +2913,20 @@ func _results_top(slot: int, step: float) -> float:
 
 ## A results label in the display face; light text gets a soft drop shadow.
 func _results_label(parent: Control, value: String, bounds: Rect2, pixels: int, color: Color, digits := false) -> Label:
-	var face: Font = _retro_display_font if _retro else (_digits_font if digits else _display_font)
-	var node := _text(parent, value, bounds, pixels, color, face)
+	var node := _text(parent, value, bounds, pixels, color, _results_face(value, pixels, digits))
 	if color.get_luminance() > 0.5:
 		node.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.55))
 		node.add_theme_constant_override("shadow_offset_x", 1)
 		node.add_theme_constant_override("shadow_offset_y", 2)
 	return node
+
+
+## The face for a results value at pixels. Retro Arcade letters only large text without
+## digits in Pixelify, as the HUD does; times, points, places and small text stay in Nunito.
+func _results_face(value: String, pixels: int, digits := false) -> Font:
+	if _retro and not digits and RaceHud.HudWidget.pixel_legible(value, pixels):
+		return _retro_display_font
+	return _digits_font if digits else _display_font
 
 
 ## A small rounded tag such as RECORD or +15, 24 px tall with 16 px lettering.
@@ -2931,7 +2940,7 @@ func _results_pill(parent: Control, value: String, fill: Color, ink: Color) -> P
 	label.text = value
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	label.add_theme_font_override("font", _retro_display_font if _retro else _display_font)
+	label.add_theme_font_override("font", _results_face(value, 16))
 	label.add_theme_font_size_override("font_size", 16)
 	label.add_theme_color_override("font_color", ink)
 	pill.add_child(label)
