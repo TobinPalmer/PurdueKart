@@ -35,8 +35,10 @@ import driver_kit as kit  # noqa: E402
 from driver_kit import Character, Geo, blob, lathe, norm, UP  # noqa: E402
 from driver_parts import (  # noqa: E402
     SkullMap, PlaneFrame, add_eyes, axis_to, boundary_distance, closed_spline, cuff, ellipse_outline,
-    fist, limb, pillow, seat_blob, torso)
-from author_drivers import arm_pivot, closed_tube, mirrored_add, print_bounds  # noqa: E402
+    fist, limb, pillow, seat_blob, shade, skull_blob, sph, torso)
+from author_drivers import (  # noqa: E402
+    BUILDS, SMILE, arm_pivot, brows, closed_tube, collar, finish_head, limbs, mirrored_add, patch, print_bounds,
+    rounded_polygon, smile_mouth, strap_path)
 
 OUT = SOURCE.parent / "cast"
 
@@ -127,6 +129,14 @@ def outward_2d(poly, distance):
     T = np.roll(poly, -1, 0) - np.roll(poly, 1, 0)
     n = np.column_stack((T[:, 1], -T[:, 0]))
     return poly + n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12) * distance
+
+
+def even_loop(poly, count):
+    """Closed 2D outline resampled to `count` points evenly spaced along its length."""
+    Q = np.vstack((poly, poly[:1]))
+    d = np.concatenate(([0.0], np.cumsum(np.linalg.norm(np.diff(Q, axis=0), axis=1))))
+    t = np.linspace(0.0, d[-1], count, endpoint=False)
+    return np.column_stack([np.interp(t, d, Q[:, k]) for k in range(2)])
 
 
 def brute_head(center, radii, exps, taper=.16, jaw_wide=.12, jaw_jut=.12, bumps=(), n=6):
@@ -434,10 +444,266 @@ def big_rivet():
 
 
 # ---------------------------------------------------------------------------
+# 13 Kernel: a sunny corn-cob racer. A tall golden cob head, straight columns of plump
+# kernels round a smooth, freckled face low on the front; green husk leaves hanging from
+# the crown like hair with a curl of corn silk on top; an orange buffalo-check flannel shirt
+# under washed denim overalls with gold topstitching and steel buttons; tan work gloves and
+# brown boots.
+
+KERNEL_GOLD = "#ffbf1f"
+KERNEL_GOLD_LIGHT = "#ffe27a"
+KERNEL_GOLD_DARK = "#c46f00"
+KERNEL_FACE = "#ffd75a"
+KERNEL_FACE_LOW = "#f2b13a"
+KERNEL_BLUSH = "#ff8f5a"
+KERNEL_FRECKLE = "#c8661c"
+KERNEL_HUSK = "#46a832"
+KERNEL_HUSK_DARK = "#24701f"
+KERNEL_HUSK_LIGHT = "#a6dc4e"
+KERNEL_SILK = "#f3d98a"
+KERNEL_SILK_TIP = "#b0622a"
+KERNEL_BROW = "#2c6a1c"
+KERNEL_STALK = "#9ccc48"
+KERNEL_CHECK = ["#fbeacb", "#f08a2a", "#c4521a"]
+KERNEL_DENIM = "#3d72c2"
+KERNEL_DENIM_LOW = "#2a5398"
+KERNEL_DENIM_DARK = "#24467f"
+KERNEL_STITCH = "#f5b733"
+KERNEL_STEEL = "#d5dbe3"
+KERNEL_GLOVE = "#e0a35a"
+KERNEL_GLOVE_CUFF = "#b8742f"
+KERNEL_BOOT = "#6a3a1c"
+KERNEL_SOLE = "#3a2414"
+
+KERNEL_EYE = dict(rx=.035, ry=.056, tilt=-.03, power=2.1, lid=(0.0, .0085), lid_color="#2a4a12",
+                  iris=(.024, .046, -.003, .005), iris_colors=("#14612a", "#62cf54"),
+                  pupil=(.0118, .022, 0.0, .001), samples=28)
+
+# Husk leaves hanging like hair: a broad pair parted down the back of the crown and a pair
+# behind the temples, the tips curling clear, with kernels showing between them and the
+# crown bare round the silk: ([(az, el, lift)] root to tip, widest half width, mirrored).
+KERNEL_LEAVES = [
+    ([(2.62, 1.2, -.008), (2.58, .98, .01), (2.5, .7, .018), (2.42, .42, .03), (2.36, .16, .048),
+      (2.32, -.02, .075)], .06, True),
+    ([(1.72, 1.16, -.008), (1.8, .92, .01), (1.86, .66, .018), (1.92, .42, .032), (1.96, .22, .06)], .05, True),
+]
+
+
+def cob_head(center, radius=.162, top=.275, bottom=.17, taper=.22, fullness=.75, squash=.94, cols=20, rows=13, sub=4,
+             depth=.012, face=(.95, -.03, .66), bumps=(), blush=(), seed=13):
+    """Corn-cob head built at final density (add it unsmoothed): straight columns of plump
+    kernels over the crown, sides and back round a smooth face oval on the front.
+
+    The profile is `top` / `bottom` tall above and below the centre, full in the flanks
+    (cos ** fullness) and narrowing to a rounded crown by `taper`, an ear of corn rather than
+    a ball. Each of the cols x rows kernels spans sub x sub quads, with grooves `depth` deep.
+    face = (az half width, el centre, el half height) of the oval, bumps are blob() swells
+    and blush [(az, el, width, amount)] warms both cheeks. Returns the geometry (tag 0
+    kernels, 1 face), its vertex colours and the smooth surface under the kernels, for
+    seating leaves.
+    """
+    C = np.asarray(center, float)
+    # Rings at equal arc length up the profile, between poles under the chin and on the crown.
+    phi = np.linspace(-pi / 2, pi / 2, 2001)
+    r = radius * np.cos(phi) ** fullness * (1 - taper * kit.smoothstep(-.1, 1.3, phi))
+    h = np.where(phi > 0, top, bottom) * np.sin(phi)
+    arc = np.concatenate(([0.0], np.cumsum(np.hypot(np.diff(r), np.diff(h)))))
+    count = rows * sub + 1
+    s = np.linspace(0.0, arc[-1], count + 2)[1:-1]
+    ring_r, ring_h = np.interp(s, arc, r), np.interp(s, arc, h)
+    n = cols * sub
+    a = 2 * pi * np.arange(n) / n
+    rings = [C + np.column_stack((rr * np.sin(a), np.full(n, hh), rr * squash * np.cos(a)))
+             for rr, hh in zip(ring_r, ring_h)]
+    egg = kit.loft(rings, start_pole=C - (0.0, bottom, 0.0), end_pole=C + (0.0, top, 0.0))
+    D = norm(egg.V - C)
+    swell = np.ones(len(D))
+    for direction, amount, width in bumps:
+        swell += amount * np.exp(-(1 - D @ norm(direction)) / (width * width))
+    egg = Geo(C + (egg.V - C) * swell[:, None], egg.F, egg.tags)
+
+    # Kernel coordinates of every ring vertex, (u, v) across its kernel, then the two poles,
+    # which close the grid in a groove.
+    ring_index, col = np.divmod(np.arange(count * n), n)
+    row = np.minimum(ring_index // sub, rows - 1)
+    v = (ring_index - row * sub) / sub - .5
+    u = (col % sub) / sub - .5
+    ident = np.append(row * cols + col // sub, (0, 0))
+    dome = np.append(((1 - np.abs(2 * u) ** 2.5) * (1 - np.abs(2 * v) ** 2.5)) ** .7, (0.0, 0.0))
+    peak = np.append(1 - np.maximum(np.abs(2 * u), np.abs(2 * v)), (0.0, 0.0))
+    size = np.append(np.clip(ring_r[ring_index] / (.8 * radius), .3, 1), (.3, .3))
+
+    # The face oval stays smooth; the kernels rise round it.
+    E = egg.V - C
+    az = np.arctan2(E[:, 0], E[:, 2])
+    el = np.arctan2(E[:, 1], np.hypot(E[:, 0], E[:, 2]))
+    fa, fe, fh = face
+    mask = kit.smoothstep(1.0, 1.3, np.hypot(az / fa, (el - fe) / fh))
+    V = egg.V + egg.normals() * (mask * depth * size * (dome - .75))[:, None]
+    tags = [int(mask[list(f)].mean() < .5) for f in egg.F]
+
+    jitter = np.random.default_rng(seed).uniform(-1, 1, rows * cols)
+    kernels = gradient(peak, [(0.0, KERNEL_GOLD_DARK), (.5, KERNEL_GOLD), (1.0, KERNEL_GOLD_LIGHT)])
+    kernels = kernels * (1 + .07 * jitter[ident])[:, None]
+    skin = gradient(el, [(-.65, KERNEL_FACE_LOW), (0.0, KERNEL_FACE)])
+    for baz, bel, width, amount in blush:
+        for side in (1.0, -1.0):
+            w = (amount * np.exp(-(1 - norm(E) @ sph(side * baz, bel)) / (width * width)))[:, None]
+            skin = skin * (1 - w) + kit.rgb(KERNEL_BLUSH) * w
+    return Geo(V, egg.F, tags), kit.mix(skin, kernels, mask), egg
+
+
+def husk_leaf(skull, controls, width, thick=.006, samples=16, K=8):
+    """Husk leaf lying on a skull through controls [(az, el, lift)] from root to tip.
+
+    The control directions are splined, so a leaf can cross the crown. The leaf is narrow at
+    the buried root, widest a third of the way along and pointed at the tip; width is its
+    widest half width. Returns the geometry and vertex colours: dark at the root and light
+    at the tip, with a pale midrib and darker edges.
+    """
+    c = np.asarray(controls, float)
+    d = norm(kit.catmull(sph(c[:, 0], c[:, 1]), samples))
+    P, N = skull.points(np.arctan2(d[:, 0], d[:, 2]), np.arcsin(np.clip(d[:, 1], -1, 1)),
+                        kit.resample(c[:, 2], samples))
+    s = np.linspace(0.0, 1.0, samples)
+    w = width * np.maximum((1 - s ** 2.2) ** .8 * (.45 + .55 * kit.smoothstep(0, .32, s)), .03)
+    geo = kit.tube(P, np.column_stack((thick * (1 - .55 * s), w)), K=K, normals=N, ends=(False, True), dome=1)
+    # Ring vertices (path rings, then the tip dome ring), then the root and tip poles.
+    along = np.concatenate((np.repeat(np.append(s, 1.0), K), (0.0, 1.0)))
+    angle = np.concatenate((np.tile(2 * pi * np.arange(K) / K, samples + 1), (0.0, 0.0)))
+    colors = gradient(along, [(0.0, KERNEL_HUSK_DARK), (.45, KERNEL_HUSK), (1.0, KERNEL_HUSK_LIGHT)])
+    rib = (.35 * np.cos(angle) ** 2)[:, None]
+    colors = colors * (1 - rib) + kit.rgb(KERNEL_HUSK_LIGHT) * rib
+    return geo, colors * (1 - .18 * np.sin(angle) ** 2)[:, None]
+
+
+def silk_tuft(ch, skull, el=1.5, lift=.02, height=.06, sides=(-1.0, -.35, .35, 1.0)):
+    """Strands of corn silk springing from the crown and curling back."""
+    root, _ = skull.point(0.0, el, lift)
+    strands = []
+    for side in sides:
+        h = height * (1 - .15 * abs(side))
+        controls = root + np.array([(0.0, -.012, 0.0), (side * .006, .4 * h, -.004), (side * .014, .8 * h, -.012),
+                                    (side * .02, h, -.03), (side * .022, .9 * h, -.046)])
+        strands.append(kit.tube(kit.catmull(controls, 10), np.linspace(.0062, .0022, 10), K=6, ends=(False, True),
+                                dome=1))
+    ch.add("Head", Geo.join(strands), vertical([(root[1], KERNEL_SILK), (root[1] + height, KERNEL_SILK_TIP)]),
+           "satin", 0, "silk")
+
+
+def dots(ch, skull, specs, color, radius=.0058, finish="satin", name="freckle"):
+    """Tiny raised dots [(az, el)] on the driver's left cheek and the right, as one part."""
+    geos = []
+    for az, el in specs:
+        for side in (1.0, -1.0):
+            geo, _ = pillow(skull.anchor(side * az, el), ellipse_outline(radius, radius * .86, 8), height=.0011,
+                            bevel=.0016, base=-.0008, rings=1, cluster=1.0, center=(0.0, 0.0))
+            geos.append(geo)
+    ch.add_final("Head", Geo.join(geos), color, finish, name)
+
+
+def strap(ch, surface, points, half_width, thickness, color, lift, samples=20, finish="matte", name="strap"):
+    """Flat Body strap on a surface through control points; lift(s) sets its height along s in [0, 1].
+
+    Returns the strap's line on the surface, its normals and lifts (to seat buttons on it).
+    """
+    path, normals = strap_path(surface, points, lift=0.0, samples=samples)
+    h = lift(np.linspace(0.0, 1.0, len(path)))
+    radii = np.column_stack((np.full(len(path), thickness), np.full(len(path), half_width)))
+    ch.add("Body", kit.tube(path + normals * h[:, None], radii, K=8, normals=normals, ends=(False, False)), color,
+           finish, 0, name)
+    return path, normals, h
+
+
+def kernel():
+    ch = Character("kernel", "Kernel")
+    C = np.array((0.0, .53, .05))
+
+    # Cob head, authored at the common skull size: tall and narrow, kernels over the crown,
+    # sides and back, glossy, round a satin face oval with round cheeks and a soft chin.
+    geo, colors, egg = cob_head(C, bumps=[((.55, -.35, .8), .05, .3), ((-.55, -.35, .8), .05, .3),
+                                          ((0, -.55, 1), .035, .45)], blush=[(.5, -.28, .11, .55)])
+    ch.add_final("Head", geo, ["#ffffff", "#ffffff"], ["gloss", "satin"], "cob", vertex_colors=colors)
+    skull = SkullMap(geo, C)
+    smooth = SkullMap(egg, C)
+
+    # Face: big green eyes under leaf-green brows, a kernel for a nose, an open smile and
+    # freckles on blushing cheeks.
+    add_eyes(ch, skull, .29, .06, KERNEL_EYE)
+    brows(ch, skull, .29, .06, ((-.03, .078), (-.008, .086), (.016, .088), (.04, .079)), (.012, .016, .014, .008),
+          KERNEL_BROW, height=.0075, bevel=.007)
+    p, n = skull.point(0.0, -.13)
+    ch.add("Head", skull_blob(skull, 0.0, -.13, (.026, .02, .016), sink=.42, n=2),
+           shade(KERNEL_GOLD, spots=[(p + n * .03, .024, KERNEL_GOLD_LIGHT, .55)]), "gloss", 1, "nose")
+    smile_mouth(ch, skull, -.35, SMILE, (1.1, 1.05))
+    dots(ch, skull, [(.43, -.29), (.51, -.25), (.59, -.3), (.5, -.34)], KERNEL_FRECKLE)
+
+    # Husk leaves hanging from the crown, and a curl of corn silk on top.
+    for controls, width, mirror in KERNEL_LEAVES:
+        leaf, leaf_colors = husk_leaf(smooth, controls, width)
+        ch.add_final("Head", leaf, "#ffffff", "satin", "leaf", vertex_colors=leaf_colors)
+        if mirror:
+            ch.add_final("Head", leaf.mirrored(), "#ffffff", "satin", "leaf", vertex_colors=leaf_colors)
+    silk_tuft(ch, smooth, el=1.52, height=.07)
+
+    # Body: an orange buffalo-check flannel shirt (cream, orange and rust where the stripes
+    # cross) under denim overalls: a bib with a pocket, gold topstitching on both.
+    torso_geo = ch.add("Body", torso(BUILDS["middle"]["rows"], 12, tags=lambda i, j: 3 if i <= 2 else i % 2 + j % 2),
+                       [*KERNEL_CHECK, KERNEL_DENIM], "matte", 1, "torso")
+    body = kit.Surface(torso_geo)
+    denim = vertical([(.17, KERNEL_DENIM_LOW), (.36, KERNEL_DENIM)])
+    outline = rounded_polygon([(-.108, -.1), (.108, -.1), (.092, .085), (-.092, .085)], .02)
+    bib = patch(ch, body, (0.0, .27, .2), (0.0, .12, 1.0), outline, denim, "matte", height=.006, name="bib")
+    pocket = rounded_polygon([(-.046, -.048), (.046, -.048), (.046, .018), (-.046, .018)], .012)
+    geo, _ = pillow(bib, pocket, height=.0098, bevel=.003, base=.004, rings=2, cluster=1.2, center=(0.0, -.015))
+    ch.add_final("Body", geo, KERNEL_DENIM_DARK, "matte", "pocket")
+    stitches = []
+    for loop, inset, count, lift in ((outline, .009, 48, .0068), (pocket, .006, 28, .0106)):
+        P, N = bib(even_loop(outward_2d(loop, -inset), count), lift)
+        stitches.append(closed_tube(P, (.0016, .0022), K=4, normals=N))
+    ch.add("Body", Geo.join(stitches), KERNEL_STITCH, "matte", 0, "stitch")
+
+    # Straps from the bib over the shoulders, crossing at the back (the right one rides over
+    # the left), fastened on the bib with steel buttons.
+    left = [(.07, .33, .16), (.075, .375, .13), (.092, .425, .07), (.097, .442, -.01), (.09, .425, -.085),
+            (.05, .36, -.135), (-.02, .28, -.165), (-.08, .2, -.17), (-.1, .16, -.165)]
+
+    def on_bib(s):
+        return .0025 + .0072 * (1 - kit.smoothstep(.04, .12, s))
+
+    path, normals, lifts = strap(ch, body, left, .019, .004, denim, on_bib)
+    s = np.linspace(0.0, 1.0, len(path))
+    cross = s[np.argmin(np.abs(path[:, 0]) + 9 * (path[:, 2] > 0))]
+
+    def over(s):
+        return on_bib(s) + .0095 * np.exp(-((s - cross) / .1) ** 2)
+
+    right = strap(ch, body, [(-x, y, z) for x, y, z in left], .019, .004, denim, over)
+    buttons = [seat_blob(P[1] + N[1] * (h[1] + .004), N[1], (.016, .016, .007), sink=.3, n=2)
+               for P, N, h in ((path, normals, lifts), right)]
+    ch.add("Body", Geo.join(buttons), KERNEL_STEEL, "metal", 1, "button")
+
+    collar(ch, "middle", KERNEL_CHECK[2], drop=.03, samples=9)
+    limbs(ch, "middle", sleeve=list(KERNEL_CHECK), glove=KERNEL_GLOVE, pants=KERNEL_DENIM, shoe=KERNEL_BOOT,
+          sole=KERNEL_SOLE, cuff_color=KERNEL_GLOVE_CUFF, sleeve_tags=lambda i, j: i % 2 + j % 2,
+          glove_finish="satin", shoe_finish="satin")
+
+    # Grow the cob to its chibi size; the neck is a green stalk rising out of the collar.
+    finish_head(ch, "middle", KERNEL_STALK, scale=1.36, center=(0.0, .71, .03))
+    for part in ch.parts:
+        if part.pivot == "Body" and part.name == "neck":
+            part.colors = [vertical([(.45, KERNEL_HUSK), (.62, KERNEL_STALK)])]
+            part.finishes = ["satin"]
+    ch.ao_strength.update({"cob": .25, "leaf": .3, "silk": .2})
+    return ch
+
+
+# ---------------------------------------------------------------------------
 
 # slug: (GLB filename, builder), added as each character lands.
 DRIVERS = {
     "big_rivet": ("big_rivet.glb", big_rivet),
+    "kernel": ("kernel.glb", kernel),
 }
 
 
