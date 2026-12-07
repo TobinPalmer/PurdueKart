@@ -6,7 +6,12 @@ const Interface := preload("res://ui/interface.gd")
 const Presentation := preload("res://presentation.gd")
 const DriverRoster := preload("res://racing/driver_roster.gd")
 const KartCatalog := preload("res://racing/kart_catalog.gd")
+const MenuKit := preload("res://ui/menu_kit.gd")
+const RaceHud := preload("res://ui/race_hud.gd")
+const ResultsBoard := preload("res://ui/results_board.gd")
 const SIZES := [Vector2i(1280, 720), Vector2i(2560, 1080), Vector2i(1080, 2340)]
+## Long enough for the results guide bar to fade in and start taking presses.
+const RESULTS_BAR_WAIT := 1.1
 ## Long enough for a page slide and the springy tile pop-in to settle.
 const SETTLE := 0.6
 
@@ -162,10 +167,11 @@ func _run() -> void:
 		_check(viewport.gui_get_focus_owner().name == "PauseHandling", "pause keeps focus when returning from handling")
 		ui.hide_pause()
 
-	ui.show_results(["1ST  Purdue Pete     2:10.645"])
-	await process_frame
-	_check_focus(viewport, ui._content, "results")
-	_check_controls_fit(viewport, ui._content, "results")
+	await _check_results_bar(viewport, ui)
+	await _check_grand_prix_results_escape(viewport, ui)
+	await _check_split_results_divider(viewport, ui)
+	await _check_results_record_once(viewport, ui)
+	_check_item_use_settles_reel(ui)
 	await _check_retro_skin(viewport, ui)
 	viewport.queue_free()
 	await process_frame
@@ -327,6 +333,167 @@ func _check_retro_skin(viewport: SubViewport, ui: CanvasLayer) -> void:
 			"Returning to a standard preset updates equipped item art")
 		_check(not fields.item.retro and fields.item.item == "Turbo Trio" and fields.item.charges == 3,
 			"Preset changes preserve live HUD state")
+
+
+## The results answer the menu kit's guide bar rather than focused buttons: Menu on Esc,
+## the main action on Enter. The bar stays on screen at every size, and it only takes
+## presses once the board has played in, so a key still going from the race does nothing.
+func _check_results_bar(viewport: SubViewport, ui: CanvasLayer) -> void:
+	var restarts := [0]
+	var menus := [0]
+	ui.restart_requested.connect(func() -> void: restarts[0] += 1)
+	ui.menu_requested.connect(func() -> void: menus[0] += 1)
+	ui.show_results(["1ST  Purdue Pete     2:10.645"])
+	var bar := ui._content.get_node_or_null("ResultsBar") as MenuKit.BottomBar
+	_check(bar != null and bar.accept_label == "Race Again" and bar.back_label == "Menu" and bar.extra_label.is_empty(),
+		"results show the guide bar with Race Again and Menu")
+	if bar == null:
+		return
+	_key_press(viewport, KEY_ENTER)
+	_check(not bar.handles_input and restarts[0] == 0, "results ignore Enter before the guide bar shows")
+	for resolution in SIZES:
+		viewport.size = resolution
+		await process_frame
+		await process_frame
+		_check(Rect2(Vector2.ZERO, Vector2(viewport.size)).grow(1.0).encloses(_bounds(bar)),
+			"results guide bar lies outside the %s screen" % resolution)
+		_check_controls_fit(viewport, ui._content, "results")
+	viewport.size = SIZES[0]
+	await process_frame
+	await create_timer(RESULTS_BAR_WAIT).timeout
+	_check(bar.handles_input and is_equal_approx(bar.modulate.a, 1.0), "results guide bar shows and takes presses")
+	_key_press(viewport, KEY_ENTER)
+	_check(restarts[0] == 1 and menus[0] == 0, "Enter on the results asks for a restart once")
+	_key_press(viewport, KEY_ESCAPE)
+	_check(menus[0] == 1 and restarts[0] == 1, "Escape on the results asks for the menu once")
+
+	# A LAN guest waits for the host: Enter does nothing and only Menu shows.
+	ui.set_local_index(1)
+	ui.show_results(["1ST  Purdue Pete     2:10.645"])
+	bar = ui._content.get_node_or_null("ResultsBar") as MenuKit.BottomBar
+	_check(bar != null and not bar.accept_enabled and bar.back_enabled and bar.title == "Waiting for host…",
+		"a LAN guest's results only offer Menu while waiting for the host")
+	await create_timer(RESULTS_BAR_WAIT).timeout
+	_key_press(viewport, KEY_ENTER)
+	_check(restarts[0] == 1, "a LAN guest's Enter does not restart the race")
+	ui.set_local_index(-1)
+
+
+## A Grand Prix keeps its cup until the final standings: a round's results show no Menu,
+## and Esc or B there does nothing, for the host and for a LAN guest. The final standings
+## offer Menu again.
+func _check_grand_prix_results_escape(viewport: SubViewport, ui: CanvasLayer) -> void:
+	var menus := [0]
+	ui.menu_requested.connect(func() -> void: menus[0] += 1)
+	var entries: Array[Dictionary] = [
+		{"name": "Purdue Pete", "points": 15, "round_points": 15, "round_place": 1, "rank": 1,
+			"finish": "2:10.645", "local": true, "player": 0, "screen": 0},
+		{"name": "Rowan", "points": 12, "round_points": 12, "round_place": 2, "rank": 2, "finish": "2:11.002"}]
+	for guest: bool in [false, true]:
+		var who := "a LAN guest's" if guest else "the"
+		ui.set_local_index(1 if guest else -1)
+		ui.show_championship_results(entries, 1, 2, "Union Run", "")
+		var bar: MenuKit.BottomBar = ui._results_bar
+		_check(is_instance_valid(bar) and not bar.back_enabled, "%s Grand Prix round results hide Menu" % who)
+		await create_timer(RESULTS_BAR_WAIT).timeout
+		_key_press(viewport, KEY_ESCAPE)
+		_joypad_press(viewport, JOY_BUTTON_B)
+		_check(menus[0] == 0, "Esc and B on %s Grand Prix round results keep the cup" % who)
+	ui.set_local_index(-1)
+	ui.show_championship_results(entries, 2, 2, "", "")
+	var final_bar: MenuKit.BottomBar = ui._results_bar
+	_check(is_instance_valid(final_bar) and final_bar.back_enabled and final_bar.back_label == "Menu",
+		"the Grand Prix final standings offer Menu")
+	await create_timer(RESULTS_BAR_WAIT).timeout
+	_key_press(viewport, KEY_ESCAPE)
+	_check(menus[0] == 1, "Esc on the Grand Prix final standings asks for the menu once")
+
+
+## Two local players' results mark the split between their race views beside the board,
+## never across its rows, with one player's place on each side of it.
+func _check_split_results_divider(viewport: SubViewport, ui: CanvasLayer) -> void:
+	viewport.size = SIZES[0]
+	await process_frame
+	var rows: Array = []
+	for index in 12:
+		var row := {"place": index + 1, "name": "Driver %d" % (index + 1), "value": "2:%02d.000" % (10 + index)}
+		if index == 2 or index == 6:
+			# Row 7 sits under the middle of the frame, where the split runs.
+			var player := 0 if index == 2 else 1
+			row.merge({"local": true, "player": player, "screen": player})
+		rows.append(row)
+	ui.show_results(rows)
+	await create_timer(RESULTS_BAR_WAIT).timeout
+	var divider := ui._content.get_node_or_null("SplitDivider") as Control
+	_check(divider != null, "split-screen results mark the split between the race views")
+	if divider == null:
+		return
+	var line := _bounds(divider)
+	var rows_crossed := 0
+	var badges: Array[Rect2] = []
+	for control: Control in ui._content.find_children("*", "Control", true, false):
+		if control is ResultsBoard.RowPlate or control is ResultsBoard.RankNumeral:
+			rows_crossed += int(line.intersects(_bounds(control)))
+		elif control is RaceHud.PlaceBadge:
+			badges.append(_bounds(control))
+	_check(rows_crossed == 0, "the split-screen divider stays off the results rows")
+	_check(badges.size() == 2 and badges[0].end.y <= line.position.y and badges[1].position.y >= line.end.y,
+		"split-screen results show P1's place above the divider and P2's below")
+
+
+## A record shows once per board, as a readable tag on the driver's row, and not at all
+## without one. Time Trial keeps it on the board's TIME row rather than under the big time.
+func _check_results_record_once(viewport: SubViewport, ui: CanvasLayer) -> void:
+	viewport.size = SIZES[0]
+	var driver := {"place": 1, "name": "Purdue Pete", "value": "2:10.645", "local": true, "player": 0, "screen": 0}
+	var rival := {"place": 2, "name": "Rowan", "value": "2:11.002"}
+	ui.show_results([driver.merged({"tag": "RECORD"}), rival])
+	await _check_record_tags(ui, 1, "race results with a record")
+	ui.show_results([driver, rival])
+	await _check_record_tags(ui, 0, "race results without a record")
+	ui.show_trial_results([{"name": "TIME", "value": "2:10.645", "local": true, "tag": "RECORD"},
+		{"name": "LAP 1", "value": "0:43.120"}])
+	await _check_record_tags(ui, 1, "time trial results with a record")
+
+
+func _check_record_tags(ui: CanvasLayer, expected: int, name: String) -> void:
+	await process_frame
+	var tags: Array[Label] = []
+	for label: Label in ui._content.find_children("*", "Label", true, false):
+		if label.text == "RECORD" and label.is_visible_in_tree():
+			tags.append(label)
+	_check(tags.size() == expected, "%s show %d RECORD tag(s), not %d" % [name, expected, tags.size()])
+	for label in tags:
+		var pill := label.get_parent() as Control
+		_check(label.get_theme_font_size("font_size") >= 16 and pill.size.y >= 24.0,
+			"%s letter RECORD at 16 px or more on a 24 px pill" % name)
+		_check(pill.get_parent().get_parent() is ResultsBoard.RowPlate, "%s tag RECORD on the driver's row" % name)
+
+
+## Using an item settles the HUD roulette on it, even when the use spends no charge, as a
+## Turbo Relay's first press does. An item that arrives already in use still rolls in.
+func _check_item_use_settles_reel(ui: CanvasLayer) -> void:
+	ui.show_race(1)
+	var fields: Dictionary = ui._hud[0]
+	var ring: RaceHud.ItemRing = fields.item
+	ui._update_items(fields, "Turbo Relay", 1, 0.0, "")
+	_check(ring.rolling(), "a new Turbo Relay rolls the HUD roulette")
+	ui._update_items(fields, "Turbo Relay", 1, 7.0, "")
+	_check(not ring.rolling() and ring.item == "Turbo Relay", "pressing a rolling Turbo Relay settles the roulette on it")
+	ui._update_items(fields, "", 0, 0.0, "")
+	ui._update_items(fields, "Turbo Relay", 1, 5.0, "")
+	ui._update_items(fields, "Turbo Relay", 1, 4.9, "")
+	_check(ring.rolling(), "a Turbo Relay that arrives in use still rolls in")
+
+
+func _key_press(viewport: SubViewport, key: Key) -> void:
+	var event := InputEventKey.new()
+	event.keycode = key
+	event.pressed = true
+	viewport.push_input(event)
+	event = event.duplicate()
+	event.pressed = false
+	viewport.push_input(event)
 
 
 func _joypad_press(viewport: SubViewport, button: JoyButton) -> void:

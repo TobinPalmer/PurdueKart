@@ -167,13 +167,16 @@ class RaceEffects extends Control:
 	const COLORS = [Color("#f7d57e"), Color("#fcf2d8"), Color("#7df3e5"), Color("#fc946e")]
 	const SOOT_SHADER := preload("res://ui/soot_cloud.gdshader")
 	const SOOT_IMPACT_TIME := 0.15
-	## Seconds of soot left when the ink starts to thin. The overlay follows the kart's soot timer, so
-	## boosting (which drains the soot faster) also fades it faster.
-	const SOOT_FADE_TIME := 5.0
+	## The ink follows the kart's soot seconds left: full strength down to SOOT_FADE_TIME left
+	## (1.5 s after a 5 s hit lands), thinning to a SOOT_TRACE film by SOOT_TRACE_TIME left, then
+	## clearing as the soot runs out. Boosting drains the soot faster, so it clears the ink faster.
+	const SOOT_FADE_TIME := 3.5
+	const SOOT_TRACE_TIME := 0.5
+	const SOOT_TRACE := 0.3
 	## Fastest the drips run, in fractions of their full length per second.
 	const SOOT_DRIP_RATE := 0.6
 	## Seconds a lightning strike whites out the view.
-	const FLASH_TIME := 0.12
+	const FLASH_TIME := 0.25
 	var obscured := 0.0
 	var _burst := -1.0
 	var _lap_flash := 0.0
@@ -227,6 +230,12 @@ class RaceEffects extends Control:
 			_soot_opacity = 1.0
 		set_process(true)
 
+	## How strongly the ink shows with left seconds of soot to go.
+	static func soot_opacity(left: float) -> float:
+		if left <= SOOT_TRACE_TIME:
+			return SOOT_TRACE * clampf(left / SOOT_TRACE_TIME, 0.0, 1.0)
+		return minf(1.0, lerpf(SOOT_TRACE, 1.0, (left - SOOT_TRACE_TIME) / (SOOT_FADE_TIME - SOOT_TRACE_TIME)))
+
 	func _process(delta: float) -> void:
 		_lap_flash = move_toward(_lap_flash, 0.0, delta / 0.9)
 		_flash = maxf(_flash - delta, 0.0)
@@ -237,7 +246,7 @@ class RaceEffects extends Control:
 				_burst += delta
 			if _burst > 2.6:
 				_burst = -1.0
-		var soot_target := clampf(obscured / SOOT_FADE_TIME, 0.0, 1.0)
+		var soot_target := soot_opacity(obscured)
 		var drip_target := _soot_drip
 		if _soot != null:
 			if obscured > 0.0:
@@ -409,7 +418,7 @@ class ShellAlert extends Control:
 		var blink := 0.5 + 0.5 * cos(phase * TAU)
 		draw_arc(Vector2.ZERO, radius - 1.75, 0.0, TAU, 40, accent.lerp(Color.WHITE, blink), 3.5, smooth)
 		var icon := RetroSprites.item_icon(retro, ItemField.MAP_ROLES[kind])
-		var icon_size := Vector2.ONE * radius * 1.42
+		var icon_size := Vector2.ONE * radius * 1.75
 		draw_texture_rect(icon, Rect2(-icon_size / 2.0, icon_size), false)
 		# A yellow "!" badge on the upper right.
 		var badge := Vector2(radius * 0.74, -radius * 0.74)
@@ -1875,6 +1884,8 @@ func _layout_race(safe: Rect2) -> void:
 		if entry.fill_view:
 			node.position = actual.position
 			node.size = actual.size
+		elif node is MenuKit.BottomBar:
+			_fit_spectator_bar(node as MenuKit.BottomBar, actual, critical)
 		else:
 			node.position = entry.position + critical.position - base.position + (critical.size - base.size) * entry.anchor
 
@@ -2531,6 +2542,8 @@ const ResultsBoard := preload("res://ui/results_board.gd")
 ## The results rows fill a column on the right of the 1280x720 frame; the local
 ## places show large on the left, over the race that keeps running behind.
 const RESULTS_COLUMN := Vector2(700, 528)
+## The rank numerals stand just left of the rows; the board starts here.
+const RESULTS_NUMERAL_X := RESULTS_COLUMN.x - 70.0
 ## Twelve 34 px plates with 4 px gaps fit without scrolling.
 const RESULTS_ROW_TOP := 112.0
 const RESULTS_ROW_SPACE := 456.0
@@ -2539,17 +2552,20 @@ const RESULTS_ROW_HEIGHT := 34.0
 ## How far rows slide in from the right, and the delay between one row and the next.
 const RESULTS_SLIDE := 60.0
 const RESULTS_STAGGER := 0.04
-const RESULTS_BAR := Rect2(52, 636, 1176, 52)
+## The guide bar shows, and starts taking presses, once the board has played in.
+const RESULTS_ACTIONS_DELAY := 0.75
 const RESULTS_AHEAD := Color("#4cb4ff")
 const RESULTS_BEHIND := Color("#ff5a5a")
 ## Whether two local players share the board, so their rows carry P1 and P2 chips.
 var _results_split := false
+## The menu kit's guide bar along the bottom of the results.
+var _results_bar: MenuKit.BottomBar
 
 
 ## Race results. Each row is a dictionary with any of: place, name, value, player,
 ## tint, local, muted, tag, detail, tone and screen. "NAME     VALUE" strings still work.
 func show_results(rows: Array) -> void:
-	_show_results(rows, "%dcc" % _race_cc, _results_course(), "RACE AGAIN  →")
+	_show_results(rows, "%dcc" % _race_cc, _results_course(), "Race Again")
 
 ## A Time Trial gap to the best run as a signed race time: "−0:00.456" ahead of it,
 ## "+0:01.234" behind.
@@ -2571,11 +2587,11 @@ func show_trial_split(delta: float) -> void:
 
 
 func show_trial_results(rows: Array) -> void:
-	_show_results(rows, "TIME TRIAL  ·  %dcc" % _race_cc, _results_course(), "RACE AGAIN  →", true)
+	_show_results(rows, "TIME TRIAL  ·  %dcc" % _race_cc, _results_course(), "Race Again", true)
 
 
 func show_battle_results(rows: Array, title: String) -> void:
-	_show_results(rows, title.to_upper(), BattleArena.TITLE.to_upper(), "PLAY AGAIN")
+	_show_results(rows, title.to_upper(), BattleArena.TITLE.to_upper(), "Restart")
 
 func show_grand_prix_clock(player: int, remaining: int) -> void:
 	if player < 0 or player >= _hud.size():
@@ -2588,8 +2604,12 @@ func show_grand_prix_clock(player: int, remaining: int) -> void:
 	clock.warning = remaining <= 10
 
 
-func show_grand_prix_spectator(screen: int, driver_name: String, finish_time: float,
-		advance_label: String, controls_hint: String, target: int) -> void:
+## Shows the guide bar a finished Grand Prix driver watches the rest of the round over:
+## the keys that switch drivers and the driver being followed on the left, and the key
+## that moves on (advance_label, such as "Next Race") on the right. A LAN guest passes an
+## empty label, since the host moves the round on. Called every frame while spectating.
+func show_grand_prix_spectator(screen: int, driver_name: String, advance_label: String,
+		cycle_keys: PackedStringArray, advance_key: Key, use_pad: bool, target: int) -> void:
 	if screen < 0 or screen >= _hud.size():
 		return
 	var fields := _hud[screen]
@@ -2602,71 +2622,87 @@ func show_grand_prix_spectator(screen: int, driver_name: String, finish_time: fl
 				widget.fade = 0.0
 		notice(screen, "")
 		fields.effects.show_obscured(0.0)
-		fields.spectator = _build_grand_prix_spectator(screen, fields.item_bounds.position, fields.tint)
+		fields.spectator = _build_spectator_bar(screen, fields)
 		# The finish has already played out on track by the time the camera moves on.
 		_end_finish_flourish(fields, 0.0)
-	var view: Dictionary = fields.spectator
-	view.driver.text = driver_name
-	view.finish.text = "YOUR FINISH  ·  " + format_race_time(finish_time)
-	view.hint.text = controls_hint
-	view.advance.text = advance_label
-	view.advance.visible = not advance_label.is_empty()
+	var bar: MenuKit.BottomBar = fields.spectator.bar
+	bar.extra_label = advance_label
+	# The key and button setters always redraw, so only set them on a change.
+	if bar.extra_key != advance_key:
+		bar.extra_key = advance_key
+	if bar.uses_pad != use_pad:
+		bar.uses_pad = use_pad
+		bar.queue_redraw()
+	(fields.spectator.cue as ResultsBoard.SpectatorCue).configure(driver_name, cycle_keys, use_pad)
 	if _minimaps[screen].local_index != target:
 		_minimaps[screen].local_index = target
 		_minimaps[screen].queue_redraw()
 
 
-## The glass card a finished Grand Prix driver watches the rest of the round from, in
-## the results board's style: the driver being followed, your finish, the controls,
-## and buttons to switch drivers or move on. Split views get a smaller card.
-func _build_grand_prix_spectator(screen: int, origin: Vector2, tint: Color) -> Dictionary:
-	var k := 0.8 if _hud[screen].get("split", false) else 1.0
-	var panel := Panel.new()
-	panel.name = "GrandPrixSpectator"
-	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	panel.position = origin
-	panel.size = (Vector2(436, 108) * k).round()
-	var glass := ResultsBoard.Styles.plate(ResultsBoard.GLASS, ResultsBoard.GLASS_RIM, ResultsBoard.GLASS_BASE, 10)
-	glass.skew = Vector2(SPECTATOR_SLANT, 0.0)
-	glass.shadow_size = 1
-	_install_style(panel, "panel", glass)
-	_content.add_child(panel)
-	_anchor_race(panel, screen, Vector2.ZERO)
+## The menu kit's guide bar along the bottom of a spectating driver's view, with the
+## spectator cue on its left. main.gd reads the driver's keys and buttons, so the bar only
+## shows them; clicks on its keys and its advance action still work.
+func _build_spectator_bar(screen: int, fields: Dictionary) -> Dictionary:
+	var bar := MenuKit.BottomBar.new()
+	# One per view, so split screen's second bar keeps a name of its own.
+	bar.name = "SpectatorBar%d" % (screen + 1)
+	bar.back_enabled = false
+	bar.accept_enabled = false
+	bar.extra_button = JOY_BUTTON_A
+	bar.set_retro(_retro)
+	# Drawn in page order, under the pause menu and anything else opened over the race.
+	bar.z_index = 0
+	bar.extra_pressed.connect(championship_advance_requested.emit)
+	var cue := ResultsBoard.SpectatorCue.new()
+	cue.name = "Cue"
+	_skin_hud_widget(cue)
+	cue.cycle_requested.connect(func(direction: int) -> void: spectator_cycle_requested.emit(screen, direction))
+	bar.add_child(cue)
+	_content.add_child(bar)
+	# The bar would otherwise switch its glyphs on any device; this view shows its own driver's.
+	bar.set_process_input(false)
+	_anchor_race(bar, screen, Vector2.ZERO)
 	_layout_race(_safe_viewport())
-	var accent := Panel.new()
-	accent.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	accent.position = (Vector2(16, 16) * k).round()
-	accent.size = (Vector2(5, 76) * k).round()
-	var bar := ResultsBoard.Styles.plate(tint, tint.lightened(0.45), tint.darkened(0.5), 3)
-	bar.skew = Vector2(SPECTATOR_SLANT, 0.0)
-	_install_style(accent, "panel", bar)
-	panel.add_child(accent)
-	_results_label(panel, "SPECTATING", _spectator_rect(30, 9, 200, 18, k), roundi(13 * k), tint.lightened(0.2))
-	var driver := _results_label(panel, "", _spectator_rect(30, 25, 290, 36, k), roundi(25 * k), Color.WHITE)
-	driver.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	var finish := _results_label(panel, "", _spectator_rect(28, 61, 236, 20, k), roundi(15 * k), ResultsBoard.GOLD, true)
-	var hint := _text(panel, "", _spectator_rect(26, 81, 236, 20, k), roundi(12 * k), Color(1, 1, 1, 0.62), _label_font)
-	hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	var prev := _glass_button(panel, "‹", _spectator_rect(334, 14, 40, 38, k), spectator_cycle_requested.emit.bind(screen, -1),
-		false, roundi(26 * k))
-	var next := _glass_button(panel, "›", _spectator_rect(382, 14, 40, 38, k), spectator_cycle_requested.emit.bind(screen, 1),
-		false, roundi(26 * k))
-	prev.tooltip_text = "Previous driver"
-	next.tooltip_text = "Next driver"
-	var advance := _glass_button(panel, "", _spectator_rect(262, 62, 160, 34, k), championship_advance_requested.emit,
-		true, roundi(15 * k))
-	for button: Button in [prev, next, advance]:
-		button.focus_mode = Control.FOCUS_NONE
-	panel.modulate.a = 0.0
-	panel.create_tween().tween_property(panel, "modulate:a", 1.0, 0.3)
-	return {"driver": driver, "finish": finish, "hint": hint, "advance": advance}
+	_lift_for_spectator_bar(fields, bar)
+	bar.modulate.a = 0.0
+	bar.create_tween().tween_property(bar, "modulate:a", 1.0, 0.3)
+	return {"bar": bar, "cue": cue}
 
 
-const SPECTATOR_SLANT := 0.1
+## Pins a spectating driver's guide bar to the bottom of their view, inside the safe area.
+func _fit_spectator_bar(bar: MenuKit.BottomBar, area: Rect2, safe: Rect2) -> void:
+	bar.fit(area, safe)
+	var cue := bar.get_node_or_null("Cue") as ResultsBoard.SpectatorCue
+	if cue:
+		cue.fit_to(bar.inset_left)
 
 
-func _spectator_rect(x: float, y: float, width: float, height: float, k: float) -> Rect2:
-	return Rect2((Vector2(x, y) * k).round(), (Vector2(width, height) * k).round())
+## Raises the coins and laps and the place above a spectating driver's guide bar, and the
+## map with them as far as the clock allows, so nothing sits under the bar.
+func _lift_for_spectator_bar(fields: Dictionary, bar: Control) -> void:
+	var gap := 6.0 if fields.split else 8.0
+	var strip: Control = fields.strip
+	var lift := strip.get_rect().end.y - (bar.position.y - gap)
+	if lift <= 0.0:
+		return
+	var shift := Vector2(0.0, -lift)
+	var place: RaceHud.PlaceBadge = fields.place
+	_shift_race_anchor(strip, shift)
+	_shift_race_anchor(place, shift)
+	# Keep any finish spotlight still in progress centred on the view.
+	place.spotlight_offset -= shift
+	var minimap: Control = fields.minimap
+	var clock: Control = fields.time
+	var ceiling := clock.get_rect().end.y if clock.visible else clock.position.y
+	_shift_race_anchor(minimap, Vector2(0.0, -clampf(minimap.position.y - ceiling - gap, 0.0, lift)))
+
+
+## Moves a laid-out race HUD node and its anchor together, so later layouts keep the move.
+func _shift_race_anchor(node: Control, delta: Vector2) -> void:
+	for entry in _race_anchors:
+		if entry.node == node:
+			entry.position += delta
+	node.position += delta
 
 
 func show_championship_results(entries: Array[Dictionary], round_number: int, round_count: int,
@@ -2743,21 +2779,18 @@ func show_championship_results(entries: Array[Dictionary], round_number: int, ro
 	else:
 		# Two-player standings show one race view, so there is no split to mark.
 		_results_places(locals, handoff, false)
-	if not final:
-		var next := _results_label(_content, "NEXT  ·  %s" % next_course.to_upper(),
-			Rect2(RESULTS_BAR.position.x, RESULTS_BAR.position.y - 4.0, 440, 30), 18, ResultsBoard.GOLD)
-		next.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		_results_fade_in(next, 0.75)
 	if _local_index == 1:
-		var message := "HOST CAN START A NEW GRAND PRIX" if final else "WAITING FOR THE HOST"
-		var waiting := _results_label(_content, message, Rect2(RESULTS_BAR.position.x,
-			RESULTS_BAR.position.y + (22.0 if not final else 0.0), 440, 30 if not final else RESULTS_BAR.size.y), 15, MUTED)
-		_results_fade_in(waiting, 0.75)
-		_results_buttons([["MAIN MENU", _menu, true]])
-		return
-	var label := "NEW GRAND PRIX" if final else "NEXT RACE  →"
-	var action := championship_restart_requested.emit if final else championship_advance_requested.emit
-	_results_buttons([[label, action, true], ["REPLAY ROUND", _restart, false], ["MAIN MENU", _menu, false]])
+		# A LAN guest follows the host, who picks what happens next.
+		_results_actions("", Callable(), "", Callable(), "Waiting for host…")
+	elif final:
+		_results_actions("New GP", championship_restart_requested.emit, "Restart", _restart)
+	else:
+		_results_actions("Next Race", championship_advance_requested.emit, "Restart", _restart,
+			"Next  ·  " + next_course)
+	if not final:
+		# Menu would drop the cup and nothing asks first, so a stray Esc or B does nothing
+		# until the final standings. The pause menu in the next race still quits.
+		_results_bar.back_enabled = false
 
 
 func _show_results(rows: Array, tag: String, title: String, retry_label: String, trial := false) -> void:
@@ -2787,9 +2820,9 @@ func _show_results(rows: Array, tag: String, title: String, retry_label: String,
 	if celebrate:
 		_effects(_content, Rect2(Vector2.ZERO, SIZE)).celebrate()
 	if _local_index == 1:
-		_results_buttons([["MAIN MENU", _menu, true]])
+		_results_actions("", Callable(), "", Callable(), "Waiting for host…")
 	else:
-		_results_buttons([[retry_label, _restart, true], ["MAIN MENU", _menu, false]])
+		_results_actions(retry_label, _restart)
 
 
 ## Rows as dictionaries; a plain "NAME     VALUE" string becomes a row placed by its order.
@@ -2879,18 +2912,19 @@ func _results_label(parent: Control, value: String, bounds: Rect2, pixels: int, 
 	return node
 
 
-## A small rounded tag such as RECORD or +15.
+## A small rounded tag such as RECORD or +15, 24 px tall with 16 px lettering.
 func _results_pill(parent: Control, value: String, fill: Color, ink: Color) -> PanelContainer:
 	var pill := PanelContainer.new()
 	pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	pill.custom_minimum_size.y = 24.0
 	_install_style(pill, "panel", ResultsBoard.Styles.pill(fill, fill.darkened(0.35)))
 	var label := Label.new()
 	label.text = value
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	label.add_theme_font_override("font", _retro_display_font if _retro else _display_font)
-	label.add_theme_font_size_override("font_size", 13)
+	label.add_theme_font_size_override("font_size", 16)
 	label.add_theme_color_override("font_color", ink)
 	pill.add_child(label)
 	parent.add_child(pill)
@@ -2920,7 +2954,7 @@ func _results_numeral(place: int, top: float, height: float) -> ResultsBoard.Ran
 	var numeral := ResultsBoard.RankNumeral.new()
 	_skin_hud_widget(numeral)
 	numeral.pixels = roundi(height * 0.8)
-	numeral.position = Vector2(RESULTS_COLUMN.x - 70.0, top - 3.0)
+	numeral.position = Vector2(RESULTS_NUMERAL_X, top - 3.0)
 	numeral.size = Vector2(62, height + 6.0)
 	_content.add_child(numeral)
 	numeral.set_place(place)
@@ -2977,12 +3011,16 @@ func _results_row(entry: Dictionary, top: float, height: float) -> Dictionary:
 
 
 ## The local players' places, large on the left. A numeral that was on screen at the
-## finish glides here from where it was, shrinking to its results size.
+## finish glides here from where it was, shrinking to its results size. A record stays
+## a tag on the driver's row, so it shows once.
 func _results_places(locals: Array[Dictionary], handoff: Array[Dictionary], split_views := true) -> void:
 	var compact := locals.size() > 1
 	if compact and split_views:
-		# Both race views stay on screen, so keep their split visible under the board.
-		_rect(_content, Rect2(-SIZE.x * 2.0, SIZE.y * 0.5 - 1.0, SIZE.x * 5.0, 2.0), Color(0, 0, 0, 0.55))
+		# Both race views stay on screen, so mark their split across the place column. It
+		# stops short of the board, which would otherwise show the line through a row.
+		var divider := _rect(_content, Rect2(40.0, SIZE.y * 0.5 - 1.0, RESULTS_NUMERAL_X - 56.0, 2.0),
+			Color(0, 0, 0, 0.55))
+		divider.name = "SplitDivider"
 	for index in locals.size():
 		var entry := locals[index]
 		var place := int(entry.get("place", 0))
@@ -3025,16 +3063,14 @@ func _results_places(locals: Array[Dictionary], handoff: Array[Dictionary], spli
 		note.position = Vector2(80, top + (40.0 if compact else 56.0))
 		note.size = Vector2(480, 28)
 		_content.add_child(note)
-		var tag := str(entry.get("tag", ""))
-		if not tag.is_empty():
-			_results_pill(note, tag, ResultsBoard.GOLD, ResultsBoard.HIGHLIGHT_INK)
 		var detail := str(entry.get("detail", ""))
 		if not detail.is_empty():
 			_results_label(note, detail, Rect2(), 16, Color(1, 1, 1, 0.8), true)
 		_results_fade_in(note, 0.55)
 
 
-## The time-trial result on the left: the finish time, large, and the best to beat.
+## The time-trial result on the left: the finish time, large, and the best to beat. A new
+## record shows once, as the tag on the board's TIME row.
 func _results_trial_time(entries: Array[Dictionary]) -> void:
 	if entries.is_empty():
 		return
@@ -3049,10 +3085,7 @@ func _results_trial_time(entries: Array[Dictionary]) -> void:
 	note.position = Vector2(80, 348)
 	note.size = Vector2(480, 32)
 	_content.add_child(note)
-	var tag := str(finish.get("tag", ""))
-	if not tag.is_empty():
-		_results_pill(note, tag, ResultsBoard.GOLD, ResultsBoard.HIGHLIGHT_INK)
-	else:
+	if str(finish.get("tag", "")).is_empty():
 		for entry in entries:
 			if str(entry.get("name", "")) == "PERSONAL BEST":
 				_results_label(note, "BEST  " + str(entry.get("value", "")), Rect2(), 20, Color(1, 1, 1, 0.8), true)
@@ -3090,50 +3123,59 @@ func _results_champion(entry: Dictionary, tie_note: String) -> void:
 		_results_fade_in(fading[index], 0.6 + 0.1 * index)
 
 
-## The bottom bar's buttons, right-aligned: [text, action, primary]. The first one
-## takes focus. They fade in rather than slide, so they never leave the screen.
-func _results_buttons(specs: Array) -> void:
-	var widths := {true: 280.0, false: 216.0}
-	var right := RESULTS_BAR.end.x
-	var buttons: Array[Button] = []
-	for index in range(specs.size() - 1, -1, -1):
-		var spec: Array = specs[index]
-		var width: float = widths[bool(spec[2])]
-		right -= width
-		buttons.push_front(_results_button(spec[0], Rect2(right, RESULTS_BAR.position.y, width, RESULTS_BAR.size.y),
-			spec[1], spec[2]))
-		right -= 14.0
-	for button in buttons:
-		_results_fade_in(button, 0.75)
-	if not buttons.is_empty():
-		buttons[0].grab_focus()
+## The menu kit's guide bar along the bottom of the results: Menu on the left (Esc / B),
+## the main action on the right (Enter / A) and an optional extra action beside it (R / Y).
+## Without an accept action, as for a LAN guest, only Menu shows. The bar answers its keys
+## itself, so nothing on the board needs focus. It fades in with the board and only takes
+## presses once it shows, so a driver still on the throttle or brake does not skip past.
+func _results_actions(accept_label: String, accept: Callable, extra_label := "", extra := Callable(),
+		title := "") -> void:
+	var bar := MenuKit.BottomBar.new()
+	bar.name = "ResultsBar"
+	bar.title = title
+	bar.back_label = "Menu"
+	bar.accept_label = accept_label
+	bar.accept_enabled = accept.is_valid()
+	bar.extra_label = extra_label if extra.is_valid() else ""
+	bar.back_pressed.connect(_results_action.bind(_menu))
+	if accept.is_valid():
+		bar.accept_pressed.connect(_results_action.bind(accept))
+	if extra.is_valid():
+		bar.extra_pressed.connect(_results_action.bind(extra))
+	# Show the glyphs for whatever the driver last used; the menu bar tracks it during races.
+	bar.uses_pad = is_instance_valid(_menu_bar) and _menu_bar.uses_pad
+	bar.set_retro(_retro)
+	# Drawn in page order, so a dialog opened over the results covers the bar too.
+	bar.z_index = 0
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_content.add_child(bar)
+	_results_bar = bar
+	_fit_results_bar()
+	if not get_viewport().size_changed.is_connected(_fit_results_bar):
+		# Deferred, so it runs after _resize has measured the new window.
+		get_viewport().size_changed.connect(_fit_results_bar, CONNECT_DEFERRED)
+	bar.modulate.a = 0.0
+	var reveal := bar.create_tween()
+	reveal.tween_interval(RESULTS_ACTIONS_DELAY)
+	reveal.tween_callback(func() -> void:
+		bar.handles_input = true
+		bar.mouse_filter = Control.MOUSE_FILTER_STOP)
+	reveal.tween_property(bar, "modulate:a", 1.0, 0.25)
 
 
-## A slanted results button: gold for the main action, dark glass for the rest.
-func _results_button(value: String, bounds: Rect2, action: Callable, primary := false) -> Button:
-	return _glass_button(_content, value, bounds, action, primary)
+## Runs a guide bar action, unless the results have gone or a dialog is open over them.
+func _results_action(action: Callable) -> void:
+	if _page == "results" and not is_instance_valid(_overlay):
+		action.call()
 
 
-func _glass_button(parent: Control, value: String, bounds: Rect2, action: Callable, primary := false,
-		pixels := 20) -> Button:
-	var node := _button(parent, value, bounds, action)
-	var fill := ResultsBoard.HIGHLIGHT if primary else ResultsBoard.GLASS
-	var rim := ResultsBoard.HIGHLIGHT_RIM if primary else ResultsBoard.GLASS_RIM
-	var base := ResultsBoard.HIGHLIGHT_BASE if primary else ResultsBoard.GLASS_BASE
-	_install_style(node, "normal", ResultsBoard.Styles.plate(fill, rim, base))
-	_install_style(node, "hover", ResultsBoard.Styles.plate(fill.lightened(0.18), rim, base))
-	_install_style(node, "pressed", ResultsBoard.Styles.plate(fill.darkened(0.15), rim, base))
-	var focus := ResultsBoard.Styles.plate(Color.TRANSPARENT, Color.WHITE, Color.TRANSPARENT)
-	focus.draw_center = false
-	focus.set_border_width_all(3)
-	focus.set_expand_margin_all(4)
-	_install_style(node, "focus", focus)
-	var ink := ResultsBoard.HIGHLIGHT_INK if primary else Color.WHITE
-	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]:
-		node.add_theme_color_override(state, ink)
-	node.add_theme_font_override("font", _retro_display_font if _retro else _display_font)
-	node.add_theme_font_size_override("font_size", pixels)
-	return node
+## Pins the results guide bar to the bottom of the safe area, as the menus pin theirs.
+func _fit_results_bar() -> void:
+	if not is_instance_valid(_results_bar) or _results_bar.is_queued_for_deletion():
+		return
+	var safe := _safe_viewport()
+	var fitting := _screen.scale.x
+	_results_bar.fit(_backdrop, Rect2((safe.position - _screen.position) / fitting, safe.size / fitting))
 
 
 func _results_slide_in(node: Control, delay: float) -> void:

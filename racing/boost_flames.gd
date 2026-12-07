@@ -1,30 +1,48 @@
 extends Node3D
 ## Exhaust flames for every boost. Each pipe gets a white-hot mouth and a run of
 ## licking tongues that flow back, rise and cool from yellow through orange to red.
-## The flames ignite with an overshoot, wear the drift tier colour for the first
-## moments of a mini-turbo and shrink away when the boost ends. They are camera
+## The flames ignite with a short overshoot, wear the drift tier colour for the
+## first moments of a mini-turbo and shrink away when the boost ends. They are camera
 ## facing quads in one MultiMesh, so they stay cheap and the star swap skips them.
 
 const FLAME_SHADER := preload("res://racing/boost_flame.gdshader")
 const OUTER := Color("#ff8a1f")
 const TAIL := Color("#e0461c")
-## Sustained flame length and pipe radius in shell units.
-const LENGTH := 1.7
-const RADIUS := 0.18
-const TONGUES := 6
+## Sustained flame length and pipe radius in shell units. A mushroom's flame trails
+## about 0.9 kart lengths behind the bumper.
+const LENGTH := 2.6
+const RADIUS := 0.20
+const TONGUES := 8
 ## Tongue cycles per second along the flame.
 const FLOW := 3.4
-## Ignition grows to 2x by IGNITE_PEAK, falls to 1.3x by IGNITE_TIME, then settles to 1x.
+## Tongues keep a white-hot heart that cools quadratically over this share of the
+## flame from the mouth, so the white stays a small core inside the yellow.
+const HEART_REACH := 0.45
+## Tongues fade as (1 - s)^TAIL_FALLOFF along the flame, so the tail stays visible to the end.
+const TAIL_FALLOFF := 0.8
+## Ignition grows to OVERSHOOT by IGNITE_PEAK, eases to IGNITE_HOLD by IGNITE_TIME,
+## then settles to 1x over SETTLE_TIME.
+const OVERSHOOT := 1.4
+const IGNITE_HOLD := 1.15
 const IGNITE_PEAK := 0.04
 const IGNITE_TIME := 0.12
 const SETTLE_TIME := 0.25
+## Extra brightness at ignition, fading out by IGNITE_TIME.
+const FLASH := 0.5
+## The white-hot mouth stops growing past this size, so ignition never balloons it.
+const MOUTH_LIMIT := 1.2
 ## Share of the ignition overshoot that stretches the flame; the rest only fattens it.
 const IGNITE_REACH := 0.5
 const FADE_TIME := 0.1
-## A mini-turbo flame wears its drift tier colour this long, blending out over the last TIER_BLEND.
+## A mini-turbo flame wears its full drift tier colour for TIER_TIME, then blends
+## to the boost colours over TIER_BLEND. Meanwhile the heart takes a pale tint of the
+## tier and burns at TIER_HEAT, and the tier tint is deepened by TIER_DEEPEN, so the
+## overlapping tongues keep the tier hue instead of washing out to white.
 const TIER_TIME := 0.3
 const TIER_BLEND := 0.1
-const GAIN := 1.5
+const TIER_HEAT := 0.55
+const TIER_DEEPEN := 1.5
+const GAIN := 1.0
 const REARWARD := Vector3(0.0, 0.0, -1.0)
 
 var _tips := PackedVector3Array()
@@ -65,7 +83,7 @@ func ignite(peak: float, tier_tint := Color.TRANSPARENT) -> void:
 	_fade = 1.0
 	_burning = true
 	_power = lerpf(0.9, 1.15, clampf((peak - 0.46) / 1.44, 0.0, 1.0))
-	_tier_tint = tier_tint
+	_tier_tint = _deepened(tier_tint) if tier_tint.a > 0.0 else tier_tint
 	visible = true
 
 
@@ -84,46 +102,52 @@ func drive(dt: float, boosting: bool) -> void:
 	var envelope := _envelope()
 	var size := envelope * _power * _fade
 	var stretch := lerpf(1.0, envelope, IGNITE_REACH) * _power * _fade
-	var tier := clampf((TIER_TIME - _age) / TIER_BLEND, 0.0, 1.0) if _tier_tint.a > 0.0 else 0.0
+	var tier := clampf((TIER_TIME + TIER_BLEND - _age) / TIER_BLEND, 0.0, 1.0) if _tier_tint.a > 0.0 else 0.0
 	var outer := OUTER.lerp(_tier_tint, tier)
-	var tail := TAIL.lerp(_tier_tint.darkened(0.35), tier)
-	# A blue tier cools the white-hot heart to blue-white; a pink one bleaches it white.
-	var cool := 0.0
-	if _tier_tint.b > _tier_tint.r:
-		cool = tier
-	elif _tier_tint.b > 0.5:
-		cool = tier * 0.5
+	# Additive blending turns a darkened tint muddy, so the tail keeps the clean tier hue.
+	var tail := TAIL.lerp(_tier_tint, tier)
+	var heat := lerpf(1.0, TIER_HEAT, tier)
 	var mouth_color := outer.srgb_to_linear()
-	var flash := 1.0 + 1.3 * maxf(0.0, 1.0 - _age / IGNITE_TIME)
+	var flash := 1.0 + FLASH * maxf(0.0, 1.0 - _age / IGNITE_TIME)
 	_batch.visible_instance_count = _tips.size() * (TONGUES + 1)
 	var index := 0
 	for t in _tips.size():
 		var tip := _tips[t]
 		var flicker := 1.0 + 0.1 * sin(_time * 43.0 + t * 2.3) + 0.06 * sin(_time * 71.0 + t * 1.1)
-		var mouth := RADIUS * 2.6 * size * flicker
+		var mouth := RADIUS * 2.0 * minf(size, MOUTH_LIMIT) * flicker
 		_batch.set_instance_transform(index, Transform3D(Basis.from_scale(Vector3.ONE * mouth), tip + REARWARD * 0.06))
 		_batch.set_instance_color(index, Color(mouth_color.r, mouth_color.g, mouth_color.b, 0.9))
-		_batch.set_instance_custom_data(index, Color(1.0, 0.5 * t, cool, GAIN * flash))
+		_batch.set_instance_custom_data(index, Color(heat, 0.5 * t, tier, GAIN * flash))
 		index += 1
 		for i in TONGUES:
-			var s := fposmod(_time * FLOW + float(i) / TONGUES + t * 0.37, 1.0)
+			# Each pipe runs half a tongue behind the last, so the side view sees one unbroken jet.
+			var s := fposmod(_time * FLOW + (float(i) + 0.5 * t) / TONGUES, 1.0)
 			var reach := 0.05 + s * (LENGTH - RADIUS) * stretch
 			var sway := sin(_time * 17.0 + i * 2.1 + t * 1.7) * 0.035 * s * size
 			var center := tip + REARWARD * reach + Vector3(sway, s * s * 0.16 * stretch, 0.0)
 			var diameter := RADIUS * 2.0 * (1.35 - 0.85 * s) * size * flicker
 			var color := outer.lerp(tail, smoothstep(0.45, 1.0, s)).srgb_to_linear()
-			var alpha := smoothstep(0.0, 0.1, s) * pow(1.0 - s, 1.2)
+			var alpha := smoothstep(0.0, 0.1, s) * pow(1.0 - s, TAIL_FALLOFF)
 			_batch.set_instance_transform(index, Transform3D(Basis.from_scale(Vector3.ONE * diameter), center))
 			_batch.set_instance_color(index, Color(color.r, color.g, color.b, alpha))
-			_batch.set_instance_custom_data(index, Color(clampf(1.0 - s * 1.7, 0.0, 1.0),
-				fposmod(i * 0.618 + t * 0.31, 1.0), cool, GAIN))
+			var heart := 1.0 - minf(s / HEART_REACH, 1.0)
+			_batch.set_instance_custom_data(index, Color(heart * heart * heat,
+				fposmod(i * 0.618 + t * 0.31, 1.0), tier, GAIN))
 			index += 1
 
 
-# Ignition overshoot: 0 to 2x, back to 1.3x by IGNITE_TIME, then settle to the sustained size.
+# Overlapping additive tongues lift a tint's weaker channels toward white. Raising
+# the linear tint to TIER_DEEPEN keeps the drift hue once the tongues add up.
+static func _deepened(tint: Color) -> Color:
+	var linear := tint.srgb_to_linear()
+	return Color(pow(linear.r, TIER_DEEPEN), pow(linear.g, TIER_DEEPEN), pow(linear.b, TIER_DEEPEN), tint.a).linear_to_srgb()
+
+
+# Ignition overshoot: 0 to OVERSHOOT, back to IGNITE_HOLD by IGNITE_TIME, then settle
+# to the sustained size. Every quality level shares the same cap.
 func _envelope() -> float:
 	if _age < IGNITE_PEAK:
-		return 2.0 * sin(_age / IGNITE_PEAK * PI * 0.5)
+		return OVERSHOOT * sin(_age / IGNITE_PEAK * PI * 0.5)
 	if _age < IGNITE_TIME:
-		return lerpf(2.0, 1.3, smoothstep(IGNITE_PEAK, IGNITE_TIME, _age))
-	return lerpf(1.3, 1.0, smoothstep(IGNITE_TIME, IGNITE_TIME + SETTLE_TIME, _age))
+		return lerpf(OVERSHOOT, IGNITE_HOLD, smoothstep(IGNITE_PEAK, IGNITE_TIME, _age))
+	return lerpf(IGNITE_HOLD, 1.0, smoothstep(IGNITE_TIME, IGNITE_TIME + SETTLE_TIME, _age))
