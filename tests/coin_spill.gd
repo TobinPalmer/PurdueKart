@@ -198,6 +198,24 @@ func _flight() -> void:
 	_check(CoinSpill.coin_transform(kart.position, 0.4, 3, 0, 0.0).basis.get_scale().x < 0.01
 		and CoinSpill.coin_transform(kart.position, 0.4, 3, 0, CoinSpill.LIFETIME).basis.get_scale().x < 0.01,
 		"A coin pops in from nothing and shrinks away to nothing")
+	# The coins fan over the kart's sides and nose, never back into the chase camera.
+	var behind := 0.0
+	var both_sides := true
+	for heading: float in [0.0, 1.3, -2.4]:
+		var forward := Vector3(sin(heading), 0.0, cos(heading))
+		var side := Vector3(cos(heading), 0.0, -sin(heading))
+		for count in range(1, CoinSpill.COIN_LOSS + 1):
+			var first := Vector3.ZERO
+			var last := Vector3.ZERO
+			for i in count:
+				var out := CoinSpill.coin_transform(Vector3.ZERO, -heading, count, i, 0.3).origin * Vector3(1.0, 0.0, 1.0)
+				behind = maxf(behind, -out.normalized().dot(forward))
+				if i == 0:
+					first = out
+				last = out
+			if count > 1 and first.dot(side) * last.dot(side) >= 0.0:
+				both_sides = false
+	_check(behind < 0.3 and both_sides, "Spilled coins fan out to both sides and ahead, never back at the camera")
 	spill.advance(0.25)
 	kart.position += Vector3(3.0, 0.0, 0.0)
 	spill.advance(0.0)

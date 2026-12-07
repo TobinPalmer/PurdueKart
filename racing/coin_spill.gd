@@ -24,6 +24,9 @@ const LAUNCH_HEIGHT := 0.7
 const LAUNCH_SPEED := 4.6
 const GRAVITY := 15.0
 const SPREAD := 1.25
+## The coins fan out from one side of the kart over its nose to the other side, reaching
+## FAN_BACK radians behind each side at most, so none flies back into the chase camera.
+const FAN_BACK := 0.25
 const SPIN_SPEED := 16.0
 const LEAN := 0.45
 ## Coins pop in at COIN_SCALE of a pickup over POP_TIME and shrink away over the last
@@ -139,7 +142,7 @@ func add(kart: Node3D, count: int) -> void:
 	fresh.kart_id = kart.get_instance_id()
 	fresh.origin = to_local(kart.global_position)
 	fresh.count = mini(count, COIN_LOSS)
-	# The first coin flies out to the kart's side, the rest spread evenly round it.
+	# The fan is laid out from the kart's side, square to its heading.
 	var heading: Variant = kart.get(&"heading")
 	fresh.phase = -float(heading) if heading is float else 0.0
 	_spills.append(fresh)
@@ -180,12 +183,13 @@ func advance(dt: float) -> void:
 
 
 ## Where coin [param coin] of [param count] spilled from a kart at [param origin] is
-## [param age] seconds in.
+## [param age] seconds in. [param phase] is the angle of the kart's side, square to its
+## heading when it was hit.
 static func coin_transform(origin: Vector3, phase: float, count: int, coin: int, age: float) -> Transform3D:
 	var life := age / LIFETIME
 	var reach := SPREAD * (1.0 - (1.0 - life) * (1.0 - life))
 	var size := COIN_SCALE * minf(age / POP_TIME, 1.0) * smoothstep(0.0, 1.0, (LIFETIME - age) / SHRINK_TIME)
-	var angle := phase + TAU * float(coin) / float(maxi(count, 1))
+	var angle := phase - FAN_BACK + (PI + 2.0 * FAN_BACK) * float(coin) / float(maxi(count - 1, 1))
 	# Each coin rises a little less than the one before, so they never move as one.
 	var height := LAUNCH_HEIGHT + LAUNCH_SPEED * (1.0 - 0.12 * float(coin)) * age - 0.5 * GRAVITY * age * age
 	var spin := Basis(Vector3.UP, angle + SPIN_SPEED * age) * Basis(Vector3.RIGHT, LEAN)
