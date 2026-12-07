@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://dticj1354w8xw"
-path="res://.godot/imported/blooper.glb-266cff6398e552c31de1d7594869e2c6.scn"
+uid="uid://cwpy2bkxu8ll8"
+path="res://.godot/imported/pennant.glb-8642e7d7e3d2ad1eb08de39ce54f990a.scn"
 
 [deps]
 
-source_file="res://art/items/blooper.glb"
-dest_files=["res://.godot/imported/blooper.glb-266cff6398e552c31de1d7594869e2c6.scn"]
+source_file="res://art/items/pennant.glb"
+dest_files=["res://.godot/imported/pennant.glb-8642e7d7e3d2ad1eb08de39ce54f990a.scn"]
 
 [params]
 

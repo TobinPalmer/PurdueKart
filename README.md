@@ -50,7 +50,7 @@ For the strongest launch boost, press and hold accelerate just after **2** appea
 
 Solo and split-screen races pause when the game window loses focus. The countdown resumes when you return to the window. During the race, resume from the pause menu.
 
-The race HUD stays in the corners of each view. Your item slot is at the top left. When you collect an item box its roulette spins, and you can't use the item until it stops; if you're still holding **Use Item** then, a trailable item trails behind you and stays in hand when you let go. Coins and the lap count are at the bottom left, your place is at the bottom right, and the course map is on the right. A clock appears in Time Trial and Battle. In Grand Prix it appears for the last 45 seconds of the race time limit and while you watch other drivers.
+The race HUD stays in the corners of each view. Your item slot is at the top left. When you collect an item box its roulette spins, and you can't use the item until it stops. If you're still holding **Use Item** then, an item that can trail starts trailing, and you use it when you let go. Other items need a fresh press. Coins and the lap count are at the bottom left, your place is at the bottom right, and the course map is on the right. A clock appears in Time Trial and Battle, and in a LAN Grand Prix for the last 10 seconds before the round closes.
 
 Racer setup opens after you pick an engine class, or a mode in Battle. It has columns of drivers, karts, and paints. Moving onto a choice equips it; move left or right to change column. The preview shows the equipped combination, and you can drag it to turn the kart. The bars show its speed, acceleration, weight, steering, and drift. Confirm with **OK** (**Enter** or **A**), or go back with **Escape** or **B**. In split screen, Player 1 confirms first and setup passes to Player 2. The **Player 1** and **Player 2** tabs switch between the two setups. In LAN play each computer chooses its own racer.
 
@@ -130,9 +130,11 @@ Choose **Solo**, then **Time Trial**, an engine class, your racer, and a course.
 
 Choose **Grand Prix** in Solo or Split Screen, or **Host Grand Prix** in LAN, then pick a cup. The series runs three laps on each course in the cup, in the order shown. First place earns 12 points and last place earns one. Ties go to the driver with more wins, then more second places and so on. If those counts match, the latest result decides.
 
-After finishing, each player can follow a CPU kart or another player. Use the on-screen arrows, **A/D** (arrow keys for Player 2), or the controller D-pad to switch drivers. Select **Next Race** whenever you’re ready, or **Final Results** in the last round. You can also use your item button for that action. In LAN, the host controls advancement and replay, and the guest can choose whom to watch.
+In Solo and Split Screen, the round ends a few seconds after every player has finished, and CPU drivers still racing are placed by race progress. In Split Screen, a player who finishes first keeps their own kart in view until the other player finishes.
 
-Standings appear automatically after everyone finishes or the race time limit expires. If you advance early, drivers still racing are placed by race progress. The next grid follows the previous round’s order. **Replay Round** rolls back that round’s points and keeps the original item deck. **New Grand Prix** starts the series over. A LAN disconnect ends the current series.
+In LAN, after finishing you can follow the other player while they race, or a CPU kart. Use the on-screen arrows, **A/D** or the arrow keys, or the controller D-pad to switch drivers. The host selects **Next Race** whenever they’re ready, or **Results** in the last round, and can also use the item button for that action. The host controls advancement and replay, and the guest can choose whom to watch.
+
+Standings appear automatically when the round ends. A round also ends when the race time limit expires, which in LAN comes soon after the first player finishes. Drivers still racing then, or when the host advances early, are placed by race progress. The next grid follows the previous round’s order. **Replay Round** rolls back that round’s points and keeps the original item deck. **New Grand Prix** starts the series over. A LAN disconnect ends the current series.
 
 ## Local multiplayer
 

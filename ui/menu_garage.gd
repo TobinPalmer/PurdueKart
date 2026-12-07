@@ -4,6 +4,7 @@ extends RefCounted
 
 const MenuKit := preload("res://ui/menu_kit.gd")
 const RaceHud := preload("res://ui/race_hud.gd")
+const DriverPortraits := preload("res://ui/driver_portraits.gd")
 
 const DRIVER := 0
 const KART := 1
@@ -259,19 +260,52 @@ class Art:
 		_ellipse(canvas, c + top * s, Vector2(0.05, 0.12) * s, METAL_DEEP, edge, width, aa)
 
 
-## One choice in a column: a helmet, a kart or a paint chip over its name.
+## One choice in a column: a driver's portrait, a kart or a paint chip over its name. A
+## driver without a portrait shows a numbered helmet instead.
 class Pick extends MenuKit.Tile:
+	## The driver portrait's side, over the name.
+	const PORTRAIT_SIDE := 80.0
 	var kind := DRIVER
 	var id := 0
 	var row := 0
 	## The body colour for kart art and the colour of a paint chip.
 	var tint := Color.WHITE
+	## The driver's portrait; null on kart and paint picks.
+	var portrait: DriverPortraits.Portrait
 
 	func _init() -> void:
 		super()
 		hover_focus = false
 		mouse_filter = Control.MOUSE_FILTER_PASS
 		label_pixels = 18
+
+	func _ready() -> void:
+		if kind != DRIVER:
+			return
+		portrait = DriverPortraits.Portrait.new()
+		portrait.name = "Portrait"
+		portrait.rim = 2.0
+		portrait.set_retro(retro)
+		add_child(portrait)
+		portrait.show_driver(id)
+		_place_portrait()
+		queue_redraw()
+
+	func set_retro(value: bool) -> void:
+		super(value)
+		if portrait:
+			portrait.set_retro(value)
+
+	func _on_resized() -> void:
+		super()
+		_place_portrait()
+
+	## Centres the portrait over the name, its cut-off shoulders on the name's box.
+	func _place_portrait() -> void:
+		if portrait:
+			var top := caption_box().position.y - PORTRAIT_SIDE + 1.0
+			portrait.position = Vector2(roundf((size.x - PORTRAIT_SIDE) * 0.5), top)
+			portrait.size = Vector2.ONE * PORTRAIT_SIDE
 
 	func _draw() -> void:
 		var box := Rect2(Vector2.ZERO, size)
@@ -280,9 +314,10 @@ class Pick extends MenuKit.Tile:
 		var art := Rect2(6.0, 4.0, size.x - 12.0, size.y - 46.0)
 		match kind:
 			DRIVER:
-				var colors: Array = HELMETS[clampi(id, 0, HELMETS.size() - 1)]
-				var s := art.size.y * 0.46
-				Art.helmet(self, art.get_center() + Vector2(0.0, s * 0.11), s, colors[0], colors[1], id + 1, retro)
+				if portrait == null or portrait.texture == null:
+					var colors: Array = HELMETS[clampi(id, 0, HELMETS.size() - 1)]
+					var s := art.size.y * 0.46
+					Art.helmet(self, art.get_center() + Vector2(0.0, s * 0.11), s, colors[0], colors[1], id + 1, retro)
 			KART:
 				var s := minf(art.size.x / 2.6, art.size.y / 1.4)
 				Art.kart(self, art.get_center() + Vector2(0.0, s * 0.06), s, id, tint, retro)
