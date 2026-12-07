@@ -618,6 +618,11 @@ class Character:
         self.head = np.asarray(head, float)
         self.eyes_center = None if eyes_center is None else np.asarray(eyes_center, float)
         self.extra_nodes = {}
+        # Per-character rig pivots (e.g. shoulders moved to the visual shoulder); the
+        # defaults keep the shared contract.
+        self.pivots = {}
+        # Parts that receive baked occlusion but do not cast it (see bake_occlusion).
+        self.ao_cast_skip = {"nose"}
 
     def add(self, pivot, cage, colors, finishes="satin", levels=1, name="part", creases=None):
         """Smooth a cage and store it. colors/finishes: one entry or a list indexed by tag."""
@@ -725,6 +730,7 @@ class Character:
             "WheelArm": WHEEL_SHOULDER.copy(),
             "CarryArm": CARRY_SHOULDER.copy(),
         }
+        points.update({name: np.asarray(p, float).copy() for name, p in self.pivots.items()})
         if self.eyes_center is not None:
             points["Eyes"] = self.eyes_center.copy()
         return points
@@ -783,7 +789,8 @@ class Character:
             V = np.vstack(V)
             corner_colors = np.vstack(colors)
             if ao is not None:
-                corner_colors = corner_colors * ao(pivot, V, F)[:, None]
+                shade = ao(pivot, V, F)
+                corner_colors = corner_colors * (shade if shade.ndim == 2 else shade[:, None])
             local = V - points[pivot]
             me = bpy.data.meshes.new(f"{pivot}Geometry")
             me.from_pydata(to_blender(local).tolist(), [], F)
@@ -853,16 +860,25 @@ def reset_scene():
 # Ambient occlusion baked into vertex colours
 
 
-def bake_occlusion(character, strength=.45, rays=14, distance=.09, skip=("Eyes",)):
-    """Return an ao(pivot, V, F) callback that darkens creases using all parts."""
-    everything = Geo.join([p.geo for p in character.parts if p.pivot not in skip])
+def bake_occlusion(character, strength=.45, rays=14, distance=.09, skip=("Eyes",), cast_skip=None,
+                   tint=(.8, 1.0, 1.12)):
+    """Return an ao(pivot, V, F) callback that darkens creases using all parts.
+
+    Parts named in cast_skip (default: the character's ao_cast_skip, e.g. a nose that
+    would smudge the lip) receive occlusion but do not cast it. tint scales the darkening
+    per channel so creases fall off warm instead of grey.
+    """
+    cast_skip = set(getattr(character, "ao_cast_skip", ()) if cast_skip is None else cast_skip)
+    everything = Geo.join([p.geo for p in character.parts
+                           if p.pivot not in skip and p.name not in cast_skip])
     tree = BVHTree.FromPolygons([Vector(v) for v in everything.V], everything.F)
     rng = np.random.default_rng(7)
     dirs = norm(rng.normal(size=(rays, 3)))
+    tint = np.asarray(tint, float)
 
     def ao(pivot, V, F):
         if pivot in skip:
-            return np.ones(sum(len(f) for f in F))
+            return np.ones((sum(len(f) for f in F), 3))
         geo = Geo(V, F)
         N = geo.normals()
         occlusion = np.zeros(len(V))
@@ -880,7 +896,8 @@ def bake_occlusion(character, strength=.45, rays=14, distance=.09, skip=("Eyes",
                     hits += cosine * (1 - hit[3] / distance) ** .5
                 weight += cosine
             occlusion[i] = hits / max(weight, 1e-6)
-        shade = 1 - strength * np.clip(occlusion * 1.4, 0, 1)
+        dark = strength * np.clip(occlusion * 1.4, 0, 1)
+        shade = np.clip(1 - dark[:, None] * tint, 0, 1)
         return np.concatenate([shade[list(f)] for f in F])
 
     return ao
