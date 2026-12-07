@@ -24,6 +24,7 @@ const StewartInterior := preload("res://map/interiors/stewart_interior.gd")
 const UnionInterior := preload("res://map/interiors/union_interior.gd")
 const CourseCatalog := preload("res://map/course_catalog.gd")
 const CourseDressing := preload("res://map/course_dressing.gd")
+const CampusHorizon := preload("res://map/campus_horizon.gd")
 const UnderpassDressing := preload("res://map/underpass_dressing.gd")
 const Spectators := preload("res://race_day/spectators.gd")
 const CAMPUS_COURSE_COUNT := CourseCatalog.CAMPUS_COURSE_COUNT
@@ -189,7 +190,19 @@ func build(index: int) -> void:
 	_build_course_structures(course_index)
 	_build_signs(course_index)
 	_build_campus_scenery(course_index, reservations)
+	_build_horizon(course_index)
 	_publish_world_route()
+
+
+func _build_horizon(course_index: int) -> void:
+	# Distant campus silhouettes beyond the ground plot close the sky band.
+	if not CampusHorizon.STYLES.has(course_index):
+		return
+	var horizon := CampusHorizon.new()
+	horizon.name = "Campus horizon"
+	_content.add_child(horizon)
+	horizon.build(self, course_index, _course_data.get("ground_bounds", CAMPUS_GROUND_BOUNDS), GROUND_HEIGHT,
+		_course_data.get("ground_color", Color("#3b6334")))
 
 
 func _build_campus_scenery(course_index: int, reservations: Array[Rect2]) -> void:

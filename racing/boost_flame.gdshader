@@ -3,12 +3,18 @@ render_mode unshaded, blend_add, cull_disabled, depth_draw_never, shadows_disabl
 
 // One tongue of a boost flame: a white-hot heart inside a ragged, licking edge.
 // COLOR holds the linear outer tint and opacity. INSTANCE_CUSTOM holds heat,
-// seed, how far the heart cools toward blue-white, and the HDR gain.
+// seed, how far the heart takes a pale tint of the drift tier, and the HDR gain.
 varying vec4 flame_tint;
 varying vec4 flame_data;
 
+// An integer hash gives neighbouring noise cells matching corners. The old sin()
+// hash lost precision with the large seed offsets and showed as square blocks.
 float hash(vec2 p) {
-	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+	uvec2 cell = uvec2(ivec2(p));
+	uint value = cell.x * 1237011649u + cell.y * 1402946737u;
+	value = (value ^ (value >> 16u)) * 2246822519u;
+	value = (value ^ (value >> 13u)) * 3266489917u;
+	return float(value ^ (value >> 16u)) * (1.0 / 4294967296.0);
 }
 
 float noise(vec2 p) {
@@ -36,10 +42,12 @@ void fragment() {
 	float lick = noise(p * 2.4 + vec2(seed, seed * 0.7 - TIME * 13.0)) - 0.5;
 	lick += 0.5 * (noise(p * 5.1 + vec2(seed * 1.3 + TIME * 7.0, seed)) - 0.5);
 	float radius = length(p) + lick * 0.5;
-	float body = 1.0 - smoothstep(0.3, 0.95, radius);
+	// A round window fades every lick out before the square edge of its quad.
+	float window = 1.0 - smoothstep(0.7, 1.0, length(p));
+	float body = (1.0 - smoothstep(0.3, 0.95, radius)) * window;
 	float heart = (1.0 - smoothstep(0.0, 0.6, radius)) * flame_data.x;
-	// #fff1b0 for a normal boost, blue-white #d8ecff while the flame wears the drift tier.
-	vec3 core = mix(vec3(1.0, 0.88, 0.434), vec3(0.687, 0.838, 1.0), flame_data.z);
+	// #fff1b0 for a normal boost, a pale tint of the tongue's colour while it wears a drift tier.
+	vec3 core = mix(vec3(1.0, 0.88, 0.434), mix(flame_tint.rgb, vec3(1.0), 0.4), flame_data.z);
 	vec3 color = mix(flame_tint.rgb, core * 1.6, heart);
 	ALBEDO = color * body * flame_data.w;
 	ALPHA = clamp(flame_tint.a, 0.0, 1.0);

@@ -18,6 +18,8 @@ Grissom Hall, St. Thomas Aquinas, Krannert, Materials and Electrical Engineering
 
 The race verges are original course dressing built from the active route. Bell Tower Circuit uses limestone garden terraces, clipped evergreens, and bronze urns. Union Run uses enamel and bronze marquees with opal light panels. Atrium Dash shares Bell Tower's palette outdoors, Stewart Switchback dresses its outdoor stretches in limestone and gold, and Union After Hours lights Union teal and cream at dusk. The original `verge-finishes.png` is a seamless material bake with limestone grain in red and brushed enamel in green.
 
+A wall of tall shade trees in the course dressing closes the long lawn views. Beyond the ground plot, `campus_horizon.gd` and `horizon.gdshader` ring each course with an original procedural horizon of low campus silhouettes, a water tower, layered tree lines and a far ridge. Both are original and use no third-party assets.
+
 The Steam Works gantry, fountain garden, Union Exposition gateway and Flight Hall are original scenery modeled in `campus_event.gd`. The gantry and gateway span the race as overhead landmarks. Their supports and the two off-track exhibits sit beyond the barriers. The fountain water and gantry steam use original procedural shaders.
 
 The copper-roofed bandstand on Bell Tower Circuit and student rocketry exhibit on Union Run are original scenery built in the same script. Both sit outside the course barriers.

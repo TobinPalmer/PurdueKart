@@ -350,7 +350,7 @@ def main():
     sidewall = kit.material("Sidewall", "#3a3c44", 0.0, .65)
     for mat in (tread, sidewall):
         mat.use_backface_culling = True     # the tires are closed, so skip their far side
-    chrome = kit.material("Chrome", "#e4e8ec", 1.0, .14)
+    chrome = kit.material("Chrome", "#c9cdd5", .80, .25)     # the bodies' steel-grey chrome
     accent = kit.material("KartAccent", "#f2d27a", .24, .26)
     groups = []
     for index in range(3):

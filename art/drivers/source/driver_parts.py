@@ -13,7 +13,7 @@ from math import pi, sin, cos
 
 import numpy as np
 
-from driver_kit import (Geo, Surface, UP, WHEEL_CENTER, WHEEL_TILT, RIM, blob, catmull, loft,
+from driver_kit import (Geo, Surface, UP, WHEEL_CENTER, WHEEL_TILT, RIM, blob, catmull, frames, loft,
                         norm, ring, tube, lathe, rgb, smoothstep, resample)
 
 # Steering wheel frame in driver space (kart.gd tilts a torus 0.31 pi about X).
@@ -483,22 +483,116 @@ def cuff(center, direction, profile, K=12):
     return lathe(profile, K, turn=axis_to(direction)).moved(center)
 
 
-def fist(grip, toward, phi, side=1.0, size=(.05, .054, .0645), thumb=True, behind=.012):
-    """Gloved fist closed on the steering rim. Returns (cages, palm_center, matrix)."""
-    tangent = rim_tangent(phi, side)
-    radial = rim_radial(phi, side)
-    center = grip - WHEEL_NORMAL * behind + radial * .004
-    M = frame_matrix(tangent, toward)
-    x, y, z = M[:, 0], M[:, 1], M[:, 2]
-    cages = [blob(center, size, n=3, turn=M, bumps=[((0, 0, 1), .06, .7), ((0, -1, 0), .05, .7)])]
-    knuckles = center + z * size[2] * .42 + WHEEL_NORMAL * .012 - y * size[1] * .12
-    cages.append(blob(knuckles, (size[0] * .98, size[1] * .62, size[2] * .55), n=3, turn=M))
+RIM_TUBE = .017  # Tube radius of the kart's steering-wheel torus.
+K8_SHRINK = (4 + 2 * cos(pi / 4)) / 6  # Level-1 limit radius of an 8-sided ring.
+
+
+def smoothed_controls(targets, first, last):
+    """Cage values whose Catmull-Clark limit (C[i-1] + 4 C[i] + C[i+1]) / 6 hits `targets`.
+
+    first and last are the fixed neighbours before and after the run (an open boundary
+    ring and a cap pole). Works for points (n, 3) and for radii (n,).
+    """
+    T = np.asarray(targets, float)
+    n = len(T)
+    A = np.diag(np.full(n, 4.0)) + np.diag(np.ones(n - 1), 1) + np.diag(np.ones(n - 1), -1)
+    B = 6.0 * T
+    B[0] = B[0] - np.asarray(first, float)
+    B[-1] = B[-1] - np.asarray(last, float)
+    return np.linalg.solve(A, B)
+
+
+def rim_dir(phi, alpha, side=1.0):
+    """Unit direction round the rim tube at rim angle phi.
+
+    alpha 0 is the rim's outer edge, pi/2 the face away from the driver, pi the inner
+    edge and -pi/2 the face toward the driver.
+    """
+    return cos(alpha) * rim_radial(phi, side) + sin(alpha) * WHEEL_NORMAL
+
+
+def rim_section(phi, alpha, rho, side=1.0):
+    """Point rho from the rim tube centre at rim angle phi, alpha round the tube."""
+    return grip_point(phi, side) + rho * rim_dir(phi, alpha, side)
+
+
+def rolled_finger(centres, axes, tangents, radii, K=8):
+    """Open-based, capped tube cage whose level-1 surface follows the targets.
+
+    centres (n, 3) and radii (n,) are limit-surface targets per ring; axes are the first
+    ring axes (unit, perpendicular to tangents). The base ring stays open so it can sink
+    into the hand.
+    """
+    centres = np.asarray(centres, float)
+    radii = np.asarray(radii, float) / K8_SHRINK
+    cage_r = np.concatenate((radii[:1], smoothed_controls(radii[1:], radii[0], 0.0)))
+    cage_r = np.clip(cage_r, radii * .85, radii * 1.45)
+    pole = centres[-1] + tangents[-1] * cage_r[-1] * .95
+    cage_c = np.vstack((centres[:1], smoothed_controls(centres[1:], centres[0], pole)))
+    rings = [ring(c, u, np.cross(t, u), r, r, K) for c, u, t, r in zip(cage_c, axes, tangents, cage_r)]
+    return loft(rings, cap_start=False, cap_end=True, end_pole=pole)
+
+
+def fist(phi, side=1.0, size=(.08, .085, .099), thumb=True, finger=None):
+    """Gloved hand closed on the steering rim at rim angle phi.
+
+    Four finger rolls fan round the rim: their knuckles make a ridge along the rim's outer
+    edge, they wrap over the face away from the driver and tuck their tips in at the inner
+    edge. The back of the hand sits on the outer, driver-side flank and the thumb lies
+    along the driver-side face toward the top of the wheel. size[0] scales the hand (.08
+    is the light build); finger overrides the finger radius.
+
+    Returns ([(name, cage)], wrist, matrix): name is "palm", "finger", "thumb" or "core"
+    (add the core without smoothing), wrist
+    is where the forearm meets the back of the hand, matrix the hand frame (x along the
+    rim, y out of the back of the hand, z from wrist to knuckles).
+    """
+    k = size[0] / .08
+    rf = finger or .024 * k
+    pitch = 1.88 * rf
+    G = grip_point(phi, side)
+    t_hat = rim_tangent(phi, side)
+    # Back of the hand: wrist behind the outer flank, knuckles on the outer edge.
+    W = G + .088 * k * rim_dir(phi, -.8, side) - .009 * k * t_hat
+    Kn = G + .045 * k * rim_dir(phi, .42, side)
+    span = Kn - W
+    M = frame_matrix(t_hat, span)
+    length = np.linalg.norm(span)
+    palm = blob(W + .52 * span, (.085 * k, .044 * k, .62 * length + .014), n=2, turn=M,
+                warp=lambda P: P - np.outer(P[:, 0] ** 2 / (2 * (RIM + .05)), (0.0, 1.0, 0.0)),
+                bumps=[((0, 1, .3), .08, .6)])
+    # Fingers: index (j 0) toward the top of the wheel, pinky (j 3) toward the bottom. Each
+    # roots in the middle of the palm (fanning out to its knuckle) so its open base stays
+    # hidden.
+    alphas = (-.39, .42, 1.72, 2.88)
+    rho = RIM_TUBE + .84 * rf
+    rhos = (.055 * k, rho + .005, rho, rho - .001)
+    shape = (.85, 1.15, 1.0, .92)
+    fingers = []
+    for j, (scale, wrap) in enumerate(((1.0, 1.0), (1.06, 1.0), (.98, .97), (.84, .9))):
+        phj = phi + (j - 1.5) * pitch / RIM
+        a = [alphas[0], alphas[1], alphas[2], alphas[1] + (alphas[3] - alphas[1]) * wrap]
+        C = np.array([rim_section(phj, ai, ri, side) for ai, ri in zip(a, rhos)])
+        C[0] = rim_section(phi + (j - 1.5) * pitch * .42 / RIM, a[0], rhos[0], side)
+        U = np.array([rim_dir(phj, ai, side) for ai in a])
+        T = np.array([rim_dir(phj, ai + pi / 2, side) for ai in a])
+        R = np.array(shape) * rf * scale
+        fingers.append(rolled_finger(C, U, T, R))
+    cages = [("palm", palm), ("finger", Geo.join(fingers))]
     if thumb:
-        tip = center + y * size[1] * .78 - x * side * size[0] * .25 + z * size[2] * .1
-        cages.append(blob(tip, (size[0] * .42, size[1] * .34, size[2] * .62), n=2,
-                          turn=M @ np.array(((cos(.5 * side), 0, sin(.5 * side)), (0, 1, 0),
-                                             (-sin(.5 * side), 0, cos(.5 * side))))))
-    return cages, center, M
+        s = np.array((-.02, -.06, -.084)) * k
+        a = (-.6, -1.28, -1.45)
+        rt = (.05 * k, .041 * k, .037 * k)
+        C = np.array([rim_section(phi + si / RIM, ai, ri, side) for si, ai, ri in zip(s, a, rt)])
+        T, N, _ = frames(C)
+        R = np.array((.9, 1.08, 1.0)) * rf * 1.06
+        cages.append(("thumb", rolled_finger(C, N, T, R)))
+    # Core along the rim inside the grip: hidden in the rim tube while driving, it closes
+    # the fist when a pose (a cheer, a throw) lifts the hand off the wheel. Use it unsmoothed.
+    reach = 2.0 * pitch / RIM
+    arc = np.array([grip_point(phi + t * reach, side) for t in np.linspace(-1.0, 1.0, 5)])
+    cages.append(("core", tube(arc, RIM_TUBE * .8, K=6, dome=0)))
+    return cages, W, M
 
 
 # ---------------------------------------------------------------------------
