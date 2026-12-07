@@ -3162,8 +3162,10 @@ func _results_header(kind: ResultsBoard.HeaderPlate.Kind, tag: String, title: St
 	plate.kind = kind
 	var caption := _results_label(_content, tag, Rect2(684, 10, 528, 28), 20, ResultsBoard.GOLD)
 	caption.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	# The title stays a direct child of the page so checks can find it.
-	var heading := _results_label(_content, title, Rect2(684, 40, 500, 56), 30, Color.WHITE)
+	# The title stays a direct child of the page so checks can find it. Retro Arcade
+	# letters it at the smallest size that keeps Pixelify, which turns Nunito below that.
+	var pixels: int = RaceHud.HudWidget.PIXEL_FONT_MIN if _retro else 30
+	var heading := _results_label(_content, title, Rect2(684, 40, 500, 56), pixels, Color.WHITE)
 	heading.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	heading.add_theme_constant_override("outline_size", 8)
 	heading.add_theme_color_override("font_outline_color",

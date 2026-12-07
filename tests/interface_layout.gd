@@ -2,6 +2,7 @@ extends SceneTree
 ## Verifies menu focus, the menu page flow and split HUD placement through a live viewport aspect change.
 
 const Campus := preload("res://map/campus.gd")
+const BattleArena := preload("res://map/battle_arena.gd")
 const Interface := preload("res://ui/interface.gd")
 const Presentation := preload("res://presentation.gd")
 const DriverRoster := preload("res://racing/driver_roster.gd")
@@ -196,6 +197,7 @@ func _run() -> void:
 	_check_lightning_flash(ui)
 	await _check_results_chips(viewport, ui)
 	await _check_retro_numbers(viewport, ui)
+	await _check_results_heading(viewport, ui)
 	viewport.queue_free()
 	await process_frame
 	if _failures == 0:
@@ -604,6 +606,47 @@ func _check_retro_labels(ui: CanvasLayer, name: String) -> void:
 		if pixels < RaceHud.HudWidget.PIXEL_FONT_MIN or _has_digit(label.text):
 			wrong.append("\"%s\" %d px" % [label.text, pixels])
 	_check(wrong.is_empty(), "%s letter numbers and small text in Nunito, not Pixelify: %s" % [name, ", ".join(wrong)])
+
+
+## Retro Arcade letters the results header's title at 33 px, the smallest size that keeps
+## Pixelify, in race and Grand Prix results alike, and the longest title, the battle
+## arena's, still fits its plate whole. The standard looks keep a 30 px Nunito title.
+func _check_results_heading(viewport: SubViewport, ui: CanvasLayer) -> void:
+	viewport.size = SIZES[0]
+	var arena := BattleArena.TITLE.to_upper()
+	var standings: Array[Dictionary] = [{"name": "Purdue Pete", "points": 25, "round_points": 15, "round_place": 1,
+		"rank": 1, "finish": "2:15.555", "local": true, "player": 0, "screen": 0}]
+	for retro: bool in [true, false]:
+		ui.set_graphics_quality(Presentation.Quality.RETRO if retro else Presentation.Quality.BALANCED, {}, {}, false)
+		var look := "Retro Arcade" if retro else "the standard look"
+		for title: String in [arena, "INDOOR CUP"]:
+			if title == arena:
+				ui.show_battle_results([{"place": 1, "name": "Purdue Pete", "value": "3 PTS", "local": true}],
+					"Pennant Survival")
+			else:
+				ui.show_championship_results(standings, 2, 2, "", "", title)
+			await process_frame
+			var heading: Label = null
+			for child in ui._content.get_children():
+				var label := child as Label
+				if label != null and label.text == title:
+					heading = label
+			_check(heading != null, "%s results show the title %s" % [look, title])
+			if heading == null:
+				continue
+			var pixels := heading.get_theme_font_size("font_size")
+			var font := heading.get_theme_font("font")
+			if not retro:
+				_check(pixels == 30 and font == ui._display_font,
+					"the standard look letters the results title %s in Nunito at 30 px, not %d px" % [title, pixels])
+				continue
+			_check(pixels == RaceHud.HudWidget.PIXEL_FONT_MIN and font == ui._retro_display_font,
+				"Retro Arcade letters the results title %s in Pixelify at %d px, not %d px in %s" % [title,
+					RaceHud.HudWidget.PIXEL_FONT_MIN, pixels, "Pixelify" if font == ui._retro_display_font else "Nunito"])
+			var room := heading.size.x - heading.get_theme_stylebox("normal").get_minimum_size().x
+			_check(_width_in(font, title, pixels) <= room, "the retro results title %s fits its plate whole: %.0f px in %.0f"
+				% [title, _width_in(font, title, pixels), room])
+	ui.set_graphics_quality(Presentation.Quality.BALANCED, {}, {}, false)
 
 
 func _has_digit(text: String) -> bool:
