@@ -41,6 +41,9 @@ const LAUNCH_BOG_TIME := 0.42
 const LAUNCH_THROTTLE := 0.5
 const PRIX_RACE_LIMIT := 240.0
 const PRIX_FIRST_FINISH_WINDOW := 45.0
+## Seconds a local driver's finish plays out on track (FINISH!, the place
+## numeral and the victory lap) before results or the spectator camera take over.
+const FINISH_HOLD := 3.2
 
 const Session = preload("res://net/session.gd")
 var lan = Session.new()
@@ -82,7 +85,6 @@ var elapsed := 0.0
 var countdown := 0.0
 var _launch_press: Array[float] = [-1.0, -1.0]
 var go_timer := 0.0
-var hud_timer := 0.0
 var menu_angle := 0.0
 var records := ConfigFile.new()
 var records_path := "user://course_records.cfg"
@@ -665,7 +667,6 @@ func _start_event(index: int, human_count: int) -> void:
 	elapsed = 0
 	countdown = 3
 	_launch_press.fill(-1.0)
-	hud_timer = 0
 	state = "grid"
 	rows.clear()
 	client_overlay = false
@@ -673,8 +674,6 @@ func _start_event(index: int, human_count: int) -> void:
 	ui.set_selected_track(course)
 	ui.set_race_engine_class(race_cc)
 	ui.show_race(1 if networked else players, _time_trial, battle.rules.get_mode())
-	if _championship.get_race_index() >= 0:
-		ui.set_grand_prix_round(_championship.get_race_index() + 1, _championship.get_lineup().size())
 	for i in cameras.size():
 		_update_item_control(i)
 	ui.set_course(route)
@@ -891,8 +890,18 @@ func update_camera(i:int,dt:float):
 		cameras.size() > 1, kart.finished and target < 0)
 
 func _can_spectate(screen: int) -> bool:
-	return state == "race" and not client_overlay and _championship.get_race_index() >= 0 \
-		and screen >= 0 and screen < cameras.size() and finish_times.has(local_index if networked else screen)
+	if state != "race" or client_overlay or _championship.get_race_index() < 0 or screen < 0 or screen >= cameras.size():
+		return false
+	var owner := local_index if networked else screen
+	# The finish plays out on the player's own kart before the camera moves on.
+	return finish_times.has(owner) and elapsed - float(finish_times[owner]) >= FINISH_HOLD
+
+## True while any human driver's finish is still playing out on track.
+func _finish_held() -> bool:
+	for i in mini(players, karts.size()):
+		if finish_times.has(i) and elapsed - float(finish_times[i]) < FINISH_HOLD:
+			return true
+	return false
 
 func cycle_spectator(screen: int, direction: int) -> void:
 	if not _can_spectate(screen) or direction == 0:
@@ -1003,7 +1012,6 @@ func refresh_hud():
 	if battle_mode >= 0:
 		battle_standings = battle.rules.get_standings()
 	var cup_round := _championship.get_race_index()
-	var projection: Array[Dictionary] = []
 	for screen in range(cameras.size()):
 		var owner := local_index if networked else screen
 		var watching := _spectator_targets[screen] >= 0 or _can_spectate(screen)
@@ -1017,24 +1025,10 @@ func refresh_hud():
 		if state == "race" and not watching and not _rear_views[screen] and not client_overlay:
 			lane_cue = course_obstacles.upcoming_lane(kart, elapsed * race_pace)
 		ui.show_boost_lane(screen, lane_cue)
-		if kart._airborne():
-			ui.show_flight(screen, kart._gliding)
 		if cup_round >= 0:
 			var remaining := ceili(_grand_prix_deadline() - elapsed)
 			if remaining <= 45 or watching:
 				ui.show_grand_prix_clock(screen, maxi(0, remaining))
-		if cup_round > 0:
-			var rank := 0
-			var points := 0
-			if state == "race" and (watching or karts[owner].lap >= Kart.RACE_LAPS):
-				if projection.is_empty():
-					projection = _championship.projected_standings(_race_order())
-				for entry in projection:
-					if entry.driver_id == owner:
-						rank = entry.rank
-						points = entry.points
-						break
-			ui.show_cup_projection(screen, rank, points)
 		var warning := -1
 		if not watching:
 			ui.show_item_status(screen, kart.item_guard, kart.item_obscured, kart.item_stagger,
@@ -1067,16 +1061,12 @@ func _apply_launch_boosts() -> void:
 		var pressed := _launch_press[i] if i < players else -1.0
 		if pressed > 2.0 and not kart.battle_mode:
 			kart.launch_bog_time = LAUNCH_BOG_TIME
-			if not networked or i == local_index:
-				ui.notice(0 if networked else i, "EARLY START")
 		if not expert and ceili(pressed) != 2:
 			continue
 		var distance := absf(pressed - LAUNCH_IDEAL_PRESS)
 		var quality := 1.0 if expert or kart.battle_mode else 1.0 - smoothstep(0.055, 0.68, distance)
 		kart.speed = LAUNCH_BOOST_SPEED * lerpf(0.48, 1.0, quality)
 		kart.boost_time = LAUNCH_BOOST_TIME * lerpf(0.42, 1.0, quality)
-		if i < players and (not networked or i == local_index):
-			ui.notice(0 if networked else i, "LAUNCH BOOST")
 
 
 func _process(_dt: float) -> void:
@@ -1112,6 +1102,9 @@ func _physics_process(dt):
 			course_obstacles.animate(elapsed * race_pace)
 			Kart.update_item_visuals(karts)
 			update_camera(0,dt)
+			# Between snapshots the map markers follow the smoothed karts.
+			if state == "race":
+				refresh_hud()
 			return
 		lan.publish(dt,state,elapsed,countdown,go_timer,finish_times,karts,item_field.presentation_snapshot())
 		lan.publish_coins(dt, coin_field.availability(), karts)
@@ -1154,6 +1147,9 @@ func _physics_process(dt):
 			_step_race(wall_step * race_pace, wall_step)
 			if state != "race":
 				break
+		# The HUD follows every frame so places, laps and coins never lag the race.
+		if state == "race":
+			refresh_hud()
 	elif state == "results":
 		for kart in karts:
 			kart.animate_stopped(dt)
@@ -1266,21 +1262,21 @@ func _step_race(dt: float, wall_dt: float) -> void:
 		Kart.resolve_drafting(karts, dt)
 	Kart.update_item_visuals(karts)
 	if _time_trial:
-		_trial_ghost.capture(elapsed, _trial_pose())
+		# The recorded run ends at the line, though the kart drives on through the finish.
+		if elapsed <= float(finish_times.get(0, INF)):
+			_trial_ghost.capture(elapsed, _trial_pose())
 		_update_trial_ghost()
 	for i in driver_feedback:
 		_lap_feedback(i, driver_feedback[i], karts[i])
 	for i in range(cameras.size()): update_camera(i,wall_dt)
 	audio.drive(karts,[0,1] if players==2 and not networked else [0],loads)
-	hud_timer -= wall_dt
-	if hud_timer <= 0:
-		refresh_hud()
-		hud_timer = 0.08
+	# Results wait while a human driver's finish is still playing out on track.
+	var celebrating := not in_battle and _finish_held()
 	if in_battle and battle.rules.is_complete():
 		end_race()
-	elif in_prix and _grand_prix_finished():
+	elif in_prix and _grand_prix_finished() and not celebrating:
 		end_race()
-	elif not in_battle and not in_prix and finish_times.has(0) and (players == 1 or finish_times.has(1)):
+	elif not in_battle and not in_prix and finish_times.has(0) and (players == 1 or finish_times.has(1)) and not celebrating:
 		end_race()
 
 
@@ -1385,17 +1381,19 @@ func _play_race_cue(cue: int, slot: int, point: Vector3, item: String, impact: i
 		Session.RaceCue.ITEM_READY:
 			_race_sparks.burst(point + Vector3.UP * 0.8, Kart.ItemCatalog.get_tint(item), 15)
 			if screen >= 0:
-				audio.item_ready(item)
-				ui.notice(screen, "%s READY" % Kart.ItemCatalog.get_display_name(item).to_upper())
+				audio.item_ready(item, screen)
 		Session.RaceCue.ITEM_USED:
 			_race_sparks.burst(point + Vector3.UP * 0.56, Kart.ItemCatalog.get_tint(item), 8, 0.8)
+			if screen >= 0:
+				# Using an item mid-roulette snaps the reel, so it chimes now.
+				audio.item_landed(screen)
 			audio.item_used(item, point, screen >= 0)
 		Session.RaceCue.ITEM_IMPACT:
 			if impact == ItemField.LIGHTNING_HIT:
 				var field := guest_item_field if networked and lan.is_client else item_field
 				field.show_lightning(point)
 				if screen >= 0:
-					ui.notice(screen, "LIGHTNING STRIKE")
+					ui.flash_lightning(screen)
 			if impact != ItemField.Kind.LEADER_SEEKER and impact != ItemField.Kind.TIMED_BLAST:
 				audio.item_impact(impact, point, screen >= 0)
 		Session.RaceCue.ITEM_DETONATED:
@@ -1408,8 +1406,6 @@ func _play_race_cue(cue: int, slot: int, point: Vector3, item: String, impact: i
 			field.retire_effect_visual(effect_id)
 			field.show_impact(point, impact, true)
 			audio.item_impact(-2, point, screen >= 0)
-			if screen >= 0:
-				ui.notice(screen, "ITEM BLOCKED")
 		Session.RaceCue.TRACK_BOOST:
 			audio.track_boost(slot, point, screen >= 0)
 		Session.RaceCue.COIN:
@@ -1426,9 +1422,7 @@ func _local_screen_for(slot: int) -> int:
 
 func _trick_feedback(slot: int, point: Vector3) -> void:
 	_race_sparks.burst(point + Vector3.UP * 0.9, Color("#8fe8ed"), 13, 1.15)
-	var screen := _local_screen_for(slot)
-	if screen >= 0:
-		ui.notice(screen, "TRICK")
+	if _local_screen_for(slot) >= 0:
 		audio.cue(&"trick")
 
 func _play_lan_feedback(contacts: PackedVector4Array, recovered: bool) -> void:
@@ -1736,11 +1730,6 @@ func receive_snapshot(next:String, time:float, count:float, go:float, times:Dict
 		end_race()
 	elif state != "results":
 		ui.banner("HOST PAUSED" if state=="paused" else (str(ceili(count)) if state=="grid" else ("GO!" if go>0 else "")))
-		if old == "grid" and state == "race":
-			if karts[local_index].boost_time > 0.0:
-				ui.notice(0, "LAUNCH BOOST")
-			elif karts[local_index].launch_bog_time > 0.0:
-				ui.notice(0, "EARLY START")
 		if state=="paused": audio.engine(0,false)
 		refresh_hud()
 
@@ -1750,14 +1739,14 @@ func _race_music_scene() -> StringName:
 
 func _lap_feedback(screen: int, old_lap: int, kart) -> void:
 	if kart.finished:
-		ui.notice(screen,"FINISHED")
+		ui.announce(screen, Interface.Announcement.FINISH)
 	elif old_lap < kart.lap:
 		if kart.lap == Kart.RACE_LAPS:
-			ui.notice(screen, "FINAL LAP")
+			ui.announce(screen, Interface.Announcement.FINAL_LAP)
 			if not _final_lap_announced:
 				_final_lap_announced = true
 				audio.cue(&"final_lap")
 				audio.music_scene(&"final_lap")
 		else:
-			ui.notice(screen, "LAP %d" % kart.lap)
+			# The lap counter pulses on the HUD, so a new lap only needs its chime.
 			audio.cue(&"lap")
