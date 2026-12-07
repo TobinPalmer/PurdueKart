@@ -354,14 +354,16 @@ var _boost_flames: Array[MeshInstance3D] = []
 var _skids: Node3D
 var _draft_streaks: Array[MeshInstance3D] = []
 var _wheel_model := 0
+var _wheel_choice := KartCatalog.SIGNATURE_WHEEL
 var _chassis := KartCatalog.TEAM_KART
 var _chassis_color := Color.WHITE
 var _chassis_stats := Vector4.ONE
 
 
 ## [param _body_model] is accepted for older callers and ignored; body variants come from the chassis.
-func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, _body_model := 0, wheel_model := 0,
-		driver_model := -1, chassis := KartCatalog.TEAM_KART) -> void:
+## [param wheel_model] picks a tire and rim set; [constant KartCatalog.SIGNATURE_WHEEL] fits the body's own.
+func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, _body_model := 0,
+		wheel_model := KartCatalog.SIGNATURE_WHEEL, driver_model := -1, chassis := KartCatalog.TEAM_KART) -> void:
 	_route = route.duplicate()
 	if _route.size() > 2 and _route[0].distance_to(_route[-1]) < 0.01:
 		_route.resize(_route.size() - 1)
@@ -392,7 +394,7 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, _body_
 	_driver_model = driver_model if driver_model >= 0 and driver_model < DriverRoster.TOTAL else posmod(grid, DriverRoster.BUILTIN_COUNT)
 	_chassis = chassis if KartCatalog.valid_chassis(chassis) else KartCatalog.TEAM_KART
 	_chassis_stats = KartCatalog.stats_for(_chassis, _driver_model)
-	_wheel_model = clampi(wheel_model, 0, 2)
+	_wheel_choice = clampi(wheel_model, KartCatalog.SIGNATURE_WHEEL, TIRE_MESHES.size() - 1)
 	_bot_lane = _preferred_bot_lane()
 	_start_lane = _bot_lane
 	_bot_offset = _bot_lane * 1.5
@@ -885,8 +887,9 @@ func _update_held_item() -> void:
 	if not item_name.is_empty() and not finished:
 		# Let the socket follow the arm while the prop stays upright with the driver.
 		_held_item.global_basis = _driver.global_basis.orthonormalized().scaled_local(scale)
-	_held_item.show_item("" if finished or item_autopilot > 0.0 else item_name, item_charges, _shell,
-		self if trail_item_count() > 0 else null)
+	# The prop waits for the HUD reel to land on a new item, as the slot does.
+	_held_item.carry(item_name, item_charges, reserve_item_name, item_use_time, finished or item_autopilot > 0.0,
+		_shell, self if trail_item_count() > 0 else null)
 
 
 static func resolve_contacts(karts: Array, impact_callback: Callable = Callable(),
@@ -1918,7 +1921,6 @@ func _build_body(color: Color) -> void:
 	var pearl := _material(color.lightened(0.52), 0.24, 0.26)
 	var shadow := _material(color.darkened(0.47), 0.22, 0.33)
 	var graphite := _material(Color("#232838"), 0.18, 0.68)
-	var rubber := _material(Color("#23242b"), 0.0, 0.85)
 	var metal := _material(Color("#cbd7e5"), 0.65, 0.27)
 	var cream := _material(Color("#fff3da"), 0.12, 0.35)
 	var visor := _material(Color("#162842"), 0.33, 0.19)
@@ -1928,10 +1930,12 @@ func _build_body(color: Color) -> void:
 	var core := _glow(Color("#ffcd6a"), 1.65)
 
 	_mount_bodywork(paint, pearl, shadow)
+	# Resolved here so a chassis change also swaps in that body's own wheels.
+	_wheel_model = KartCatalog.wheel_for(_chassis, _grid) if _wheel_choice < 0 else _wheel_choice
 	for side in [-1.0, 1.0]:
 		_build_exhaust(side, metal, graphite, flame, core)
-		_build_wheel(side, -0.81, rubber, metal, graphite, pearl)
-		_build_wheel(side, 0.82, rubber, metal, graphite, pearl)
+		_build_wheel(side, -0.81, metal, graphite, pearl)
+		_build_wheel(side, 0.82, metal, graphite, pearl)
 
 	_build_driver(paint, pearl, cream, visor, graphite, lamp)
 	for i in 8:
@@ -1942,8 +1946,7 @@ func _build_body(color: Color) -> void:
 
 
 func _mount_bodywork(paint: Material, trim: Material, shade: Material) -> void:
-	var index := _grid % KartCatalog.TEAM_CHASSIS_COUNT if _chassis == KartCatalog.TEAM_KART else _chassis
-	var model: Node3D = BODYWORK[index].instantiate()
+	var model: Node3D = BODYWORK[KartCatalog.body_for(_chassis, _grid)].instantiate()
 	model.name = "Bodywork"
 	_shell.add_child(model)
 	var meshes := model.find_children("*", "MeshInstance3D", true, false)
@@ -1983,7 +1986,7 @@ func _draw_draft(rival: Node3D) -> void:
 		streak.show()
 
 
-func _build_wheel(side: float, axle: float, rubber: Material, _metal: Material, _graphite: Material, accent: Material) -> void:
+func _build_wheel(side: float, axle: float, _metal: Material, _graphite: Material, accent: Material) -> void:
 	var pivot := Node3D.new()
 	pivot.position = Vector3(side * 0.79, TIRE_RADIUS, axle)
 	_wheel_rig.add_child(pivot)
@@ -1993,7 +1996,8 @@ func _build_wheel(side: float, axle: float, rubber: Material, _metal: Material, 
 	pivot.add_child(wheel)
 	_tires.append(wheel)
 	# The tread stays the first child: tire seating reads its basis and vertices.
-	var tire := _mesh(wheel, _wheel_mesh(TIRE_MESHES[_wheel_model]), Vector3.ZERO, rubber)
+	# Its tread and sidewall surfaces keep the shared materials authored in the wheel scene.
+	var tire := _mesh(wheel, _wheel_mesh(TIRE_MESHES[_wheel_model]), Vector3.ZERO, null)
 	tire.rotation.z = PI * 0.5
 	tire.scale.y = 1.88 if axle < 0.0 else 1.58
 	var rim := MeshInstance3D.new()

@@ -60,20 +60,38 @@ const LEAVES := ["#3f7643", "#568447", "#638c42", "#477550", "#728b48"]
 const GOODS := ["#e8643c", "#f2c14e", "#5aa9e6", "#7bc67e", "#f4f1de", "#c06c84"]
 const WOOD := "#8a6646"
 
+# Bell Tower ground in old gold and black. Atrium Dash runs its outdoor half
+# over the same lawns.
+const BELL_TOWER_STYLE := {
+	"fields": ["#cba457", "#2e2924"], "trims": ["#3b3024", "#e6b754"],
+	"iron": "#2a2622", "brass": "#b59050", "stone": "#d9c3a3", "lamp": "#ffe4a1", "glow": 0.9,
+	"canvas": ["#f1e9d8", "#cfb991", "#2b2723"],
+	"runs": ["hedge", "hedge", "railing", "railing", "hedge", ""], "dusk": false,
+}
 # Per-course palettes. Courses without a style keep their existing dressing.
 const STYLES := {
-	0: {
-		"fields": ["#cba457", "#2e2924"], "trims": ["#3b3024", "#e6b754"],
-		"iron": "#2a2622", "brass": "#b59050", "stone": "#d9c3a3", "lamp": "#ffe4a1", "glow": 0.9,
-		"canvas": ["#f1e9d8", "#cfb991", "#2b2723"],
-		"runs": ["hedge", "hedge", "railing", "railing", "hedge", ""], "dusk": false,
-	},
+	0: BELL_TOWER_STYLE,
 	# Union Run: Memorial Union teal and cream with limestone and bronze.
 	1: {
 		"fields": ["#1f6a6e", "#e8dcc0"], "trims": ["#c09765", "#1f6a6e"],
 		"iron": "#22383a", "brass": "#b08d57", "stone": "#c8b293", "lamp": "#ffe9b8", "glow": 0.9,
 		"canvas": ["#efe6d2", "#1f6a6e", "#c8b293"],
 		"runs": ["railing", "hedge", "railing", "railing", "hedge", ""], "dusk": false,
+	},
+	5: BELL_TOWER_STYLE,
+	# Stewart Switchback: pale limestone and old gold.
+	6: {
+		"fields": ["#c9a24a", "#e3d7bd"], "trims": ["#5e4d36", "#c9a24a"],
+		"iron": "#2c2a27", "brass": "#b8964f", "stone": "#d8ccb2", "lamp": "#ffe6aa", "glow": 0.9,
+		"canvas": ["#f2ead9", "#c9a24a", "#8c7a5b"],
+		"runs": ["hedge", "railing", "hedge", "railing", "hedge", ""], "dusk": false,
+	},
+	# Union After Hours: the Union colours at dusk, with lit tents and lamps.
+	7: {
+		"fields": ["#1f6a6e", "#e8dcc0"], "trims": ["#c09765", "#1f6a6e"],
+		"iron": "#22383a", "brass": "#b08d57", "stone": "#c8b293", "lamp": "#ffe2a0", "glow": 1.4,
+		"canvas": ["#efe6d2", "#1f6a6e", "#c8b293"],
+		"runs": ["railing", "hedge", "railing", "hedge", "railing", ""], "dusk": true,
 	},
 }
 
