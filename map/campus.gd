@@ -9,7 +9,6 @@ const LAYOUT_PATH := "res://map/campus_layout.json"
 const LANDMARKS_PATH := "res://map/campus_buildings.glb"
 const SURFACE_SHADER := preload("res://map/campus_surface.gdshader")
 const CAMPUS_DETAIL := preload("res://art/surface/campus-detail.png")
-const BANNER_SHADER := preload("res://map/course_banner.gdshader")
 const ContextArchitecture := preload("res://map/context_architecture.gd")
 const CampusEvent := preload("res://map/campus_event.gd")
 const CampusStreetscape := preload("res://map/campus_streetscape.gd")
@@ -24,6 +23,8 @@ const WalcInterior := preload("res://map/interiors/walc_interior.gd")
 const StewartInterior := preload("res://map/interiors/stewart_interior.gd")
 const UnionInterior := preload("res://map/interiors/union_interior.gd")
 const CourseCatalog := preload("res://map/course_catalog.gd")
+const CourseDressing := preload("res://map/course_dressing.gd")
+const Spectators := preload("res://race_day/spectators.gd")
 const CAMPUS_COURSE_COUNT := CourseCatalog.CAMPUS_COURSE_COUNT
 const FEATURED_COURSE_START := CourseCatalog.FEATURED_COURSE_START
 const FEATURED_ACCENTS := [Color("#e7bc81"), Color("#a7b8d8"), Color("#78c5bf")]
@@ -72,6 +73,9 @@ var lane_boosts := {}
 var crossing_sample := 0
 var dynamic_sample := -1
 var _course_data := {}
+var _dressing_blocked := PackedVector3Array()
+## Batched trackside props, built after the landscape on dressed courses.
+var dressing: Node3D
 var _catalog: CourseCatalog
 var _tree_rows: Array
 var _trees: CampusTreeInventory
@@ -165,6 +169,8 @@ func build(index: int) -> void:
 		_verge_centerline[i] = Vector2(route[i].x, route[i].z)
 	_index_verge_segments()
 	_trees = null
+	_dressing_blocked.clear()
+	dressing = null
 	lane_boosts = _course_data.get("lane_boosts", {})
 	crossing_sample = _course_data.crossing
 	dynamic_sample = _course_data.get("dynamic_sample", -1)
@@ -185,6 +191,31 @@ func _build_campus_scenery(course_index: int, reservations: Array[Rect2]) -> voi
 	_build_active_interiors(course_index)
 	_build_tree_inventory(reservations)
 	_build_landscape(course_index, reservations)
+	_build_dressing(course_index, reservations)
+
+
+func _build_dressing(course_index: int, reservations: Array[Rect2]) -> void:
+	if not CourseDressing.STYLES.has(course_index):
+		return
+	var stands: Array[Vector3] = []
+	if course_index < FEATURED_COURSE_START:
+		# Supporter stands are placed along the race route, which starts at the
+		# start sample. Their sides count +1 on the driver's left.
+		var first: int = _course_data.get("start_sample", 0)
+		var start: float = CourseRoute.distances(route)[first]
+		for site: Vector2 in Spectators.SITES[posmod(course_index, Spectators.SITES.size())]:
+			stands.append(Vector3(start + site.x, -site.y, 9.5))
+	dressing = CourseDressing.new()
+	dressing.name = "Trackside dressing"
+	_content.add_child(dressing)
+	dressing.build(self, course_index, _course_data.get("ground_bounds", CAMPUS_GROUND_BOUNDS), reservations,
+		_dressing_blocked, stands, _surface_material("Campus tree bark", Color("#604935"), Finish.OAK),
+		_surface_material("Campus tree leaves", Color.WHITE, Finish.FOLIAGE, true),
+		_surface_material("Course ground", _course_data.get("ground_color", Color("#3b6334")), Finish.TURF))
+
+
+func _block_dressing(at: Vector3, radius: float) -> void:
+	_dressing_blocked.append(Vector3(at.x, at.z, radius))
 
 
 func _build_race_day_interludes(course: int, reservations: Array[Rect2]) -> void:
@@ -293,7 +324,9 @@ func _build_campus_event(course_index: int, reservations: Array[Rect2]) -> void:
 			_surface_material("Conservatory glazing", Color.WHITE, Finish.GLASS, true))
 	else:
 		streetscape.build_union_shelters(_verge_frame(Vector2(140, 0)))
-	CampusExtensions.decorate(_content, course_index, route, route_widths)
+	var extension := CampusExtensions.decorate(_content, course_index, route, route_widths) as CampusExtensions
+	for part: Transform3D in extension.placed:
+		CourseDressing.box_footprints(part, _dressing_blocked)
 	var event := CampusEvent.new()
 	_content.add_child(event)
 	if course_index == 0:
@@ -308,6 +341,10 @@ func _build_campus_event(course_index: int, reservations: Array[Rect2]) -> void:
 	# Only grounded event sites reserve soil. The train and biplane move.
 	for site: Node3D in event.grounded_sites:
 		reservations.append(_scenery_footprint(site, site.transform))
+	var train := event.get_node_or_null("Old Gold locomotive exhibit") as Node3D
+	if train != null:
+		CourseDressing.box_footprints(train.transform * Transform3D(Basis.from_scale(Vector3(3.8, 4.0, 11.6)),
+			Vector3(0, 2.0, 0.25)), _dressing_blocked)
 	var compositions := GARDEN_TERRACES if course_index == 0 else UNION_MARQUEES
 	for placement: Vector2 in compositions:
 		var center := _verge_frame(placement).origin
@@ -967,16 +1004,17 @@ func _build_landscape(course_index: int, reservations: Array[Rect2]) -> void:
 		Color("#f0ac38"), Color("#ffcf58"), Color("#e78a52"), Color("#e6c77d"), Color("#a57cbd")]
 	var featured := course_index >= CAMPUS_COURSE_COUNT
 	var verge_centers := PackedVector3Array()
-	var gantry_center := Vector3.ZERO
-	var fountain_center := Vector3.ZERO
 	if not featured:
 		var compositions := UNION_MARQUEES if union else GARDEN_TERRACES
 		for placement: Vector2 in compositions:
 			verge_centers.append(_verge_frame(placement).origin)
 		if not union:
-			gantry_center = _verge_frame(STEAM_GANTRY).origin
-			fountain_center = _verge_frame(FOUNTAIN_GARDEN).origin
+			# The gantry and fountain garden keep their surroundings open.
+			_block_dressing(_verge_frame(STEAM_GANTRY).origin, 6.0)
+			_block_dressing(_verge_frame(FOUNTAIN_GARDEN).origin, 6.0)
 			verge_centers.append(_verge_frame(Vector2(STEAM_GANTRY.x, -8.0)).origin)
+		for composition in verge_centers:
+			_block_dressing(composition, 3.5)
 
 	var distance := 0.0
 	var next_decor := 7.0
@@ -1017,9 +1055,6 @@ func _build_landscape(course_index: int, reservations: Array[Rect2]) -> void:
 						break
 				if occupied:
 					continue
-				if not featured and not union and decor_index % 6 == (0 if sign_value > 0 else 3) and _landscape_clear(at, 1.1):
-					if at.distance_squared_to(gantry_center) >= 110.0 and at.distance_squared_to(fountain_center) >= 144.0:
-						_build_banner(at, forward, decor_index, sign_value > 0)
 				if not _landscape_clear(at, 2.25) or not _context_clear(Vector2(at.x, at.z), 0.85):
 					at += outward * 2.5
 				if not _landscape_clear(at, 2.25) or not _context_clear(Vector2(at.x, at.z), 0.85) \
@@ -1028,6 +1063,8 @@ func _build_landscape(course_index: int, reservations: Array[Rect2]) -> void:
 				var group := (decor_index + (2 if sign_value < 0 else 0)) % greens.size()
 				var basis := Basis.looking_at(forward)
 				beds.append(Transform3D(basis.scaled_local(Vector3(2.15, 0.20, 4.5)), at))
+				for along: float in [-2.1, 0.0, 2.1]:
+					_block_dressing(at + forward * along + outward * 0.35, 1.5)
 				for j in range(5):
 					var along := (j - 2) * 0.71
 					var plant := at + forward * along + outward * _seed.randf_range(-0.40, 0.40)
@@ -1151,7 +1188,9 @@ func _plantable(at: Vector3, clearance: float) -> bool:
 	return _landscape_clear(at, 0.75 + clearance) and _context_clear(Vector2(at.x, at.z), clearance)
 
 
-func _context_clear(point: Vector2, clearance: float) -> bool:
+## Paths and plazas only count when `paving_blocks` is set, so festival props
+## can stand on paving while trees and shrubs keep off it.
+func _context_clear(point: Vector2, clearance: float, paving_blocks := true) -> bool:
 	# Pad the broad phase for rounding and Rect2's exclusive right and bottom edges.
 	var margin := absf(clearance) + 0.01
 	var clearance_squared := clearance * clearance
@@ -1171,6 +1210,8 @@ func _context_clear(point: Vector2, clearance: float) -> bool:
 			var nearest := Geometry2D.get_closest_point_to_segment(point, outline[i], outline[(i + 1) % outline.size()])
 			if point.distance_squared_to(nearest) < clearance_squared:
 				return false
+	if not paving_blocks:
+		return true
 	for road: int in roads:
 		var distance := _road_half_widths[road] + clearance
 		if not _road_bounds[road].grow(absf(distance) + 0.01).has_point(point):
@@ -1231,40 +1272,6 @@ func _grass_blades() -> ArrayMesh:
 		_quad(surface, base - right, base + right, knee + right * 0.62, knee - right * 0.62)
 		_triangle(surface, knee - right * 0.62, knee + right * 0.62, tip, (tip - knee).cross(right).normalized())
 	return surface.commit()
-
-
-func _build_banner(at: Vector3, forward: Vector3, index: int, gold: bool) -> void:
-	var metal := _material("Campus lantern bronze", Color("#39332c"))
-	var brass := _material("Campus lantern brass", Color("#b59050"))
-	var light := _material("Campus lantern glass", Color("#ffe4a1"), 0.42)
-	var right := forward.cross(Vector3.UP)
-	var stem := CylinderMesh.new()
-	stem.height = 4.45
-	stem.top_radius = 0.044
-	stem.bottom_radius = 0.095
-	stem.radial_segments = 9
-	_mesh_node(stem, metal).position = at + Vector3.UP * 2.18
-	var foot := _box(at + Vector3.UP * 0.15, Vector3(0.31, 0.38, 0.31), metal)
-	foot.rotation.y = atan2(forward.x, forward.z)
-	_box(at + Vector3.UP * 4.53, Vector3(0.22, 0.20, 0.22), brass)
-	var glass := _box(at + Vector3.UP * 4.72, Vector3(0.25, 0.25, 0.25), light)
-	glass.rotation.y = PI * 0.25
-	_box(at + Vector3.UP * 4.89, Vector3(0.33, 0.10, 0.33), metal)
-	var beam := _box(at + right * 0.70 + Vector3.UP * 3.99, Vector3(1.55, 0.07, 0.08), brass)
-	beam.rotation.y = atan2(forward.x, forward.z)
-	var cloth := PlaneMesh.new()
-	cloth.size = Vector2(1.34, 2.14)
-	cloth.subdivide_width = 8
-	cloth.subdivide_depth = 13
-	cloth.orientation = PlaneMesh.FACE_Z
-	var flag := ShaderMaterial.new()
-	flag.shader = BANNER_SHADER
-	flag.set_shader_parameter("field", Color("#cba457") if gold else Color("#2e2924"))
-	flag.set_shader_parameter("trim", Color("#3b3024") if gold else Color("#e6b754"))
-	flag.set_shader_parameter("phase", index * 0.61)
-	var banner := _mesh_node(cloth, flag)
-	banner.position = at + right * 0.74 + Vector3.UP * 2.88
-	banner.rotation.y = beam.rotation.y
 
 
 func _multimesh(mesh: Mesh, material: Material, count: int, colored: bool = false) -> MultiMesh:
@@ -1571,12 +1578,14 @@ func _flight_portal(index: int, steel: Material, light: Material, landing: bool)
 	var heading := atan2(direction.x, direction.z)
 	for sign_value: float in [-1.0, 1.0]:
 		var end := at + side * sign_value * route_widths[index]
+		_block_dressing(end, 0.8)
 		_oriented_box(end + Vector3.UP * 0.94, Vector3(0.29, 1.88, 0.60), steel, heading)
 		_oriented_box(end + Vector3.UP * 1.89, Vector3(0.34, 0.19, 0.65), light, heading)
 	_oriented_box(at - Vector3.UP * 0.15, Vector3(2.0 * route_widths[index], 0.28, 0.31), steel, heading)
 	if landing:
 		return
 	var sign_at := at + side * (route_widths[index] + 0.5) + Vector3.UP * 1.6
+	_block_dressing(sign_at, 1.0)
 	_oriented_box(sign_at, Vector3(1.20, 0.51, 0.18), steel, heading)
 	_label("GLIDE", sign_at - direction * 0.105, -direction, 0.014)
 
@@ -1704,6 +1713,7 @@ func _turn_board(backing: SurfaceTool, arrows: SurfaceTool, approach: Transform3
 		if not _plantable(anchor, 1.05):
 			return false
 	var center := anchor + Vector3.UP * 1.92
+	_block_dressing(anchor, 1.2)
 	var half_width := right * 0.97
 	var half_height := Vector3.UP * 0.48
 	_quad(backing, center - half_width - half_height, center + half_width - half_height,
@@ -1776,6 +1786,7 @@ func _track_markings(course_index: int) -> void:
 	var light := _material("Gantry amber", Color("#f4b84d"), 0.25)
 	for edge: float in [-1.0, 1.0]:
 		var foot := start + side * (edge * 5.15)
+		_block_dressing(foot, 1.0)
 		_oriented_box(foot + Vector3.UP * 0.22, Vector3(0.88, 0.45, 0.95), metal, heading)
 		_oriented_box(foot + Vector3.UP * 2.17, Vector3(0.52, 4.33, 0.50), steel, heading)
 		_oriented_box(foot + Vector3.UP * 2.39 - forward * 0.26, Vector3(0.08, 3.48, 0.035), metal, heading)
@@ -1846,6 +1857,8 @@ func _build_signs(course_index: int) -> void:
 	var forward := (route[(first + 1) % route.size()] - start).slide(Vector3.UP).normalized()
 	var right := forward.cross(Vector3.UP)
 	var position := start + right * 6.5 + forward * 7.6
+	for offset: float in [-1.9, 0.0, 1.9]:
+		_block_dressing(position + right * offset, 1.3)
 	var board := _box(position + Vector3.UP * 1.3, Vector3(4.8, 0.84, 0.15), sign)
 	for edge: float in [-1.0, 1.0]:
 		_box(position + right * edge * 1.88 + Vector3.UP * 0.55, Vector3(0.12, 1.1, 0.12), sign)
