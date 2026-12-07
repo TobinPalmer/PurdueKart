@@ -9,6 +9,7 @@ extends RefCounted
 
 const RaceHud := preload("res://ui/race_hud.gd")
 const MenuKit := preload("res://ui/menu_kit.gd")
+const DriverPortraits := preload("res://ui/driver_portraits.gd")
 const Ink := RaceHud.Ink
 
 const SHADE := Color("#060b20")
@@ -177,33 +178,57 @@ class RankNumeral extends RaceHud.HudWidget:
 		Ink.layered(self, display, at, _text, pixels, RaceHud.KEY_FILL, dark, white, Vector2(1.5, 2.0) * k)
 
 
-## One results row: a slanted glass plate, gold for a local player, with a colour chip
-## at its left end. The interface lays the row's labels out on top of it.
+## One results row: a slanted glass plate, gold for a local player, with the driver's
+## portrait at its left end, or a colour chip with their initial for a driver without one.
+## The interface lays the row's labels out on top of it.
 class RowPlate extends RaceHud.HudWidget:
 	## The chip's lettering never drops below this, so "P1" and "P2" stay readable on a
 	## 34 px row.
 	const CHIP_TEXT_MIN := 14
+	## The portrait is this much taller than the row and stands on its lower edge, so the
+	## head rises over the top edge as MK8D's character icons do, short of the row above.
+	const PORTRAIT_SCALE := 1.12
+	const PORTRAIT_RIM := 1.5
 	static var _glass: StyleBoxFlat
 	static var _gold: StyleBoxFlat
 	var highlighted := false
 	var chip_color := Color.WHITE
+	## The chip's lettering; with a portrait, a tag such as "P1" on the portrait instead.
 	var chip_text := ""
 	## Rows that are not a driver, such as time-trial laps, leave the chip out.
 	var show_chip := true
+	var portrait := DriverPortraits.Portrait.new()
 	var _chip_pixels := 15
 	var _chip_width := 0.0
+
+	func _init() -> void:
+		super()
+		portrait.name = "Portrait"
+		portrait.rim = PORTRAIT_RIM
+		add_child(portrait)
 
 	func _ready() -> void:
 		resized.connect(_measure)
 		_measure()
 
-	## A transparent chip colour leaves the chip out.
-	func configure(local: bool, color: Color, text: String) -> void:
+	## Shows [param driver]'s portrait, or a chip in [param color] lettered [param text] for
+	## a driver without one. A transparent colour leaves the chip out.
+	func configure(local: bool, color: Color, text: String, driver := -1) -> void:
 		highlighted = local
 		chip_color = color
 		chip_text = text
-		show_chip = color.a > 0.0
+		portrait.show_driver(driver)
+		show_chip = color.a > 0.0 or has_portrait()
 		_measure()
+
+	## Whether the row shows its driver's portrait in place of the chip.
+	func has_portrait() -> bool:
+		return portrait.texture != null
+
+	## The square the portrait fills, standing on the row's lower edge.
+	func portrait_box() -> Rect2:
+		var side := roundf(size.y * PORTRAIT_SCALE)
+		return Rect2(roundf(size.y * SLANT) + 2.0, size.y + 1.0 - side, side, side)
 
 	## Where the chip sits; labels start to its right.
 	func chip_center() -> Vector2:
@@ -215,6 +240,8 @@ class RowPlate extends RaceHud.HudWidget:
 	func content_left() -> float:
 		if not show_chip:
 			return size.y * SLANT + 16.0
+		if has_portrait():
+			return portrait_box().end.x + 8.0
 		return chip_center().x + chip_radius() + 10.0
 
 	func _skin_changed() -> void:
@@ -224,6 +251,11 @@ class RowPlate extends RaceHud.HudWidget:
 		_chip_pixels = maxi(CHIP_TEXT_MIN, roundi(chip_radius() * (1.15 if chip_text.length() < 2 else 0.86)))
 		var display := face_for(chip_text, _chip_pixels)
 		_chip_width = display.get_string_size(chip_text, HORIZONTAL_ALIGNMENT_LEFT, -1, _chip_pixels).x if display else 0.0
+		var box := portrait_box()
+		portrait.position = box.position
+		portrait.size = box.size
+		portrait.set_retro(retro)
+		portrait.set_tag(chip_text if has_portrait() else "", chip_color, display, _chip_pixels)
 		queue_redraw()
 
 	func _draw() -> void:
@@ -237,7 +269,7 @@ class RowPlate extends RaceHud.HudWidget:
 				_glass = Styles.plate(GLASS, GLASS_RIM, GLASS_BASE)
 				_gold = Styles.plate(HIGHLIGHT, HIGHLIGHT_RIM, HIGHLIGHT_BASE)
 			draw_style_box(_gold if highlighted else _glass, box)
-		if not show_chip:
+		if not show_chip or has_portrait():
 			return
 		var center := chip_center()
 		var radius := chip_radius()
@@ -445,9 +477,10 @@ class Trophy extends RaceHud.HudWidget:
 
 ## The left end of the guide bar a finished Grand Prix driver watches the rest of the
 ## round over: the keys that switch to the previous or next driver, then the driver being
-## followed, on a slanted plate like the bar's own. It sits inside a MenuKit.BottomBar and
-## moves the bar's left inset to the end of its plate, so the bar's checkers start after
-## it. A controller shows the D-pad instead of the keys. Clicking a key switches drivers.
+## followed, with their portrait, on a slanted plate like the bar's own. It sits inside a
+## MenuKit.BottomBar and moves the bar's left inset to the end of its plate, so the bar's
+## checkers start after it. A controller shows the D-pad instead of the keys. Clicking a
+## key switches drivers.
 class SpectatorCue extends RaceHud.HudWidget:
 	signal cycle_requested(direction: int)
 	const PLATE_TOP := 6.0
@@ -461,6 +494,8 @@ class SpectatorCue extends RaceHud.HudWidget:
 	const KEY_HEIGHT := 26.0
 	const KEY_GAP := 6.0
 	const DPAD_WIDTH := 28.0
+	## The portrait sits inside the plate, left of the name.
+	const PORTRAIT_SIDE := 32.0
 	## Longest name, in pixels, before the label shrinks to fit.
 	const MAX_TEXT_WIDTH := 420.0
 	const CAP := Color("#f3f4f9")
@@ -476,6 +511,9 @@ class SpectatorCue extends RaceHud.HudWidget:
 	var pad := false
 	## Distance from the bar's left edge to the safe area, in bar pixels.
 	var inset := 0.0
+	## The followed driver's portrait, between the keys and the name. It stays hidden for a
+	## driver without one.
+	var portrait := DriverPortraits.Portrait.new()
 	var _keys: Array[Rect2] = [Rect2(), Rect2()]
 	var _plate := PackedVector2Array()
 	var _outline := PackedVector2Array()
@@ -484,20 +522,29 @@ class SpectatorCue extends RaceHud.HudWidget:
 	var _label_box := Rect2()
 	var _end := 0.0
 
+	func _init() -> void:
+		super()
+		portrait.name = "Portrait"
+		portrait.rim = 1.5
+		portrait.hide()
+		add_child(portrait)
+
 	func _ready() -> void:
 		mouse_filter = Control.MOUSE_FILTER_STOP
 		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		_measure()
 
-	## Shows driver beside the keys for cycle_keys, or the D-pad with use_pad. Returns false
-	## when nothing changed, so the HUD can call it every frame.
-	func configure(driver: String, cycle_keys: PackedStringArray, use_pad: bool) -> bool:
-		if driver == text and cycle_keys == keys and use_pad == pad:
+	## Shows driver beside the keys for cycle_keys, or the D-pad with use_pad, and the
+	## portrait of character, a driver id. Returns false when nothing changed, so the HUD can
+	## call it every frame.
+	func configure(driver: String, cycle_keys: PackedStringArray, use_pad: bool, character := -1) -> bool:
+		if driver == text and cycle_keys == keys and use_pad == pad and character == portrait.driver:
 			return false
 		text = driver
 		keys = cycle_keys
 		pad = use_pad
 		accessibility_name = driver
+		portrait.visible = portrait.show_driver(character)
 		_measure()
 		return true
 
@@ -540,6 +587,11 @@ class SpectatorCue extends RaceHud.HudWidget:
 				_keys[index] = Rect2(x, top, width, KEY_HEIGHT)
 				x += width + (KEY_GAP if index == 0 else 0.0)
 		x += 12.0
+		if portrait.visible:
+			portrait.position = Vector2(x, PLATE_TOP + (PLATE_HEIGHT - PORTRAIT_SIDE) * 0.5)
+			portrait.size = Vector2.ONE * PORTRAIT_SIDE
+			portrait.set_retro(retro)
+			x += PORTRAIT_SIDE + 6.0
 		var width := minf(MenuKit.Pen.text_width(_face(TEXT_PIXELS), text, TEXT_PIXELS), MAX_TEXT_WIDTH)
 		_label_box = Rect2(x, PLATE_TOP, width + 2.0, PLATE_HEIGHT)
 		_end = roundf(x + width + 22.0)

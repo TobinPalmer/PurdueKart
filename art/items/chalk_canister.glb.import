@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://cnft21heudcr7"
-path="res://.godot/imported/boo.glb-14ed415a1f26972d22a820407664d4b7.scn"
+uid="uid://c8g620ep5qvdr"
+path="res://.godot/imported/chalk_canister.glb-66e2777115dc69479fb57127f4de7899.scn"
 
 [deps]
 
-source_file="res://art/items/boo.glb"
-dest_files=["res://.godot/imported/boo.glb-14ed415a1f26972d22a820407664d4b7.scn"]
+source_file="res://art/items/chalk_canister.glb"
+dest_files=["res://.godot/imported/chalk_canister.glb-66e2777115dc69479fb57127f4de7899.scn"]
 
 [params]
 
