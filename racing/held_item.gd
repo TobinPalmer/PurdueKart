@@ -29,15 +29,25 @@ const RING_RATE := TAU / 3.0
 const RING_POP := 0.22
 ## A newly granted item stays out of the hand while the HUD reel rolls, so the prop lands with the slot.
 const REVEAL_TIME: float = RaceHud.ItemRing.SPIN_TIME
-## A Track Hound grows a potted plant on the front bumper for its whole run. It bites at once and then every
-## BITE_EVERY seconds, as item_rules.gd sets plant_time and plant_bite_cooldown, lunging about PLANT_LUNGE
-## metres forward over the bumper within 0.2 s. It pivots on its pot, which sits on the nose at PLANT_SEAT.
+## A Track Hound mounts a brass hound's head on the front bumper for its whole run. It bites at once and then
+## every BITE_EVERY seconds, as item_rules.gd sets plant_time and plant_bite_cooldown: the head draws back over
+## the last BITE_WIND_UP s of a beat, lunges PLANT_LUNGE metres forward within BITE_LUNGE s and snaps its jaw
+## shut there, and is back by BITE_BACK s. It pivots on the base of its neck at PLANT_SEAT, off to the kart's
+## left of the nose so the chase camera sees it past the driver's helmet.
 const PLANT_TIME := 3.0
 const BITE_EVERY := 0.85
+const BITE_LUNGE := 0.15
+const BITE_BACK := 0.4
+const BITE_WIND_UP := 0.25
 const PLANT_SIZE := 0.92
-const PLANT_SEAT := Vector3(0.0, 0.50, 1.28)
+const PLANT_SEAT := Vector3(0.45, 0.50, 1.28)
 const PLANT_LUNGE := 0.4
-## The plant's own clock runs ahead of the kart's plant_time by at most this much, so it stops with the race.
+## The head draws back BITE_DRAW of a lunge before it bites. A full lunge shoves the neck BITE_SHOVE metres
+## forward and tips it BITE_TIP radians on its base, which together carry the head PLANT_LUNGE forward.
+const BITE_DRAW := 0.25
+const BITE_SHOVE := 0.26
+const BITE_TIP := 0.35
+## The head's own clock runs ahead of the kart's plant_time by at most this much, so it stops with the race.
 const PLANT_LEAD := 0.06
 ## A Decoy Pennant's ghost flies from the user's hand to the rival it robs, hovers there in a puff of wisps,
 ## and carries the item back, tucking into the hand just as the HUD reel lands on it.
@@ -455,9 +465,10 @@ func _pop_ring_piece(piece: Node3D) -> void:
 	tween.tween_callback(pop.queue_free)
 
 
-## Keeps the Track Hound's plant on the front bumper in step with the kart's plant_time. The plant grows out of
-## its pot when the time starts, bites on the item rules' beat, and sinks back as the time runs out, or within
-## 0.15 s when it is cut short (time_left 0: the race ends or the kart resets).
+## Keeps the Track Hound's head on the front bumper in step with the kart's plant_time, so a LAN guest's matches
+## the host's from the snapshot alone. The head springs up when the time starts, bites on the item rules' beat,
+## and sinks back as the time runs out, or within 0.15 s when it is cut short (time_left 0: the race ends or the
+## kart resets).
 func plant(time_left: float) -> void:
 	if time_left <= 0.0:
 		if is_instance_valid(_plant) and _plant_end < 0.0:
@@ -471,14 +482,14 @@ func plant(time_left: float) -> void:
 		_plant = Node3D.new()
 		_plant.name = "BumperPlant"
 		_orbit_anchor.add_child(_plant)
-		# The plant pivots on the bottom of its pot.
+		# The Track Hound pivots on the base of its neck.
 		var mesh := ItemModel.prop_mesh(ItemModel.PROPS[ItemCatalog.Role.BITE])
 		var base := mesh.get_aabb().position.y if mesh != null else 0.0
 		ItemModel.mount(_plant, ItemCatalog.Role.BITE, Vector3(0.0, -base * PLANT_SIZE, 0.0), PLANT_SIZE)
 		_plant_age = age
 		set_process(true)
 	elif absf(age - _plant_age) > 0.3:
-		# A second Track Hound restarts the plant.
+		# A second Track Hound restarts the head.
 		_plant_age = age
 	_plant_end = -1.0
 	_animate_plant(0.0)
@@ -489,7 +500,7 @@ func _animate_plant(delta: float) -> void:
 		return
 	_plant_age = clampf(_plant_age + delta, _plant_target - 0.12, _plant_target + PLANT_LEAD)
 	var age := _plant_age
-	# It springs up out of the pot with an overshoot, and shrinks back into it over its last 0.2 s.
+	# It springs up with an overshoot, and shrinks back down over its last 0.2 s.
 	var size := _pop(age / 0.25) * (1.0 - smoothstep(PLANT_TIME - 0.2, PLANT_TIME, age))
 	if _plant_end >= 0.0:
 		_plant_end += delta
@@ -498,22 +509,25 @@ func _animate_plant(delta: float) -> void:
 			_plant.queue_free()
 			_plant = null
 			return
-	# Each bite snaps forward within 0.06 s and eases back by 0.2 s, and the head draws back a little before the
-	# next one. Between bites it sways and looks about.
+	# The head draws back through the wind-up, shoots forward from there within BITE_LUNGE s of the beat, and
+	# eases back by BITE_BACK s. Between bites it sways and looks about.
 	var bite := fposmod(age, BITE_EVERY)
 	var reach := 0.0
-	if bite < 0.06:
-		reach = sin(bite / 0.06 * PI * 0.5)
-	elif bite < 0.2:
-		reach = 1.0 - smoothstep(0.06, 0.2, bite)
-	elif bite > BITE_EVERY - 0.2:
-		reach = -0.25 * sin((bite - BITE_EVERY + 0.2) / 0.2 * PI)
+	if bite < BITE_LUNGE:
+		reach = lerpf(-BITE_DRAW, 1.0, sin(bite / BITE_LUNGE * PI * 0.5))
+	elif bite < BITE_BACK:
+		reach = 1.0 - smoothstep(BITE_LUNGE, BITE_BACK, bite)
+	elif bite > BITE_EVERY - BITE_WIND_UP:
+		reach = -BITE_DRAW * smoothstep(BITE_EVERY - BITE_WIND_UP, BITE_EVERY, bite)
 	var lunge := maxf(reach, 0.0)
 	var sway := 1.0 - lunge
-	_plant.position = PLANT_SEAT + Vector3(0.0, sin(age * 9.0) * 0.012, reach * 0.08)
-	# Tipping about 0.5 rad on its pot carries the head PLANT_LUNGE forward.
-	_plant.rotation = Vector3(reach * 0.5, sin(age * 2.3 + 0.5) * 0.5 * sway, sin(age * 3.1) * 0.12 * sway)
+	# The neck shoots forward and tips on its base, carrying the head forward and a little down.
+	_plant.position = PLANT_SEAT + Vector3(0.0, sin(age * 9.0) * 0.012, reach * BITE_SHOVE)
+	_plant.rotation = Vector3(reach * BITE_TIP, sin(age * 2.3 + 0.5) * 0.5 * sway, sin(age * 3.1) * 0.12 * sway)
 	_plant.scale = Vector3(1.0, 1.0 - lunge * 0.06, 1.0 + lunge * 0.12) * maxf(size, 0.001)
+	# The jaw hangs open through the wind-up and slams shut as the head reaches the end of its lunge (bite_open
+	# slams over its first 0.06 s, so its beat starts that long before BITE_LUNGE).
+	ItemModel.set_bite(_plant.get_child(0) as Node3D, ItemModel.bite_open(bite - BITE_LUNGE + 0.06, BITE_EVERY))
 
 
 ## Rises from 0 to 1 as t does, overshooting by about a sixth halfway.

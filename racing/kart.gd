@@ -978,7 +978,7 @@ func _update_held_item() -> void:
 	if _held_item.carry(item_name, item_charges, reserve_item_name, item_use_time, finished or item_autopilot > 0.0,
 			_shell, self if trail_item_count() > 0 else null):
 		_held_item.haunt([_shell, _wheel_rig, _air_visual], [_skids, _carry_socket])
-	# A Track Hound's plant rides the front bumper while plant_time runs.
+	# A Track Hound's head rides the front bumper while plant_time runs.
 	_held_item.plant(0.0 if finished else plant_time)
 
 
