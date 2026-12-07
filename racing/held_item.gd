@@ -20,6 +20,13 @@ const STACK_SIZE := 0.50
 const ORBIT_SIZE := 0.70
 const ORBIT_HEIGHT := 0.45
 const ORBIT_RADIUS := Vector2(1.66, 2.10)
+## On a kart, a Pit Kit holds the item it uses next (or trails it) while the rest circle the kart as minis, a little
+## higher and closer in than a stack's orbit. Each use pops the ring's leading mini as it moves into the hand.
+const RING_SIZE := 0.42
+const RING_HEIGHT := 0.62
+const RING_RADIUS := Vector2(1.45, 1.9)
+const RING_RATE := TAU / 3.0
+const RING_POP := 0.22
 ## A newly granted item stays out of the hand while the HUD reel rolls, so the prop lands with the slot.
 const REVEAL_TIME: float = RaceHud.ItemRing.SPIN_TIME
 ## A Track Hound grows a potted plant on the front bumper for its whole run. It bites at once and then every
@@ -60,6 +67,17 @@ var _orbit_angle := 0.0
 var _orbit_spacing := TAU / 3.0
 var _orbit_spacing_from := TAU / 3.0
 var _gleam: Node3D
+## The prop in hand: the item's own, or a Pit Kit's next item.
+var _hand_role := ItemCatalog.Role.NONE
+var _ring: Node3D
+## The KIT_ITEMS index of the ring's leading mini, or KIT_ITEMS.size() with no ring.
+var _ring_first: int = ItemCatalog.KIT_ITEMS.size()
+var _ring_angle := 0.0
+var _ring_spacing := TAU / 7.0
+var _ring_spacing_from := TAU / 7.0
+## Seconds since the ring last closed up after a pop, and since it appeared.
+var _ring_time := 0.0
+var _ring_age := 0.0
 ## The inventory carry() last saw, and how long the new item's reel has left to roll.
 var _granted := ""
 var _granted_charges := 0
@@ -129,6 +147,8 @@ func _process(delta: float) -> void:
 	_reveal_left = maxf(0.0, _reveal_left - delta)
 	_animate_plant(delta)
 	_animate_ghost(delta)
+	if is_instance_valid(_ring):
+		_pose_ring(delta)
 	if _haunt_age >= 0.0:
 		_haunt_age += delta
 		if _haunt_age >= HAUNT_TIME:
@@ -140,7 +160,8 @@ func _process(delta: float) -> void:
 
 
 func _busy() -> bool:
-	return _reveal_left > 0.0 or is_instance_valid(_plant) or _steal_age >= 0.0 or _haunt_age >= 0.0
+	return (_reveal_left > 0.0 or is_instance_valid(_plant) or is_instance_valid(_ring) or _steal_age >= 0.0
+		or _haunt_age >= 0.0)
 
 
 func _pose_model(delta: float) -> void:
@@ -239,12 +260,19 @@ func show_item(item: String, charges := 1, orbit_anchor: Node3D = null, trail_an
 		count = ItemCatalog.trailing_count(item, charges)
 	_orbit_anchor = orbit_anchor
 	_trail_anchor = trail_anchor
-	if item == _item and count == _model_count and trail_role == _trail_role:
+	var hand_role := role
+	var ring_first: int = ItemCatalog.KIT_ITEMS.size()
+	if role == ItemCatalog.Role.KIT and is_instance_valid(orbit_anchor):
+		hand_role = ItemCatalog.active_role(item, charges)
+		ring_first = ItemCatalog.get_charges(item) - charges + 1
+	_set_ring(ring_first, role == ItemCatalog.Role.KIT)
+	if item == _item and count == _model_count and trail_role == _trail_role and hand_role == _hand_role:
 		if trail_anchor != null:
 			_pose_model(0.0)
 		return
-	var new_item := item != _item
+	var new_item := item != _item or hand_role != _hand_role
 	_item = item
+	_hand_role = hand_role
 	_model_count = count
 	_trail_role = trail_role
 	if is_instance_valid(_model):
@@ -270,7 +298,7 @@ func show_item(item: String, charges := 1, orbit_anchor: Node3D = null, trail_an
 				ItemModel.mount(_model, role, Vector3.ZERO, ORBIT_SIZE)
 		# The model turns to face back (rotation.y is PI), so its -x points out along the carry arm.
 		elif count == 1:
-			ItemModel.mount(_model, role, Vector3(-HAND_OUT, HAND_LIFT, 0.0), HAND_SIZE)
+			ItemModel.mount(_model, hand_role, Vector3(-HAND_OUT, HAND_LIFT, 0.0), HAND_SIZE)
 		else:
 			for i in count:
 				var offset := float(i) - float(count - 1) * 0.5
@@ -282,6 +310,17 @@ func show_item(item: String, charges := 1, orbit_anchor: Node3D = null, trail_an
 
 
 func _add_pickup_gleam(prop: Node3D) -> void:
+	_gleam = Node3D.new()
+	prop.add_child(_gleam)
+	for i in 5:
+		var spark := MeshInstance3D.new()
+		spark.mesh = _spark_mesh()
+		spark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		spark.rotation.z = (float(i) + 0.25) * TAU / 5.0
+		_gleam.add_child(spark)
+
+
+static func _spark_mesh() -> BoxMesh:
 	if _gleam_mesh == null:
 		var material := StandardMaterial3D.new()
 		material.albedo_color = Color("#fff0ba")
@@ -289,14 +328,120 @@ func _add_pickup_gleam(prop: Node3D) -> void:
 		_gleam_mesh = BoxMesh.new()
 		_gleam_mesh.size = Vector3(0.26, 0.06, 0.06)
 		_gleam_mesh.material = material
-	_gleam = Node3D.new()
-	prop.add_child(_gleam)
-	for i in 5:
+	return _gleam_mesh
+
+
+## Keeps a Pit Kit's ring of minis in step with its charges. first is the KIT_ITEMS index of the leading mini, or
+## KIT_ITEMS.size() for no ring. While the kit stays held (spent), a use pops the leading mini and the rest close
+## up behind it. Anything else (a new kit, hiding, losing it) builds or clears the ring at once.
+func _set_ring(first: int, spent: bool) -> void:
+	var total := ItemCatalog.KIT_ITEMS.size()
+	first = clampi(first, 0, total)
+	if first == _ring_first:
+		if is_instance_valid(_ring):
+			_pose_ring(0.0)
+		return
+	if spent and first > _ring_first and is_instance_valid(_ring):
+		var popped := mini(first - _ring_first, _ring.get_child_count())
+		for i in popped:
+			_pop_ring_piece(_ring.get_child(0) as Node3D)
+		# The minis behind keep their places and spread out to close the gap.
+		_ring_angle -= _ring_spacing * popped
+		_ring_spacing_from = _ring_spacing
+		_ring_time = 0.0
+		_ring_first = first
+		if _ring.get_child_count() == 0:
+			_free_ring()
+		return
+	_free_ring()
+	_ring_first = first
+	if first >= total or not is_instance_valid(_orbit_anchor):
+		_ring_first = total
+		return
+	_ring = Node3D.new()
+	_ring.name = "KitRing"
+	# Like the prop in hand, each mini faces back towards the chase camera.
+	_ring.rotation.y = PI
+	add_child(_ring)
+	for i in range(first, total):
+		ItemModel.mount(_ring, ItemCatalog.get_role(ItemCatalog.kit_item(i)), Vector3.ZERO, RING_SIZE)
+	_ring_age = 0.0
+	_ring_time = 0.0
+	_ring_spacing = TAU / (total - first)
+	_ring_spacing_from = _ring_spacing
+	set_process(true)
+	_pose_ring(0.0)
+
+
+func _free_ring() -> void:
+	if is_instance_valid(_ring):
+		remove_child(_ring)
+		_ring.queue_free()
+	_ring = null
+
+
+## Circles the minis around the kart in a gentle wave, each popping up in turn as the ring appears.
+func _pose_ring(delta: float) -> void:
+	if not is_instance_valid(_orbit_anchor):
+		_free_ring()
+		_ring_first = ItemCatalog.KIT_ITEMS.size()
+		return
+	_ring_age += delta
+	_ring_time += delta
+	_ring_angle = fposmod(_ring_angle + delta * RING_RATE, TAU)
+	var count := _ring.get_child_count()
+	if count == 0:
+		return
+	_ring_spacing = lerpf(_ring_spacing_from, TAU / count, smoothstep(0.0, 0.3, _ring_time))
+	for j in count:
+		var piece := _ring.get_child(j) as Node3D
+		var angle := _ring_angle - _ring_spacing * j
+		var height := RING_HEIGHT + sin(_ring_age * 5.0 - j * 0.8) * 0.05
+		piece.global_position = _orbit_anchor.to_global(Vector3(cos(angle) * RING_RADIUS.x, height,
+			sin(angle) * RING_RADIUS.y))
+		piece.rotation.y = sin(_ring_age * 3.0 + j * 1.3) * 0.35
+		piece.scale = Vector3.ONE * RING_SIZE * maxf(_pop((_ring_age - j * 0.03) / 0.25), 0.001)
+
+
+## A mini leaving the ring swells and bursts in a ring of sparks over RING_POP seconds, riding along with the kart
+## where it left the ring. The burst hangs off the carry socket, so it outlives a ring that empties or clears.
+func _pop_ring_piece(piece: Node3D) -> void:
+	var holder := get_parent() as Node3D
+	var anchor := _orbit_anchor
+	if holder == null or not is_instance_valid(anchor) or not is_inside_tree():
+		_ring.remove_child(piece)
+		piece.queue_free()
+		return
+	var pop := Node3D.new()
+	pop.name = "KitPop"
+	pop.top_level = true
+	holder.add_child(pop)
+	var spot := anchor.to_local(piece.global_position)
+	var facing := anchor.global_basis.inverse() * _ring.global_basis
+	pop.global_transform = Transform3D(anchor.global_basis * facing, piece.global_position)
+	piece.reparent(pop)
+	var size := piece.scale
+	for i in 6:
 		var spark := MeshInstance3D.new()
-		spark.mesh = _gleam_mesh
+		spark.mesh = _spark_mesh()
 		spark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		spark.rotation.z = (float(i) + 0.25) * TAU / 5.0
-		_gleam.add_child(spark)
+		spark.rotation.z = (float(i) + 0.5) * TAU / 6.0
+		pop.add_child(spark)
+	var step := func(u: float) -> void:
+		if is_instance_valid(anchor):
+			pop.global_transform = Transform3D(anchor.global_basis * facing, anchor.to_global(spot))
+		var swell := lerpf(1.0, 1.5, smoothstep(0.0, 0.35, u)) * (1.0 - smoothstep(0.35, 1.0, u))
+		piece.scale = size * maxf(swell, 0.001)
+		var reach := lerpf(0.15, 0.75, ease(u, 0.4))
+		var glow := maxf(sin(PI * u), 0.01)
+		for child in pop.get_children():
+			var spark := child as MeshInstance3D
+			if spark != null:
+				spark.position = Vector3(cos(spark.rotation.z), sin(spark.rotation.z), 0.0) * reach
+				spark.scale = Vector3.ONE * glow
+	var tween := pop.create_tween()
+	tween.tween_method(step, 0.0, 1.0, RING_POP)
+	tween.tween_callback(pop.queue_free)
 
 
 ## Keeps the Track Hound's plant on the front bumper in step with the kart's plant_time. The plant grows out of
