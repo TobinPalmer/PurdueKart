@@ -153,25 +153,26 @@ const BOOST_SQUAT := 0.06
 const EXHAUST_TIP := Vector3(0.23, 0.402, -1.235)
 ## Visual-only item hit reactions, played from the replicated impact cue. A launching hit
 ## throws the kart up for its air time (s) and peak rise (m) while it turns whole forward
-## flips and barrel rolls, then it squashes on landing.
+## flips and barrel rolls, then it squashes on landing. The big blasts throw it highest.
 const HIT_LAUNCHES := {
-	ItemRules.KIND.STRAIGHT: Vector4(0.74, 0.72, 0.0, 1.0),
 	ItemRules.KIND.RICOCHET: Vector4(0.8, 0.85, 1.0, 0.0),
 	ItemRules.KIND.FORWARD_SEEKER: Vector4(0.8, 0.85, 1.0, 0.0),
-	ItemRules.KIND.LEADER_SEEKER: Vector4(1.0, 1.2, 1.0, 0.0),
-	ItemRules.KIND.TIMED_BLAST: Vector4(0.95, 1.1, 1.0, 0.0),
+	ItemRules.KIND.LEADER_SEEKER: Vector4(1.4, 2.6, 1.0, 0.0),
+	ItemRules.KIND.TIMED_BLAST: Vector4(1.2, 2.0, 1.0, 0.0),
 	ItemRules.KIND.RADIUS_SWEEP: Vector4(0.82, 0.85, 0.0, 1.0),
 	ItemRules.KIND.RETURN_DISC: Vector4(0.78, 0.8, 0.0, 1.0),
 }
 const HIT_LAND_TIME := 0.26
 const HIT_LAND_SQUASH := 0.16
-## A banana spins the kart through its turns, most of them in the first half, over a small hop.
-const BANANA_SPIN_TIME := 0.9
-const BANANA_SPIN_TURNS := 2.0
-const BANANA_HOP := 0.15
-const BANANA_HOP_TIME := 0.32
-## Stars circle the driver's head for DIZZY_TIME from a landing, or from partway through a spin.
-const BANANA_DIZZY_AT := 0.45
+## A spin-out hit turns the kart flat through whole turns, most of them early, over a small hop:
+## spin time (s), turns, hop (m) and hop time (s). A banana spins longest and hops highest, a
+## fireball spins the kart out a little quicker.
+const HIT_SPINS := {
+	ItemRules.KIND.TRAP: Vector4(0.9, 2.0, 0.30, 0.40),
+	ItemRules.KIND.STRAIGHT: Vector4(0.8, 2.0, 0.20, 0.33),
+}
+## Stars circle the driver's head for DIZZY_TIME from a landing, or from halfway through a spin.
+const SPIN_DIZZY_AT := 0.5
 const DIZZY_TIME := 0.85
 ## The ring of stars circles this far over the top of the driver's head, so the lowest star points clear it as
 ## they bob.
@@ -347,6 +348,7 @@ var _hit_age := 0.0
 var _hit_shell := 0
 var _hit_side := 1.0
 var _hit_launch := Vector4.ZERO
+var _hit_spin := Vector4.ZERO
 var _hit_touchdown := false
 var _dizzy: DizzyStars
 var _dizzy_time := 0.0
@@ -763,17 +765,18 @@ func play_finish_reaction(place: int, field: int) -> void:
 
 
 ## Plays the visual reaction to an item hit. Every peer calls this from the impact cue.
-## Shells, blasts and fire launch the kart into a tumble away from [param point]; a
-## banana spins it out over a small hop. Physics, stun timing and snapshots are unchanged.
+## Shells and blasts launch the kart into a tumble away from [param point]; a banana or
+## fireball spins it out over a small hop. Physics, stun timing and snapshots are unchanged.
 func play_hit_reaction(kind: int, point := Vector3.INF) -> void:
 	var launch := ItemRules.causes_launch(kind)
-	if finished or not is_instance_valid(_shell) or not (launch or kind == ItemRules.KIND.TRAP):
+	if finished or not is_instance_valid(_shell) or not (launch or HIT_SPINS.has(kind)):
 		return
 	var local := to_local(point) if point.is_finite() and is_inside_tree() else Vector3.ZERO
 	# Roll away from a clear side hit. Flips always go nose first: a LAN client sees karts a
 	# little behind along the road, so only the sideways offset agrees between peers.
 	_hit_side = signf(local.x) if absf(local.x) > 0.3 else (1.0 if _grid % 2 == 0 else -1.0)
 	_hit_launch = HIT_LAUNCHES.get(kind, Vector4(0.8, 0.85, 1.0, 0.0)) if launch else Vector4.ZERO
+	_hit_spin = Vector4.ZERO if launch else HIT_SPINS[kind]
 	_hit_kind = kind
 	_hit_age = 0.0
 	_hit_shell = _shell.get_instance_id()
@@ -2494,7 +2497,7 @@ func _advance_hit_reaction(dt: float, spinning: bool) -> bool:
 		return false
 	var before := _hit_age
 	_hit_age += dt
-	var dizzy_at := _hit_launch.x if _hit_launch != Vector4.ZERO else BANANA_DIZZY_AT
+	var dizzy_at := _hit_launch.x if _hit_launch != Vector4.ZERO else _hit_spin.x * SPIN_DIZZY_AT
 	if before < dizzy_at and _hit_age >= dizzy_at:
 		_dizzy_time = DIZZY_TIME
 		_hit_touchdown = _hit_launch != Vector4.ZERO
@@ -2505,7 +2508,7 @@ func _advance_hit_reaction(dt: float, spinning: bool) -> bool:
 
 
 func _hit_length() -> float:
-	return _hit_launch.x + HIT_LAND_TIME if _hit_launch != Vector4.ZERO else BANANA_SPIN_TIME
+	return _hit_launch.x + HIT_LAND_TIME if _hit_launch != Vector4.ZERO else _hit_spin.x
 
 
 # The hit reaction's motion pose: pitch, yaw, roll, lift, driver pitch and driver roll.
@@ -2513,10 +2516,10 @@ func _hit_pose() -> Array:
 	if _hit_age >= _hit_length():
 		return KartMotion.NEUTRAL
 	if _hit_launch == Vector4.ZERO:
-		var u := _hit_age / BANANA_SPIN_TIME
+		var u := _hit_age / _hit_spin.x
 		var lean := sin(PI * u)
-		var hop := sin(PI * minf(_hit_age / BANANA_HOP_TIME, 1.0)) * BANANA_HOP / scale.y
-		return [0.05 * lean, _hit_side * TAU * BANANA_SPIN_TURNS * sin(u * PI * 0.5), -_hit_side * 0.12 * lean,
+		var hop := sin(PI * minf(_hit_age / _hit_spin.w, 1.0)) * _hit_spin.z / scale.y
+		return [0.05 * lean, _hit_side * TAU * _hit_spin.y * sin(u * PI * 0.5), -_hit_side * 0.12 * lean,
 			hop, -0.12 * lean, _hit_side * 0.2 * lean]
 	var air := _hit_launch.x
 	if _hit_age < air:
@@ -2534,7 +2537,7 @@ func _hit_pose() -> Array:
 
 func _hit_road_load() -> float:
 	if _hit_launch == Vector4.ZERO:
-		return smoothstep(0.6, 1.0, _hit_age / BANANA_SPIN_TIME)
+		return smoothstep(0.6, 1.0, _hit_age / _hit_spin.x)
 	return smoothstep(0.5, 1.0, (_hit_age - _hit_launch.x) / HIT_LAND_TIME)
 
 
@@ -2552,7 +2555,7 @@ func _hit_squash() -> float:
 func _hit_flail() -> float:
 	if _hit_kind < 0:
 		return 0.0
-	var end := _hit_launch.x + HIT_LAND_TIME * 0.5 if _hit_launch != Vector4.ZERO else BANANA_SPIN_TIME * 0.85
+	var end := _hit_launch.x + HIT_LAND_TIME * 0.5 if _hit_launch != Vector4.ZERO else _hit_spin.x * 0.85
 	return smoothstep(0.0, 0.08, _hit_age) * (1.0 - smoothstep(end - 0.22, end, _hit_age))
 
 
@@ -2720,8 +2723,9 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 		effects.x = -signf(_contact_hit.x) * 0.05
 	if moving and grounded and wall_impact == 0.0 and _shoulder_load > 0.2 and age < 0.085:
 		effects.y = absf(_contact_hit.x) * _contact_hit.z
-	# A banana spin smokes the tyres through its fast turns.
-	var smoke := burnout or (moving and grounded and reacting and _hit_launch == Vector4.ZERO and _hit_age < 0.75)
+	# A spin-out smokes the tyres through its fast turns.
+	var smoke := burnout or (moving and grounded and reacting and _hit_launch == Vector4.ZERO
+		and _hit_age < _hit_spin.x * 0.83)
 	_skids.drive(dt, skid_ground, moving and grounded and drifting and absf(speed) > 6.0 and _drift_hop <= 0.0,
 		_drift_tier, spark_tint, effects if moving and grounded else Vector3.ZERO, smoke, boosting)
 
