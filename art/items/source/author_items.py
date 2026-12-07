@@ -5,7 +5,8 @@ outlines and conforming decals. Each prop exports as a single mesh with one
 colour attribute and no material, so the game draws it in one call with the
 shared item finish (racing/item_finish.gdshader). Vertex alpha encodes the
 finish: 1.0 gloss, 0.9 lit gloss, 0.8 satin, 0.6 matte, 0.4 metal and 0.2 glow.
-The designs carry no faces or character features.
+The designs carry no faces or character features, apart from the Track Hound's
+lamp eyes.
 
 Geometry is written in Godot space (x right, y up, +z is the face that looks at
 the player) and converted to Blender's z-up space on export.
@@ -938,66 +939,127 @@ def boomerang():
                 cap1=1.0, section=(0.42, 1.0), up=(0.0, 1.0, 0.0))
 
 
-def piranha_plant():
-    """An original snapping planter: a spined trap head on a potted stem."""
-    pot = paint("#c96a3d", SATIN)
-    band = paint("#f2e4c6", SATIN)
-    soil = paint("#3b2716", MATTE)
-    green = paint("#3cb14c", GLOSS)
-    inner_c = paint("#ec4a5c", GLOSS)
-    deep = paint("#b0233b", SATIN)
-    lip_c = paint("#c9ef8c", GLOSS)
-    spine_c = paint("#e6f8b5", GLOSS)
-    profile = [(0.0, -0.44), (0.19, -0.44), (0.215, -0.43), (0.235, -0.39), (0.255, -0.30), (0.272, -0.215),
-               (0.30, -0.205), (0.322, -0.19), (0.33, -0.16), (0.326, -0.125), (0.31, -0.11), (0.285, -0.106),
-               (0.27, -0.112), (0.262, -0.13), (0.0, -0.13)]
+# The Track Hound's jaw hinge in the head's space. racing/item_model.gd JAW_HINGE must match.
+HOUND_HINGE = (0.0, -0.06, 0.16)
 
-    def pot_paint(p, key, a):
-        i = key[0]
-        if i >= 13:
-            return soil
-        if 5 <= i:
-            return band
-        return pot
 
-    m = lathe(profile, pot_paint, 32)
-    stem_pts = catmull([(0.0, -0.13, 0.0), (0.0, -0.02, 0.02), (0.0, 0.10, -0.02)], 4)
-    m.extend(tube(stem_pts, [0.05] * len(stem_pts), green, sides=10, cap0=None, cap1=None))
-    for side, yaw in ((-1.0, 35.0), (1.0, -35.0)):
-        lf = leaf(0.27, 0.15, green)
-        if side < 0:
-            lf = lf.transformed(S(-1.0, 1.0, 1.0))
-        m.extend(lf.transformed(T(side * 0.03, -0.12, 0.02) @ R('Y', yaw) @ R('Z', side * 10.0) @ R('X', -70.0)))
+def _hound_paints():
+    return {
+        "brass": paint("#d39a1c", METAL), "deep": paint("#9c6d14", METAL), "light": paint("#f2cc5a", METAL),
+        "black": paint("#1c1d24", GLOSS), "bellows": paint("#26272e", SATIN), "mouth": paint("#2a1418", SATIN),
+        "tooth": paint("#f3efe2", SATIN), "tongue": paint("#e5485a", GLOSS), "lamp": paint("#59f3ff", GLOW),
+    }
 
-    lobe_profile = [(0.0, 0.10), (0.10, 0.093), (0.17, 0.072), (0.22, 0.042), (0.25, 0.012), (0.262, -0.004),
-                    (0.272, -0.006), (0.282, 0.008), (0.288, 0.04), (0.27, 0.09), (0.225, 0.14), (0.15, 0.175),
-                    (0.07, 0.19), (0.0, 0.194)]
 
-    def lobe_paint(p, key, a):
-        i = key[0]
-        if i < 2:
-            return deep
-        if i < 5:
-            return inner_c
-        if i < 7:
-            return lip_c
-        return green
+def _hound_tooth_spots(offset):
+    """(x, z) spots 0.065 m apart along the U of the mouth, in the head's space, with one at the front centre.
+    offset shifts the row by a fraction of a spacing, so the lower teeth fall between the upper ones."""
+    zb, zf, w, spacing = 0.22, 0.47, 0.064, 0.065
+    straight = zf - w - zb
+    total = 2.0 * straight + math.pi * w
+    spots = []
+    for n in range(-6, 7):
+        t = total * 0.5 + (n + offset) * spacing
+        if t < 0.012 or t > total - 0.012:
+            continue
+        if t < straight:
+            spots.append((-w, zb + t))
+        elif t > total - straight:
+            spots.append((w, zb + total - t))
+        else:
+            phi = (t - straight) / w
+            spots.append((-w * math.cos(phi), zf - w + w * math.sin(phi)))
+    return spots
 
-    spine = lathe([(0.0, 0.0), (0.016, 0.0), (0.011, 0.035), (0.005, 0.07), (0.0, 0.08)], spine_c, 8)
-    hinge = Vector((0.0, 0.0, -0.24))
-    head = Mesh()
-    for upper, open_deg in ((True, 24.0), (False, 16.0)):
-        lobe = lathe(lobe_profile, lobe_paint, 36)
-        for k in range(9):
-            a = math.radians(-120.0 + 30.0 * k)
-            base = Vector((0.276 * math.sin(a), 0.0, 0.276 * math.cos(a)))
-            lobe.extend(spine.transformed(T(*base) @ aim((math.sin(a) * 0.55, -1.0, math.cos(a) * 0.55))))
-        lobe = lobe.transformed(S(1.0, 0.8, 1.0))
-        if not upper:
-            lobe = lobe.transformed(S(1.0, -1.0, 1.0))
-        angle = -open_deg if upper else open_deg
-        head.extend(lobe.transformed(T(*hinge) @ R('X', angle) @ T(*(-hinge))))
-    m.extend(head.transformed(T(0.0, 0.25, 0.04)))
+
+def _hound_tooth(root, tip, spec):
+    """A squared-off gear tooth."""
+    return tube([root, tip], [0.021, 0.012], spec, sides=8, up=(0.0, 0.0, 1.0), cap0=0.0, cap1=0.0,
+                ridges=(4, -0.12))
+
+
+def hound():
+    """The Track Hound: an original clockwork hound's head on a bellows neck, with lamp eyes and alert ears.
+
+    Its pivot is the base of the neck, the lowest point of the mesh, where the head sits on the bumper. The lower
+    jaw is the separate hound_jaw prop, which the game swings open about HOUND_HINGE.
+    """
+    c = _hound_paints()
+    flange = [(0.0, -0.46), (0.15, -0.46), (0.168, -0.454), (0.176, -0.44), (0.174, -0.425), (0.16, -0.415),
+              (0.118, -0.41)]
+    folds = [(0.115 - 0.009 * math.cos(math.tau * 6.0 * k / 24.0), -0.405 + 0.275 * k / 24.0) for k in range(25)]
+    neck = flange + folds + [(0.10, -0.12), (0.10, 0.04), (0.0, 0.06)]
+    m = lathe(neck, lambda p, key, a: c["brass"] if key[0] < len(flange) - 1 else c["bellows"], 20)
+    # A glowing collar rings the top of the neck, so the hound reads from behind as well as from the front.
+    m.extend(torus((0.0, -0.115, 0.0), 0.112, 0.022, c["lamp"], R('X', 90.0), 24, 8))
+    segments = 28
+
+    def crest(p, key, a):
+        # A black crest runs over the top of the head from front to back.
+        return c["black"] if key[1] in (segments // 2 - 1, segments // 2) and 2 <= key[0] <= 12 else c["brass"]
+
+    cranium = ellipsoid((0.0, 0.12, 0.08), (0.21, 0.20, 0.19), crest, segments, 14, R('X', 90.0))
+    m.extend(cranium)
+    tree = cranium.bvh()
+
+    def snout_paint(p, key, a):
+        return c["mouth"] if p.y < -0.032 and abs(p.z) < 0.055 else c["brass"]
+
+    snout_shape = rounded_polygon([(0.12, 0.13), (0.30, 0.112), (0.47, 0.09), (0.535, 0.04), (0.515, -0.04),
+                                   (0.30, -0.048), (0.12, -0.048)], [0.0, 0.08, 0.05, 0.04, 0.025, 0.04, 0.0])
+    snout = inflate(snout_shape, 0.105, 0.06, snout_paint, spacing=0.03,
+                    warp=lambda x, y, h: (x, y, h * (1.0 - 0.2 * smooth(0.25, 0.53, x))))
+    m.extend(snout.transformed(R('Y', -90.0)))
+    m.extend(ellipsoid((0.0, 0.075, 0.512), (0.055, 0.04, 0.036), c["black"], 16, 8))
+    for side in (-1.0, 1.0):
+        loc, nor = surface_point(cranium, (0.0, 0.12, 0.08), (side * 0.6, 0.36, 0.75), tree)
+        look = (Vector(nor).normalized() + Vector((0.0, 0.0, 1.0))).normalized()
+        m.extend(torus(tuple(loc + look * 0.004), 0.05, 0.017, c["black"], aim(look) @ R('X', -90.0), 18, 6))
+        m.extend(ellipsoid(tuple(loc + look * 0.01), (0.042, 0.022, 0.042), c["lamp"], 14, 6, aim(look)))
+    ear_shape = rounded_polygon([(-0.085, 0.0), (0.085, 0.0), (0.0, 0.26)], [0.025, 0.025, 0.02])
+    plate_shape = rounded_polygon([(-0.05, 0.03), (0.05, 0.03), (0.0, 0.20)], [0.015, 0.015, 0.012])
+    for side in (-1.0, 1.0):
+        ear = inflate(ear_shape, 0.026, 0.03, lambda p, key, a: c["brass"] if a < 0.3 else c["black"], spacing=0.024)
+        ear.extend(inflate(plate_shape, 0.012, 0.012, c["brass"], spacing=0.02).transformed(T(0.0, 0.0, 0.02)))
+        m.extend(ear.transformed(T(side * 0.115, 0.245, 0.03) @ R('Y', side * 15.0) @ R('Z', -side * 14.0)
+                                 @ R('X', -10.0)))
+    hx, hy, hz = HOUND_HINGE
+    for side in (-1.0, 1.0):
+        # Hubs at the hinge hold the jaw, with a bright bolt in each.
+        m.extend(tube([(side * 0.07, hy, hz), (side * 0.11, hy, hz)], [0.056, 0.056], c["deep"], sides=16,
+                      cap0=None, cap1=0.3, cap_rings=3))
+        m.extend(ellipsoid((side * 0.127, hy, hz), (0.024, 0.012, 0.024), c["light"], 10, 5, R('Z', 90.0)))
+    for x, z in _hound_tooth_spots(0.0):
+        bottom = -0.048 + 0.008 * smooth(0.30, 0.515, z)
+        m.extend(_hound_tooth((x, bottom + 0.03, z), (x, bottom - 0.04, z), c["tooth"]))
+    return m
+
+
+def hound_jaw():
+    """The Track Hound's lower jaw, with its origin on the hinge, interlocking teeth and a tongue."""
+    c = _hound_paints()
+
+    def top(s):
+        # The jaw's upper edge, which meets the snout when it shuts.
+        if s < 0.20:
+            return 0.012 - 0.024 * (s + 0.02) / 0.22
+        return -0.012 - 0.006 * (s - 0.20) / 0.145
+
+    def jaw_paint(p, key, a):
+        return c["mouth"] if p.y > top(p.x) - 0.014 and abs(p.z) < 0.05 else c["brass"]
+
+    shape = rounded_polygon([(-0.02, 0.012), (0.20, -0.012), (0.345, -0.018), (0.365, -0.06), (0.33, -0.105),
+                             (0.16, -0.095), (0.03, -0.055)], [0.02, 0.05, 0.025, 0.03, 0.03, 0.06, 0.03])
+    jaw = inflate(shape, 0.092, 0.045, jaw_paint, spacing=0.028,
+                  warp=lambda x, y, h: (x, y, h * (1.0 - 0.16 * smooth(0.1, 0.36, x))))
+    m = jaw.transformed(R('Y', -90.0))
+    m.extend(ellipsoid((0.0, -0.012, 0.19), (0.045, 0.02, 0.10), c["tongue"], 16, 8))
+    # The knuckle turns inside the head's hubs, so no gap opens behind the jaw as it drops.
+    m.extend(tube([(-0.075, 0.0, 0.0), (0.075, 0.0, 0.0)], [0.042, 0.042], c["deep"], sides=16, cap0=0.4, cap1=0.4))
+    for x, z in _hound_tooth_spots(0.5):
+        s = z - HOUND_HINGE[2]
+        edge = top(s)
+        m.extend(_hound_tooth((x, edge - 0.04, s), (x, edge + 0.034, s), c["tooth"]))
     return m
 
 
@@ -1158,7 +1220,8 @@ PROPS = {
     "fire_flower": fire_flower,
     "boomerang_flower": boomerang_flower,
     "boomerang": boomerang,
-    "piranha_plant": piranha_plant,
+    "hound": hound,
+    "hound_jaw": hound_jaw,
     "super_horn": super_horn,
     "crazy_eight": crazy_eight,
     "coin": coin,
