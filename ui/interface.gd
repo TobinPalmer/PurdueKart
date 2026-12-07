@@ -1655,6 +1655,22 @@ func update_hud(player: int, lap: int, _speed: float, place: int, item: String, 
 	_update_items(fields, item, charges, item_use_time, reserve_item)
 
 
+## Seconds the page curtain takes to fade when a page opens (the reveal tween in _clear).
+const CURTAIN_FADE := 0.36
+## Curtain opacity below which the race view counts as clear.
+const CURTAIN_CLEAR := 0.05
+
+
+## How long a countdown digit should wait so it pops in over a clear view rather than under
+## the page curtain. Zero once the curtain is gone, so only the first digit ever waits.
+func _curtain_delay() -> float:
+	if not is_instance_valid(_curtain) or not _curtain.visible:
+		return 0.0
+	# The curtain eases out cubically, so its opacity is (1 - t / CURTAIN_FADE)^3.
+	var left := pow(clampf(_curtain.modulate.a, 0.0, 1.0), 1.0 / 3.0) - pow(CURTAIN_CLEAR, 1.0 / 3.0)
+	return clampf(left * CURTAIN_FADE, 0.0, CURTAIN_FADE)
+
+
 ## Per-player announcements. The race shows most events through the HUD itself, so only these
 ## kinds have a banner: the countdown, GO!, FINAL LAP, FINISH!, the host pause and short notes.
 func announce(screen: int, kind: int, value := "") -> void:
@@ -1665,6 +1681,8 @@ func announce(screen: int, kind: int, value := "") -> void:
 	match kind:
 		Announcement.NONE:
 			message.clear_banner()
+		Announcement.COUNT:
+			message.show_banner(kind, value, _curtain_delay())
 		Announcement.GO:
 			message.show_banner(kind, "GO!" if value.is_empty() else value)
 			_reveal_hud(fields)

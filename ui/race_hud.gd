@@ -1161,8 +1161,14 @@ class RaceBanner extends HudWidget:
 	const COUNT_SETTLE := 0.06
 	const COUNT_HOLD := 0.6
 	const COUNT_EXIT := 0.15
+	## The shortest hold left for a digit that waited for the page curtain.
+	const COUNT_MIN_HOLD := 0.3
 	const GO_TIME := 0.7
 	const GO_FADE := 0.45
+	## GO! slams up to full size first, then keeps zooming out while it fades.
+	const GO_POP := 0.1
+	const GO_START := 0.55
+	const GO_PEAK := 1.3
 	const LAP_IN := 0.28
 	const LAP_HOLD := 1.2
 	const LAP_OUT := 0.22
@@ -1180,8 +1186,10 @@ class RaceBanner extends HudWidget:
 	## The text currently announced, or empty.
 	var text := ""
 	var kind := Kind.NONE
+	## Seconds into the announcement. Negative while it waits to appear.
 	var _time := 0.0
 	var _leaving := -1.0
+	var _hold := COUNT_HOLD
 	var _pixels := 200
 	var _width := 0.0
 	var _gradient := Ink.gradient_material(Color.WHITE, Color.WHITE)
@@ -1225,7 +1233,9 @@ class RaceBanner extends HudWidget:
 
 	## Announce something. Repeating the current announcement does nothing, and a
 	## lesser announcement waits out a greater one: a note never covers FINISH!.
-	func show_banner(next: Kind, value := "") -> void:
+	## A delay holds the visual back (the text and kind change at once); a countdown
+	## digit shortens its hold by the same amount so it still leaves before the next.
+	func show_banner(next: Kind, value := "", delay := 0.0) -> void:
 		if next == Kind.NONE:
 			clear_banner()
 			return
@@ -1235,13 +1245,16 @@ class RaceBanner extends HudWidget:
 			return
 		kind = next
 		text = value
-		_time = 0.0
+		delay = maxf(delay, 0.0)
+		_time = -delay
+		_hold = maxf(COUNT_HOLD - delay, COUNT_MIN_HOLD)
 		_leaving = -1.0
 		match kind:
 			Kind.COUNT:
 				_pixels = 170 if compact else 340
 			Kind.GO:
-				_pixels = 125 if compact else 250
+				# Wider than a digit at 300 px and zooming to 390 px, so GO! out-sizes the count.
+				_pixels = 150 if compact else 300
 			Kind.FINAL_LAP:
 				_pixels = 46 if compact else 72
 			Kind.FINISH:
@@ -1297,7 +1310,7 @@ class RaceBanner extends HudWidget:
 	func _length() -> float:
 		match kind:
 			Kind.COUNT:
-				return COUNT_POP + COUNT_SETTLE + COUNT_HOLD + COUNT_EXIT
+				return COUNT_POP + COUNT_SETTLE + _hold + COUNT_EXIT
 			Kind.GO:
 				return GO_TIME
 			Kind.FINAL_LAP:
@@ -1324,7 +1337,7 @@ class RaceBanner extends HudWidget:
 		queue_redraw()
 
 	func _draw() -> void:
-		if kind == Kind.NONE:
+		if kind == Kind.NONE or _time < 0.0:
 			return
 		var display := _display_font()
 		if display == null:
@@ -1376,8 +1389,8 @@ class RaceBanner extends HudWidget:
 			grow = lerpf(0.0, 1.15, Ink.ease_back(t / COUNT_POP))
 		elif t < COUNT_POP + COUNT_SETTLE:
 			grow = lerpf(1.15, 1.0, Ink.ease_out((t - COUNT_POP) / COUNT_SETTLE))
-		elif t >= COUNT_POP + COUNT_SETTLE + COUNT_HOLD:
-			var u := Ink.ease_in((t - COUNT_POP - COUNT_SETTLE - COUNT_HOLD) / COUNT_EXIT)
+		elif t >= COUNT_POP + COUNT_SETTLE + _hold:
+			var u := Ink.ease_in((t - COUNT_POP - COUNT_SETTLE - _hold) / COUNT_EXIT)
 			grow = lerpf(1.0, 0.6, u)
 			alpha *= 1.0 - u
 		var k := _pixels / 340.0
@@ -1386,7 +1399,9 @@ class RaceBanner extends HudWidget:
 
 	func _draw_go(display: Font, exit: float) -> void:
 		var u := _time / GO_TIME
-		var grow := lerpf(0.6, 1.3, Ink.ease_out(u))
+		var grow := lerpf(GO_START, 1.0, Ink.ease_back(_time / GO_POP))
+		if _time >= GO_POP:
+			grow = lerpf(1.0, GO_PEAK, Ink.ease_out((_time - GO_POP) / (GO_TIME - GO_POP)))
 		var alpha := (1.0 - smoothstep(GO_TIME - GO_FADE, GO_TIME, _time)) * exit
 		var center := size * Vector2(0.5, 0.4)
 		var k := _pixels / 250.0
