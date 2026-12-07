@@ -33,7 +33,7 @@ const FEATURED_COURSE_START := CourseCatalog.FEATURED_COURSE_START
 const FEATURED_ACCENTS := [Color("#e7bc81"), Color("#a7b8d8"), Color("#78c5bf")]
 const FOLIAGE_SHADER := preload("res://map/foliage_cards.gdshader")
 const STEAM_GANTRY := Vector2(56, 0)
-const FOUNTAIN_GARDEN := Vector2(48, -16.5)
+const FOUNTAIN_GARDEN := Vector2(54, 20.0)
 const UNION_GATEWAY := Vector2(24, 0)
 const FLIGHT_HALL := Vector2(70, -14.5)
 # Approach cues and exhibit sites at the garden bend and exposition turn.
