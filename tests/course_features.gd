@@ -123,7 +123,7 @@ func check_pickup_stations(game: Node) -> void:
 	var previous := 0.0
 	for i in kart.pickup_fractions.size():
 		var distance: float = kart.pickup_fractions[i] * length
-		var marker := game.pads.get_child(i * 3 + 1) as Node3D
+		var marker := game.pads.get_child(i) as Node3D
 		check(distance - previous >= (60.0 if i == 0 else 30.0),
 			"Pickup stations leave room off the grid and between rows")
 		check(marker.position.is_equal_approx(kart.sample_route(distance)),

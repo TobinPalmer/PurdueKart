@@ -7,6 +7,7 @@ const ItemFinish := preload("res://racing/item_finish.gd")
 const Role = preload("res://racing/item_catalog.gd").Role
 const GHOST_SHADER := preload("res://racing/item_ghost.gdshader")
 const SPARK_SHADER := preload("res://racing/item_spark.gdshader")
+const SHADOW_SHADER := preload("res://racing/item_shadow.gdshader")
 const PROPS := {
 	Role.BOOST: &"mushroom",
 	Role.BOOST_RELAY: &"mushroom_golden",
@@ -37,6 +38,7 @@ const FUSE_TIP := Vector3(0.10, 0.525, -0.02)
 static var _meshes: Dictionary[StringName, Mesh] = {}
 static var _materials: Dictionary[StringName, Material] = {}
 static var _quad: QuadMesh
+static var _shadow_plane: PlaneMesh
 
 
 static func mount(parent: Node3D, role: int, at: Vector3 = Vector3.ZERO, size := 1.0, projectile := false) -> Node3D:
@@ -73,6 +75,24 @@ static func mount(parent: Node3D, role: int, at: Vector3 = Vector3.ZERO, size :=
 				mini.position = Vector3(cos(angle) * 0.36, sin(angle) * 0.36, 0.0)
 				mini.scale = Vector3.ONE * 0.24
 	return model
+
+
+## A soft round contact shadow on the road, twice the radius across, for items that sit on or above it.
+static func mount_shadow(parent: Node3D, radius: float, at := Vector3(0.0, 0.03, 0.0)) -> MeshInstance3D:
+	if _shadow_plane == null:
+		_shadow_plane = PlaneMesh.new()
+		_shadow_plane.size = Vector2(2.0, 2.0)
+	var shadow := MeshInstance3D.new()
+	shadow.name = &"Shadow"
+	shadow.mesh = _shadow_plane
+	shadow.position = at
+	shadow.scale = Vector3.ONE * radius
+	shadow.material_override = _material(&"shadow")
+	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Glass and glows above the shadow draw after it.
+	shadow.sorting_offset = -1.0
+	parent.add_child(shadow)
+	return shadow
 
 
 static func prop_mesh(slug: StringName) -> Mesh:
@@ -131,6 +151,9 @@ static func _material(finish: StringName) -> Material:
 		&"fuse":
 			material = ShaderMaterial.new()
 			material.shader = SPARK_SHADER
+		&"shadow":
+			material = ShaderMaterial.new()
+			material.shader = SHADOW_SHADER
 		&"halo":
 			material = ShaderMaterial.new()
 			material.shader = SPARK_SHADER
