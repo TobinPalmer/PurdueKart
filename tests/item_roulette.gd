@@ -2,7 +2,8 @@ extends SceneTree
 
 ## Run with godot --headless --path . --script tests/item_roulette.gd.
 ## An item box's prize can't be used, thrown or trailed until its roulette lands. Presses during the reel are
-## dropped, a button held as it lands only trails the item, and the reserve stepping up is ready at once.
+## dropped, a button held as it lands trails a trailable item until it is let go, and the reserve stepping up is
+## ready at once.
 
 const STEP := 1.0 / 60.0
 const Kart := preload("res://racing/kart.gd")
@@ -139,13 +140,23 @@ func _check_race_loop() -> void:
 		"A hold that lasts until the roulette lands trails the item without using it")
 	_key(KEY_U, false)
 	game._physics_process(STEP)
-	_check(not player.item_trailed and _uses == 0 and player.item_name == "Marker"
-		and game.item_field.presentation_snapshot().is_empty(),
-		"Letting go of a hold from the roulette keeps the item in hand")
+	_check(not player.item_trailed and _uses == 1 and player.item_name.is_empty()
+		and not game.item_field.presentation_snapshot().is_empty(),
+		"Letting go of a hold from the roulette throws the trailed item, as from any trail")
+
+	_ready_player(game)
+	_box_item(player, "Turbo")
+	_key(KEY_U, true)
+	_frames(game, reel + 1)
+	_check(_uses == 0 and player.item_name == "Turbo" and not player.item_trailed and player.boost_time == 0.0,
+		"A hold through the roulette doesn't use an item that can't trail")
+	_key(KEY_U, false)
+	game._physics_process(STEP)
+	_check(_uses == 0 and player.item_name == "Turbo", "Letting go of that hold doesn't use it either")
 	_tap(KEY_U)
 	game._physics_process(STEP)
-	_check(_uses == 1 and player.item_name.is_empty() and not game.item_field.presentation_snapshot().is_empty(),
-		"A fresh press after the roulette uses the trailable item")
+	_check(_uses == 1 and player.item_name.is_empty() and player.boost_time > 0.0,
+		"A fresh press uses the item that couldn't trail")
 
 	_ready_player(game)
 	_box_item(player, "Marker")
