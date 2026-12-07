@@ -1912,8 +1912,25 @@ func _menu() -> void:
 	menu_requested.emit()
 
 
-func show_results(lines: Array) -> void:
-	_show_results(lines, "RACE RESULTS")
+## Shown instead of a time for a driver who has not covered enough of the course to project one.
+const NO_TIME := "--:--.---"
+const ResultsBoard := preload("res://ui/results_board.gd")
+## The results rows fill a column on the right of the 1280x720 frame; the local
+## places show large on the left, over the race that keeps running behind.
+const RESULTS_COLUMN := Vector2(700, 528)
+const RESULTS_ROW_TOP := 108.0
+const RESULTS_ROW_SPACE := 496.0
+const RESULTS_ROW_STEP := 42.0
+const RESULTS_ROW_HEIGHT := 38.0
+const RESULTS_BAR := Rect2(52, 636, 1176, 52)
+const RESULTS_AHEAD := Color("#4cb4ff")
+const RESULTS_BEHIND := Color("#ff5a5a")
+
+
+## Race results. Each row is a dictionary with any of: place, name, value, player,
+## tint, local, muted, tag, detail, tone and screen. "NAME     VALUE" strings still work.
+func show_results(rows: Array) -> void:
+	_show_results(rows, "RACE RESULTS  ·  %dcc" % _race_cc, _results_course(), "RACE AGAIN  →")
 
 static func format_trial_delta(delta: float) -> String:
 	if absf(delta) < 0.005:
@@ -1927,12 +1944,12 @@ func show_trial_split(delta: float) -> void:
 	_hud[0].time.show_split(format_trial_delta(delta), delta < 0.005)
 
 
-func show_trial_results(lines: Array) -> void:
-	_show_results(lines, "TIME TRIAL")
+func show_trial_results(rows: Array) -> void:
+	_show_results(rows, "TIME TRIAL  ·  %dcc" % _race_cc, _results_course(), "RACE AGAIN  →", true)
 
 
-func show_battle_results(lines: Array, title: String) -> void:
-	_show_results(lines, title.to_upper(), BattleArena.TITLE.to_upper(), "PLAY AGAIN")
+func show_battle_results(rows: Array, title: String) -> void:
+	_show_results(rows, title.to_upper(), BattleArena.TITLE.to_upper(), "PLAY AGAIN")
 
 func show_grand_prix_clock(player: int, remaining: int) -> void:
 	if player < 0 or player >= _hud.size():
@@ -1998,104 +2015,473 @@ func _build_grand_prix_spectator(screen: int, origin: Vector2, tint: Color) -> D
 
 
 func show_championship_results(entries: Array[Dictionary], round_number: int, round_count: int,
-		next_course: String, tie_note: String) -> void:
+		next_course: String, tie_note: String, cup_title := "") -> void:
 	var final := next_course.is_empty()
-	_clear("results")
-	_box(_content, Rect2(47, 228, 1186, 329), GLASS, FRAME)
-	if final:
+	var handoff := _open_results_page()
+	var tag := "FINAL STANDINGS" if final else "RACE %d OF %d" % [round_number, round_count]
+	if not final and not _results_course().is_empty():
+		tag += "  ·  " + _results_course()
+	_results_header(ResultsBoard.HeaderPlate.Kind.CUP, tag, cup_title if not cup_title.is_empty() else "GRAND PRIX")
+	var count := entries.size()
+	var step := _results_step(count)
+	var height := _results_row_height(step)
+	# The board opens in this race's finishing order with the totals from before it,
+	# adds each driver's points, counts the totals up and then slides the field into
+	# the new standings.
+	var opening: Array = range(count)
+	opening.sort_custom(func(a: int, b: int) -> bool:
+		var first := int(entries[a].get("round_place", a + 1))
+		var second := int(entries[b].get("round_place", b + 1))
+		return first < second if first != second else a < b)
+	var start_slot := PackedInt32Array()
+	start_slot.resize(count)
+	for slot in count:
+		start_slot[opening[slot]] = slot
+	for slot in count:
+		var numeral := _results_numeral(slot + 1, _results_top(slot, step), height)
+		_results_slide_in(numeral, 0.25 + 0.04 * slot)
+		# Once the field has re-sorted, each numeral shows the standing at its slot.
+		var standing := int(entries[slot].get("rank", slot + 1))
+		if standing != slot + 1:
+			numeral.create_tween().tween_callback(numeral.set_place.bind(standing)).set_delay(2.55)
+	var locals: Array[Dictionary] = []
+	for index in count:
+		var entry := entries[index]
+		var points := int(entry.get("points", 0))
+		var gained := int(entry.get("round_points", 0))
+		var row := {"name": str(entry.get("name", entry.get("driver", ""))), "player": entry.get("player", -1),
+			"local": entry.get("local", false), "detail": str(entry.get("finish", "")),
+			"value": str(points - gained), "tag": "+%d" % gained if gained > 0 else ""}
+		if entry.has("tint"):
+			row.tint = entry.tint
+		if row.local:
+			locals.append({"place": entry.get("round_place", 0), "value": entry.get("finish", ""),
+				"screen": entry.get("screen", locals.size()), "player": entry.get("player", -1)})
+		var slot := start_slot[index]
+		var parts := _results_row(row, _results_top(slot, step), height)
+		var plate: ResultsBoard.RowPlate = parts.plate
+		var total: Label = parts.value
+		var pill: Control = parts.tag
+		total.custom_minimum_size.x = 64.0
+		_results_slide_in(plate, 0.25 + 0.04 * slot)
+		var tween := plate.create_tween().set_parallel()
+		if pill:
+			pill.modulate.a = 0.0
+			pill.scale = Vector2.ONE * 0.4
+			pill.resized.connect(func() -> void: pill.pivot_offset = pill.size * 0.5)
+			tween.tween_property(pill, "modulate:a", 1.0, 0.12).set_delay(1.1 + 0.03 * slot)
+			tween.tween_property(pill, "scale", Vector2.ONE, 0.32).set_delay(1.1 + 0.03 * slot) \
+				.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+			tween.tween_property(pill, "modulate:a", 0.0, 0.25).set_delay(2.4)
+		tween.tween_method(func(value: float) -> void: total.text = str(roundi(value)),
+			float(points - gained), float(points), 0.7).set_delay(1.45 + 0.03 * slot) \
+			.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		if slot != index:
+			# Drivers moving up pass over the ones dropping back.
+			plate.z_index = 1 if index < slot else 0
+			tween.tween_property(plate, "position:y", _results_top(index, step), 0.45).set_delay(2.4) \
+				.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	if final and count > 0:
+		_results_champion(entries[0], tie_note)
 		_effects(_content, Rect2(Vector2.ZERO, SIZE)).celebrate()
-	_logo(_content, 53, 37)
-	_text(_content, "CAMPUS CIRCUIT", Rect2(92, 29, 420, 32), 17, GOLD, _label_font)
-	_track_band(_content, Rect2(53, 74, 416, 8))
-	_text(_content, "GRAND PRIX", Rect2(53, 84, 1174, 102), 79, GOLD, _heading_font)
-	var subtitle := "CHAMPION · %s" % entries[0].driver if final else "RACE %d OF %d · %s" % [round_number, round_count, _titles[_track]]
-	_text(_content, subtitle, Rect2(63, 185, 1154, 41), 27, PAPER, _heading_font)
-	_text(_content, "DRIVER", Rect2(80, 244, 320, 24), 16, MUTED, _label_font)
-	_text(_content, "LAST FINISH" if final else "FINISH", Rect2(546, 244, 200, 24), 16, MUTED, _label_font)
-	if final:
-		_text(_content, "RACE 1 PTS" if round_count == 2 else "EARLIER PTS", Rect2(756, 244, 135, 24), 16, MUTED, _label_font)
-	_text(_content, "RACE %d PTS" % round_number, Rect2(896, 244, 140, 24), 16, MUTED, _label_font)
-	_text(_content, "TOTAL PTS", Rect2(1045, 244, 152, 24), 16, MUTED, _label_font)
-	var row_step := minf(46.0, 276.0 / entries.size())
-	var row_height := row_step - 2.0
-	var driver_size := 18 if entries.size() > 6 else 22
-	var value_size := 16 if entries.size() > 6 else 19
-	for i in entries.size():
-		var entry := entries[i]
-		var y := 273 + i * row_step
-		var row := _box(_content, Rect2(61, y, 1158, row_height), Color("#4e4126") if i == 0 else PANEL)
-		var tint := GOLD if i == 0 else PAPER
-		_rect(row, Rect2(8, 6, 3, row_height - 12), GOLD if i == 0 else FRAME)
-		_text(row, "%d.   %s" % [entry.rank, entry.driver], Rect2(19, 0, 515, row_height), driver_size, tint, _heading_font)
-		_text(row, "#%d   %s" % [entry.round_place, entry.finish], Rect2(485, 0, 200, row_height), value_size, PAPER, _label_font)
-		if final:
-			_text(row, str(entry.points - entry.round_points), Rect2(695, 0, 119, row_height), value_size, PAPER, _label_font)
-		_text(row, "+%d" % entry.round_points, Rect2(835, 0, 140, row_height), value_size, PAPER, _label_font)
-		_text(row, str(entry.points), Rect2(984, 0, 146, row_height), value_size, tint, _heading_font)
+	else:
+		# Two-player standings show one race view, so there is no split to mark.
+		_results_places(locals, handoff, false)
 	if not final:
-		_text(_content, "NEXT  ·  %s" % next_course, Rect2(62, 566, 1157, 30), 19, GOLD, _label_font)
-	elif not tie_note.is_empty():
-		_text(_content, tie_note, Rect2(62, 566, 1157, 30), 19, GOLD, _label_font)
-	var menu := _button(_content, "MAIN MENU", Rect2(734, 610, 244, 58), _menu)
+		var next := _results_label(_content, "NEXT  ·  %s" % next_course.to_upper(),
+			Rect2(RESULTS_BAR.position.x, RESULTS_BAR.position.y - 4.0, 440, 30), 18, ResultsBoard.GOLD)
+		next.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		_results_fade_in(next, 0.75)
 	if _local_index == 1:
 		var message := "HOST CAN START A NEW GRAND PRIX" if final else "WAITING FOR THE HOST"
-		_text(_content, message, Rect2(62, 610, 654, 58), 19, MUTED, _label_font)
-		menu.grab_focus()
+		var waiting := _results_label(_content, message, Rect2(RESULTS_BAR.position.x,
+			RESULTS_BAR.position.y + (22.0 if not final else 0.0), 440, 30 if not final else RESULTS_BAR.size.y), 15, MUTED)
+		_results_fade_in(waiting, 0.75)
+		_results_buttons([["MAIN MENU", _menu, true]])
 		return
-	var label := "NEW GRAND PRIX" if final else "NEXT RACE   →"
+	var label := "NEW GRAND PRIX" if final else "NEXT RACE  →"
 	var action := championship_restart_requested.emit if final else championship_advance_requested.emit
-	_button(_content, label, Rect2(61, 610, 338, 58), action, true).grab_focus()
-	_button(_content, "REPLAY ROUND", Rect2(412, 610, 309, 58), _restart)
+	_results_buttons([[label, action, true], ["REPLAY ROUND", _restart, false], ["MAIN MENU", _menu, false]])
 
 
-func _show_results(lines: Array, title: String, subtitle := "",
-		retry_label := "RACE AGAIN   →") -> void:
-	_clear("results")
-	_effects(_content, Rect2(Vector2.ZERO, SIZE)).celebrate()
-	_logo(_content, 53, 37)
-	_text(_content, "CAMPUS CIRCUIT", Rect2(92, 29, 420, 32), 17, GOLD, _label_font)
-	_rect(_content, Rect2(52, 76, 1176, 1), FRAME)
-	var stripes := StripeArtwork.new()
-	stripes.retro = _retro
-	stripes.position = Vector2(1002, 123)
-	stripes.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_content.add_child(stripes)
-	var heading := _text(_content, title, Rect2(52, 96, 1174, 102), 82, GOLD, _heading_font)
-	heading.add_theme_color_override("font_shadow_color", Color("#101f15"))
-	heading.add_theme_constant_override("shadow_offset_y", 4)
-	var course_name := str(_titles[_track]) if not _titles.is_empty() else ""
-	_text(_content, course_name if subtitle.is_empty() else subtitle, Rect2(61, 201, 1160, 40), 26, PAPER)
-	_box(_content, Rect2(52, 253, 1176, 330), Color("#182b23ed"))
-	var results := ScrollContainer.new()
-	results.position = Vector2(64, 265)
-	results.size = Vector2(1152, 306)
-	results.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	results.focus_mode = Control.FOCUS_ALL
-	results.accessibility_name = "Race standings"
-	var rows := VBoxContainer.new()
-	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	rows.add_theme_constant_override("separation", 7)
-	_content.add_child(results)
-	results.add_child(rows)
-	for index in lines.size():
-		var leader := index == 0
-		var height := 57.0 if leader else 45.0
-		var label_color := INK if leader else PAPER
-		var row := _box(rows, Rect2(), MAP_PAPER if leader else PANEL, GOLD if leader else FRAME)
-		row.custom_minimum_size.y = height
-		_rect(row, Rect2(10, 9, 3, height - 18), Color("#c78a2e") if leader else FRAME)
-		var result := str(lines[index]).split("     ", false, 1)
-		var driver := _text(row, result[0] if not result.is_empty() else "",
-			Rect2(24, 0, 647, height), 29 if leader else 24, label_color, _heading_font)
-		driver.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		if result.size() > 1:
-			var record := _text(row, result[1], Rect2(678, 0, 435, height), 20,
-				Color("#624219") if leader and "COURSE BEST" in result[1] else label_color, _label_font)
-			record.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	if _local_index == 1:
-		var menu := _button(_content, "MAIN MENU", Rect2(61, 610, 338, 58), _menu, true)
-		menu.grab_focus()
+func _show_results(rows: Array, tag: String, title: String, retry_label: String, trial := false) -> void:
+	var entries := _results_entries(rows)
+	var handoff := _open_results_page()
+	_results_header(ResultsBoard.HeaderPlate.Kind.RACE, tag, title)
+	var step := _results_step(entries.size())
+	var height := _results_row_height(step)
+	var locals: Array[Dictionary] = []
+	var celebrate := false
+	for index in entries.size():
+		var entry := entries[index]
+		var top := _results_top(index, step)
+		var place := int(entry.get("place", 0))
+		if place > 0:
+			_results_slide_in(_results_numeral(place, top, height), 0.25 + 0.04 * index)
+		_results_slide_in(_results_row(entry, top, height).plate, 0.25 + 0.04 * index)
+		if entry.get("local", false) and not trial:
+			locals.append(entry)
+			celebrate = celebrate or place == 1
+		celebrate = celebrate or (trial and not str(entry.get("tag", "")).is_empty())
+	if trial:
+		_results_trial_time(entries)
 	else:
-		var retry := _button(_content, retry_label, Rect2(61, 610, 338, 58), _restart, true)
-		retry.grab_focus()
-		_button(_content, "MAIN MENU", Rect2(412, 610, 266, 58), _menu)
+		_results_places(locals, handoff)
+	if celebrate:
+		_effects(_content, Rect2(Vector2.ZERO, SIZE)).celebrate()
+	if _local_index == 1:
+		_results_buttons([["MAIN MENU", _menu, true]])
+	else:
+		_results_buttons([[retry_label, _restart, true], ["MAIN MENU", _menu, false]])
+
+
+## Rows as dictionaries; a plain "NAME     VALUE" string becomes a row placed by its order.
+func _results_entries(rows: Array) -> Array[Dictionary]:
+	var entries: Array[Dictionary] = []
+	for index in rows.size():
+		var row: Variant = rows[index]
+		if row is Dictionary:
+			entries.append(row)
+			continue
+		var parts := str(row).split("     ", false, 1)
+		entries.append({"place": index + 1, "name": parts[0].strip_edges() if not parts.is_empty() else "",
+			"value": parts[1].strip_edges() if parts.size() > 1 else ""})
+	return entries
+
+
+func _results_course() -> String:
+	return str(_titles[_track]).to_upper() if _track >= 0 and _track < _titles.size() else ""
+
+
+## Open the results page over the race, which keeps running behind it. Instead of a
+## curtain, the race HUD fades out under a translucent shade. Returns, for each race
+## screen, where its place numeral was and how big, so the board can carry it over.
+func _open_results_page() -> Array[Dictionary]:
+	var handoff: Array[Dictionary] = []
+	var race_layer: Control = null
+	if _page == "race" and is_instance_valid(_content):
+		for fields in _hud:
+			var place: RaceHud.PlaceBadge = fields.place
+			if not place.is_visible_in_tree() or place.place <= 0 or place.modulate.a < 0.05:
+				handoff.append({})
+				continue
+			handoff.append({"center": place.position + place.visual_center() + place.reveal_shift()
+				+ place.spotlight_offset * place.spotlight,
+				"pixels": place.digit_pixels * lerpf(1.0, place.spotlight_scale, place.spotlight),
+				"tint": place.tint, "player_tint": place.player_tint})
+			place.hide()
+		# Keep the race layer out of _clear so it can fade instead of vanishing.
+		race_layer = _content
+		_content = null
+	_clear("results")
+	var background := _content.get_node_or_null("Background")
+	if background:
+		_content.remove_child(background)
+		background.queue_free()
+	if is_instance_valid(_curtain):
+		_curtain.hide()
+		_curtain.queue_free()
+	_curtain = null
+	if race_layer:
+		race_layer.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
+		race_layer.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_DISABLED
+		var retire := race_layer.create_tween()
+		retire.tween_property(race_layer, "modulate:a", 0.0, 0.3).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		retire.tween_callback(race_layer.queue_free)
+	var shade := ResultsBoard.Shade.new()
+	shade.name = "ResultsShade"
+	_skin_hud_widget(shade)
+	_content.add_child(shade)
+	# Oversized, so letterboxed and resized windows stay covered without relayout.
+	shade.cover(Rect2(-SIZE * 2.0, SIZE * 5.0))
+	shade.fade = 0.0
+	shade.create_tween().tween_property(shade, "fade", 1.0, 0.35)
+	return handoff
+
+
+func _results_step(count: int) -> float:
+	return minf(RESULTS_ROW_STEP, RESULTS_ROW_SPACE / maxf(1.0, count))
+
+
+func _results_row_height(step: float) -> float:
+	return minf(RESULTS_ROW_HEIGHT, step - 3.0)
+
+
+func _results_top(slot: int, step: float) -> float:
+	return RESULTS_ROW_TOP + slot * step
+
+
+## A results label in the display face; light text gets a soft drop shadow.
+func _results_label(parent: Control, value: String, bounds: Rect2, pixels: int, color: Color, digits := false) -> Label:
+	var face: Font = _retro_display_font if _retro else (_digits_font if digits else _display_font)
+	var node := _text(parent, value, bounds, pixels, color, face)
+	if color.get_luminance() > 0.5:
+		node.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.55))
+		node.add_theme_constant_override("shadow_offset_x", 1)
+		node.add_theme_constant_override("shadow_offset_y", 2)
+	return node
+
+
+## A small rounded tag such as COURSE BEST or +15.
+func _results_pill(parent: Control, value: String, fill: Color, ink: Color) -> PanelContainer:
+	var pill := PanelContainer.new()
+	pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_install_style(pill, "panel", ResultsBoard.Styles.pill(fill, fill.darkened(0.35)))
+	var label := Label.new()
+	label.text = value
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.add_theme_font_override("font", _retro_display_font if _retro else _display_font)
+	label.add_theme_font_size_override("font_size", 13)
+	label.add_theme_color_override("font_color", ink)
+	pill.add_child(label)
+	parent.add_child(pill)
+	return pill
+
+
+func _results_header(kind: ResultsBoard.HeaderPlate.Kind, tag: String, title: String) -> void:
+	var plate := ResultsBoard.HeaderPlate.new()
+	_skin_hud_widget(plate)
+	plate.position = Vector2(652, 40)
+	plate.size = Vector2(576, 56)
+	_content.add_child(plate)
+	plate.kind = kind
+	var caption := _results_label(_content, tag, Rect2(684, 10, 528, 28), 16, ResultsBoard.GOLD)
+	caption.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	# The title stays a direct child of the page so checks can find it.
+	var heading := _results_label(_content, title, Rect2(684, 40, 500, 56), 30, Color.WHITE)
+	heading.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	heading.add_theme_constant_override("outline_size", 8)
+	heading.add_theme_color_override("font_outline_color",
+		ResultsBoard.CUP_BASE if kind == ResultsBoard.HeaderPlate.Kind.CUP else Color(0, 0, 0, 0.8))
+	for node: CanvasItem in [plate, caption, heading]:
+		_results_fade_in(node, 0.1)
+
+
+func _results_numeral(place: int, top: float, height: float) -> ResultsBoard.RankNumeral:
+	var numeral := ResultsBoard.RankNumeral.new()
+	_skin_hud_widget(numeral)
+	numeral.pixels = roundi(height * 0.8)
+	numeral.position = Vector2(RESULTS_COLUMN.x - 70.0, top - 3.0)
+	numeral.size = Vector2(62, height + 6.0)
+	_content.add_child(numeral)
+	numeral.set_place(place)
+	return numeral
+
+
+## One row: a slanted plate, gold for a local player, with a colour chip and then the
+## name, an optional tag and detail, and the time or points on the right.
+func _results_row(entry: Dictionary, top: float, height: float) -> Dictionary:
+	var local := bool(entry.get("local", false))
+	var plate := ResultsBoard.RowPlate.new()
+	_skin_hud_widget(plate)
+	plate.position = Vector2(RESULTS_COLUMN.x, top)
+	plate.size = Vector2(RESULTS_COLUMN.y, height)
+	var player := int(entry.get("player", -1))
+	var chip := Color.TRANSPARENT
+	var chip_text := ""
+	if player >= 0 and player < PLAYER_TINTS.size():
+		chip = PLAYER_TINTS[player]
+		chip_text = "P%d" % (player + 1)
+	elif entry.get("tint") is Color:
+		chip = entry.tint
+		chip_text = str(entry.get("name", "")).left(1).to_upper()
+	plate.configure(local, chip, chip_text)
+	_content.add_child(plate)
+	var ink := ResultsBoard.HIGHLIGHT_INK if local else Color.WHITE
+	var line := HBoxContainer.new()
+	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	line.add_theme_constant_override("separation", 10)
+	line.position = Vector2(plate.content_left(), 0.0)
+	line.size = Vector2(RESULTS_COLUMN.y - plate.content_left() - 20.0, height)
+	plate.add_child(line)
+	var name_label := _results_label(line, str(entry.get("name", "")), Rect2(), 20 if height >= 34.0 else 18, ink)
+	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	var pill: Control = null
+	var tag := str(entry.get("tag", ""))
+	if not tag.is_empty():
+		pill = _results_pill(line, tag, ResultsBoard.CUP_RED if local else ResultsBoard.GOLD,
+			Color.WHITE if local else ResultsBoard.HIGHLIGHT_INK)
+	var detail := str(entry.get("detail", ""))
+	if not detail.is_empty():
+		var tone := str(entry.get("tone", ""))
+		var shade := RESULTS_AHEAD if tone == "ahead" else (RESULTS_BEHIND if tone == "behind" else Color(ink, 0.72))
+		_results_label(line, detail, Rect2(), 14, shade, true)
+	var value := _results_label(line, str(entry.get("value", "")), Rect2(), 21, ink, true)
+	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	value.custom_minimum_size.x = 118.0
+	if entry.get("muted", false):
+		value.modulate.a = 0.55
+	return {"plate": plate, "value": value, "tag": pill}
+
+
+## The local players' places, large on the left. A numeral that was on screen at the
+## finish glides here from where it was, shrinking to its results size.
+func _results_places(locals: Array[Dictionary], handoff: Array[Dictionary], split_views := true) -> void:
+	var compact := locals.size() > 1
+	if compact and split_views:
+		# Both race views stay on screen, so keep their split visible under the board.
+		_rect(_content, Rect2(-SIZE.x * 2.0, SIZE.y * 0.5 - 1.0, SIZE.x * 5.0, 2.0), Color(0, 0, 0, 0.55))
+	for index in locals.size():
+		var entry := locals[index]
+		var place := int(entry.get("place", 0))
+		var center := Vector2(320, 170 + 360 * index) if compact else Vector2(320, 292)
+		if place > 0:
+			var badge := RaceHud.PlaceBadge.new()
+			_skin_hud_widget(badge)
+			badge.size = Vector2(300, 150) if compact else Vector2(460, 250)
+			_content.add_child(badge)
+			badge.configure(120 if compact else 200, 43 if compact else 72)
+			badge.set_place(place, false)
+			var screen := int(entry.get("screen", index))
+			var before: Dictionary = handoff[screen] if screen >= 0 and screen < handoff.size() else {}
+			var player := int(entry.get("player", -1))
+			if before.has("tint"):
+				badge.set_player_tint(before.tint, before.player_tint)
+			elif compact and player >= 0 and player < PLAYER_TINTS.size():
+				badge.set_player_tint(PLAYER_TINTS[player], true)
+			badge.position = (center - badge.visual_center()).round()
+			if before.has("center"):
+				badge.spotlight_offset = before.center - (badge.position + badge.visual_center())
+				badge.spotlight_scale = before.pixels / float(badge.digit_pixels)
+				badge.spotlight = 1.0
+				badge.create_tween().tween_property(badge, "spotlight", 0.0, 0.5) \
+					.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+			else:
+				badge.fade = 0.0
+				badge.create_tween().tween_property(badge, "fade", 1.0, 0.3).set_delay(0.2)
+		var top := center.y + (40.0 if compact else 84.0)
+		var time := _results_label(_content, str(entry.get("value", "")),
+			Rect2(80, top, 480, 40 if compact else 54), 30 if compact else 44, Color.WHITE, true)
+		time.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		if entry.get("muted", false):
+			time.modulate.a = 0.6
+		_results_fade_in(time, 0.45)
+		var note := HBoxContainer.new()
+		note.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		note.alignment = BoxContainer.ALIGNMENT_CENTER
+		note.add_theme_constant_override("separation", 10)
+		note.position = Vector2(80, top + (40.0 if compact else 56.0))
+		note.size = Vector2(480, 28)
+		_content.add_child(note)
+		var tag := str(entry.get("tag", ""))
+		if not tag.is_empty():
+			_results_pill(note, tag, ResultsBoard.GOLD, ResultsBoard.HIGHLIGHT_INK)
+		var detail := str(entry.get("detail", ""))
+		if not detail.is_empty():
+			_results_label(note, detail, Rect2(), 16, Color(1, 1, 1, 0.8), true)
+		_results_fade_in(note, 0.55)
+
+
+## The time-trial result on the left: the finish time, large, and the best to beat.
+func _results_trial_time(entries: Array[Dictionary]) -> void:
+	if entries.is_empty():
+		return
+	var finish := entries[0]
+	var caption := _results_label(_content, "FINISH TIME", Rect2(80, 214, 480, 30), 18, ResultsBoard.GOLD)
+	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var time := _results_label(_content, str(finish.get("value", "")), Rect2(40, 246, 560, 96), 72, Color.WHITE, true)
+	time.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var note := HBoxContainer.new()
+	note.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	note.alignment = BoxContainer.ALIGNMENT_CENTER
+	note.position = Vector2(80, 348)
+	note.size = Vector2(480, 32)
+	_content.add_child(note)
+	var tag := str(finish.get("tag", ""))
+	if not tag.is_empty():
+		_results_pill(note, tag, ResultsBoard.CUP_RED, Color.WHITE)
+	else:
+		for entry in entries:
+			if str(entry.get("name", "")) == "PERSONAL BEST":
+				_results_label(note, "BEST  " + str(entry.get("value", "")), Rect2(), 20, Color(1, 1, 1, 0.8), true)
+				break
+	for index in 3:
+		_results_fade_in([caption, time, note][index], 0.3 + 0.1 * index)
+
+
+## The champion's trophy on the left of the final standings.
+func _results_champion(entry: Dictionary, tie_note: String) -> void:
+	var trophy := ResultsBoard.Trophy.new()
+	_skin_hud_widget(trophy)
+	trophy.position = Vector2(220, 92)
+	trophy.size = Vector2(200, 248)
+	_content.add_child(trophy)
+	trophy.pivot_offset = trophy.size * Vector2(0.5, 0.9)
+	trophy.scale = Vector2.ONE * 0.3
+	trophy.fade = 0.0
+	var tween := trophy.create_tween().set_parallel()
+	tween.tween_property(trophy, "fade", 1.0, 0.2).set_delay(0.3)
+	tween.tween_property(trophy, "scale", Vector2.ONE, 0.5).set_delay(0.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	var caption := _results_label(_content, "CHAMPION", Rect2(80, 350, 480, 34), 24, ResultsBoard.GOLD)
+	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var winner := _results_label(_content, str(entry.get("name", entry.get("driver", ""))), Rect2(60, 384, 520, 52), 36,
+		Color.WHITE)
+	winner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	winner.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	var fading: Array[CanvasItem] = [caption, winner]
+	if not tie_note.is_empty():
+		var note := _results_label(_content, tie_note, Rect2(60, 438, 520, 56), 15, Color(1, 1, 1, 0.85))
+		note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		fading.append(note)
+	for index in fading.size():
+		_results_fade_in(fading[index], 0.6 + 0.1 * index)
+
+
+## The bottom bar's buttons, right-aligned: [text, action, primary]. The first one
+## takes focus. They fade in rather than slide, so they never leave the screen.
+func _results_buttons(specs: Array) -> void:
+	var widths := {true: 280.0, false: 216.0}
+	var right := RESULTS_BAR.end.x
+	var buttons: Array[Button] = []
+	for index in range(specs.size() - 1, -1, -1):
+		var spec: Array = specs[index]
+		var width: float = widths[bool(spec[2])]
+		right -= width
+		buttons.push_front(_results_button(spec[0], Rect2(right, RESULTS_BAR.position.y, width, RESULTS_BAR.size.y),
+			spec[1], spec[2]))
+		right -= 14.0
+	for button in buttons:
+		_results_fade_in(button, 0.75)
+	if not buttons.is_empty():
+		buttons[0].grab_focus()
+
+
+## A slanted results button: gold for the main action, dark glass for the rest.
+func _results_button(value: String, bounds: Rect2, action: Callable, primary := false) -> Button:
+	var node := _button(_content, value, bounds, action)
+	var fill := ResultsBoard.HIGHLIGHT if primary else ResultsBoard.GLASS
+	var rim := ResultsBoard.HIGHLIGHT_RIM if primary else ResultsBoard.GLASS_RIM
+	var base := ResultsBoard.HIGHLIGHT_BASE if primary else ResultsBoard.GLASS_BASE
+	_install_style(node, "normal", ResultsBoard.Styles.plate(fill, rim, base))
+	_install_style(node, "hover", ResultsBoard.Styles.plate(fill.lightened(0.18), rim, base))
+	_install_style(node, "pressed", ResultsBoard.Styles.plate(fill.darkened(0.15), rim, base))
+	var focus := ResultsBoard.Styles.plate(Color.TRANSPARENT, Color.WHITE, Color.TRANSPARENT)
+	focus.draw_center = false
+	focus.set_border_width_all(3)
+	focus.set_expand_margin_all(4)
+	_install_style(node, "focus", focus)
+	var ink := ResultsBoard.HIGHLIGHT_INK if primary else Color.WHITE
+	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]:
+		node.add_theme_color_override(state, ink)
+	node.add_theme_font_override("font", _retro_display_font if _retro else _display_font)
+	node.add_theme_font_size_override("font_size", 20)
+	return node
+
+
+func _results_slide_in(node: Control, delay: float) -> void:
+	var target := node.position.x
+	node.position.x = target + 80.0
+	node.modulate.a = 0.0
+	var tween := node.create_tween().set_parallel()
+	tween.tween_property(node, "position:x", target, 0.3).set_delay(delay).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tween.tween_property(node, "modulate:a", 1.0, 0.22).set_delay(delay)
+
+
+func _results_fade_in(node: CanvasItem, delay: float) -> void:
+	var target := node.modulate.a
+	node.modulate.a = 0.0
+	node.create_tween().tween_property(node, "modulate:a", target, 0.25).set_delay(delay)
