@@ -453,6 +453,8 @@ class SpectatorCue extends RaceHud.HudWidget:
 	## The driver's name, the size of the bar's own labels and above the HUD's 18 pixel floor.
 	const TEXT_PIXELS := 21
 	const KEY_PIXELS := 18
+	## A key named in full, such as "Tab", which needs a smaller letter to fit its cap.
+	const KEY_NAME_PIXELS := 14
 	const KEY_HEIGHT := 26.0
 	const KEY_GAP := 6.0
 	const DPAD_WIDTH := 28.0
@@ -463,6 +465,9 @@ class SpectatorCue extends RaceHud.HudWidget:
 	const FACE := Color(0.06, 0.06, 0.08)
 	const RETRO_EDGE := Color("#8d8a78")
 	const RETRO_RIM := Color("#406988")
+	## Smallest size the retro skin letters in Pixelify. Below it Pixelify's C closes up
+	## ("CPU" read "OPU" at 21 px), so smaller text keeps Nunito 900.
+	const PIXEL_FONT_MIN := 33
 	## The driver being followed, such as "CPU · Ellis".
 	var text := ""
 	## The keys for the previous and next driver, such as "A" and "D" or "Left" and "Right".
@@ -508,13 +513,18 @@ class SpectatorCue extends RaceHud.HudWidget:
 	func _skin_changed() -> void:
 		_measure()
 
-	func _face() -> Font:
-		return MenuKit.Pen.pixel_font() if retro else MenuKit.Pen.font(900)
+	## The font for text at pixels: Pixelify in the retro skin from PIXEL_FONT_MIN up, else Nunito 900.
+	func _face(pixels: int) -> Font:
+		return MenuKit.Pen.pixel_font() if retro and pixels >= PIXEL_FONT_MIN else MenuKit.Pen.font(900)
+
+	## The letter size on key's cap.
+	func _key_pixels(key: String) -> int:
+		return KEY_PIXELS if key.length() <= 1 else KEY_NAME_PIXELS
 
 	func _key_width(key: String) -> float:
 		if key.length() <= 1 or key == "Left" or key == "Right":
 			return KEY_HEIGHT
-		return maxf(KEY_HEIGHT, MenuKit.Pen.text_width(_face(), key, 14) + 18.0)
+		return maxf(KEY_HEIGHT, MenuKit.Pen.text_width(_face(_key_pixels(key)), key, _key_pixels(key)) + 18.0)
 
 	func _measure() -> void:
 		var x := inset + 18.0
@@ -529,7 +539,7 @@ class SpectatorCue extends RaceHud.HudWidget:
 				_keys[index] = Rect2(x, top, width, KEY_HEIGHT)
 				x += width + (KEY_GAP if index == 0 else 0.0)
 		x += 12.0
-		var width := minf(MenuKit.Pen.text_width(_face(), text, TEXT_PIXELS), MAX_TEXT_WIDTH)
+		var width := minf(MenuKit.Pen.text_width(_face(TEXT_PIXELS), text, TEXT_PIXELS), MAX_TEXT_WIDTH)
 		_label_box = Rect2(x, PLATE_TOP, width + 2.0, PLATE_HEIGHT)
 		_end = roundf(x + width + 22.0)
 		_plate = PackedVector2Array([Vector2(-4.0, PLATE_TOP), Vector2(_end + PLATE_SLANT, PLATE_TOP),
@@ -563,7 +573,7 @@ class SpectatorCue extends RaceHud.HudWidget:
 		else:
 			for index in 2:
 				_draw_key(_keys[index], keys[index] if index < keys.size() else "")
-		MenuKit.Pen.label(self, _face(), text, _label_box, TEXT_PIXELS, Color.WHITE, 0.0, 0.0)
+		MenuKit.Pen.label(self, _face(TEXT_PIXELS), text, _label_box, TEXT_PIXELS, Color.WHITE, 0.0, 0.0)
 
 	## A key cap in the guide bar's style; the arrow keys carry arrows instead of names.
 	func _draw_key(box: Rect2, key: String) -> void:
@@ -576,7 +586,7 @@ class SpectatorCue extends RaceHud.HudWidget:
 		if key == "Left" or key == "Right":
 			_draw_arrow(box.get_center(), -1 if key == "Left" else 1, 5.0)
 		else:
-			MenuKit.Pen.label(self, _face(), key, box, KEY_PIXELS if key.length() <= 1 else 14, MenuKit.INK, 0.0)
+			MenuKit.Pen.label(self, _face(_key_pixels(key)), key, box, _key_pixels(key), MenuKit.INK, 0.0)
 
 	## A solid arrow centred on center, pointing left for -1 and right for 1.
 	func _draw_arrow(center: Vector2, direction: int, half: float) -> void:

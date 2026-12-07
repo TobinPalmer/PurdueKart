@@ -158,6 +158,7 @@ func _run() -> void:
 	await _check_results_text_floors(viewport, ui)
 	await _check_item_slot(viewport, ui)
 	await _check_retro_skin(viewport, ui)
+	await _check_retro_spectator_cue(viewport, ui)
 	viewport.queue_free()
 	await process_frame
 	if _failures == 0:
@@ -314,6 +315,33 @@ func _check_retro_skin(viewport: SubViewport, ui: CanvasLayer) -> void:
 			"Returning to a standard preset updates equipped item art")
 		_check(not fields.item.retro and fields.item.item == "Turbo Trio" and fields.item.charges == 3,
 			"Preset changes preserve live HUD state")
+
+
+## The retro skin letters the spectator cue's driver and key caps in Nunito 900, because
+## Pixelify's C closes up below 33 px ("CPU" read "OPU" at 21 px). The cue follows a skin
+## change while it is on screen, and Pixelify stays for text from 33 px up.
+func _check_retro_spectator_cue(viewport: SubViewport, ui: CanvasLayer) -> void:
+	viewport.size = SIZES[0]
+	ui.show_race(1)
+	ui.show_grand_prix_spectator(0, "CPU · Rowan", "Next Race", PackedStringArray(["A", "D"]), KEY_ENTER, false, 1)
+	await process_frame
+	var cue: ResultsBoard.SpectatorCue = ui._hud[0].spectator.cue
+	var nunito := MenuKit.Pen.font(900)
+	var width := MenuKit.Pen.text_width(nunito, cue.text, ResultsBoard.SpectatorCue.TEXT_PIXELS) + 2.0
+	ui.set_graphics_quality(Presentation.Quality.RETRO, {}, {}, false)
+	await process_frame
+	_check(cue.retro, "Retro Arcade reaches the spectator cue on screen")
+	_check(cue._face(ResultsBoard.SpectatorCue.TEXT_PIXELS) == nunito
+		and cue._face(ResultsBoard.SpectatorCue.KEY_PIXELS) == nunito
+		and cue._face(ResultsBoard.SpectatorCue.KEY_NAME_PIXELS) == nunito,
+		"the retro spectator cue letters its %d px driver and its key caps in Nunito 900, not Pixelify"
+			% ResultsBoard.SpectatorCue.TEXT_PIXELS)
+	_check(is_equal_approx(cue._label_box.size.x, width),
+		"the retro spectator cue measures \"%s\" in Nunito 900: %.1f px, not %.1f" % [cue.text, width, cue._label_box.size.x])
+	_check(cue._face(ResultsBoard.SpectatorCue.PIXEL_FONT_MIN) == MenuKit.Pen.pixel_font(),
+		"the retro spectator cue keeps Pixelify from %d px up" % ResultsBoard.SpectatorCue.PIXEL_FONT_MIN)
+	ui.set_graphics_quality(Presentation.Quality.BALANCED, {}, {}, false)
+	_check(not cue.retro, "a standard preset takes the spectator cue out of Retro Arcade")
 
 
 ## The results answer the menu kit's guide bar rather than focused buttons: Menu on Esc,
