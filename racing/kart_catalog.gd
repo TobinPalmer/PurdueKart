@@ -25,6 +25,10 @@ const CHASSIS_STATS := [
 	Vector4(1.02, 0.98, 0.98, 1.06), # Boilermaker Xtra Special
 ]
 const WEIGHT_STATS := [Vector4(0.985, 1.035, 1.02, 1.01), Vector4.ONE, Vector4(1.015, 0.965, 0.98, 0.99)]
+## Asks a kart for the tire and rim set that belongs to its body.
+const SIGNATURE_WHEEL := -1
+## Each body's own wheel set, by body: 0 slick tires, 1 block tread, 2 turbine chevrons.
+const WHEELS := [1, 2, 0, 2, 1, 0, 1]
 const DriverRoster := preload("res://racing/driver_roster.gd")
 
 
@@ -42,6 +46,16 @@ static func name_for(chassis: int) -> String:
 
 static func paint_for(paint: int, fallback: Color) -> Color:
 	return fallback if paint == TEAM_PAINT else PAINTS[paint]
+
+
+## Team karts take turns through the six team bodies by grid slot.
+static func body_for(chassis: int, grid: int) -> int:
+	return posmod(grid, TEAM_CHASSIS_COUNT) if chassis == TEAM_KART else chassis
+
+
+## The tire and rim set the kart's body wears, from [constant WHEELS].
+static func wheel_for(chassis: int, grid: int) -> int:
+	return WHEELS[body_for(chassis, grid)]
 
 
 static func stats_for(chassis: int, driver: int) -> Vector4:

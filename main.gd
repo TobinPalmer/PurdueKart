@@ -620,7 +620,7 @@ func _start_event(index: int, human_count: int) -> void:
 		# CPU karts use the garage stats for the chassis and driver shown on the grid.
 		var chassis := loadouts[2 * i] if i < players else i % KartCatalog.TEAM_CHASSIS_COUNT
 		var paint: Color = KartCatalog.paint_for(loadouts[2 * i + 1], PAINT[i]) if i < players else PAINT[i]
-		kart.setup(route, i, paint, i >= players, 0, 0, driver_ids[i], chassis)
+		kart.setup(route, i, paint, i >= players, 0, KartCatalog.SIGNATURE_WHEEL, driver_ids[i], chassis)
 		var landing: int = -1 if in_battle else campus.flight.y
 		var glide_span: float = battle.arena.glide_span if in_battle else 40.0 * CourseRoute.WORLD_SCALE
 		if in_battle:
