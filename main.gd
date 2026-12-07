@@ -111,6 +111,11 @@ var _trial_ghost := TrialGhost.new()
 var _ghost_kart: Node3D
 var _ghost_finish := 0.0
 var _ghost_layout := 0
+## Seconds the race has kept running behind the results board.
+var _results_clock := 0.0
+## Route progress each kart drives on behind the results board. Their scored
+## progress stays as the race left it, so places and the guest's order hold.
+var _results_route := PackedFloat64Array()
 
 func _ready():
 	Input.joy_connection_changed.connect(_on_pad_connection_changed)
@@ -1098,8 +1103,14 @@ func _physics_process(dt):
 				if state == "grid":
 					kart.animate_stopped(dt, rev if i == local_index else 0.0)
 				else:
-					kart.animate_remote(dt * race_pace, state == "race")
-			course_obstacles.animate(elapsed * race_pace)
+					# Race karts keep rolling behind the results board, as they do on the host.
+					kart.animate_remote(dt * race_pace, state == "race"
+						or (state == "results" and battle.rules.get_mode() < 0))
+			var scene_time := elapsed
+			if state == "results":
+				_results_clock += dt
+				scene_time += _results_clock
+			course_obstacles.animate(scene_time * race_pace)
 			Kart.update_item_visuals(karts)
 			update_camera(0,dt)
 			# Between snapshots the map markers follow the smoothed karts.
@@ -1151,8 +1162,43 @@ func _physics_process(dt):
 		if state == "race":
 			refresh_hud()
 	elif state == "results":
+		_step_results_scene(dt)
+
+## The race keeps running behind the results board for show. Every kart drives on
+## autopilot and the cameras follow, but nothing that scores can change: no laps,
+## places, records, items, pickups, hazards or race cues. Battles stay still.
+func _step_results_scene(dt: float) -> void:
+	_results_clock += dt
+	if battle.rules.get_mode() >= 0:
 		for kart in karts:
 			kart.animate_stopped(dt)
+		return
+	if _results_route.size() != karts.size():
+		_results_route.resize(karts.size())
+		for i in karts.size():
+			_results_route[i] = karts[i].progress
+	var steps := ceili(race_pace)
+	var wall_step: float = dt / steps
+	for _pass in steps:
+		for i in karts.size():
+			var kart = karts[i]
+			var finished: bool = kart.finished
+			var scored: float = kart.progress
+			if not finish_times.has(i) and i < players:
+				# A driver caught by the Grand Prix deadline cruises on without a finish pose.
+				kart._visual_finished = true
+			# Finished karts follow the route on autopilot and skip laps and pickups.
+			kart.finished = true
+			kart.progress = _results_route[i]
+			kart.step(wall_step * race_pace, 0.0, 0.0, false, false, false, false, wall_step)
+			_results_route[i] = kart.progress
+			kart.progress = scored
+			kart.finished = finished
+	course_obstacles.animate((elapsed + _results_clock) * race_pace)
+	if _time_trial:
+		_update_trial_ghost(_results_clock)
+	for i in cameras.size():
+		update_camera(i, dt)
 
 func _step_race(dt: float, wall_dt: float) -> void:
 	var in_battle := battle.rules.get_mode() >= 0
@@ -1436,6 +1482,8 @@ func _play_lan_feedback(contacts: PackedVector4Array, recovered: bool) -> void:
 func end_race():
 	client_overlay = false
 	state = "results"
+	_results_clock = 0.0
+	_results_route.clear()
 	audio.engine(0,false)
 	audio.music_scene(&"results")
 	if battle.rules.get_mode() >= 0:
@@ -1581,15 +1629,16 @@ func _prepare_trial_ghost() -> void:
 	world.add_child(_ghost_kart)
 
 
-func _update_trial_ghost() -> void:
+func _update_trial_ghost(extra_time := 0.0) -> void:
 	if not is_instance_valid(_ghost_kart):
 		return
-	var pose := _trial_ghost.pose_at(elapsed)
+	var time := elapsed + extra_time
+	var pose := _trial_ghost.pose_at(time)
 	var point := Vector3(pose.x, pose.y, pose.z)
 	var kart = karts[0]
 	_ghost_kart.position = point
 	_ghost_kart.rotation.y = pose.w
-	_ghost_kart.visible = elapsed <= _ghost_finish and point.distance_squared_to(kart.position) > 2.25
+	_ghost_kart.visible = time <= _ghost_finish and point.distance_squared_to(kart.position) > 2.25
 
 
 func _show_trial_results() -> void:
