@@ -710,17 +710,19 @@ def tank():
         badge(ch, frame, [(o, TANK_WHITE, .003, "satin") for o in edge]
               + [(f, TANK_GOLD, .0048, "satin") for f in fill], name="number")
 
-    # Enormous shoulder pads under the jersey, on the arm pivots, a gold stripe over each.
+    # Enormous shoulder pads under the jersey, on the arm pivots, a gold stripe over each:
+    # a broad, nearly level shoulder line set out past the arms, the widest point of the
+    # silhouette from behind (about 1.2x the helmet), its top kept under the helmet's edge.
     S = np.asarray(b["shoulder"], float)
-    PAD = (.138, .07, .146)
+    PAD = (.156, .072, .152)
     for side in (1.0, -1.0):
-        turn = kit.Rz(-.32 * side)
-        center = S * (side, 1.0, 1.0) + (side * .02, .074, 0.0)
-        pad = kit.blob((0.0, 0.0, 0.0), PAD, n=2, turn=turn, exps=(2.4, 2.0, 2.4)).moved(center)
+        turn = kit.Rz(-.17 * side)
+        center = S * (side, 1.0, 1.0) + (side * .055, .078, 0.0)
+        pad = kit.blob((0.0, 0.0, 0.0), PAD, n=2, turn=turn, exps=(2.6, 2.0, 2.4)).moved(center)
         pad_geo = ch.add(arm_pivot(side), pad, jersey, "matte", 1, "shoulder_pad")
         pts = [center + turn @ np.array((0.0, PAD[1] * np.sqrt(max(0.0, 1 - (z / PAD[2]) ** 2)), z))
-               for z in np.linspace(-.125, .125, 7)]
-        band(ch, arm_pivot(side), kit.Surface(pad_geo), pts, .013, .003, TANK_GOLD, finish="satin", samples=12, K=8,
+               for z in np.linspace(-.13, .13, 7)]
+        band(ch, arm_pivot(side), kit.Surface(pad_geo), pts, .015, .003, TANK_GOLD, finish="satin", samples=12, K=8,
              name="pad_stripe")
 
     # Gold football pants and black cleats; jersey sleeves to mid upper arm, bare
