@@ -39,6 +39,7 @@ func _run() -> void:
 	_ranked_pickups()
 	_field_availability()
 	_projectiles()
+	_forward_toss_clears_thrower()
 	_hit_reactions()
 	_rearward_aim()
 	_status_items()
@@ -412,6 +413,26 @@ func _soot_clears_on_boost_or_trick() -> void:
 	airborne.step(TICK, 0.0, 0.0, false, false, false, true)
 	_expect(airborne._tricked and airborne.boost_time == 0.0 and airborne.item_obscured == 0.0,
 		"An aerial trick clears soot before the landing boost")
+
+
+func _forward_toss_clears_thrower() -> void:
+	_reset()
+	var thrower := _karts[0]
+	thrower.speed = 30.0
+	var forward := Vector3(sin(thrower.heading), 0.0, cos(thrower.heading))
+	var start := thrower.global_position
+	_expect(thrower.store_item("Marker") and Rules.release(_field, _karts, 0, _apply_hit, false, true),
+		"A banana can be tossed forward")
+	var landing: Vector3 = _field._effects.back().landing_point
+	_expect((landing - start).dot(forward) >= thrower.speed * Field.TRAP_LOB_TIME + 10.0,
+		"A forward toss lands well ahead of where the thrower will be at touchdown")
+	var slots := [thrower]
+	for tick in roundi((Field.TRAP_LOB_TIME + 0.15) / TICK):
+		var previous := Field.capture_positions(slots)
+		thrower.global_position += forward * thrower.speed * TICK
+		_field.advance(TICK, slots, previous)
+	_expect(thrower.item_stagger == 0.0 and _field.presentation_snapshot().size() == 2,
+		"A thrower at full speed does not run over its own forward toss as it lands")
 
 
 func _counterplay() -> void:

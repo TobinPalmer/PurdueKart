@@ -25,7 +25,9 @@ const LEADER_DESCENT := 0.56
 const LEADER_IMPACT_TIME := LEADER_WARNING + LEADER_DESCENT
 const LEADER_DODGE_WINDOW := 0.23
 const TRAP_ARM_TIME := 0.25
-const TRAP_LOB_HEIGHT := 1.85
+## A forward toss stays in the air this long and arms when it lands.
+const TRAP_LOB_TIME := 0.45
+const TRAP_LOB_HEIGHT := 2.6
 const BLAST_FUSE := 1.0
 const BLAST_RADIUS := 5.0
 const SWEEP_RADIUS := 7.0
@@ -661,10 +663,11 @@ func _advance_area(effect: Effect, drivers: Array[Driver], limit: float, dt: flo
 	var radii: Vector2
 	match effect.kind:
 		Kind.TRAP:
-			start = maxf(0.0, TRAP_ARM_TIME - effect.age)
+			var lobbed := effect.landing_point.is_finite()
+			start = maxf(0.0, (TRAP_LOB_TIME if lobbed else TRAP_ARM_TIME) - effect.age)
 			radii = Vector2(0.62, 0.62)
-			if effect.landing_point.is_finite():
-				var flight := clampf((effect.age + limit) / TRAP_ARM_TIME, 0.0, 1.0)
+			if lobbed:
+				var flight := clampf((effect.age + limit) / TRAP_LOB_TIME, 0.0, 1.0)
 				effect.at = effect.launch_point.lerp(effect.landing_point, flight)
 				effect.at.y += 4.0 * TRAP_LOB_HEIGHT * flight * (1.0 - flight)
 		Kind.TIMED_BLAST:
@@ -1098,7 +1101,8 @@ func _animate_visual(visual: EffectVisual) -> void:
 				body.rotation.z = sin(age * TAU * 3.0) * 0.23
 				body.rotation.y = maxf(age - LEADER_WARNING, 0.0) * TAU * 2.0
 		Kind.TRAP:
-			var landing := clampf(age / TRAP_ARM_TIME, 0.0, 1.0)
+			# Clients cannot tell a drop from a toss, so wait out the longer lob before showing the trim.
+			var landing := clampf(age / TRAP_LOB_TIME, 0.0, 1.0)
 			visual.trim.visible = landing >= 1.0
 			var bounce := sin(PI * landing)
 			visual.accent.position.y = 0.36 + 0.24 * bounce
