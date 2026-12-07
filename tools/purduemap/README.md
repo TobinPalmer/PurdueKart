@@ -151,7 +151,10 @@ routes and `map/campus_layout.json`. Course designers can keep routes clear of
 `map/purduemap_buildings.gd`:
 
 - each GLB hangs at scale 0.65, 0.1 units below grade, with the campus materials;
-- the `campus_buildings.glb` copies of replaced buildings (the Bell Tower) are removed;
+- the `campus_buildings.glb` copies of replaced buildings (`REPLACED_LANDMARKS`: the
+  Bell Tower and the Purdue Memorial Union) are removed, unless a course skips the
+  export. Then the old copy shows on that course instead, as the Union's race shell
+  does on Union Run and Union After Hours;
 - procedural layout buildings that an export covers get no facade, and course
   dressing keeps off their walls.
 
@@ -169,5 +172,14 @@ PurdueMapBuildings.shown_on(id, course)
 ```
 
 Keep new routes at least 1.5 units clear of `footprints_for(course)`, or add the
-course to the building's `SKIPPED_COURSES` entry. Exports add no colliders. Kart
-boundaries still come from the layout and routes.
+course to the building's `SKIPPED_COURSES` entry, then re-run the exporter so the slab
+rule sees the new route. Exports add no colliders. Kart boundaries still come from the
+layout and routes.
+
+Other scenes can mount exports without the campus, for example the battle arena's
+Engineering Mall:
+
+```gdscript
+# One Node3D per found id, at `offset` (x, z) in the parent, scaled 0.65 by default.
+var mounted := PurdueMapBuildings.mount_into(self, PackedStringArray(["wang_hall"]), Vector2(7, 99))
+```

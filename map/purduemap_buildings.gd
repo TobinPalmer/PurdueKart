@@ -6,13 +6,18 @@ extends RefCounted
 ## palette. The campus mounts every export once, at its 0.65 metre scale, and each
 ## course shows the exports its route clears; SKIPPED_COURSES lists the others. A
 ## shown export hides the procedural context facades it covers and the old
-## campus_buildings.glb landmark copy it replaces.
+## campus_buildings.glb landmark copy it replaces, which comes back on the courses that
+## skip the export.
 ##
 ## Course design: buildings_for(course) lists the manifest entries a course shows and
 ## footprints_for(course) their footprint rings in campus-local game units, the space
 ## of routes and layout outlines. Keep a new route at least 1.5 units clear of them, or
-## add the course to the building's SKIPPED_COURSES entry. Manifest entries without a
-## file, such as the Memorial Union, are footprints only and never mounted.
+## add the course to the building's SKIPPED_COURSES entry, then re-run
+## tools/purduemap/export.py so ground slabs near the new road are dropped. Manifest
+## entries without a file are footprints only and never mounted.
+##
+## Other scenes with their own copy of part of the campus, such as the battle arena,
+## place exports with mount_into().
 
 const MANIFEST_PATH := "res://map/buildings/manifest.json"
 ## Course arguments that ask for the exports shown on every course, or on any course.
@@ -175,6 +180,7 @@ func mount(parent: Node3D, materials: Dictionary) -> void:
 	holder.scale = Vector3.ONE * _scale
 	holder.position.y = GRADE_OFFSET
 	parent.add_child(holder)
+	var tinted := {}
 	for index in buildings.size():
 		var entry := buildings[index]
 		var asset := load(entry.file) as PackedScene
@@ -186,12 +192,58 @@ func mount(parent: Node3D, materials: Dictionary) -> void:
 		holder.add_child(building)
 		_nodes[index] = building
 		_shown[index] = true
-		for object: MeshInstance3D in building.find_children("*", "MeshInstance3D", true, false):
-			for i in object.mesh.get_surface_count():
-				var source := object.mesh.surface_get_material(i)
-				var label: String = source.resource_name if source else object.mesh.surface_get_name(i)
-				if materials.has(label):
-					object.set_surface_override_material(i, materials[label])
+		_dress(building, materials, tinted)
+
+
+## Mounts the exports named in `ids` under `parent`, for scenes that build their own
+## copy of part of the campus, such as the battle arena. Each export becomes its own
+## node, `scale` parent units per metre, moved by `offset` (x and z in parent units)
+## from the campus origin, so the caller can nudge one further. `materials` maps the
+## pm_* palette names to override materials; without one a surface keeps the export's
+## own palette material, coloured by the baked vertex colours. Returns the mounted
+## nodes by id. Ids without an export in the project are left out, so the caller can
+## keep its own stand-in for them.
+static func mount_into(parent: Node3D, ids: PackedStringArray, offset := Vector2.ZERO, scale := 0.65,
+		materials := {}) -> Dictionary[String, Node3D]:
+	var mounted: Dictionary[String, Node3D] = {}
+	var found := {}
+	for entry in entries():
+		found[String(entry.id)] = entry
+	var tinted := {}
+	for id in ids:
+		if not found.has(id):
+			push_warning("There is no PurdueMap building export named " + id)
+			continue
+		var asset := load(found[id].file) as PackedScene
+		if not asset:
+			push_error("The PurdueMap building could not be loaded: " + String(found[id].file))
+			continue
+		var building := asset.instantiate() as Node3D
+		building.name = id
+		building.scale = Vector3.ONE * scale
+		building.position = Vector3(offset.x, GRADE_OFFSET, offset.y)
+		parent.add_child(building)
+		_dress(building, materials, tinted)
+		mounted[id] = building
+	return mounted
+
+
+## Gives each surface of `building` the material `materials` holds for its pm_* palette
+## name. Other surfaces keep the export's palette material, switched to its baked
+## vertex colours; `tinted` caches those copies by name across exports.
+static func _dress(building: Node3D, materials: Dictionary, tinted: Dictionary) -> void:
+	for object: MeshInstance3D in building.find_children("*", "MeshInstance3D", true, false):
+		for i in object.mesh.get_surface_count():
+			var source := object.mesh.surface_get_material(i)
+			var label: String = source.resource_name if source else object.mesh.surface_get_name(i)
+			if materials.has(label):
+				object.set_surface_override_material(i, materials[label])
+			elif source is BaseMaterial3D and not (source as BaseMaterial3D).vertex_color_use_as_albedo:
+				if not tinted.has(label):
+					var copy := source.duplicate() as BaseMaterial3D
+					copy.vertex_color_use_as_albedo = true
+					tinted[label] = copy
+				object.set_surface_override_material(i, tinted[label])
 
 
 ## Shows the exports that `course` mounts and hides the others, bringing back the
