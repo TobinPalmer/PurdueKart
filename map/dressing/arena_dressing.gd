@@ -4,7 +4,9 @@ extends Node3D
 ## rows of shade trees circle the road; diagonal walks and the south avenue
 ## lead out between the halls; the blank Mechanical Engineering walls get
 ## windows, storey bands and banners; the infield gets kiosks, benches and
-## planters; and parkland and a campus horizon close the views beyond.
+## planters; the utility trench gets poster bays, pilasters, a coping and lip
+## railings with bunting, and its covered gallery gets posters, bands and
+## ceiling lights; and parkland and a campus horizon close the views beyond.
 ## PropKit batches every part and nothing here collides. Coordinates are the
 ## arena's authored units: the arena scales itself to the world afterwards.
 
@@ -149,7 +151,23 @@ const BUILDINGS := [
 
 const CLAIM_CELL := 8.0
 
+## The utility trench. Its walls run from the road edge up to GRADE; the wall
+## kit stands at most 0.17 proud of them, keeps above the guardrail and under
+## the coping, and leaves the covered gallery's open middle to the cameras.
+const GRADE := -0.09
+const GALLERY_X := Vector2(-35.1, -18.9)
+const GALLERY_Z := 6.6
+const GALLERY_BAYS := [-4.875, -1.625, 1.625, 4.875]
+const RAIL_TOP := 0.72
+const POSTER_LIFT := 0.85
+const COPING_DROP := 0.18
+const POSTER_BAY := 2.3
+const LIP_RAILING := 0.75
+
 var census := {}
+## The PropKit.audit indices of the trench wall kit, which may stand proud of
+## the trench walls into the road's footprint. Set only while auditing.
+var trench_parts := Vector2i.ZERO
 
 var _kit: PropKit
 var _rng := RandomNumberGenerator.new()
@@ -158,12 +176,19 @@ var _me_outline := PackedVector2Array()
 var _claims := {}
 var _blocks: Array[Rect2] = []
 var _lanes: Array[Vector4] = []
+var _pennants := 0
 
 
-## Builds the surroundings under this node.
-func build() -> void:
+## Builds the surroundings under this node. `route` is the arena's road
+## centreline in authored units and `edges` the offsets from it to the road's
+## right edge (the left edge is the negative); `trench` is the range of route
+## samples the utility trench's walls run between.
+func build(route := PackedVector3Array(), edges := PackedVector3Array(), trench := Vector2i.ZERO) -> void:
 	_rng.seed = SEED
 	_kit = PropKit.new(STYLE)
+	var first := PropKit.audit.size()
+	_trench(route, edges, trench)
+	trench_parts = Vector2i(first, PropKit.audit.size())
 	_rasterise()
 	_stands()
 	_walks()
@@ -710,6 +735,197 @@ func _infield_clear(p: Vector2, r: float) -> bool:
 		if p.distance_to(post) < 1.5 + r:
 			return false
 	return not _claimed(p, r)
+
+
+# --- The utility trench ------------------------------------------------------
+
+func _trench(route: PackedVector3Array, edges: PackedVector3Array, span: Vector2i) -> void:
+	var count := route.size()
+	if count == 0 or edges.size() != count or span.y <= span.x:
+		return
+	for side: float in [-1.0, 1.0]:
+		var wall := PackedVector3Array()
+		var inward := PackedVector3Array()
+		for i in range(span.x, span.y + 1):
+			var edge := edges[i % count] * side
+			wall.append(route[i % count] + edge)
+			inward.append(Vector3(-edge.x, 0.0, -edge.z).normalized())
+		_trench_wall(wall, inward, 0 if side > 0.0 else 2)
+		_gallery_wall(wall, inward, 1 if side > 0.0 else 3)
+	_gallery_ceiling()
+
+
+## Poster bays between pilasters, sconces, a limestone coping and a railing
+## with bunting on the lip along one open wall. `wall` holds the road edge
+## points, each at its road height, and `inward` the directions into the
+## trench there.
+func _trench_wall(wall: PackedVector3Array, inward: PackedVector3Array, slot: int) -> void:
+	var stone := Color(STYLE.stone)
+	var normals: Array[Vector3] = []
+	for k in wall.size() - 1:
+		var a := wall[k]
+		var b := wall[k + 1]
+		var along := Vector3(b.x - a.x, 0.0, b.z - a.z)
+		var length := along.length()
+		var n := Vector3(-along.z, 0.0, along.x) / maxf(length, 0.001)
+		if n.dot(inward[k] + inward[k + 1]) < 0.0:
+			n = -n
+		normals.append(n)
+		if length < 0.5:
+			continue
+		for piece in _open_pieces(a, b):
+			var coping := _deeper(a, b, piece, 0.95)
+			if coping.y - coping.x > 0.01:
+				var middle := a.lerp(b, (coping.x + coping.y) * 0.5)
+				var frame := PropKit.facing_frame(Vector3(middle.x, 0.0, middle.z), n)
+				_kit.part(BOX, frame, Vector3(0.0, GRADE - 0.065, 0.125),
+					Vector3((coping.y - coping.x) * length + 0.3, 0.23, 0.45), stone.lightened(0.08), STONE)
+			slot = _poster_bays(a, b, n, length, piece, slot)
+		var lip := _deeper(a, b, Vector2(0.0, 1.0), 0.5)
+		if lip.y - lip.x > 0.01:
+			var from := a.lerp(b, lip.x) - n * LIP_RAILING
+			var to := a.lerp(b, lip.y) - n * LIP_RAILING
+			_lip_railing(Vector3(from.x, LAWN, from.z), Vector3(to.x, LAWN, to.z), n, lip.y < 0.999 or k == wall.size() - 2)
+	# Pilasters at the bends, with sconces on every other one in the deep run.
+	var sconce := 0
+	for k in wall.size():
+		var p := wall[k]
+		var h := GRADE - p.y
+		if h < 1.3 or _in_gallery(p, 0.2):
+			continue
+		var n: Vector3 = (normals[maxi(k - 1, 0)] + normals[mini(k, normals.size() - 1)]).normalized()
+		var frame := PropKit.facing_frame(Vector3(p.x, 0.0, p.z), n)
+		var bottom := p.y + RAIL_TOP + 0.06
+		var top := GRADE - COPING_DROP
+		_kit.part(BOX, frame, Vector3(0.0, (bottom + top) * 0.5, -0.05), Vector3(0.46, top - bottom, 0.1),
+			stone.darkened(0.06), STONE)
+		if h >= 2.4:
+			if sconce % 2 == 0:
+				_kit.part(BOX, frame, Vector3(0.0, GRADE - 0.62, -0.135), Vector3(0.24, 0.32, 0.07), Color(STYLE.lamp),
+					PAINT, 1.1)
+				_kit.part(FINE, frame, Vector3(0.0, GRADE - 0.44, -0.13), Vector3(0.32, 0.05, 0.08), Color(STYLE.iron), METAL)
+			sconce += 1
+
+
+## Posters in bays about POSTER_BAY long over `piece` of the wall from `a` to
+## `b`, each as tall as the wall allows above the guardrail and under the
+## coping. Returns the next poster slot.
+func _poster_bays(a: Vector3, b: Vector3, n: Vector3, length: float, piece: Vector2, slot: int) -> int:
+	var span := (piece.y - piece.x) * length
+	var bays := floori(span / POSTER_BAY)
+	if bays == 0 and span >= 1.5:
+		bays = 1
+	for bay in bays:
+		var u := piece.x + (bay + 0.5) * (piece.y - piece.x) / bays
+		var width := minf(span / bays - 0.7, 2.6)
+		var reach := width * 0.5 / length
+		var road := maxf(lerpf(a.y, b.y, clampf(u - reach, 0.0, 1.0)), lerpf(a.y, b.y, clampf(u + reach, 0.0, 1.0)))
+		var room := GRADE - COPING_DROP - 0.06 - (road + POSTER_LIFT)
+		var height := minf(room, 1.6)
+		if height < 0.42:
+			continue
+		width = minf(width, 0.6 + 1.4 * height)
+		var centre := road + POSTER_LIFT + (room - height) * 0.5 + height * 0.5
+		var at := a.lerp(b, u)
+		_kit.poster(PropKit.facing_frame(Vector3(at.x, 0.0, at.z), n), Vector3(0.0, centre, 0.0), Vector2(width, height),
+			slot, 0.25)
+		slot += 1
+	return slot
+
+
+## A stone-footed railing from `a` to `b` on the trench lip with pennants
+## hanging from its top rail toward the trench, which lies along `n`.
+func _lip_railing(a: Vector3, b: Vector3, n: Vector3, ends: bool) -> void:
+	_kit.railing(a, b, not ends)
+	var length := Vector2(b.x - a.x, b.z - a.z).length()
+	var count := floori((length - 0.7) / 0.55)
+	var colors: Array = [STYLE.fields[0], STYLE.canvas[0], STYLE.fields[2], STYLE.fields[3], STYLE.fields[1]]
+	var down := Basis(Vector3.BACK, PI)
+	for m in count:
+		var at := a.lerp(b, (0.35 + (m + 0.5) * (length - 0.7) / count) / length) + n * 0.07
+		var frame := PropKit.facing_frame(at, n)
+		_kit.part(PropKit.Kind.ROOF, frame, Vector3(0.0, 1.06, 0.0), Vector3(0.3, 0.34, 0.025),
+			Color(colors[_pennants % colors.size()]), PAINT, 0.0, down)
+		_pennants += 1
+
+
+## Posters between the gallery's columns, a dado band above the guardrail and
+## a gold band under the conduits along one gallery wall.
+func _gallery_wall(wall: PackedVector3Array, inward: PackedVector3Array, slot: int) -> void:
+	var fields: Array = STYLE.fields
+	for z: float in GALLERY_BAYS:
+		var found := _wall_at(wall, inward, z)
+		if found.is_empty():
+			continue
+		var p: Vector3 = found[0]
+		var frame := PropKit.facing_frame(Vector3(p.x, 0.0, p.z), found[1])
+		_kit.poster(frame, Vector3(0.0, p.y + 1.95, 0.0), Vector2(1.9, 1.5), slot, 0.45)
+		_kit.part(BOX, frame, Vector3(0.0, p.y + 0.88, -0.02), Vector3(3.26, 0.16, 0.04), Color(fields[2]))
+		_kit.part(BOX, frame, Vector3(0.0, -1.18, -0.015), Vector3(3.26, 0.1, 0.03), Color(fields[0]), PAINT, 0.3)
+		slot += 1
+
+
+## Light panels and cable trays on the gallery's soffit, above the cameras.
+func _gallery_ceiling() -> void:
+	var soffit := Transform3D(Basis.IDENTITY, Vector3(-27.0, GRADE, 0.0))
+	for z: float in GALLERY_BAYS:
+		for x: float in [-3.0, 3.0]:
+			_kit.part(FINE, soffit, Vector3(x, -0.025, z), Vector3(0.3, 0.04, 2.4), Color(STYLE.lamp), PAINT, 1.2)
+	for x: float in [-5.4, 5.4]:
+		_kit.part(BOX, soffit, Vector3(x, -0.05, 0.0), Vector3(0.42, 0.09, GALLERY_Z * 2.0 - 0.1), Color(STYLE.iron), METAL)
+
+
+## The road edge point on `wall` at `z` and the direction into the trench
+## there, if the wall passes under the gallery at `z`.
+func _wall_at(wall: PackedVector3Array, inward: PackedVector3Array, z: float) -> Array:
+	for k in wall.size() - 1:
+		var a := wall[k]
+		var b := wall[k + 1]
+		if not (_in_gallery(a, 2.0) and _in_gallery(b, 2.0)) or (z - a.z) * (z - b.z) > 0.0 or absf(b.z - a.z) < 0.001:
+			continue
+		var u := (z - a.z) / (b.z - a.z)
+		return [a.lerp(b, u), inward[k].lerp(inward[k + 1], u).normalized()]
+	return []
+
+
+## True when `p` lies under the gallery slab, its ends pushed out by `margin`.
+static func _in_gallery(p: Vector3, margin: float) -> bool:
+	return p.x > GALLERY_X.x and p.x < GALLERY_X.y and absf(p.z) < GALLERY_Z + margin
+
+
+## The parts of the wall from `a` to `b` outside the covered gallery, as
+## fractions of its length.
+static func _open_pieces(a: Vector3, b: Vector3) -> Array[Vector2]:
+	var whole: Array[Vector2] = [Vector2(0.0, 1.0)]
+	if not (_in_gallery(Vector3(a.x, 0.0, 0.0), 0.0) and _in_gallery(Vector3(b.x, 0.0, 0.0), 0.0)):
+		return whole
+	var reach := GALLERY_Z + 0.2
+	var dz := b.z - a.z
+	if absf(dz) < 0.001:
+		if absf(a.z) < reach:
+			whole.clear()
+		return whole
+	var u0 := clampf((-reach - a.z) / dz, 0.0, 1.0)
+	var u1 := clampf((reach - a.z) / dz, 0.0, 1.0)
+	var pieces: Array[Vector2] = []
+	if minf(u0, u1) > 0.0:
+		pieces.append(Vector2(0.0, minf(u0, u1)))
+	if maxf(u0, u1) < 1.0:
+		pieces.append(Vector2(maxf(u0, u1), 1.0))
+	return pieces
+
+
+## The part of `piece` of the wall from `a` to `b` that stands at least
+## `depth` tall.
+static func _deeper(a: Vector3, b: Vector3, piece: Vector2, depth: float) -> Vector2:
+	var ha := GRADE - a.y
+	var hb := GRADE - b.y
+	if absf(hb - ha) < 0.0001:
+		return piece if ha >= depth else Vector2(1.0, 0.0)
+	var cross := (depth - ha) / (hb - ha)
+	if hb > ha:
+		return Vector2(maxf(piece.x, cross), piece.y)
+	return Vector2(piece.x, minf(piece.y, cross))
 
 
 # --- Parkland and the horizon ------------------------------------------------

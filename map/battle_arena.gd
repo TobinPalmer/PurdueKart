@@ -343,12 +343,16 @@ func _build_facilities() -> void:
 	_build_surroundings()
 
 
-## Festival dressing on the lawns around the loop and out to the horizon.
+## Festival dressing on the lawns around the loop and out to the horizon, and
+## the utility trench's wall kit.
 func _build_surroundings() -> void:
+	var edges := PackedVector3Array()
+	for i in route.size():
+		edges.append(_edge_at(i) * route_widths[i])
 	var surroundings := ArenaDressing.new()
 	surroundings.name = "ArenaSurroundings"
 	add_child(surroundings)
-	surroundings.build()
+	surroundings.build(route, edges, Vector2i(_TRENCH_START, _TRENCH_END))
 
 
 func _build_engineering_landmarks() -> void:
