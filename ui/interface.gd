@@ -1444,15 +1444,19 @@ func _build_menu_battles() -> Control:
 
 
 ## Course select: a row of cups over a glass panel holding the focused cup's course cards.
+## The panel fits the fullest cup's cards with COURSE_PANEL_PAD around them, so it never
+## shows a half-empty sheet beside a short row.
 func _build_menu_courses() -> Control:
 	var frame := _menu_frame()
 	var cups: Array[int] = []
 	var most := 1
+	var widest := 1
 	for cup in CUP_NAMES.size():
 		var courses := _cup_courses(cup)
 		if not courses.is_empty():
 			cups.append(cup)
 			most = maxi(most, ceili(courses.size() / float(_course_columns())))
+			widest = maxi(widest, mini(_course_columns(), courses.size()))
 	if cups.is_empty():
 		return null
 	if not cups.has(_menu_cup):
@@ -1460,7 +1464,8 @@ func _build_menu_courses() -> Control:
 	var cup_size := Vector2.ONE * (150.0 if _portrait_menu else 170.0)
 	var cup_gap := 40.0 if _portrait_menu else 48.0
 	var card := _course_card_size()
-	var panel_size := Vector2(592.0 if _portrait_menu else 1102.0, 48.0 + most * card.y + (most - 1) * 24.0)
+	var panel_size := Vector2(widest * card.x + (widest - 1) * COURSE_GAP + COURSE_PANEL_PAD.x * 2.0,
+		most * card.y + (most - 1) * COURSE_GAP + COURSE_PANEL_PAD.y * 2.0)
 	var top := maxf(24.0, (frame.y - MenuKit.BAR_HEIGHT - cup_size.y - 32.0 - panel_size.y) * 0.5)
 	var row_width := cups.size() * cup_size.x + (cups.size() - 1) * cup_gap
 	var cup_row := []
@@ -1504,6 +1509,11 @@ func _cup_courses(cup: int) -> Array[int]:
 	return courses
 
 
+## The space between course cards, and the glass around them on the course panel.
+const COURSE_GAP := 24.0
+const COURSE_PANEL_PAD := Vector2(32.0, 24.0)
+
+
 func _course_columns() -> int:
 	return 2 if _portrait_menu else 3
 
@@ -1532,7 +1542,7 @@ func _show_cup(cup: int, animate := true) -> void:
 	var courses := _cup_courses(cup)
 	var columns := _course_columns()
 	var card := _course_card_size()
-	var gap := 24.0
+	var gap := COURSE_GAP
 	var rows := ceili(courses.size() / float(columns))
 	var top := (_course_panel.size.y - rows * card.y - (rows - 1) * gap) * 0.5
 	var cards := []

@@ -55,6 +55,7 @@ func _run() -> void:
 	_check(viewport.gui_get_focus_owner() == selected, "course select focuses the selected course")
 	_check(ui._content.find_child("Cup0", true, false) != null and ui._content.find_child("Cup1", true, false) != null,
 		"course select offers both cups")
+	_check_course_panel(ui)
 	for resolution in SIZES:
 		viewport.size = resolution
 		await process_frame
@@ -281,6 +282,32 @@ func _check_menu_flow(viewport: SubViewport, ui: CanvasLayer) -> void:
 		"Back from the address returns to the LAN page")
 	ui._menu_go("title")
 	await create_timer(SETTLE).timeout
+
+
+## The course panel fits the fullest cup's cards: the glass beside its row is 32 px or less,
+## and every cup's cards lie inside the panel.
+func _check_course_panel(ui: CanvasLayer) -> void:
+	var panel: Control = ui._course_panel
+	var shown: int = ui._shown_cup
+	var tightest := INF
+	for cup in Interface.CUP_NAMES.size():
+		ui._show_cup(cup, false)
+		var left := INF
+		var right := -INF
+		for card: Control in panel.get_children():
+			if str(card.name).begins_with("Course"):
+				left = minf(left, card.position.x)
+				right = maxf(right, card.get_rect().end.x)
+		if left == INF:
+			continue
+		_check(left >= 0.0 and right <= panel.size.x, "cup %d's course cards lie inside the course panel" % cup)
+		tightest = minf(tightest, minf(left, panel.size.x - right))
+	_check(tightest <= 32.0 + 0.5, "the course panel leaves 32 px or less beside the fullest cup's cards, not %.0f" % tightest)
+	# Showing another cup frees the focused card, so focus the shown cup's course again.
+	ui._show_cup(shown, false)
+	var target: Control = ui._course_target()
+	if target:
+		target.grab_focus()
 
 
 ## Presses each named tile on the current page in turn.
