@@ -197,6 +197,20 @@ func check_held_item() -> void:
 		check(not carried.visible, "An empty inventory hides the held prop")
 
 
+func check_start_lights_countdown() -> void:
+	# The gantry follows the countdown: one more red column per count, then green at GO.
+	var seen := []
+	for i in range(185):
+		game._update_start_lights()
+		if seen.is_empty() or seen[-1] != game.campus.start_light_stage:
+			seen.append(game.campus.start_light_stage)
+		game._physics_process(1.0 / 60)
+	game._update_start_lights()
+	if seen[-1] != game.campus.start_light_stage:
+		seen.append(game.campus.start_light_stage)
+	check(seen == [1, 2, 3, 4] and game.state == "race",
+		"Start lights count up red with 3-2-1 and turn green at GO (saw %s)" % [seen])
+
 func check_brake_drift_controls() -> void:
 	game.start_race(0, 1)
 	var pads: Array[int] = [9]
@@ -352,13 +366,19 @@ func run():
 			# Isolate player input before Expert CPUs get their launch impulse.
 			for kart in game.karts.slice(2):
 				kart._bot = false
-		for i in range(185): game._physics_process(1.0/60)
+		if track == 0:
+			check_start_lights_countdown()
+		else:
+			for i in range(185): game._physics_process(1.0/60)
 		Input.action_press("ui_cancel")
 		var pause := InputEventAction.new()
 		pause.action="ui_cancel"
 		pause.pressed=true
 		game._input(pause)
 		check(game.state=="paused","Pause")
+		if track == 0:
+			game._update_start_lights()
+			check(game.campus.start_light_stage == 4, "Pausing just after GO holds the green start lights")
 		var before:float=game.elapsed
 		game._physics_process(1)
 		check(before==game.elapsed,"Paused clock")
@@ -374,6 +394,8 @@ func run():
 		check(game.state=="results" and game.finish_times.has(0) and game.finish_times.has(1),"Both players classified on track %d" % track)
 		if track == 0:
 			check(game.ui._page == "results", "A damaged course record allows results to open")
+			game._update_start_lights()
+			check(game.campus.start_light_stage == 0, "Start lights are dark once the race is over")
 			check(saved.load(record_path) == OK, "Load the updated records from disk")
 			var best: Variant = saved.get_value(game._race_record_section(), "0", INF)
 			check(best is float and is_equal_approx(best, minf(game.finish_times[0], game.finish_times[1])),

@@ -26,6 +26,8 @@ func run() -> void:
 		if not Campus.is_course_selectable(course):
 			continue
 		game.start_race(course, 1)
+		# Each build resets the gantry; the countdown lights it from the next frame.
+		check(game.campus.start_light_stage == 0, "Start lights begin each race dark")
 		var indoor: bool = course >= Campus.FEATURED_COURSE_START
 		check_course(game, game.campus.route, game.campus.route_widths, game.campus.course_devices, indoor)
 		var length_targets := {0: 980.0, 1: 810.0}
@@ -52,6 +54,9 @@ func run() -> void:
 		check_pickup_stations(game)
 		await physics_frame
 		check_finish_stripe(game.campus)
+		game._update_start_lights()
+		check(game.campus.start_light_stage == 1, "The countdown lights the first red column")
+		check_start_lights(game.campus)
 		await process_frame
 	game.start_battle(0, 1)
 	check_course(game, game.battle.arena.route, game.battle.arena.route_widths, game.battle.arena.course_devices)
@@ -92,6 +97,50 @@ func check_finish_stripe(campus: Node3D) -> void:
 	check(max_offset > width - 0.2, "The finish stripe reaches both shoulders")
 
 
+func check_start_lights(campus: Node3D) -> void:
+	# The countdown lights the gantry columns from the driver's left, then all green.
+	var start: Vector3 = campus.route[0]
+	var forward: Vector3 = (campus.route[1] - start).slide(Vector3.UP).normalized()
+	var across := forward.cross(Vector3.UP)
+	var lamps: Array[MeshInstance3D] = []
+	var previous := -INF
+	var ordered := true
+	for column in 3:
+		var lamp := campus._content.find_child("Start lamp %d" % (column + 1), false, false) as MeshInstance3D
+		if lamp == null:
+			check(false, "The start gantry has lamp column %d" % (column + 1))
+			return
+		lamps.append(lamp)
+		# The overhead lenses (not the leg repeaters) step across the road left to right.
+		var lateral := 0.0
+		var count := 0
+		for vertex: Vector3 in lamp.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
+			var point := lamp.to_global(vertex)
+			if point.y - start.y > 3.2:
+				lateral += (point - start).dot(across)
+				count += 1
+		lateral /= maxf(count, 1.0)
+		ordered = ordered and count > 0 and lateral > previous + 0.5
+		previous = lateral
+	check(ordered, "Start lamp columns run left to right over the grid")
+	for stage in 5:
+		campus.set_start_lights(stage)
+		var shown: Array[String] = []
+		var wanted: Array[String] = []
+		for column in 3:
+			shown.append(lamp_finish(lamps[column]))
+			wanted.append("green" if stage == 4 else ("red" if column < stage else "dark"))
+		check(shown == wanted and campus.start_light_stage == stage, "Start light stage %d shows %s" % [stage, wanted])
+	campus.set_start_lights(0)
+
+
+func lamp_finish(lamp: MeshInstance3D) -> String:
+	var material := lamp.material_override as BaseMaterial3D
+	if material == null or not material.emission_enabled:
+		return "dark"
+	return "green" if material.albedo_color.g > material.albedo_color.r else "red"
+
+
 func check_launch_straight(kart: Node3D, course_name: String) -> void:
 	var heading: float = kart._route_heading(0.0)
 	var worst := 0.0
@@ -123,7 +172,7 @@ func check_pickup_stations(game: Node) -> void:
 	var previous := 0.0
 	for i in kart.pickup_fractions.size():
 		var distance: float = kart.pickup_fractions[i] * length
-		var marker := game.pads.get_child(i * 3 + 1) as Node3D
+		var marker := game.pads.get_child(i) as Node3D
 		check(distance - previous >= (60.0 if i == 0 else 30.0),
 			"Pickup stations leave room off the grid and between rows")
 		check(marker.position.is_equal_approx(kart.sample_route(distance)),
