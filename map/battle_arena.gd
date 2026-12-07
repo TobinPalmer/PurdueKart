@@ -307,7 +307,13 @@ func _build_track_features() -> void:
 		light.light_energy = 1.65
 		light.omni_range = 8.8
 		add_child(light)
-	_sign(self, "UTILITY GALLERY", Vector3(-27.0, -0.75, 6.65), 0.0, 0.31, Color("#ffe5b0"))
+	# The name sits on the slab's fascia, above the chase cameras' path in.
+	_box(frames, Vector3(-27.0, 0.10, 6.615), Vector3(3.2, 0.34, 0.03))
+	var gallery_sign := _label("UTILITY GALLERY", Vector3(-27.0, 0.10, 6.64), 0.0, 0.24, Color("#ffe5b0"))
+	gallery_sign.visibility_range_begin = 3.0
+	gallery_sign.visibility_range_begin_margin = 1.0
+	gallery_sign.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	add_child(gallery_sign)
 	_mesh(self, plates, _material("Traction device grille", Color("#243335"), 0.46, 0.63))
 	_mesh(self, frames, _material("Track feature structural steel", Color("#454948"), 0.53, 0.48), true)
 	_mesh(self, concrete, _campus_finish("Utility gallery cast concrete", Color("#8e887c"), 4), true)
@@ -723,6 +729,10 @@ func _ring(surface: SurfaceTool, point: Vector3, inner: float, outer: float, ele
 
 func _sign(parent: Node3D, title: String, at: Vector3, heading: float, height: float,
 	ink: Color = Color("#eee4ce")) -> void:
+	parent.add_child(_label(title, at, heading, height, ink))
+
+
+func _label(title: String, at: Vector3, heading: float, height: float, ink: Color) -> Label3D:
 	var label := Label3D.new()
 	label.text = title
 	label.font_size = 64
@@ -732,7 +742,7 @@ func _sign(parent: Node3D, title: String, at: Vector3, heading: float, height: f
 	label.no_depth_test = false
 	label.position = at
 	label.rotation.y = heading
-	parent.add_child(label)
+	return label
 
 
 func _strip(surface: SurfaceTool, a: Vector3, b: Vector3, edge_a: Vector3, edge_b: Vector3,
