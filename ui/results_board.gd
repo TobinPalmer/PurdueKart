@@ -181,6 +181,8 @@ class RowPlate extends RaceHud.HudWidget:
 	var highlighted := false
 	var chip_color := Color.WHITE
 	var chip_text := ""
+	## Rows that are not a driver, such as time-trial laps, leave the chip out.
+	var show_chip := true
 	var _chip_pixels := 15
 	var _chip_width := 0.0
 
@@ -188,10 +190,12 @@ class RowPlate extends RaceHud.HudWidget:
 		resized.connect(_measure)
 		_measure()
 
+	## A transparent chip colour leaves the chip out.
 	func configure(local: bool, color: Color, text: String) -> void:
 		highlighted = local
 		chip_color = color
 		chip_text = text
+		show_chip = color.a > 0.0
 		_measure()
 
 	## Where the chip sits; labels start to its right.
@@ -202,6 +206,8 @@ class RowPlate extends RaceHud.HudWidget:
 		return roundf(size.y * 0.36)
 
 	func content_left() -> float:
+		if not show_chip:
+			return size.y * SLANT + 16.0
 		return chip_center().x + chip_radius() + 10.0
 
 	func _skin_changed() -> void:
@@ -224,6 +230,8 @@ class RowPlate extends RaceHud.HudWidget:
 				_glass = Styles.plate(GLASS, GLASS_RIM, GLASS_BASE)
 				_gold = Styles.plate(HIGHLIGHT, HIGHLIGHT_RIM, HIGHLIGHT_BASE)
 			draw_style_box(_gold if highlighted else _glass, box)
+		if not show_chip:
+			return
 		var center := chip_center()
 		var radius := chip_radius()
 		if retro:

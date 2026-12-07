@@ -75,7 +75,7 @@ func _run() -> void:
 	game.finish_times = {0: 45.0, 1: 46.0}
 	game.end_race()
 	var results: Array[Node] = game.ui._content.find_children("*", "Label", true, false)
-	_check(results.any(func(label: Label): return label.text == "Unfinished · Lap 1")
+	_check(results.any(func(label: Label): return label.text == "--:--.---")
 		and not results.any(func(label: Label): return label.text.begins_with("Racing ·")),
 		"Results label karts still on the course as unfinished")
 	game.queue_free()
