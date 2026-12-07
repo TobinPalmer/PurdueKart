@@ -11,6 +11,7 @@ extends Node3D
 const CourseRoute := preload("res://map/course_route.gd")
 const ContextArchitecture := preload("res://map/context_architecture.gd")
 const InteriorRoutes := preload("res://map/interiors/interior_routes.gd")
+const KerbBoards := preload("res://map/dressing/kerb_boards.gd")
 const DRESSING_SHADER := preload("res://map/dressing.gdshader")
 const BANNER_SHADER := preload("res://map/dressing_banner.gdshader")
 
@@ -183,6 +184,17 @@ func build(campus, course: int, plot: Rect2, reservations: Array[Rect2], blocked
 	_mid_ground()
 	_far_ground()
 	_flush()
+	_kerb_boards()
+
+
+## Barrier livery sits inside the camera boundary, so its batches hang beside
+## this node rather than among the dressing batches.
+func _kerb_boards() -> void:
+	var boards := KerbBoards.new()
+	boards.name = "Kerb boards"
+	_campus._content.add_child(boards)
+	boards.build(_campus, _course, _style)
+	census["kerb boards"] = boards.census.boards
 
 
 ## Appends (x, z, radius) circles covering a box. `frame` maps the unit cube
