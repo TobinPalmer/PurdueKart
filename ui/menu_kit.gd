@@ -610,8 +610,14 @@ class Tile extends Button:
 		var center := box.get_center()
 		var r := minf(box.size.x, box.size.y) * 0.5 - 6.0
 		draw_circle(center + Vector2(0.0, 6.0), r, SHADOW, true, -1.0, true)
+		if marked:
+			# The open cup points down at the course cards it is showing.
+			var tip := center + Vector2(0.0, r + 20.0)
+			draw_colored_polygon(PackedVector2Array([tip + Vector2(-13.0, -13.0), tip + Vector2(13.0, -13.0), tip]),
+				YELLOW if lit else Color.WHITE)
 		if lit:
-			draw_circle(center, r + 6.0, Color(YELLOW, 0.4), true, -1.0, true)
+			draw_circle(center, r + 7.0, Color(YELLOW, 0.32), true, -1.0, true)
+			draw_circle(center, r + 3.0, YELLOW, true, -1.0, true)
 		draw_circle(center, r, Color("#f4f6fc"), true, -1.0, true)
 		draw_circle(center, r - 3.0, Color("#aebad3"), true, -1.0, true)
 		draw_circle(center, r - 5.0, Color("#d9e0ee"), true, -1.0, true)
