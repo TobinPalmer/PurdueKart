@@ -2569,7 +2569,7 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 		var gradient := tangent * (grade.y / maxf(horizontal.length(), 0.001)) + Vector3.UP.cross(tangent) * tan(bank)
 		var axles := Vector3(sin(heading + _drift_yaw), 0.0, cos(heading + _drift_yaw))
 		road_attitude = Vector2(-atan(gradient.dot(axles)), atan(gradient.dot(Vector3.UP.cross(axles))))
-	var grade_blend := 1.0 - exp(-dt * 13.0)
+	var grade_blend := 1.0 - exp(-dt * 24.0)
 	_grade_pitch = lerpf(_grade_pitch, pitch, grade_blend)
 	_axle_attitude = _axle_attitude.lerp(road_attitude, grade_blend)
 	var base_pitch := _grade_pitch + _contact_hit.y * recoil * 0.25

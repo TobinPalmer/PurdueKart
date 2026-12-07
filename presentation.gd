@@ -510,12 +510,32 @@ const TUNNEL_REACH := 0.72
 const TUNNEL_RISE := 0.84
 const TUNNEL_LENS := 12.0
 const TUNNEL_BASE_LINE := 0.7
-# Union Run drops 5 m over 8 m into its underpass, steeper than the rig's sight line,
-# so in tunnels the camera rides at least this share of its height above the kart's
-# own track behind it rather than sinking into the ramp, and high enough that its
-# sight line from above the kart clears that track by CREST_CLEARANCE metres.
+# Union Run drops 5 m over 8 m into its underpass, steeper than the rig's sight line.
+# In tunnels the rig keeps its distance along the kart's own track behind it, so it
+# comes in over the drop and follows the kart down. It rides at least this share of
+# its height above that track rather than sinking into the ramp, and high enough that
+# its sight line down to CREST_SIGHT above the kart clears the track in between by
+# CREST_CLEARANCE metres, so the crest never hides the kart.
 const TUNNEL_TRACK_CLEARANCE := 0.4
-const CREST_CLEARANCE := 0.45
+const CREST_SIGHT := 0.3
+const CREST_CLEARANCE := 0.15
+# Past that crest the rig has to sit well above the kart, so follow() also reads the
+# route ahead of the kart and starts rising above it early enough to make that height,
+# by up to TUNNEL_CLIMB metres for each metre the kart travels. route_ahead() samples
+# the route every TUNNEL_AHEAD_STEP metres for TUNNEL_AHEAD metres, far enough to rise
+# to any height the drop needs from the open-road rig.
+const TUNNEL_CLIMB := 0.2
+const TUNNEL_AHEAD := 16.0
+const TUNNEL_AHEAD_STEP := 0.5
+# A solo pane comes in closer over the drop rather than climb that high: no further
+# back than lets it see past the crest from TUNNEL_DROP_RISE times the open-road chase
+# height above the kart. Split panes are too short to frame the kart from closer in.
+# Either rig closes in by up to TUNNEL_PULL metres per metre the kart travels, starting
+# early enough from the route ahead, and past the drop falls back and settles down by
+# up to TUNNEL_SETTLE.
+const TUNNEL_DROP_RISE := 1.25
+const TUNNEL_PULL := 0.18
+const TUNNEL_SETTLE := 0.13
 # Metres of the kart's recent path kept for that, enough for the longest rig.
 const TRAIL_LENGTH := 7.5
 # Once a player crosses the line, finish_view() swings their camera round the kart to
@@ -551,9 +571,23 @@ func finish_view(camera: Camera3D) -> void:
 	camera.set_meta(&"chase_rig", rig)
 
 
+## The route ahead of `kart` that follow() reads in underpasses, moved across so it
+## passes through the kart. The points sit at fixed distances along the route, so the
+## crests they trace hold still from frame to frame.
+func route_ahead(kart: Node3D) -> PackedVector3Array:
+	var progress: float = kart.progress
+	var shift: Vector3 = kart.position - kart.sample_route(progress)
+	var points := PackedVector3Array()
+	var at := (floorf(progress / TUNNEL_AHEAD_STEP) + 1.0) * TUNNEL_AHEAD_STEP
+	while at <= progress + TUNNEL_AHEAD:
+		points.append(kart.sample_route(at) + shift)
+		at += TUNNEL_AHEAD_STEP
+	return points
+
+
 func follow(camera: Camera3D, kart_position: Vector3, heading: float, speed: float,
 		boost_time: float, drifting: bool, delta: float, collision_mask: int, rear_view := false,
-		tunnel_weight := 0.0, split := false, finished := false) -> void:
+		tunnel_weight := 0.0, split := false, finished := false, ahead := PackedVector3Array()) -> void:
 	var rig: Dictionary = camera.get_meta(&"chase_rig", {})
 	var anchor: Vector3 = rig.get(&"anchor", kart_position)
 	var snap := delta >= 0.5 or rig.is_empty() or anchor.distance_squared_to(kart_position) > 235.0
@@ -589,12 +623,38 @@ func follow(camera: Camera3D, kart_position: Vector3, heading: float, speed: flo
 	# leave it above the descending road and outside the tunnel mouth.
 	var rig_y: float = rig.get(&"y", kart_position.y + height) + (kart_position.y - anchor.y) * tunnel_weight
 	rig_y = lerpf(rig_y, kart_position.y + height, _approach(lerpf(9.0, 31.0, tunnel_weight), step))
-	var candidate := Vector3(kart_position.x, rig_y, kart_position.z) - look * distance
 	var pivot := kart_position + Vector3.UP * (lerpf(1.5, 2.0, tunnel_weight) * CourseRoute.WORLD_SCALE)
 	var trail := _trail_push(PackedVector3Array() if snap else rig.get(&"trail", PackedVector3Array()), kart_position)
-	if tunnel_weight > 0.0 and not rear_view:
-		var track_y := _trail_floor(trail, pivot.y, distance, height * TUNNEL_TRACK_CLEARANCE)
-		candidate.y = lerpf(candidate.y, maxf(candidate.y, track_y), tunnel_weight)
+	var tunnel := tunnel_weight > 0.0 and not rear_view
+	var reach := distance
+	var near := INF
+	var lift := -INF
+	if tunnel:
+		var sight := CREST_SIGHT * CourseRoute.WORLD_SCALE
+		var clearance := height * TUNNEL_TRACK_CLEARANCE
+		var top: float = TUNNEL_DROP_RISE * CHASE_HEIGHT * CourseRoute.WORLD_SCALE if reframe > 0.0 else INF
+		near = _trail_pull(trail, sight, top, clearance, trail.size(), _trail_reach(trail, reach, trail.size()))
+		# Wherever the kart will be along the route ahead, the rig must already be close
+		# enough to the height it will need there to climb the rest in time, riding down
+		# with the kart and rising above it by no more than TUNNEL_CLIMB per metre the
+		# kart travels, and near enough to close in the rest by TUNNEL_PULL per metre.
+		var path := trail + ahead
+		var along := 0.0
+		for end in range(trail.size() + 1, path.size() + 1):
+			along += Vector2(path[end - 1].x - path[end - 2].x, path[end - 1].z - path[end - 2].z).length()
+			var back := _trail_pull(path, sight, top, clearance, end, _trail_reach(path, reach, end))
+			near = minf(near, back + TUNNEL_PULL * along)
+			lift = maxf(lift, _trail_floor(path, path[end - 1].y + sight, lerpf(reach, back, tunnel_weight), clearance,
+				end) - path[end - 1].y - TUNNEL_CLIMB * along)
+		if not snap:
+			near = minf(near, float(rig.get(&"near", INF)) + TUNNEL_SETTLE * moved.length())
+		distance = lerpf(reach, near, tunnel_weight)
+		lift = maxf(lift, _trail_floor(trail, kart_position.y + sight, distance, clearance, trail.size()) - kart_position.y)
+		if not snap:
+			lift = maxf(lift, float(rig.get(&"lift", -INF)) - TUNNEL_SETTLE * moved.length())
+	var candidate := Vector3(kart_position.x, rig_y, kart_position.z) - look * distance
+	if tunnel:
+		candidate.y = lerpf(candidate.y, maxf(candidate.y, kart_position.y + lift), tunnel_weight)
 	# Sweep from above the kart so the rig cannot pass through a wall or ceiling.
 	camera.global_position = pivot + (candidate - pivot) * _sweep(camera, pivot, candidate, collision_mask)
 	var lens := CHASE_FOV + TUNNEL_LENS * reframe + CHASE_PACE_FOV * pace
@@ -626,7 +686,7 @@ func follow(camera: Camera3D, kart_position: Vector3, heading: float, speed: flo
 		_follow_finish(camera, finish, kart_position, yaw + (PI if rear_view else 0.0), delta, collision_mask, split)
 	camera.set_meta(&"chase_rig", {&"anchor": kart_position, &"travel": travel, &"drift": drift_look,
 		&"yaw": yaw, &"pace": pace, &"peak": peak if boost_time > 0.0 else 0.0, &"boost": boost_time,
-		&"kick": kick, &"y": rig_y, &"bank": bank, &"trail": trail, &"finish": finish})
+		&"kick": kick, &"y": rig_y, &"bank": bank, &"trail": trail, &"near": near, &"lift": lift, &"finish": finish})
 
 
 # The finish view, posed about the kart from its smoothed heading `yaw`: an angle from
@@ -711,18 +771,59 @@ func _trail_push(trail: PackedVector3Array, point: Vector3) -> PackedVector3Arra
 	return trail
 
 
-# Lowest camera height `back` metres (on the ground plane) behind the kart's latest
-# point: `clearance` above its path there, with the sight line down to `pivot_y`
+# Ground-plane distance behind the point before `end` on a path that lies `reach` metres
+# back along it, climbs and drops included, so less than `reach` on a grade. Past the
+# start of the path it carries on level.
+func _trail_reach(trail: PackedVector3Array, reach: float, end: int) -> float:
+	var flat := 0.0
+	var path := 0.0
+	for i in range(end - 1, 0, -1):
+		var step := trail[i] - trail[i - 1]
+		var span := Vector2(step.x, step.z).length()
+		var length := step.length()
+		if path + length >= reach:
+			return flat + span * (reach - path) / maxf(length, 0.001)
+		path += length
+		flat += span
+	return flat + reach - path
+
+
+# How far back, up to `back` on the ground plane, a camera `top` above the point before
+# `end` on a path can sit: still `clearance` above the path below it, with its sight
+# line down to `sight` above that point clearing every point of the path in between by
+# CREST_CLEARANCE. That is as far back as _trail_floor() stays within `top`.
+func _trail_pull(trail: PackedVector3Array, sight: float, top: float, clearance: float, end: int,
+		back: float) -> float:
+	if is_inf(top):
+		return back
+	var base := trail[end - 1].y
+	var low := base + top - clearance
+	var length := 0.0
+	for i in range(end - 1, 0, -1):
+		var span := Vector2(trail[i].x - trail[i - 1].x, trail[i].z - trail[i - 1].z).length()
+		if trail[i - 1].y > low:
+			return minf(back, length + span * (low - trail[i].y) / (trail[i - 1].y - trail[i].y))
+		length += span
+		if length >= back:
+			return back
+		var rise := trail[i - 1].y + CREST_CLEARANCE - base - sight
+		if rise > 0.0:
+			back = minf(back, maxf(length, (top - sight) * length / rise))
+	return back
+
+
+# Lowest camera height `back` metres (on the ground plane) behind the point before `end`
+# on a path: `clearance` above the path there, with the sight line down to `sight_y`
 # clearing every point of the path in between by CREST_CLEARANCE.
-func _trail_floor(trail: PackedVector3Array, pivot_y: float, back: float, clearance: float) -> float:
+func _trail_floor(trail: PackedVector3Array, sight_y: float, back: float, clearance: float, end: int) -> float:
 	var lowest := -INF
 	var length := 0.0
-	for i in range(trail.size() - 1, 0, -1):
+	for i in range(end - 1, 0, -1):
 		var span := Vector2(trail[i].x - trail[i - 1].x, trail[i].z - trail[i - 1].z).length()
 		if length + span >= back:
 			return maxf(lowest, lerpf(trail[i].y, trail[i - 1].y, (back - length) / maxf(span, 0.001)) + clearance)
 		length += span
-		lowest = maxf(lowest, pivot_y + (trail[i - 1].y + CREST_CLEARANCE - pivot_y) * back / length)
+		lowest = maxf(lowest, sight_y + (trail[i - 1].y + CREST_CLEARANCE - sight_y) * back / length)
 	return maxf(lowest, trail[0].y + clearance)
 
 
