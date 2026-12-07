@@ -3,11 +3,14 @@ extends Node3D
 
 const ItemCatalog := preload("res://racing/item_catalog.gd")
 const ItemModel := preload("res://racing/item_model.gd")
+const RaceHud := preload("res://ui/race_hud.gd")
 const ATLAS := preload("res://art/ui/campus-item-icons.png")
 const ICON_SIZE := 96
 const COLUMNS := 7
 const STACK_CELLS := {"Turbo Trio": 21, "Marker Trio": 22, "Bank Trio": 23, "Finder Trio": 24}
 const PICKUP_TIME := 0.36
+## A newly granted item stays out of the hand while the HUD reel rolls, so the prop lands with the slot.
+const REVEAL_TIME: float = RaceHud.ItemRing.SPIN_TIME
 static var _icons: Dictionary = {}
 static var _gleam_mesh: BoxMesh
 
@@ -22,6 +25,12 @@ var _orbit_angle := 0.0
 var _orbit_spacing := TAU / 3.0
 var _orbit_spacing_from := TAU / 3.0
 var _gleam: Node3D
+## The inventory carry() last saw, and how long the new item's reel has left to roll.
+var _granted := ""
+var _granted_charges := 0
+var _granted_reserve := ""
+var _granted_use_time := 0.0
+var _reveal_left := 0.0
 
 static func icon_for(role: ItemCatalog.Role, item := "") -> AtlasTexture:
 	if role == ItemCatalog.Role.NONE:
@@ -42,6 +51,10 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	_reveal_left = maxf(0.0, _reveal_left - delta)
+	if not is_instance_valid(_model):
+		set_process(_reveal_left > 0.0)
+		return
 	_pose_time += delta
 	# A quick overshoot on equip gives way to a small sway in the driver's hand.
 	var entry := minf(_pose_time / 0.30, 1.0)
@@ -82,6 +95,33 @@ func _process(delta: float) -> void:
 			spark.scale = Vector3.ONE * brightness
 
 
+## Follows a driver's inventory. A newly granted item rolls through the HUD reel first, so it shows only when
+## the reel lands. The reserve stepping forward slides into the slot without a reel and shows at once. Using
+## or trailing the item mid-reel snaps the reel, so the prop appears then. A LAN guest sees the same edges in
+## its snapshots. hidden keeps the prop away (finished, autopilot) without losing track of the reel.
+func carry(item: String, charges: int, reserve: String, use_time: float, hidden := false,
+		orbit_anchor: Node3D = null, trail_anchor: Node3D = null) -> void:
+	if item != _granted:
+		var promoted := item == _granted_reserve and reserve != _granted_reserve
+		_reveal_left = 0.0 if item.is_empty() or promoted else REVEAL_TIME
+	elif charges < _granted_charges or use_time > _granted_use_time:
+		_reveal_left = 0.0
+	if trail_anchor != null:
+		_reveal_left = 0.0
+	_granted = item
+	_granted_charges = charges
+	_granted_reserve = reserve
+	_granted_use_time = use_time
+	if _reveal_left > 0.0:
+		set_process(true)
+	show_item("" if hidden or _reveal_left > 0.0 else item, charges, orbit_anchor, trail_anchor)
+
+
+## True while a newly granted item waits for the HUD reel to land.
+func revealing() -> bool:
+	return _reveal_left > 0.0
+
+
 func show_item(item: String, charges := 1, orbit_anchor: Node3D = null, trail_anchor: Node3D = null) -> void:
 	var role := ItemCatalog.get_role(item)
 	var count := clampi(charges, 1, 3) if STACK_CELLS.has(item) else 1
@@ -104,7 +144,7 @@ func show_item(item: String, charges := 1, orbit_anchor: Node3D = null, trail_an
 		_model = null
 		_gleam = null
 	visible = role != ItemCatalog.Role.NONE
-	set_process(visible)
+	set_process(visible or _reveal_left > 0.0)
 	if visible:
 		_pose_time = 0.0
 		if new_item:

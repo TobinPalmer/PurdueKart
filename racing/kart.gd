@@ -885,8 +885,9 @@ func _update_held_item() -> void:
 	if not item_name.is_empty() and not finished:
 		# Let the socket follow the arm while the prop stays upright with the driver.
 		_held_item.global_basis = _driver.global_basis.orthonormalized().scaled_local(scale)
-	_held_item.show_item("" if finished or item_autopilot > 0.0 else item_name, item_charges, _shell,
-		self if trail_item_count() > 0 else null)
+	# The prop waits for the HUD reel to land on a new item, as the slot does.
+	_held_item.carry(item_name, item_charges, reserve_item_name, item_use_time, finished or item_autopilot > 0.0,
+		_shell, self if trail_item_count() > 0 else null)
 
 
 static func resolve_contacts(karts: Array, impact_callback: Callable = Callable(),

@@ -187,8 +187,12 @@ func check_held_item() -> void:
 	kart.store_item("Safety Flag")
 	kart._update_held_item()
 	var carried: Node3D = kart._held_item
-	check(carried != null and carried.visible and carried.get_parent() == kart._carry_socket,
-		"The first item is visible at the driver's hand")
+	check(carried != null and not carried.visible and carried.get_parent() == kart._carry_socket,
+		"A new item stays out of the driver's hand while the HUD reel rolls")
+	if carried != null:
+		carried._process(RaceHud.ItemRing.SPIN_TIME)
+		kart._update_held_item()
+	check(carried != null and carried.visible, "The first item is visible at the driver's hand once the reel lands")
 	if carried != null:
 		var original_model: Node3D = carried._model
 		kart.consume_item()
@@ -198,6 +202,14 @@ func check_held_item() -> void:
 		kart.consume_item()
 		kart._update_held_item()
 		check(not carried.visible, "An empty inventory hides the held prop")
+		kart.store_item("Bank Trio")
+		kart._update_held_item()
+		kart.use_item_charge()
+		kart._update_held_item()
+		check(carried.visible and carried._model.get_child_count() == 2,
+			"Using a charge mid-reel snaps the remaining charges into view")
+		kart.consume_item()
+		kart._update_held_item()
 
 
 func check_start_lights_countdown() -> void:
