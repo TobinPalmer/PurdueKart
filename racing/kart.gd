@@ -26,6 +26,13 @@ const BODYWORK := [
 	preload("res://art/karts/silver-arrow.glb"),
 	preload("res://art/karts/boilermaker-xtra-special.glb"),
 ]
+# Tires and rims for each wheel option, authored by art/karts/source/author_wheels.py.
+const WHEELS := preload("res://art/karts/wheels.glb")
+const TIRE_MESHES := ["TireSlick", "TireBlock", "TireTurbine"]
+const RIM_MESHES := ["Rim0", "Rim1", "Rim2"]
+# Rim offset from the wheel centre in tread units, where each lip covers its tire bead.
+const RIM_FACE := [0.0763, 0.0782, 0.0798]
+static var _wheel_meshes := {}
 ## Arcade kart. Distances are in meters along a closed route.
 
 const RACE_LAPS := 3
@@ -81,6 +88,10 @@ const DRAFT_CHARGE_TIME := 0.75
 const DRAFT_BOOST_TIME := 0.65
 const SOOT_DURATION := 8.0
 const SOOT_REHIT_INTERVAL := 12.0
+## Boosting wipes ink this many times faster instead of clearing it at once.
+const SOOT_BOOST_FADE := 4.0
+## Seconds of ink a trick or a slow glider launch shakes off.
+const SOOT_TRICK_WIPE := 1.5
 const DRAFT_SPEED_KICK := 2.5
 const DRAFT_PASS_HOLD := 0.45
 const SLIPSTREAM_DURATION := 0.92
@@ -186,11 +197,7 @@ var coins := 0
 var _coin_loss_timer := 0.0
 var pickups_enabled := true
 var pickup_fractions := PICKUP_FRACTIONS
-var boost_time := 0.0:
-	set(value):
-		boost_time = value
-		if value > 0.0:
-			item_obscured = 0.0
+var boost_time := 0.0
 var lap_time := 0.0
 var best_lap := 0.0
 var last_lap := 0.0
@@ -997,7 +1004,7 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 			consume_item()
 			item_pressed = false
 	var soot_dt := wall_dt if wall_dt > 0.0 else dt
-	item_obscured = maxf(0.0, item_obscured - soot_dt)
+	item_obscured = maxf(0.0, item_obscured - soot_dt * (SOOT_BOOST_FADE if boost_time > 0.0 else 1.0))
 	_soot_rehit_timer = maxf(0.0, _soot_rehit_timer - soot_dt)
 	item_stagger = maxf(0.0, item_stagger - dt)
 	apply_spinout_snapshot(item_stagger, spinout_duration if item_stagger > 0.0 else 0.0)
@@ -1692,7 +1699,7 @@ func _update_airborne(dt: float, before: float, trick_pressed: bool, steer: floa
 					_glide_start = trigger
 					_recovery_progress = before
 					if speed < 21.0:
-						item_obscured = 0.0
+						item_obscured = maxf(0.0, item_obscured - SOOT_TRICK_WIPE)
 					speed = maxf(speed, 21.0)
 					trick_pressed = trick_pressed or _glider_trick_buffer > 0.0
 				else:
@@ -1702,7 +1709,7 @@ func _update_airborne(dt: float, before: float, trick_pressed: bool, steer: floa
 	if _airborne() and not _tricked and not _trick_failed and item_stagger <= 0.0 and (trick_pressed or _bot_wants_trick(steer)):
 		_tricked = true
 		_trick_pose = TRICK_DURATION
-		item_obscured = 0.0
+		item_obscured = maxf(0.0, item_obscured - SOOT_TRICK_WIPE)
 		var sequence := int(_gliding)
 		_trick_style = posmod(_grid + _trick_sequences[sequence], KartMotion.GROUND.size())
 		_trick_sequences[sequence] += 1
@@ -1910,7 +1917,7 @@ func _draw_draft(rival: Node3D) -> void:
 		streak.show()
 
 
-func _build_wheel(side: float, axle: float, rubber: Material, metal: Material, graphite: Material, accent: Material) -> void:
+func _build_wheel(side: float, axle: float, rubber: Material, _metal: Material, _graphite: Material, accent: Material) -> void:
 	var pivot := Node3D.new()
 	pivot.position = Vector3(side * 0.79, TIRE_RADIUS, axle)
 	_wheel_rig.add_child(pivot)
@@ -1919,31 +1926,36 @@ func _build_wheel(side: float, axle: float, rubber: Material, metal: Material, g
 	var wheel := Node3D.new()
 	pivot.add_child(wheel)
 	_tires.append(wheel)
-	var tire := _ring(wheel, Vector3.ZERO, TIRE_INNER_RADIUS, TIRE_RADIUS, rubber)
+	# The tread stays the first child: tire seating reads its basis and vertices.
+	var tire := _mesh(wheel, _wheel_mesh(TIRE_MESHES[_wheel_model]), Vector3.ZERO, rubber)
 	tire.rotation.z = PI * 0.5
 	tire.scale.y = 1.88 if axle < 0.0 else 1.58
-	var face_offset := side * (0.158 if axle < 0.0 else 0.13)
-	var sidewall := _oval(wheel, Vector3(face_offset * 0.85, 0.0, 0.0), Vector3(0.031, 0.264, 0.264), rubber)
-	sidewall.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var rim_scale := 1.0 + _wheel_model * 0.08
-	_ring(wheel, Vector3(face_offset, 0.0, 0.0), 0.168 * rim_scale, 0.202 * rim_scale, metal).rotation.z = PI * 0.5
-	_oval(wheel, Vector3(face_offset, 0.0, 0.0), Vector3(0.016, 0.168, 0.168), graphite)
-	var spokes := 6 if _wheel_model == 0 else (5 if _wheel_model == 1 else 9)
-	var sweep := 0.21 if _wheel_model == 0 else (-0.03 if _wheel_model == 1 else 0.42)
-	for spoke in spokes:
-		var angle := TAU * spoke / spokes
-		var root := Vector3(face_offset + side * 0.013, cos(angle), sin(angle))
-		var end := Vector3(root.x, cos(angle + sweep), sin(angle + sweep))
-		_round_tube(wheel, Vector3(root.x, root.y * 0.036, root.z * 0.036),
-			Vector3(end.x, end.y * 0.178 * rim_scale, end.z * 0.178 * rim_scale), 0.021 if _wheel_model == 1 else 0.017, metal)
-	_oval(wheel, Vector3(face_offset + side * 0.027, 0.0, 0.0), Vector3(0.023, 0.066, 0.066), accent)
+	var rim := MeshInstance3D.new()
+	rim.mesh = _wheel_mesh(RIM_MESHES[_wheel_model])
+	rim.position.x = side * RIM_FACE[_wheel_model] * tire.scale.y
+	rim.rotation.z = -side * PI * 0.5
+	for surface in rim.mesh.get_surface_count():
+		if rim.mesh.surface_get_material(surface).resource_name.begins_with("KartAccent"):
+			rim.set_surface_override_material(surface, accent)
+	wheel.add_child(rim)
 
 
-func _build_exhaust(side: float, metal: Material, graphite: Material, flame: Material, core: Material) -> void:
+static func _wheel_mesh(part_name: String) -> Mesh:
+	if _wheel_meshes.is_empty():
+		var source: Node = WHEELS.instantiate()
+		for part in source.find_children("*", "MeshInstance3D", true, false):
+			_wheel_meshes[String(part.name)] = (part as MeshInstance3D).mesh
+		source.free()
+	return _wheel_meshes[part_name]
+
+
+func _build_exhaust(side: float, _metal: Material, _graphite: Material, flame: Material, core: Material) -> void:
 	var tip := Vector3(side * 0.23, 0.402, -1.235)
-	_oval(_shell, tip + Vector3.FORWARD * -0.109, Vector3(0.106, 0.098, 0.212), metal)
-	_ring(_shell, tip, 0.076, 0.108, metal).rotation.x = PI * 0.5
-	_oval(_shell, tip + Vector3.FORWARD * 0.008, Vector3(0.079, 0.079, 0.015), graphite)
+	# Each body bakes its chrome megaphones so they end here; the marker locates the tip.
+	var marker := Marker3D.new()
+	marker.name = "ExhaustTip"
+	marker.position = tip
+	_shell.add_child(marker, true)
 	var jet := _panel(_shell, tip, [
 		Vector4(-1.05, 0.002, 0.002, 0.0), Vector4(-0.76, 0.027, 0.019, 0.012),
 		Vector4(-0.43, 0.052, 0.041, -0.01), Vector4(-0.17, 0.100, 0.084, -0.006),
