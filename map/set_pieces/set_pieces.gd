@@ -6,6 +6,10 @@ extends RefCounted
 
 const CourseRoute := preload("res://map/course_route.gd")
 const Spectators := preload("res://race_day/spectators.gd")
+const QuadFestival := preload("res://map/set_pieces/quad_festival.gd")
+
+## The pieces built on each course, after the stand footprints are reserved.
+const PIECES := {6: [QuadFestival]}
 
 ## Clearance kept around a stand footprint for trees, beds and stalls.
 const STAND_MARGIN := 0.6
@@ -16,6 +20,11 @@ const STAND_SLICES := 3
 
 func build(campus, course: int, reservations: Array[Rect2]) -> void:
 	_reserve_stands(campus, course, reservations)
+	for piece: GDScript in PIECES.get(course, []):
+		var started := Time.get_ticks_usec()
+		# Each piece returns its kit's census; the build time joins it for QA.
+		var census: Dictionary = piece.new().build(campus, reservations)
+		census["build_ms"] = snappedf((Time.get_ticks_usec() - started) / 1000.0, 0.1)
 
 
 func _reserve_stands(campus, course: int, reservations: Array[Rect2]) -> void:
