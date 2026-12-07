@@ -20,6 +20,7 @@ const BoostFlames := preload("res://racing/boost_flames.gd")
 const ItemRules := preload("res://racing/item_rules.gd")
 const DizzyStars := preload("res://racing/dizzy_stars.gd")
 const SlipstreamWake := preload("res://racing/slipstream_wake.gd")
+const CoinSpill := preload("res://racing/coin_spill.gd")
 const BODYWORK := [
 	preload("res://art/karts/gold-rush.glb"),
 	preload("res://art/karts/riptide.glb"),
@@ -874,6 +875,7 @@ static func update_item_visuals(karts: Array) -> void:
 		kart._update_held_item()
 		var target: int = kart.slipstream_target if kart.slipstream_time > 0.0 else kart.draft_target
 		kart._draw_draft(target >= 0 and target < karts.size() and karts[target] != kart)
+	CoinSpill.watch(karts)
 
 
 func _update_held_item() -> void:
