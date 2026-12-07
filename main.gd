@@ -108,6 +108,9 @@ var _time_trial := false
 var _championship := Championship.new()
 var _host_grand_prix := false
 var _grand_prix_seed := 0
+## Offline, a Grand Prix round ends once every player's finish has played out, as in MK8D.
+## The track audit turns this off so its rounds run on until every CPU has finished.
+var prix_ends_with_players := true
 var _spectator_targets := PackedInt32Array([-1, -1])
 var _trial_laps := PackedFloat64Array()
 var _trial_splits := PackedFloat64Array()
@@ -1452,7 +1455,7 @@ func _finish_crossing_time(kart, before: float, dt: float) -> float:
 func _grand_prix_finished() -> bool:
 	if finish_times.size() == karts.size() or elapsed >= _grand_prix_deadline():
 		return true
-	return not networked and _humans_finished()
+	return not networked and prix_ends_with_players and _humans_finished()
 
 ## True once every human driver has finished: each split-screen player, or both LAN drivers.
 func _humans_finished() -> bool:
