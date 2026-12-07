@@ -26,15 +26,15 @@ const BUILTIN_NAMES := ["Daisy", "Birdo", "Shy Guy", "Baby Peach", "Rosalina", "
 const PETE := 18
 const TOTAL := PETE + 1
 ## The character model file of every driver, by driver ID. A driver whose
-## `art/drivers/mk/<slug>.glb` exists races in it; until then the earlier model in
+## `art/drivers/cast/<slug>.glb` exists races in it; until then the earlier model in
 ## MODELS, or the procedural driver for a built-in ID, stands in.
 const SLUGS := [
-	"daisy", "birdo", "shy_guy", "baby_peach", "rosalina", "king_boo",
-	"toad", "mario", "bowser", "luigi", "wario", "toadette",
-	"donkey_kong", "yoshi", "koopa_troopa", "waluigi", "baby_mario", "peach",
+	"wisp", "lottie", "sprocket", "poppy", "bessie", "gusto",
+	"frosh", "nova", "big_rivet", "major", "tank", "nutmeg",
+	"bruno", "kernel", "pip", "stretch", "tinker", "presto",
 	"purdue_pete",
 ]
-const CHARACTER_MODELS := "res://art/drivers/mk/%s.glb"
+const CHARACTER_MODELS := "res://art/drivers/cast/%s.glb"
 enum Weight { LIGHT, MIDDLE, HEAVY }
 const WEIGHTS := [
 	Weight.MIDDLE, Weight.MIDDLE, Weight.LIGHT, Weight.LIGHT, Weight.HEAVY, Weight.HEAVY,
