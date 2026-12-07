@@ -26,6 +26,8 @@ func run() -> void:
 		if not Campus.is_course_selectable(course):
 			continue
 		game.start_race(course, 1)
+		# Each build resets the gantry; the countdown lights it from the next frame.
+		check(game.campus.start_light_stage == 0, "Start lights begin each race dark")
 		var indoor: bool = course >= Campus.FEATURED_COURSE_START
 		check_course(game, game.campus.route, game.campus.route_widths, game.campus.course_devices, indoor)
 		var length_targets := {0: 980.0, 1: 810.0}
@@ -52,6 +54,8 @@ func run() -> void:
 		check_pickup_stations(game)
 		await physics_frame
 		check_finish_stripe(game.campus)
+		game._update_start_lights()
+		check(game.campus.start_light_stage == 1, "The countdown lights the first red column")
 		check_start_lights(game.campus)
 		await process_frame
 	game.start_battle(0, 1)
@@ -119,7 +123,6 @@ func check_start_lights(campus: Node3D) -> void:
 		ordered = ordered and count > 0 and lateral > previous + 0.5
 		previous = lateral
 	check(ordered, "Start lamp columns run left to right over the grid")
-	check(campus.start_light_stage == 0, "Start lights begin each race dark")
 	for stage in 5:
 		campus.set_start_lights(stage)
 		var shown: Array[String] = []
