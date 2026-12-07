@@ -62,6 +62,8 @@ const SHARD_GRAVITY := 20.0
 const SHATTER_SHARDS := 5
 const SHATTER_LIFETIME := 0.45
 const SHATTER_PUFF_TIME := 0.4
+## A guest sees a kart start to stagger and gets the host's cue for that hit within this long of each other.
+const CUE_MATCH_TIME := 0.35
 const IMPACT_SHADER := preload("res://racing/item_impact.gdshader")
 ## The thrown peel model: its scale, the height of its origin, and its base below that origin.
 const TRAP_SIZE := 1.18
@@ -150,6 +152,8 @@ class ImpactFlash:
 	var age := 0.0
 	var phase: float
 	var reach: float
+	## Shown for a guest's stagger before the cue that names the hit.
+	var stagger := false
 
 var _presentation_only: bool
 var _next_id := 1
@@ -471,10 +475,28 @@ func show_impact(point: Vector3, kind: int = -1, blocked: bool = false) -> void:
 	for i in range(_shatters.size() - 1, -1, -1):
 		if _shatters[i].age < 0.25 and _shatters[i].point.distance_squared_to(flash.point) < 9.0:
 			_shatters.remove_at(i)
+	# Its stagger can also show the hit first; the cue's burst takes that one's place.
+	for i in range(_impacts.size() - 1, -1, -1):
+		if _impacts[i].stagger and _impacts[i].age < CUE_MATCH_TIME \
+				and _impacts[i].point.distance_squared_to(flash.point) < 9.0:
+			_impacts.remove_at(i)
 	_impacts.append(flash)
 	_build_impact_batches(true)
 	_update_impacts(0.0)
 	set_process(true)
+
+
+## A guest sees a kart start to stagger in a snapshot. The host's impact cue for the same hit comes on another
+## channel a moment before or after it, so this shows a plain burst only where no cue has shown one.
+func show_stagger(point: Vector3) -> void:
+	if not _valid_point(point) or not is_inside_tree():
+		return
+	var at := point + Vector3.UP * 0.62
+	for flash in _impacts:
+		if flash.age < CUE_MATCH_TIME and flash.point.distance_squared_to(at) < 9.0:
+			return
+	show_impact(point)
+	_impacts.back().stagger = true
 
 
 ## A shell or fireball that leaves the field without a hit breaks up where it stopped.

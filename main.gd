@@ -1418,6 +1418,9 @@ func _play_race_cue(cue: int, slot: int, point: Vector3, item: String, impact: i
 				field.show_lightning(point)
 				if screen >= 0:
 					ui.flash_lightning(screen)
+			elif networked and lan.is_client:
+				# The host drew this burst in _apply_item_hit. The cue names the item that hit, or -2 for a block.
+				guest_item_field.show_impact(point, maxi(impact, -1), impact == -2)
 			if impact != ItemField.Kind.LEADER_SEEKER and impact != ItemField.Kind.TIMED_BLAST:
 				audio.item_impact(impact, point, screen >= 0)
 			if impact >= 0:
@@ -1729,7 +1732,7 @@ func receive_snapshot(next:String, time:float, count:float, go:float, times:Dict
 			kart.item_charges = row[13]
 			var status: Vector4 = row[14]
 			if state == "race" and status.z > 0.0 and kart.item_stagger <= 0.0 and kart.lightning_time <= 0.0:
-				guest_item_field.show_impact(row[0])
+				guest_item_field.show_stagger(row[0])
 			kart.item_guard = status.x
 			kart.item_obscured = status.y
 			kart.item_stagger = status.z

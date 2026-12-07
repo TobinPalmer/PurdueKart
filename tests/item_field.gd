@@ -434,6 +434,17 @@ func _impact_cues() -> void:
 	_field.clear()
 	_expect(flashes.visible_instance_count == 0 and shards.visible_instance_count == 0,
 		"A course reset removes live shots without breaking them up")
+	# A guest's stagger and the host's cue for the same hit show one burst, whichever arrives first.
+	_field.show_stagger(Vector3.ZERO)
+	_field.show_impact(Vector3(0.6, 0.0, 0.4), Kind.FORWARD_SEEKER)
+	_expect(flashes.visible_instance_count == 1 and shards.visible_instance_count == ItemField.IMPACT_SHARDS,
+		"A hit cue replaces the stagger burst it follows")
+	_field.show_stagger(Vector3(0.3, 0.0, 0.0))
+	_expect(flashes.visible_instance_count == 1, "A stagger after its hit cue adds no burst")
+	_field._process(ItemField.IMPACT_LIFETIME + 0.01)
+	_field.show_stagger(Vector3.ZERO)
+	_expect(flashes.visible_instance_count == 1, "A stagger without a cue still shows a burst")
+	_field.clear()
 
 
 func _detonation_cues() -> void:
