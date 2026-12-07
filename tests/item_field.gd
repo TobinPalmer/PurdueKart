@@ -449,7 +449,8 @@ func _detonation_cues() -> void:
 	var initial_scale := flash.scale
 	var puffs: Array[ShaderMaterial] = []
 	for part in burst.get_children():
-		if part is MeshInstance3D and part.material_override is ShaderMaterial:
+		if part is MeshInstance3D and part.material_override is ShaderMaterial \
+				and part.material_override.get_shader_parameter(&"kind") != null:
 			puffs.append(part.material_override)
 	burst._process(0.12)
 	_expect(flash.scale.x > initial_scale.x, "The initial flash expands over time")
@@ -457,7 +458,7 @@ func _detonation_cues() -> void:
 		and puffs[1].get_shader_parameter(&"kind") == 1
 		and is_equal_approx(puffs[1].get_shader_parameter(&"age"), 0.12),
 		"The fireball and smoke layers use the burst clock")
-	burst._process(1.0)
+	burst._process(ItemField.ItemExplosion.LIFETIME)
 	_expect(burst.is_queued_for_deletion(), "An expired burst removes its visual")
 	guest.clear()
 	_expect(visuals.get_child_count() == 0, "Course reset clears every remaining blast")

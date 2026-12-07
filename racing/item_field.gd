@@ -395,11 +395,13 @@ func show_explosion(point: Vector3, kind: int, effect_id := 0) -> void:
 	var burst: Node3D
 	match kind:
 		Kind.LEADER_SEEKER:
-			burst = ItemExplosion.new(4.3, Color("#9ad8ff"), Color("#b095ff"), Color("#343b67"))
+			burst = ItemExplosion.new(6.0, Color("#9ad8ff"), Color("#4f74ff"), Color("#a3abc0"))
 		Kind.TIMED_BLAST:
-			burst = ItemExplosion.new(BLAST_RADIUS, Color("#ffc44f"), Color("#ff6c39"), Color("#513145"))
+			# The dome stops a little inside the blast radius, and its shockwave carries past it.
+			burst = ItemExplosion.new(BLAST_RADIUS * 0.9, Color("#ffb43c"), Color("#f2541b"), Color("#6b6567"))
 		Kind.RADIUS_SWEEP:
-			burst = ItemExplosion.new(3.6, Color("#9dffe0"), Color("#72c7ff"), Color.TRANSPARENT)
+			burst = ItemExplosion.new(SWEEP_RADIUS, Color("#9dffe0"), Color("#72c7ff"), Color.TRANSPARENT,
+				ItemExplosion.Style.HORN)
 	if kind != Kind.RADIUS_SWEEP:
 		burst.set_meta(&"map_explosion", kind)
 	burst.position = _explosions.to_local(point)
