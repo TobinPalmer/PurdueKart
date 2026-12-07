@@ -34,13 +34,17 @@ import numpy as np  # noqa: E402
 import driver_kit as kit  # noqa: E402
 from driver_kit import Character, Geo, blob, lathe, norm, UP  # noqa: E402
 from driver_parts import (  # noqa: E402
-    SkullMap, PlaneFrame, add_eyes, axis_to, boundary_distance, closed_spline, cuff, ellipse_outline,
-    fist, limb, pillow, seat_blob, shade, skull_blob, sph, torso)
+    SkullMap, PlaneFrame, add_eyes, axis_to, boundary_distance, closed_spline, cuff, drop_faces,
+    ellipse_outline, fist, limb, pillow, seat_blob, shade, skull_blob, sph, torso)
 from author_drivers import (  # noqa: E402
-    BUILDS, SMILE, arm_pivot, brows, closed_tube, collar, finish_head, limbs, mirrored_add, patch, print_bounds,
-    rounded_polygon, smile_mouth, strap_path)
+    BUILDS, GRIN, SMILE, arm_pivot, brows, closed_tube, collar, finish_head, limbs, mirrored_add, patch,
+    print_bounds, rounded_polygon, smile_mouth, strap_path)
 
 OUT = SOURCE.parent / "cast"
+
+# The animal cast wears fur: "Driver fur" in the GLB, which driver_import.gd swaps for
+# art/drivers/materials/driver_fur.tres. Registered here so driver_kit stays as it is.
+kit.FINISHES.setdefault("fur", {"roughness": .85, "metallic": 0.0})
 
 
 # ---------------------------------------------------------------------------
@@ -215,14 +219,14 @@ def iron_arms(ch, *, shoulder, elbow, phi, size, radii, arm_color, mitt_color, c
 
 
 def iron_legs(ch, color, boot_color, *, hip=.12, hip_y=.04, knee=(.13, .13, .22), foot=(.12, .03, .36),
-              radii=(.095, .085, .07), boot=(.075, .062, .1)):
+              radii=(.095, .085, .07), boot=(.075, .062, .1), finish="satin"):
     """Thighs from the seat to the pedals and a boot on each foot (hidden in the kart tub)."""
     for side in (1.0, -1.0):
         leg = limb([(side * hip, hip_y, .02), (side * knee[0], knee[1], knee[2]),
                     (side * foot[0], foot[1], foot[2])], radii, samples=3, K=6, dome=0)
-        ch.add("Body", leg, color, "satin", 1, "leg")
+        ch.add("Body", leg, color, finish, 1, "leg")
         centre = np.array((side * foot[0], foot[1] - .02, foot[2] + .06))
-        ch.add("Body", blob(centre, boot, n=1, bumps=[((0, .5, 1), .1, .5)]), boot_color, "satin", 1, "boot")
+        ch.add("Body", blob(centre, boot, n=1, bumps=[((0, .5, 1), .1, .5)]), boot_color, finish, 1, "boot")
 
 
 # ---------------------------------------------------------------------------
@@ -699,11 +703,204 @@ def kernel():
 
 
 # ---------------------------------------------------------------------------
+# 12 Boulder: a hulking grizzly prop forward. A big round head swelling into full jowls, small
+# round ears, a cream muzzle under a broad glossy black nose, warm amber eyes under heavy
+# brows; a humped back filling a hooped black-and-gold rugby jersey over black shorts; a
+# chunky cream knit scarf barred gold and black, one fringed tail down his chest and the
+# other flung back over his shoulder; huge dark paws on the wheel. The fur wears the "fur"
+# finish (driver_fur.tres).
+
+BOULDER_FUR = "#8c5530"
+BOULDER_FUR_DARK = "#5a3318"
+BOULDER_FUR_LIGHT = "#b8804a"
+BOULDER_MUZZLE = "#f1d6aa"
+BOULDER_MUZZLE_LOW = "#d8ad78"
+BOULDER_EAR = "#dca679"
+BOULDER_NOSE = "#1f1512"
+BOULDER_NOSE_LIGHT = "#7a6158"
+BOULDER_BROW = "#3a200e"
+BOULDER_BLACK = "#24242b"
+BOULDER_GOLD = "#f0b52e"
+BOULDER_SHORTS = "#1c1c21"
+BOULDER_SCARF = "#f2e2bb"
+BOULDER_SCARF_LOW = "#d3bd92"
+
+BOULDER_EYE = dict(rx=.034, ry=.047, tilt=-.05, power=2.1, lid=(0.0, .0095), lid_color="#3a1f0c",
+                   iris=(.025, .041, -.003, .002), iris_colors=("#4a260c", "#c47a26"),
+                   pupil=(.0125, .02, 0.0, 0.0), samples=28)
+
+# Jersey rows (y, rx, rz, cz): a deep chest and a hump over the shoulders. Each band between
+# rows is one hoop.
+BOULDER_ROWS = [(-.01, .17, .14, -.03), (.03, .25, .21, -.005), (.08, .29, .25, .015), (.14, .315, .275, .03),
+                (.20, .325, .282, .032), (.26, .322, .276, .024), (.32, .315, .268, .01),
+                (.38, .305, .266, -.012), (.44, .29, .27, -.038), (.50, .265, .265, -.062),
+                (.56, .225, .228, -.072), (.605, .16, .162, -.062), (.64, .085, .086, -.04)]
+
+# Scarf tails, root (under the roll) to tip: one hanging off the side of the neck down the
+# driver's left chest, clear of the middle so it never reads as a tie, the other flung back
+# over the right shoulder and across the hump.
+BOULDER_TAILS = [
+    [(.125, .62, .125), (.16, .54, .19), (.19, .46, .235), (.208, .39, .26), (.218, .33, .272)],
+    [(-.12, .665, .02), (-.15, .64, -.08), (-.135, .57, -.2), (-.105, .49, -.29), (-.075, .41, -.31),
+     (-.055, .34, -.3), (-.045, .28, -.29)],
+]
+
+
+def scarf_tail(surface, points, width, thickness, samples=18, K=6):
+    """Flat knitted scarf tail lying on a surface through control points, root to tip.
+
+    Returns the cage (tag 0 cream, with gold (1), black (2), gold bars near the tip), the
+    tip point and the tip's direction, across direction and surface normal.
+    """
+    path, normals = strap_path(surface, points, lift=0.0, samples=samples)
+    path = path + normals * (thickness + .003)
+    s = np.linspace(0.0, 1.0, samples)
+    mid = (s[:-1] + s[1:]) / 2
+    tags = np.select([mid < .6, mid < .68, mid < .74, mid < .82], [0, 1, 2, 1], 0)
+    radii = np.column_stack((np.full(samples, thickness), np.full(samples, width)))
+    geo = kit.tube(path, radii, K=K, normals=normals, ends=(False, True), dome=1, tags=list(tags))
+    along = norm(path[-1] - path[-2])
+    return geo, path[-1], along, norm(np.cross(along, normals[-1])), normals[-1]
+
+
+def fringe(tip, along, across, normal, width, length, count=5, radius=.0065, K=6):
+    """Strands hanging from a scarf tip across its width (a cage, use it unsmoothed)."""
+    strands = []
+    for k in np.linspace(-1.0, 1.0, count):
+        root = tip - along * .012 + across * k * width * .72
+        P = np.array([root, root + along * length * .5 + normal * .002, root + along * length])
+        strands.append(kit.tube(P, radius * np.array((1.0, .9, .65)), K=K, dome=1))
+    return Geo.join(strands)
+
+
+def fur_arms(ch, *, shoulder, elbow, phi, size, radii, fur, paw, sleeve, K=8):
+    """Both arms on the wheel: furry forearms out of hooped jersey sleeves and big paws.
+
+    Pivots at the visual shoulder (left authored, right mirrored). sleeve is the [black,
+    gold] hoop pair; the hem is the first. Returns the wrist and the hand frame.
+    """
+    S = np.asarray(shoulder, float)
+    ch.pivots["CarryArm"] = S.copy()
+    ch.pivots["WheelArm"] = S * (-1.0, 1.0, 1.0)
+    E = np.asarray(elbow, float)
+    cages, wrist, M = fist(phi, 1.0, size)
+    direction = norm(wrist - E)
+    mid = S + (E - S) * .5 + np.array((.02, 0.0, -.012))
+    arm = limb([S, mid, E, wrist - direction * .012], radii, samples=7, K=K, dome=1, ends=(True, False))
+    ch.mirror_add(arm_pivot, arm, fur, "fur", 1, "arm")
+    a, b = S - (E - S) * .1, S + (E - S) * .58
+    P = a + np.outer(np.linspace(0.0, 1.0, 5), b - a)
+    cover = ch.mirror_add(arm_pivot, kit.tube(P, np.linspace(.13, .118, 5), K=8, tags=[0, 1, 0, 1], ends=(True, False)),
+                          sleeve, "matte", 1, "sleeve")
+    d = norm(b - a)
+    ch.mirror_add(arm_pivot, cuff(b - d * .012, d, [(.108, 0.0), (.127, .004), (.127, .03), (.11, .034)], K=16),
+                  sleeve[0], "matte", 0, "hem")
+    # The upper arms hide inside the sleeves; drop their buried faces.
+    covers = [kit.Surface(geo) for geo in cover]
+    drop_faces(ch, "arm", lambda V: covers[0].inside(V, .004) | covers[1].inside(V, .004))
+    for name, cage in cages:
+        ch.mirror_add(arm_pivot, cage, paw, "fur", 0 if name == "core" else 1, name)
+    return wrist, M
+
+
+def boulder():
+    ch = Character("boulder", "Boulder")
+    C = np.array((0.0, .53, .05))
+    H = np.array((0.0, .84, .07))
+    fur = vertical([(.36, BOULDER_FUR_LIGHT), (.47, BOULDER_FUR), (.72, BOULDER_FUR_DARK)])
+
+    # Head, authored at the common skull size: broad and round, swelling into full jowls low
+    # on the sides.
+    head = blob(C, (.218, .19, .2), n=8, exps=(2.2, 2.3, 2.1),
+                bumps=[((.8, -.3, .5), .07, .4), ((-.8, -.3, .5), .07, .4), ((.92, -.5, .05), .08, .32),
+                       ((-.92, -.5, .05), .08, .32), ((0, .3, -1), .03, .6), ((0, .25, .95), .03, .3)])
+    skull = SkullMap(ch.add("Head", head, fur, "fur", 1, "skull"), C)
+
+    # Muzzle: a cream snout with a broad glossy nose, a dark line down to an open grin.
+    MC = C + np.array((0.0, -.085, .155))
+    snout = blob(MC, (.102, .074, .1), n=4, bumps=[((0, -.4, 1), .05, .5)])
+    cream = vertical([(MC[1] - .06, BOULDER_MUZZLE_LOW), (MC[1] + .03, BOULDER_MUZZLE)])
+    muzzle = SkullMap(ch.add("Head", snout, cream, "fur", 1, "muzzle"), MC)
+    # Drop the faces each hides inside the other (the maps keep the whole surfaces).
+    drop_faces(ch, "muzzle", lambda V: skull.surface.inside(V, .004))
+    drop_faces(ch, "skull", lambda V: muzzle.surface.inside(V, .004))
+    p, n = muzzle.point(0.0, .42)
+    x = norm(np.cross(UP, n))
+    y = np.cross(n, x)
+
+    def widen(P):
+        P = P.copy()
+        P[:, 0] *= 1 + .22 * P[:, 1] / .03
+        return P
+
+    nose = blob(p + n * .012, (.045, .03, .03), n=3, turn=np.column_stack((x, y, n)), warp=widen)
+    ch.add("Head", nose, shade(BOULDER_NOSE, spots=[(p + n * .03 + y * .016, .022, BOULDER_NOSE_LIGHT, .6)]), "gloss",
+           1, "nose")
+    P, N = muzzle.points(np.zeros(6), np.linspace(.26, -.24, 6), .001)
+    ch.add("Head", kit.tube(P, .0045, K=6, normals=N, dome=1), BOULDER_NOSE, "satin", 0, "philtrum")
+    smile_mouth(ch, muzzle, -.32, GRIN, (1.2, 1.0))
+
+    # Warm amber eyes under heavy brows.
+    add_eyes(ch, skull, .34, .17, BOULDER_EYE)
+    tube_brows(ch, skull, .34, .17, ((-.036, .07), (-.012, .08), (.014, .084), (.04, .077)),
+               (.022, .028, .026, .018), BOULDER_BROW, finish="fur", thick=.013)
+
+    # Small round ears with pale insides.
+    p, n = skull.point(.98, .74)
+    F = norm(.5 * n + .5 * norm((.3, .1, 1.0)))
+    ear_c = p + n * .028
+    ear, _ = mirrored_add(ch, "Head", seat_blob(ear_c, F, (.064, .06, .03), sink=.5, n=3), fur, "fur", 1, "ear")
+    frame = PlaneFrame(kit.Surface(ear), ear_c + F * .03, F)
+    inner, _ = pillow(frame, ellipse_outline(.04, .036, 24, center=(0.0, -.006)), height=.0025, bevel=.006,
+                      base=-.001, rings=3, center=(0.0, -.006))
+    ch.add_final("Head", inner, BOULDER_EAR, "fur", "ear_inner")
+    ch.add_final("Head", inner.mirrored(), BOULDER_EAR, "fur", "ear_inner")
+
+    # Body: a hooped black-and-gold rugby jersey over a hump, black shorts below and a
+    # furry neck stub inside the scarf.
+    jersey = ch.add("Body", torso(BOULDER_ROWS, K=20, tags=lambda i, j: 2 if i < 2 else (i + 1) % 2),
+                    [BOULDER_BLACK, BOULDER_GOLD, BOULDER_SHORTS], "matte", 1, "torso")
+    body = kit.Surface(jersey)
+    ch.add("Body", lathe([(.13, .54), (.14, .6), (.14, .72), (.12, .79)], K=12, center=(0.0, 0.0, -.005)),
+           BOULDER_FUR_DARK, "fur", 0, "neck")
+
+    # Chunky cream knit scarf: a thick roll round the neck, dipping in front, and two tails
+    # barred gold-black-gold with gold fringes.
+    t = 2 * pi * np.arange(18) / 18
+    loop = np.column_stack((np.cos(t) * .195, .615 - .02 * np.sin(t), np.sin(t) * .195 - .012))
+    radial = np.column_stack((np.cos(t), np.zeros(18), np.sin(t)))
+    ch.add("Body", closed_tube(loop, (.052, .056), K=8, normals=radial),
+           vertical([(.56, BOULDER_SCARF_LOW), (.66, BOULDER_SCARF)]), "matte", 1, "scarf")
+    for points in BOULDER_TAILS:
+        geo, tip, along, across, normal = scarf_tail(body, points, .05, .012)
+        ch.add("Body", geo, [BOULDER_SCARF, BOULDER_GOLD, BOULDER_BLACK], "matte", 1, "scarf_tail")
+        ch.add("Body", fringe(tip, along, across, normal, .05, .045), BOULDER_GOLD, "matte", 0, "fringe")
+
+    # Arms: furry forearms out of hooped sleeves and huge dark paws.
+    fur_arms(ch, shoulder=(.285, .5, -.035), elbow=(.37, .27, .15), phi=1.01, size=(.118, .108, .13),
+             radii=(.09, .088, .1, .108), fur=vertical([(.2, BOULDER_FUR_DARK), (.42, BOULDER_FUR)]),
+             paw=BOULDER_FUR_DARK, sleeve=[BOULDER_BLACK, BOULDER_GOLD])
+
+    def legs(P):
+        t = kit.smoothstep(.1, .13, np.asarray(P, float)[:, 2])[:, None]
+        return kit.rgb(BOULDER_SHORTS) * (1 - t) + kit.rgb(BOULDER_FUR) * t
+
+    iron_legs(ch, legs, BOULDER_FUR_DARK, finish="fur")
+
+    # Push the head to its giant size, low between the shoulders, turning inside the scarf.
+    ch.scale_parts(1.3, about=C, lift=H - C, pivots=("Head", "Eyes"))
+    ch.pivots["Head"] = np.array((0.0, .71, .03))
+    ch.ao_strength.update({"scarf": .3, "scarf_tail": .3, "fringe": .2, "muzzle": .15})
+    return ch
+
+
+# ---------------------------------------------------------------------------
 
 # slug: (GLB filename, builder), added as each character lands.
 DRIVERS = {
     "big_rivet": ("big_rivet.glb", big_rivet),
     "kernel": ("kernel.glb", kernel),
+    "boulder": ("boulder.glb", boulder),
 }
 
 
