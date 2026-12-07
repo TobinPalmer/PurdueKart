@@ -9,6 +9,16 @@ const ICON_SIZE := 96
 const COLUMNS := 7
 const STACK_CELLS := {"Turbo Trio": 21, "Marker Trio": 22, "Bank Trio": 23, "Finder Trio": 24}
 const PICKUP_TIME := 0.36
+## A single prop is about the size of the driver's head. It sits low in the raised hand, at the helmet's
+## side rather than on top of it, pushed out along the carry arm so the bigger prop clears the head.
+const HAND_SIZE := 0.75
+const HAND_LIFT := 0.06
+const HAND_OUT := 0.16
+const STACK_SIZE := 0.50
+## Stacked charges circle the kart at bumper height, on an ellipse wide enough to clear the wheels and the nose.
+const ORBIT_SIZE := 0.70
+const ORBIT_HEIGHT := 0.45
+const ORBIT_RADIUS := Vector2(1.66, 2.10)
 ## A newly granted item stays out of the hand while the HUD reel rolls, so the prop lands with the slot.
 const REVEAL_TIME: float = RaceHud.ItemRing.SPIN_TIME
 static var _icons: Dictionary = {}
@@ -78,8 +88,10 @@ func _process(delta: float) -> void:
 		for i in _model_count:
 			var prop := _model.get_child(i) as Node3D
 			var angle := _orbit_angle + _orbit_spacing * i
-			var height := 0.92 + sin(angle) * 0.15 + sin(_pose_time * 6.0 + angle) * 0.09
-			prop.global_position = _orbit_anchor.to_global(Vector3(cos(angle) * 1.29, height, sin(angle) * 1.65))
+			# Low over the road, the tilt and bob stay small enough to keep the props off it.
+			var height := ORBIT_HEIGHT + sin(angle) * 0.05 + sin(_pose_time * 6.0 + angle) * 0.05
+			prop.global_position = _orbit_anchor.to_global(Vector3(cos(angle) * ORBIT_RADIUS.x, height,
+				sin(angle) * ORBIT_RADIUS.y))
 	if is_instance_valid(_gleam):
 		var progress := _pose_time / PICKUP_TIME
 		if progress >= 1.0:
@@ -158,13 +170,15 @@ func show_item(item: String, charges := 1, orbit_anchor: Node3D = null, trail_an
 				ItemModel.mount(_model, trail_role)
 		elif is_instance_valid(_orbit_anchor) and STACK_CELLS.has(item):
 			for i in count:
-				ItemModel.mount(_model, role, Vector3.ZERO, 0.53)
+				ItemModel.mount(_model, role, Vector3.ZERO, ORBIT_SIZE)
+		# The model turns to face back (rotation.y is PI), so its -x points out along the carry arm.
 		elif count == 1:
-			ItemModel.mount(_model, role, Vector3(0.0, 0.20, 0.0), 0.40)
+			ItemModel.mount(_model, role, Vector3(-HAND_OUT, HAND_LIFT, 0.0), HAND_SIZE)
 		else:
 			for i in count:
 				var offset := float(i) - float(count - 1) * 0.5
-				ItemModel.mount(_model, role, Vector3(offset * 0.15, 0.20 + absf(offset) * 0.08, -absf(offset) * 0.09), 0.26)
+				ItemModel.mount(_model, role, Vector3(offset * 0.29 - HAND_OUT, HAND_LIFT + absf(offset) * 0.15,
+					-absf(offset) * 0.17), STACK_SIZE)
 		if new_item:
 			_add_pickup_gleam(_model.get_child(0) as Node3D)
 		_process(0.0)
