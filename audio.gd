@@ -11,6 +11,10 @@ const ItemCatalog := preload("res://racing/item_catalog.gd")
 const ItemRole := ItemCatalog.Role
 const ItemField := preload("res://racing/item_field.gd")
 const ItemKind := ItemField.Kind
+## The HUD item slot, whose roulette the reel sound follows.
+const ItemRing := preload("res://ui/race_hud.gd").ItemRing
+## The reel's tick loop drops in pitch for its second pass as the roulette slows.
+const ROULETTE_SLOWDOWN := 0.88
 const LEGACY_CUES := {
 	440: &"countdown", 660: &"turbo", 784: &"lap",
 	880: &"go", 990: &"pickup", 1047: &"finish",
@@ -208,7 +212,11 @@ var _retro_soundtrack := false
 var _score: AudioStreamSynchronized
 var _landing_sound: AudioStreamWAV
 @onready var _priority := AudioStreamPlayer.new()
-var _ready_at := -1.0
+## Per local view: when the item roulette lands and chimes, and when its tick loop
+## plays its slower second pass, or -1.
+var _ready_at := PackedFloat64Array([-1.0, -1.0])
+var _roulette_again := PackedFloat64Array([-1.0, -1.0])
+var _roulettes: Array[AudioStreamPlayer] = []
 var _battle_second := -1
 var _max_drift_charge := INF
 var _scene: StringName = &"menu"
@@ -271,6 +279,11 @@ func _ready() -> void:
 		add_child(player)
 		_cue_players.append(player)
 		_positioned_players.append(_new_positional_player())
+	for i in _ready_at.size():
+		var reel := AudioStreamPlayer.new()
+		reel.stream = CUES[&"roulette"]
+		add_child(reel)
+		_roulettes.append(reel)
 
 	get_viewport().gui_focus_changed.connect(_on_menu_focus_changed)
 	get_tree().node_added.connect(_on_interface_node_added)
@@ -370,7 +383,7 @@ func music_scene(scene: StringName) -> void:
 	if scene in [&"menu", &"grid"]:
 		_priority.stop()
 	if scene not in [&"race", &"final_lap"]:
-		_ready_at = -1.0
+		_cancel_roulettes()
 		_battle_second = -1
 	if scene in [&"grid", &"menu", &"results"]:
 		_local_lightning = 0.0
@@ -579,10 +592,45 @@ func cue(event: Variant, strength: float = 1.0) -> void:
 		_duck = maxf(_duck, 2.0)
 
 
-func item_ready(item: String) -> void:
-	if not item.is_empty():
-		cue(&"roulette")
-		_ready_at = _time + CUES[&"roulette"].get_length()
+## The roulette ticks while the HUD item slot spins, then chimes as it lands.
+func item_ready(item: String, screen := 0) -> void:
+	if item.is_empty():
+		return
+	var view := clampi(screen, 0, _roulettes.size() - 1)
+	var reel := _roulettes[view]
+	reel.volume_db = float(CUE_LEVELS[&"roulette"])
+	reel.pitch_scale = 1.0
+	reel.play()
+	_roulette_again[view] = _time + reel.stream.get_length()
+	_ready_at[view] = _time + ItemRing.SPIN_TIME
+
+
+## Using an item while its roulette spins lands the reel at once.
+func item_landed(screen := 0) -> void:
+	var view := clampi(screen, 0, _roulettes.size() - 1)
+	if _ready_at[view] >= 0.0:
+		_ready_at[view] = _time
+
+
+func _cancel_roulettes() -> void:
+	for view in _roulettes.size():
+		_ready_at[view] = -1.0
+		_roulette_again[view] = -1.0
+		_roulettes[view].stop()
+
+
+func _update_roulettes() -> void:
+	for view in _roulettes.size():
+		if _roulette_again[view] >= 0.0 and _time >= _roulette_again[view]:
+			_roulette_again[view] = -1.0
+			if _ready_at[view] - _time > 0.3:
+				_roulettes[view].pitch_scale = ROULETTE_SLOWDOWN
+				_roulettes[view].play()
+		if _ready_at[view] >= 0.0 and _time >= _ready_at[view]:
+			_ready_at[view] = -1.0
+			_roulette_again[view] = -1.0
+			_roulettes[view].stop()
+			cue(&"item_ready")
 
 
 func track_boost(slot: int, point: Vector3, local: bool) -> void:
@@ -684,9 +732,7 @@ func _position_for_pan(pan: float) -> Vector2:
 
 func _process(delta: float) -> void:
 	_time += delta
-	if _ready_at >= 0.0 and _time >= _ready_at:
-		_ready_at = -1.0
-		cue(&"item_ready")
+	_update_roulettes()
 	_update_music(delta)
 	for i in _voices.size():
 		_update_vehicle(_voices[i], i, delta)
