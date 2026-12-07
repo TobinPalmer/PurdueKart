@@ -55,7 +55,7 @@ Track design references: [Nintendo's Wave 6 gameplay video](https://www.nintendo
 | Marriott Hall | `marriott_hall.glb` | `modular/buildings/massing_marriot_hall_7cd3eb5.blend` | r04 |
 | Physics Building | `physics_building.glb` | `modular/buildings/physics_building_phys_3bf42f3.blend` | r04 |
 | Purdue Armory | `armory.glb` | `modular/buildings/armory.blend` | r06 |
-| Purdue Memorial Union | Footprint only | `modular/buildings/purdue_memorial_union.blend` | r04 |
+| Purdue Memorial Union | `purdue_memorial_union.glb` | `modular/buildings/purdue_memorial_union.blend` | r04 |
 | Purdue University Student Health Center | `student_health_center.glb` | `modular/buildings/massing_student_health_center_push_1200c3b.blend` | r06 |
 | Robert E. Heine Pharmacy Building | `heine_pharmacy.glb` | `modular/buildings/heine_pharmacy.blend` | r05 |
 | Seng-Liang Wang Hall | `wang_hall.glb` | `modular/buildings/massing_wang_hall_wang_0dac5ab.blend` | r02 |
@@ -66,9 +66,8 @@ Track design references: [Nintendo's Wave 6 gameplay video](https://www.nintendo
 | University Lutheran Church | `university_lutheran_church.glb` | `modular/buildings/massing_university_lutheran_church_20903f1.blend` | r04 |
 | Winthrop E. Stone Hall | `stone_hall.glb` | `modular/buildings/massing_stone_hall_ston_d3f479a.blend` | r06 |
 
-The exports replace the landmark scene's Bell Tower and the procedural façades of the campus footprints they cover. They are adapted for racing:
+The exports replace the landmark scene's Bell Tower and Purdue Memorial Union and the procedural façades of the campus footprints they cover. They are adapted for racing:
 
-- The Purdue Memorial Union is exported for its footprint only. The courses keep the landmark scene's Union shell and its race openings.
-- A course leaves out a building its route runs through. Bell Tower Circuit and Atrium Dash leave out Brown Laboratory, and Union Run leaves out St. Thomas Aquinas. `SKIPPED_COURSES` in `map/purduemap_buildings.gd` lists these.
+- A course leaves out a building its route runs through and keeps what that building would replace. Bell Tower Circuit and Atrium Dash leave out Brown Laboratory, and Union Run leaves out St. Thomas Aquinas. Union Run and Union After Hours drive through the race openings of the landmark scene's Union shell, so they keep that shell instead of the Purdue Memorial Union export. `SKIPPED_COURSES` in `map/purduemap_buildings.gd` lists these.
 - The Physics Building's skybridge is left out, so the procedural Physics Skywalk still spans Bell Tower Circuit.
-- Entrance landings, terraces and low steps that stand clear of the walls are removed, so nothing low reaches the roads.
+- Entrance landings, terraces and low steps that stand clear of the walls are removed within 3 units of a course road, so nothing low reaches the roads. Elsewhere they stay.

@@ -26,9 +26,12 @@ const SKIPPED_COURSES: Dictionary[String, Array] = {
 	"brown_laboratory_of_chemistry": [0, 5],
 	# Union Run's barrier near samples 27-31 runs 0.7 units inside the north wing wall.
 	"st_thomas_aquinas": [1],
+	# Union Run (samples 92-95) and Union After Hours (129-138) drive through the Union.
+	# They keep the old race shell, whose openings and cutaway the route was built for.
+	"purdue_memorial_union": [1, 7],
 }
 ## Old campus_buildings.glb landmarks, by node name prefix, and the exports replacing them.
-const REPLACED_LANDMARKS := {"bell_tower": "bell_tower"}
+const REPLACED_LANDMARKS := {"bell_tower": "bell_tower", "purdue_memorial_union": "purdue_memorial_union"}
 ## A context footprint counts as covered when at least this share of its area lies
 ## under an export, so neighbours that only touch an export keep their facades.
 const COVER_SHARE := 0.5
