@@ -173,6 +173,9 @@ const BANANA_HOP_TIME := 0.32
 ## Stars circle the driver's head for DIZZY_TIME from a landing, or from partway through a spin.
 const BANANA_DIZZY_AT := 0.45
 const DIZZY_TIME := 0.85
+## The ring of stars circles this far over the top of the driver's head, so the lowest star points clear it as
+## they bob.
+const DIZZY_HEAD_CLEARANCE := 0.13
 
 static var _unit_sphere: SphereMesh
 static var _star_material: ShaderMaterial
@@ -347,6 +350,8 @@ var _hit_launch := Vector4.ZERO
 var _hit_touchdown := false
 var _dizzy: DizzyStars
 var _dizzy_time := 0.0
+## How far the ring of stars sits over the helmet joint, set from the mounted head's height.
+var _dizzy_lift := 0.38
 var _tires: Array[Node3D] = []
 var _wheel_probe := PhysicsRayQueryParameters3D.new()
 var _steering: Array[Node3D] = []
@@ -2139,6 +2144,20 @@ func _store_rig_rest() -> void:
 	_head_turn = 0.0
 	_wheel_arm_pose = Vector3.ZERO
 	_carry_arm_pose = Vector3.ZERO
+	_dizzy_lift = _head_height() + DIZZY_HEAD_CLEARANCE
+
+
+# How far the mounted head's meshes reach above the helmet joint, in shell space.
+func _head_height() -> float:
+	var joint := _shell_space(_helmet).origin.y
+	var top := -INF
+	for child in _helmet.find_children("*", "MeshInstance3D", true, false):
+		var part := child as MeshInstance3D
+		var place := _shell_space(part)
+		var bounds := part.get_aabb()
+		for corner in 8:
+			top = maxf(top, (place * bounds.get_endpoint(corner)).y)
+	return top - joint if top > -INF else 0.25
 
 
 ## The carry arm lifts only once the prop is in the hand. A new item rolls through the HUD reel first, and the
@@ -2546,7 +2565,7 @@ func _animate_dizzy(dt: float) -> void:
 	if not ready:
 		_dizzy = DizzyStars.new()
 		_shell.add_child(_dizzy)
-	_dizzy.drive(dt, _shell_space(_helmet).origin + Vector3.UP * 0.38, amount)
+	_dizzy.drive(dt, _shell_space(_helmet).origin + Vector3.UP * _dizzy_lift, amount)
 
 
 # The transform of a node under the shell, relative to the shell.
