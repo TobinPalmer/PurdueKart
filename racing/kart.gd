@@ -135,8 +135,8 @@ const FULL_DRIFT_CHARGE := 0.95
 const MAX_DRIFT_CHARGE := 1.6
 const DRIFT_TINT := Color("#f3e9d2")
 const READY_DRIFT_TINT := Color("#3d9bff")
-const FULL_DRIFT_TINT := Color("#ff9a2e")
-const ULTRA_DRIFT_TINT := Color("#ff5bd8")
+const FULL_DRIFT_TINT := Color("#ff7a1f")
+const ULTRA_DRIFT_TINT := Color("#ff3fc8")
 ## Visual-only drift entry: a short hop, a squash on touchdown, and the body yawed into the slide.
 const DRIFT_HOP_TIME := 0.16
 const DRIFT_HOP_HEIGHT := 0.27
@@ -887,8 +887,9 @@ func _update_held_item() -> void:
 	if not item_name.is_empty() and not finished:
 		# Let the socket follow the arm while the prop stays upright with the driver.
 		_held_item.global_basis = _driver.global_basis.orthonormalized().scaled_local(scale)
-	_held_item.show_item("" if finished or item_autopilot > 0.0 else item_name, item_charges, _shell,
-		self if trail_item_count() > 0 else null)
+	# The prop waits for the HUD reel to land on a new item, as the slot does.
+	_held_item.carry(item_name, item_charges, reserve_item_name, item_use_time, finished or item_autopilot > 0.0,
+		_shell, self if trail_item_count() > 0 else null)
 
 
 static func resolve_contacts(karts: Array, impact_callback: Callable = Callable(),
@@ -2581,7 +2582,7 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 		var gradient := tangent * (grade.y / maxf(horizontal.length(), 0.001)) + Vector3.UP.cross(tangent) * tan(bank)
 		var axles := Vector3(sin(heading + _drift_yaw), 0.0, cos(heading + _drift_yaw))
 		road_attitude = Vector2(-atan(gradient.dot(axles)), atan(gradient.dot(Vector3.UP.cross(axles))))
-	var grade_blend := 1.0 - exp(-dt * 13.0)
+	var grade_blend := 1.0 - exp(-dt * 24.0)
 	_grade_pitch = lerpf(_grade_pitch, pitch, grade_blend)
 	_axle_attitude = _axle_attitude.lerp(road_attitude, grade_blend)
 	var base_pitch := _grade_pitch + _contact_hit.y * recoil * 0.25

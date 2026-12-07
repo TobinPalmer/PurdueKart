@@ -407,6 +407,55 @@ func _check_committed_drifts() -> bool:
 	return passed
 
 
+# Mini-turbo sparks stay in a tight cone at the rear tyres: 6-8 per tyre per spray,
+# denser at each tier, short lived, never more than 0.6 m from the tyre or one tyre
+# width past its outer edge, and a new tier's 12-spark burst keeps to the same bounds.
+func _check_drift_sparks() -> bool:
+	var passed := true
+	var rear := Vector3(0.79, -0.024, -0.81) * Kart.RACE_BODY_SCALE
+	# The rear tyre's outer face sits 0.163 outboard of its contact patch and the tyre is
+	# 0.327 wide, both in wheel-rig units.
+	var tyre_limit := (0.79 + 0.163 + 0.327) * Kart.RACE_BODY_SCALE
+	var previous_spray := 0
+	for tier: int in [1, 2, 3]:
+		var skids := Kart.SkidEffects.new()
+		root.add_child(skids)
+		var sprays := []
+		var burst := 0
+		var reach := 0.0
+		var outboard := 0.0
+		var longest := 0.0
+		for frame in 90:
+			if frame == 45:
+				skids.pulse_tier()
+			var serial: int = skids._serial
+			var ground := Transform3D(Basis.from_scale(Vector3.ONE * Kart.RACE_BODY_SCALE), Vector3(0.0, 0.0, 20.0 * STEP * frame))
+			skids.drive(STEP, ground, true, tier, Kart._tier_tint(tier), Vector3.ZERO, false)
+			var emitted: int = skids._serial - serial
+			if frame == 45:
+				burst = emitted
+			elif emitted > 0:
+				sprays.append(emitted)
+			for index in skids._spark_points.size():
+				var point: Vector3 = skids._spark_points[index]
+				reach = maxf(reach, minf(point.distance_to(rear), point.distance_to(rear * Vector3(-1.0, 1.0, 1.0))))
+				outboard = maxf(outboard, absf(point.x))
+				# Every spark has already aged one tick when it is read here.
+				longest = maxf(longest, skids._spark_life[index] + STEP)
+		skids.free()
+		var spray: int = sprays.min() if not sprays.is_empty() else 0
+		passed = _check(spray >= 12 and sprays.max() <= 16 and spray > previous_spray,
+			"Tier %d drift sprays should throw 6-8 sparks from each rear tyre, more than the tier below (%d-%d from both)"
+			% [tier, spray, sprays.max() if not sprays.is_empty() else 0]) and passed
+		passed = _check(burst >= 2 * Kart.SkidEffects.BURST_SPARKS,
+			"A new tier %d should burst %d sparks from each rear tyre (%d)" % [tier, Kart.SkidEffects.BURST_SPARKS, burst]) and passed
+		passed = _check(reach <= 0.6 and outboard <= tyre_limit and longest <= 0.181,
+			"Tier %d sparks should stay within 0.6 m of the tyre and one tyre width outboard, living at most 0.18 s (%.2f m, %.2f/%.2f m, %.2f s)"
+			% [tier, reach, outboard, tyre_limit, longest]) and passed
+		previous_spray = spray
+	return passed
+
+
 func _check_bot_tactics() -> bool:
 	# Two long straights connected by constant-radius turns.
 	const STRAIGHT := 72.0
@@ -665,6 +714,7 @@ func _run() -> void:
 	passed = _check_item_spinout() and passed
 	passed = _check_drafting() and passed
 	passed = _check_committed_drifts() and passed
+	passed = _check_drift_sparks() and passed
 	passed = _check_bot_tactics() and passed
 	passed = _check_bot_draft_pass() and passed
 	passed = _check_bot_skill() and passed
