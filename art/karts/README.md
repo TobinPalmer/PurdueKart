@@ -13,25 +13,37 @@ markers and the flames.
 
 | Chassis | GLB | Design | Triangles | Surfaces |
 | --- | --- | --- | --- | --- |
-| 0 | `gold-rush.glb` | Hot-rod roadster: striped wedge nose, bug-eye lamps on a tube bumper, sponson pods, an exposed chrome-dressed engine and a split ducktail. | 9,224 | 8 |
-| 1 | `riptide.glb` | Jet-boat roadster: a paint deck over a deep-toned V hull, sponsons, swept twin fins over a louvred hatch, a jet nozzle and a nose hydrofoil. | 8,964 | 8 |
-| 2 | `redline.glb` | Muscle car: a slab hood with rally stripes and twin scoops, a full-width chrome grille with round lamps, slab doors and a stock-car spoiler. | 8,424 | 8 |
-| 3 | `afterglow.glb` | Low wedge GT: a pearl splitter, shoulder lamp strips, sculpted sidepods, a louvred engine deck between haunches and a swan-neck wing over a light blade. | 9,180 | 8 |
-| 4 | `limewire.glb` | Rally buggy: a zigzag-striped snout behind a bull bar with four rally lamps, side tubs with rub strips, a chrome air cleaner and a roll hoop over a light bar. | 9,388 | 8 |
-| 5 | `silver-arrow.glb` | Golden-age streamliner: a strapped, louvred bonnet with a chrome hinge, an oval slatted grille between teardrop lamp pods, race roundels, side headers and a boat tail. | 8,792 | 8 |
-| 6 | `boilermaker-xtra-special.glb` | Steam-locomotive roadster: a black enamel boiler with brass bands, a copper-capped stack, a smokebox headlamp over an 01 plate, a slatted cowcatcher, side tanks with XTRA SPECIAL maker plates and a coal tender. | 9,826 | 9 |
+| 0 | `gold-rush.glb` | Hot-rod roadster: striped wedge nose, bug-eye lamps on a tube bumper, sponson pods with race roundels, an exposed chrome-dressed engine and a split ducktail. | 9,674 | 9 |
+| 1 | `riptide.glb` | Jet-boat roadster: a paint deck over a deep-toned V hull, sponsons, swept twin fins over a louvred hatch with round tail lamps, a jet nozzle and a nose hydrofoil. | 9,335 | 9 |
+| 2 | `redline.glb` | Muscle car: a slab hood with rally stripes and twin scoops, a full-width chrome grille with round lamps, slab doors, a stock-car spoiler and bar tail lamps. | 8,476 | 9 |
+| 3 | `afterglow.glb` | Low wedge GT: a pearl splitter, shoulder lamp strips, sculpted sidepods, a louvred engine deck between haunches and a swan-neck wing over a light blade. | 9,284 | 9 |
+| 4 | `limewire.glb` | Rally buggy: a zigzag-striped snout behind a bull bar with four rally lamps, side tubs with rub strips, a chrome air cleaner and a roll hoop over a light bar. | 9,642 | 9 |
+| 5 | `silver-arrow.glb` | Golden-age streamliner: a strapped, louvred bonnet with a chrome hinge, an oval slatted grille between teardrop lamp pods, race roundels, side headers and a cut-off boat tail with a lamp bar. | 8,971 | 9 |
+| 6 | `boilermaker-xtra-special.glb` | Steam-locomotive roadster: a black enamel boiler with brass bands, a copper-capped stack, a smokebox headlamp over an 01 plate, a slatted cowcatcher, side tanks with XTRA SPECIAL maker plates and a coal tender. | 9,850 | 10 |
+
+Every body carries its race number on a cream plate, 0.26 × 0.12 m, between the tail lamps:
+Gold Rush 49, Riptide 12, Redline 70, Afterglow 77, Limewire 44, Silver Arrow 25 and Boilermaker
+01. Gold Rush and Silver Arrow repeat it in roundels on both flanks. The tail lamps are round
+lenses at least 125 mm across or bars at least 300 × 60 mm, each in a dark bezel.
 
 Every body has a sculpted bucket seat with a low back, so the driver's shoulders read from the
 chase camera, and a gunmetal chassis tray with a ladder frame and axles that still reads when a
 kart flips over.
 
 The `KartPaint`, `KartAccent` and `KartShade` surfaces are repainted in `_mount_bodywork` with the
-garage paint, its pearl trim and its shadow tone; the colours in the files are previews. Stripes
-and roundels put a `KartAccent` core inside a `KartShade` outline, so they still read on light
-paints, where the trim comes out close to the paint. The fixed finishes are Chrome, Gunmetal,
-Satin Black, Headlamp Lens and Tail Lamp Lens. Boilermaker uses Black Enamel, Brass, Copper and
-Warm Lamp Lens in place of Chrome, Satin Black and Headlamp Lens. Its 01 and XTRA SPECIAL plates
-are the only lettering on the karts, meshed from Blender's built-in text font (Bfont).
+garage paint, its pearl trim and its shadow tone; the colours in the files are previews. The paint
+is lacquered: metallic 0.3 and roughness 0.35 under a full clear coat of roughness 0.05, with a
+soft rim light. The trim and shadow tone carry a 0.8 coat. Godot's glTF import keeps no clear
+coat, so `_build_body` sets these finishes and the coats in the files only preview them in
+Blender. Stripes and roundels put a `KartAccent` core inside a `KartShade` outline, so they still
+read on light paints, where the trim comes out close to the paint. The fixed finishes are Chrome,
+Gunmetal, Satin Black, Headlamp Lens, Plate Cream (#fff3da) and Tail Lamp Lens, which glows at
+emission strength 3 so the tail lamps read from the chase camera. Chrome is a steel grey (#c9cdd5,
+metallic 0.8, roughness 0.25) rather than a mirror, so bumpers, grilles and rims stay light on
+quality tiers that have no reflection source and light them with ambient alone. Boilermaker uses
+Black Enamel, Brass, Copper and Warm Lamp Lens in place of Chrome, Satin Black and Headlamp Lens.
+The race numbers and the XTRA SPECIAL plates are meshed from Blender's built-in text font (Bfont),
+with the figures in the body's dark finish.
 
 ## Wheels
 

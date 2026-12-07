@@ -363,6 +363,7 @@ func _apply_graphics_settings() -> void:
 			push_warning("Could not save graphics quality: " + error_string(error))
 
 func clear_views():
+	presentation.restore_near_karts()
 	cameras.clear()
 	_rear_views.clear()
 	_spectator_targets.fill(-1)
@@ -392,6 +393,7 @@ func add_view():
 	_rear_views.append(false)
 
 func clear_karts():
+	presentation.restore_near_karts()
 	if is_instance_valid(_grid_paint):
 		world.remove_child(_grid_paint)
 		_grid_paint.queue_free()
@@ -460,7 +462,7 @@ func load_course(index:int):
 	world.add_child(pads)
 	pads.build(campus.route, campus.pickup_fractions, campus.route_widths)
 	pads.set_karts(karts)
-	spectators.build(campus.route, index, course_index < Campus.FEATURED_COURSE_START)
+	spectators.build(campus.route, course_index)
 
 func open_menu():
 	_restore_frame_limit()
@@ -946,13 +948,14 @@ func _spectator_input(event: InputEvent) -> bool:
 				direction = -1
 			elif event.keycode == keys[3] or (use_arrows and event.keycode == KEY_RIGHT):
 				direction = 1
-			advance = event.keycode == keys[5]
+			# A solo driver also has Enter, which the guide bar shows.
+			advance = event.keycode == keys[5] or (use_arrows and event.keycode in [KEY_ENTER, KEY_KP_ENTER])
 		elif event is InputEventJoypadButton and event.pressed and event.device == driver_pads[screen]:
 			if event.button_index == JOY_BUTTON_DPAD_LEFT:
 				direction = -1
 			elif event.button_index == JOY_BUTTON_DPAD_RIGHT:
 				direction = 1
-			advance = event.button_index == ITEM_BUTTON
+			advance = event.button_index in [JOY_BUTTON_A, ITEM_BUTTON]
 		if direction != 0:
 			_using_pad[screen] = event is InputEventJoypadButton
 			cycle_spectator(screen, direction)
@@ -973,17 +976,19 @@ func _show_spectator(screen: int, owner: int) -> int:
 		_spectator_targets[screen] = target
 		update_camera(screen, 1.0)
 	var label := ""
-	var hint := "A / D" if screen == 0 else "← / →"
-	if _using_pad[screen]:
-		hint = "D-PAD"
 	if not lan.is_client:
 		var final := _championship.get_race_index() + 1 == _championship.get_lineup().size()
-		label = "FINAL RESULTS" if final else "NEXT RACE"
-		var keys: Array = DRIVER_KEYS[screen]
-		var action := _pad_item_label(Input.get_joy_name(driver_pads[screen])) if _using_pad[screen] else OS.get_keycode_string(keys[5])
-		hint += "  ·  " + action
-	var driver_name: String = ("P%d  ·  " % (target + 1) if target < players else "CPU  ·  ") + _driver_name(target)
-	ui.show_grand_prix_spectator(screen, driver_name, finish_times[owner], label, hint, target)
+		label = "Final Results" if final else "Next Race"
+	# A solo view also takes the arrow keys and Enter, so its guide bar shows those.
+	var keys: Array = DRIVER_KEYS[screen]
+	var single_view := screen == 0 and cameras.size() == 1
+	var cycle := PackedStringArray(["Left", "Right"]) if single_view \
+		else PackedStringArray([OS.get_keycode_string(keys[2]), OS.get_keycode_string(keys[3])])
+	var advance_key: Key = KEY_ENTER
+	if not single_view:
+		advance_key = keys[5]
+	var driver_name: String = ("P%d · " % (target + 1) if target < players else "CPU · ") + _driver_name(target)
+	ui.show_grand_prix_spectator(screen, driver_name, label, cycle, advance_key, _using_pad[screen], target)
 	return target
 
 func ranks_ahead(a:int, b:int) -> bool:
@@ -1089,7 +1094,21 @@ func _apply_launch_boosts() -> void:
 
 func _process(_dt: float) -> void:
 	presentation.update_retro_racers(karts)
+	_fade_near_karts()
 	_update_start_lights()
+
+
+# Any kart but the one a view follows fades out of that view as its camera comes close,
+# the time trial ghost included, through results and replays as well as the race.
+func _fade_near_karts() -> void:
+	var followed := PackedInt32Array()
+	for i in cameras.size():
+		followed.append(_view_kart(i))
+	var near: Array = []
+	near.append_array(karts)
+	if is_instance_valid(_ghost_kart):
+		near.append(_ghost_kart)
+	presentation.fade_near_karts(near, cameras, followed)
 
 
 # The gantry lamps follow the replicated countdown, so LAN guests light them from

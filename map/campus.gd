@@ -24,6 +24,7 @@ const StewartInterior := preload("res://map/interiors/stewart_interior.gd")
 const UnionInterior := preload("res://map/interiors/union_interior.gd")
 const CourseCatalog := preload("res://map/course_catalog.gd")
 const CourseDressing := preload("res://map/course_dressing.gd")
+const CampusHorizon := preload("res://map/campus_horizon.gd")
 const UnderpassDressing := preload("res://map/underpass_dressing.gd")
 const Spectators := preload("res://race_day/spectators.gd")
 const CAMPUS_COURSE_COUNT := CourseCatalog.CAMPUS_COURSE_COUNT
@@ -189,11 +190,24 @@ func build(index: int) -> void:
 	_build_course_structures(course_index)
 	_build_signs(course_index)
 	_build_campus_scenery(course_index, reservations)
+	_build_horizon(course_index)
 	_publish_world_route()
+
+
+func _build_horizon(course_index: int) -> void:
+	# Distant campus silhouettes beyond the ground plot close the sky band.
+	if not CampusHorizon.STYLES.has(course_index):
+		return
+	var horizon := CampusHorizon.new()
+	horizon.name = "Campus horizon"
+	_content.add_child(horizon)
+	horizon.build(self, course_index, _course_data.get("ground_bounds", CAMPUS_GROUND_BOUNDS), GROUND_HEIGHT,
+		_course_data.get("ground_color", Color("#3b6334")))
 
 
 func _build_campus_scenery(course_index: int, reservations: Array[Rect2]) -> void:
 	_build_active_interiors(course_index)
+	preload("res://map/set_pieces/set_pieces.gd").new().build(self, course_index, reservations)
 	_build_tree_inventory(reservations)
 	_build_landscape(course_index, reservations)
 	_build_dressing(course_index, reservations)
@@ -203,13 +217,12 @@ func _build_dressing(course_index: int, reservations: Array[Rect2]) -> void:
 	if not CourseDressing.STYLES.has(course_index):
 		return
 	var stands: Array[Vector3] = []
-	if course_index < FEATURED_COURSE_START:
-		# Supporter stands are placed along the race route, which starts at the
-		# start sample. Their sides count +1 on the driver's left.
-		var first: int = _course_data.get("start_sample", 0)
-		var start: float = CourseRoute.distances(route)[first]
-		for site: Vector2 in Spectators.SITES[posmod(course_index, Spectators.SITES.size())]:
-			stands.append(Vector3(start + site.x, -site.y, 9.5))
+	# Supporter stands are placed along the race route, which starts at the
+	# start sample. Their sides count +1 on the driver's left.
+	var first: int = _course_data.get("start_sample", 0)
+	var start: float = CourseRoute.distances(route)[first]
+	for site: Vector3 in Spectators.sites_for(course_index):
+		stands.append(Vector3(start + site.x, -site.y, site.z))
 	dressing = CourseDressing.new()
 	dressing.name = "Trackside dressing"
 	_content.add_child(dressing)

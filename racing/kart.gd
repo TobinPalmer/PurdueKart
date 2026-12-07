@@ -19,6 +19,7 @@ const CourseRoute := preload("res://map/course_route.gd")
 const BoostFlames := preload("res://racing/boost_flames.gd")
 const ItemRules := preload("res://racing/item_rules.gd")
 const DizzyStars := preload("res://racing/dizzy_stars.gd")
+const SlipstreamWake := preload("res://racing/slipstream_wake.gd")
 const BODYWORK := [
 	preload("res://art/karts/gold-rush.glb"),
 	preload("res://art/karts/riptide.glb"),
@@ -88,7 +89,7 @@ const DRAFT_CHARGE_DECAY := 2.5
 const DRAFT_MIN_SPEED := 10.0
 const DRAFT_CHARGE_TIME := 0.75
 const DRAFT_BOOST_TIME := 0.65
-const SOOT_DURATION := 8.0
+const SOOT_DURATION := 5.0
 const SOOT_REHIT_INTERVAL := 12.0
 ## Boosting wipes ink this many times faster instead of clearing it at once.
 const SOOT_BOOST_FADE := 4.0
@@ -352,7 +353,10 @@ var _wheel_probe := PhysicsRayQueryParameters3D.new()
 var _steering: Array[Node3D] = []
 var _boost_flames: Array[MeshInstance3D] = []
 var _skids: Node3D
-var _draft_streaks: Array[MeshInstance3D] = []
+var _draft_streaks: Array[Node3D] = []
+## The draft charge and animation clock the slipstream wake last saw, to spot the draft boost firing.
+var _wake_charge := 0.0
+var _wake_clock := 0.0
 var _wheel_model := 0
 var _wheel_choice := KartCatalog.SIGNATURE_WHEEL
 var _chassis := KartCatalog.TEAM_KART
@@ -869,11 +873,7 @@ static func update_item_visuals(karts: Array) -> void:
 	for kart in karts:
 		kart._update_held_item()
 		var target: int = kart.slipstream_target if kart.slipstream_time > 0.0 else kart.draft_target
-		if not kart.finished and target >= 0 and target < karts.size():
-			kart._draw_draft(karts[target])
-		else:
-			for streak in kart._draft_streaks:
-				streak.hide()
+		kart._draw_draft(target >= 0 and target < karts.size() and karts[target] != kart)
 
 
 func _update_held_item() -> void:
@@ -1818,6 +1818,14 @@ func _material(color: Color, metallic: float = 0.0, roughness: float = 0.55) -> 
 	return material
 
 
+func _lacquer(color: Color, metallic: float, roughness: float, coat: float) -> StandardMaterial3D:
+	var material := _material(color, metallic, roughness)
+	material.clearcoat_enabled = true
+	material.clearcoat = coat
+	material.clearcoat_roughness = 0.05
+	return material
+
+
 func _glow(color: Color, energy: float) -> StandardMaterial3D:
 	var material := _material(color, 0.0, 0.30)
 	material.emission_enabled = true
@@ -1914,13 +1922,14 @@ func _build_body(color: Color) -> void:
 	_skids = SkidEffects.new()
 	_shell.add_child(_skids)
 
-	var paint := _material(color, 0.12, 0.24)
-	paint.clearcoat_enabled = true
-	paint.clearcoat = 0.62
-	paint.clearcoat_roughness = 0.18
-	var pearl := _material(color.lightened(0.52), 0.24, 0.26)
-	var shadow := _material(color.darkened(0.47), 0.22, 0.33)
-	var graphite := _material(Color("#232838"), 0.18, 0.68)
+	# Lacquered paint: a metallic base under a glossy clear coat, with a soft rim light.
+	var paint := _lacquer(color, 0.3, 0.35, 1.0)
+	paint.rim_enabled = true
+	paint.rim = 0.2
+	paint.rim_tint = 0.6
+	var pearl := _lacquer(color.lightened(0.52), 0.24, 0.26, 0.8)
+	var shadow := _lacquer(color.darkened(0.47), 0.22, 0.33, 0.8)
+	var graphite := _lacquer(Color("#232838"), 0.18, 0.45, 0.3)
 	var metal := _material(Color("#cbd7e5"), 0.65, 0.27)
 	var cream := _material(Color("#fff3da"), 0.12, 0.35)
 	var visor := _material(Color("#162842"), 0.33, 0.19)
@@ -1938,11 +1947,9 @@ func _build_body(color: Color) -> void:
 		_build_wheel(side, 0.82, metal, graphite, pearl)
 
 	_build_driver(paint, pearl, cream, visor, graphite, lamp)
-	for i in 8:
-		var streak := _oval(_shell, Vector3.ZERO, Vector3(0.027, 0.024, 0.31), flame if i % 3 != 0 else core)
-		streak.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		streak.hide()
-		_draft_streaks.append(streak)
+	var wake := SlipstreamWake.new()
+	_shell.add_child(wake)
+	_draft_streaks.append(wake)
 
 
 func _mount_bodywork(paint: Material, trim: Material, shade: Material) -> void:
@@ -1964,26 +1971,27 @@ func _mount_bodywork(paint: Material, trim: Material, shade: Material) -> void:
 				part.set_surface_override_material(surface, shade)
 
 
-func _draw_draft(rival: Node3D) -> void:
-	var source := position + Vector3.UP * 0.46
-	var destination := rival.position + Vector3.UP * 0.53
-	var gap := source.distance_to(destination)
-	if gap < 1.5 or gap > SLIPSTREAM_RANGE + 4.0:
-		for streak in _draft_streaks:
-			streak.hide()
+## Drive the slipstream wake from the draft state that snapshots replicate, so guests
+## see every kart's wake too. drafting is true while a rival ahead feeds the draft or
+## a Slipstream. The strands build with the draft charge, drain with it after the kart
+## pulls out, and whoosh once when a full charge fires the draft boost.
+func _draw_draft(drafting: bool) -> void:
+	if _draft_streaks.is_empty() or not is_instance_valid(_draft_streaks[0]):
 		return
-	var direction := (destination - source) / gap
-	var sideways := direction.cross(Vector3.UP).normalized()
-	var to_shell := (transform * _shell.transform).affine_inverse()
-	var local_direction := to_shell.basis * direction
-	var flow := -float(Time.get_ticks_msec() % 1000) * 0.002
-	for i in _draft_streaks.size():
-		var streak := _draft_streaks[i]
-		var ratio := fposmod(flow + float(i) / _draft_streaks.size(), 1.0)
-		var turn := ratio * TAU + i * 2.7
-		streak.position = to_shell * (source.lerp(destination, ratio) + (sideways * sin(turn) + Vector3.UP * cos(turn)) * 0.37)
-		streak.basis = Basis.looking_at(local_direction).scaled_local(Vector3(0.021, 0.021, 0.42 + 0.19 * sin(turn)))
-		streak.show()
+	var charge := clampf(draft_charge / DRAFT_CHARGE_TIME, 0.0, 1.0)
+	var amount := charge
+	if drafting:
+		amount = lerpf(0.2, 1.0, charge)
+		if slipstream_time > 0.0:
+			amount = maxf(amount, smoothstep(0.0, 0.25, slipstream_time))
+	# The draft boost empties a near-full charge as it sets the boost clock to DRAFT_BOOST_TIME.
+	var since := _visual_age - _wake_clock
+	var fired := since >= 0.0 and since < 0.25 and _wake_charge >= DRAFT_CHARGE_TIME * 0.8 \
+		and draft_charge < 0.05 and absf(boost_time - DRAFT_BOOST_TIME) < 0.1
+	_wake_charge = draft_charge
+	_wake_clock = _visual_age
+	var wake := _draft_streaks[0] as SlipstreamWake
+	wake.drive(_visual_age, 0.0 if finished else amount, fired and not finished)
 
 
 func _build_wheel(side: float, axle: float, _metal: Material, _graphite: Material, accent: Material) -> void:

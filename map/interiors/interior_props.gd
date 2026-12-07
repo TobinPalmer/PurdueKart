@@ -13,7 +13,7 @@ const SIGN_FONT := preload("res://ui/fonts/Nunito.ttf")
 
 enum Kind { BOX, ROUND, ROD, PRINT, GLASS, FINE_BOX, FINE_ROUND, FINE_ROD }
 enum Finish { PAINT, METAL, LEAF, STONE, FABRIC, GLOSS }
-enum Shape { BANNER, PENNANT, SWALLOWTAIL, PANEL, POSTER, BOARD, LIT_BOARD, ART }
+enum Shape { BANNER, PENNANT, SWALLOWTAIL, PANEL, POSTER, BOARD, LIT_BOARD, ART, LANE, SCREEN }
 enum Pose { STAND, CHEER, SEATED, SIGN, PHONE, POINT }
 
 const KIND_NAMES := [
@@ -22,6 +22,12 @@ const KIND_NAMES := [
 ]
 # Batch visibility range in world metres.
 const RANGE := 110.0
+# Hanging dressing near the lanes keeps its lowest point above this height,
+# well over the chase camera.
+const HANG_FLOOR := 4.15
+# Sign titles: Nunito at this size, whose capitals stand this share of it.
+const SIGN_SIZE := 96
+const CAP_RATIO := 0.705
 # Fine parts shrink away between these camera distances in world metres.
 const FINE_FADE := Vector2(54.0, 70.0)
 # Props keep this far beyond the lane edge, plus their own radius.
@@ -210,6 +216,12 @@ func _clear(p: Vector2, radius: float, margin: float) -> bool:
 	for rect in _blocked:
 		if rect.grow(radius).has_point(p):
 			return false
+	return unclaimed(p, radius)
+
+
+## True when no earlier prop claims ground within `radius` of `p`. Fixed room
+## features are not checked, so props can sit on the shell's own benches.
+func unclaimed(p: Vector2, radius: float) -> bool:
 	for item: Vector3 in _claims.get(Vector2i(floori(p.x / CLAIM_CELL), floori(p.y / CLAIM_CELL)), []):
 		var gap := item.z + radius
 		if p.distance_squared_to(Vector2(item.x, item.y)) < gap * gap:
@@ -277,6 +289,12 @@ func spot(p: Vector2, yaw: float) -> Transform3D:
 static func aim(from: Vector2, to: Vector2) -> float:
 	var d := to - from
 	return atan2(-d.x, -d.y)
+
+
+## The Label3D heading that turns its readable face along the frame's -Z.
+static func facing(frame: Transform3D) -> float:
+	var ahead := -frame.basis.z
+	return atan2(ahead.x, ahead.z)
 
 
 ## Chain sample at arc length `s`: x = segment index, y = blend.
@@ -391,12 +409,8 @@ func _emit(kind: Kind, xform: Transform3D, color: Color, custom: Color) -> void:
 
 func label(text: String, at: Vector3, heading: float, pixel: float, tint: Color, font_size := 41,
 		outline := Color(0, 0, 0, 0)) -> Label3D:
-	if _sign_font == null:
-		_sign_font = FontVariation.new()
-		_sign_font.base_font = SIGN_FONT
-		_sign_font.variation_opentype = {"weight": 800}
 	var sign := Label3D.new()
-	sign.font = _sign_font
+	sign.font = _font()
 	sign.text = text
 	sign.position = at
 	sign.rotation.y = heading
@@ -409,9 +423,18 @@ func label(text: String, at: Vector3, heading: float, pixel: float, tint: Color,
 		sign.outline_size = 8
 		sign.outline_modulate = outline
 	sign.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	sign.visibility_range_end = RANGE
 	add_child(sign)
 	census.labels += 1
 	return sign
+
+
+func _font() -> FontVariation:
+	if _sign_font == null:
+		_sign_font = FontVariation.new()
+		_sign_font.base_font = SIGN_FONT
+		_sign_font.variation_opentype = {"weight": 800}
+	return _sign_font
 
 
 func _prop() -> void:
@@ -676,6 +699,25 @@ static func crowd_pose(random: RandomNumberGenerator, signs := 0.12) -> Pose:
 	return Pose.STAND
 
 
+## Two to four visitors chatting in a ring around `centre`, each where it
+## fits. Returns how many found room.
+func chat_group(centre: Vector2, count: int, random: RandomNumberGenerator, margin := CLEARANCE) -> int:
+	var placed := 0
+	var start := random.randf() * TAU
+	for n in count:
+		var angle := start + TAU * n / count + random.randf_range(-0.25, 0.25)
+		var p := centre + Vector2.from_angle(angle) * random.randf_range(0.42, 0.6)
+		var roll := random.randf()
+		if not take(p, 0.27, margin):
+			continue
+		var pose := Pose.PHONE if roll < 0.25 else (Pose.POINT if roll < 0.35 else Pose.STAND)
+		person(spot(p, aim(p, centre) + random.randf_range(-0.25, 0.25)), Vector3.ZERO, 0.0, pose, random)
+		placed += 1
+	if placed > 0:
+		_prop()
+	return placed
+
+
 ## A brass stanchion post at the frame origin.
 func stanchion(frame: Transform3D) -> void:
 	part(Kind.ROD, frame, Vector3(0, 0.02, 0), Vector3(0.32, 0.04, 0.32), Color(IRON), Finish.METAL)
@@ -688,6 +730,25 @@ func rope(a: Vector3, b: Vector3, color: Color) -> void:
 	var middle := (a + b) * 0.5 + Vector3.DOWN * 0.1
 	rod(Kind.FINE_ROD, Transform3D.IDENTITY, a, middle, 0.035, color, Finish.FABRIC)
 	rod(Kind.FINE_ROD, Transform3D.IDENTITY, middle, b, 0.035, color, Finish.FABRIC)
+
+
+## A low printed board on feet between floor points `a` and `b` in room space,
+## facing away from `away`, with chevrons running along `travel`. Its top
+## stays under the stanchion ropes so the posts keep their rhythm.
+func lane_board(a: Vector3, b: Vector3, away: Vector3, travel: Vector3, field: Color, trim: Color) -> void:
+	var long := Vector2(b.x - a.x, b.z - a.z).length() - 0.2
+	if long < 0.6:
+		return
+	_prop()
+	var along := _flat(b - a)
+	if along.cross(Vector3.UP).dot(away) < 0.0:
+		along = -along
+	var frame := Transform3D(Basis(along, Vector3.UP, along.cross(Vector3.UP)), (a + b) * 0.5)
+	var phase := 4.5 if travel.dot(along) > 0.0 else 0.5
+	part(Kind.BOX, frame, Vector3(0, 0.41, 0.035), Vector3(long + 0.06, 0.62, 0.05), Color(IRON), Finish.METAL)
+	print_part(frame, Vector3(0, 0.41, 0), Vector2(long, 0.54), field, trim, Shape.LANE, phase)
+	for x: float in [-long * 0.5 + 0.2, long * 0.5 - 0.2]:
+		part(Kind.BOX, frame, Vector3(x, 0.05, 0), Vector3(0.08, 0.1, 0.36), Color(IRON), Finish.METAL)
 
 
 func planter(frame: Transform3D, random: RandomNumberGenerator, long := 1.6) -> void:
@@ -894,6 +955,34 @@ func _crosses_lane(p: Vector2, direction: Vector3) -> bool:
 	return absf(forward.dot(flat)) < 0.6
 
 
+## A painted sign board with a metal rim, its face toward the frame's -Z.
+func sign_board(frame: Transform3D, offset: Vector3, size: Vector2, field: Color, trim: Color) -> void:
+	part(Kind.BOX, frame, offset + Vector3(0, 0, 0.03), Vector3(size.x + 0.12, size.y + 0.12, 0.05), trim, Finish.METAL)
+	part(Kind.BOX, frame, offset, Vector3(size.x, size.y, 0.03), field)
+
+
+## A sign board titled with `text` in capitals up to `cap` tall, shrunk to fit
+## the board.
+func titled_board(frame: Transform3D, offset: Vector3, size: Vector2, text: String, cap: float,
+		ink := Color(GOLD), field := Color(INK), trim := Color(GOLD)) -> Label3D:
+	_prop()
+	sign_board(frame, offset, size, field, trim)
+	var pixel := cap / (CAP_RATIO * SIGN_SIZE)
+	var wide := _font().get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, SIGN_SIZE).x
+	if wide > 0.0:
+		pixel = minf(pixel, (size.x - 0.3) / wide)
+	return label(text, frame * (offset + Vector3(0, 0, -0.03)), facing(frame), pixel, ink, SIGN_SIZE)
+
+
+## A titled board hung on two rods from the ceiling, its top at `top`.
+func hanging_sign(at: Vector2, yaw: float, top: float, size: Vector2, text: String, cap: float, ceiling: float,
+		ink := Color(GOLD), field := Color(INK), trim := Color(GOLD)) -> Label3D:
+	var frame := Transform3D(Basis(Vector3.UP, yaw), Vector3(at.x, top, at.y))
+	for x: float in [-size.x * 0.42, size.x * 0.42]:
+		rod(Kind.FINE_ROD, frame, Vector3(x, 0.0, 0.03), Vector3(x, ceiling - top, 0.03), 0.012, Color(IRON))
+	return titled_board(frame, Vector3(0, -size.y * 0.5 - 0.06, 0), size, text, cap, ink, field, trim)
+
+
 ## A sofa facing -Z with optional seated guests.
 func sofa(frame: Transform3D, random: RandomNumberGenerator, color: Color, long := 2.2, guests := 0) -> void:
 	_prop()
@@ -1041,8 +1130,8 @@ func info_desk(frame: Transform3D, random: RandomNumberGenerator, long := 2.6, s
 
 
 ## A coffee cart facing -Z: counter, espresso machine, cups, a striped awning,
-## a lit menu board and a barista behind.
-func coffee_cart(frame: Transform3D, random: RandomNumberGenerator, field: Color, trim: Color) -> void:
+## a menu board, lit or titled, and a barista behind.
+func coffee_cart(frame: Transform3D, random: RandomNumberGenerator, field: Color, trim: Color, title := "") -> void:
 	_prop()
 	part(Kind.BOX, frame, Vector3(0, 0.62, 0), Vector3(2.0, 0.84, 0.9), field, Finish.GLOSS)
 	part(Kind.BOX, frame, Vector3(0, 0.66, -0.455), Vector3(2.0, 0.14, 0.02), trim, Finish.PAINT, 0.35)
@@ -1068,6 +1157,10 @@ func coffee_cart(frame: Transform3D, random: RandomNumberGenerator, field: Color
 		part(Kind.BOX, frame, Vector3(x, 2.28, -0.05), Vector3(2.2 / 6.0 + 0.01, 0.04, 1.34), stripe, Finish.FABRIC, 0.0,
 			Basis(Vector3.RIGHT, -0.22))
 		part(Kind.FINE_BOX, frame, Vector3(x, 2.07, -0.72), Vector3(2.2 / 6.0 - 0.02, 0.2, 0.02), stripe, Finish.FABRIC)
-	print_part(frame, Vector3(0, 2.72, 0.42), Vector2(1.7, 0.56), Color(INK), trim, Shape.LIT_BOARD, random.randf() * 7.9)
-	part(Kind.BOX, frame, Vector3(0, 2.72, 0.44), Vector3(1.78, 0.64, 0.03), Color(IRON), Finish.METAL)
+	var menu := random.randf() * 7.9
+	if title.is_empty():
+		print_part(frame, Vector3(0, 2.72, 0.42), Vector2(1.7, 0.56), Color(INK), trim, Shape.LIT_BOARD, menu)
+		part(Kind.BOX, frame, Vector3(0, 2.72, 0.44), Vector3(1.78, 0.64, 0.03), Color(IRON), Finish.METAL)
+	else:
+		titled_board(frame, Vector3(0, 2.72, 0.42), Vector2(1.7, 0.56), title, 0.3, Color(CREAM), Color(INK), trim)
 	person(frame, Vector3(0.35, 0, 0.78), 0.0, Pose.STAND, random, trim)
