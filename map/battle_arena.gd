@@ -8,6 +8,7 @@ const WATER := preload("res://map/fountain_water.gdshader")
 const BANNER := preload("res://map/course_banner.gdshader")
 const CourseRoute := preload("res://map/course_route.gd")
 const GrassCover := preload("res://map/grass_cover.gd")
+const ArenaDressing := preload("res://map/dressing/arena_dressing.gd")
 const TRACK_PAINT_FINISH := 9
 const KERB_FINISH := 10
 const TITLE := "Engineering Mall Showdown"
@@ -187,8 +188,10 @@ func _build_deck() -> void:
 	for i in route.size():
 		grass_edges.append(_edge_at(i) * (route_widths[i] + 0.48))
 	var cutout := Rect2(_TRENCH_LEFT, trench_far, _TRENCH_RIGHT - _TRENCH_LEFT, trench_near - trench_far)
+	var cutouts: Array[PackedVector2Array] = [GrassCover.rectangle(cutout)]
+	cutouts.append_array(ArenaDressing.lawn_cutouts())
 	GrassCover.build(self, route, grass_edges, Rect2(-600, -600, 1200, 1200), _GRADE + 0.003,
-		turf, [GrassCover.rectangle(cutout)])
+		turf, cutouts)
 	_camera_collision(camera_wall)
 	_camera_collision(asphalt, CourseRoute.BATTLE_WHEEL_SURFACE_LAYER)
 
@@ -337,6 +340,15 @@ func _build_facilities() -> void:
 	_build_mall_context()
 	_build_engineering_fountain()
 	_build_mall_festival()
+	_build_surroundings()
+
+
+## Festival dressing on the lawns around the loop and out to the horizon.
+func _build_surroundings() -> void:
+	var surroundings := ArenaDressing.new()
+	surroundings.name = "ArenaSurroundings"
+	add_child(surroundings)
+	surroundings.build()
 
 
 func _build_engineering_landmarks() -> void:
@@ -550,8 +562,7 @@ func _build_mall_festival() -> void:
 		_box(truss, at + Vector3(side * 2.28, 2.17, 0.26), Vector3(0.09, 4.34, 0.09))
 
 	for at: Vector3 in [Vector3(11, -0.05, -33), Vector3(-11, -0.05, -33),
-		Vector3(11, -0.05, 33), Vector3(-11, -0.05, 33), Vector3(26, -0.05, 54),
-		Vector3(-27, -0.05, 55), Vector3(30, -0.05, -54), Vector3(-31, -0.05, -52)]:
+		Vector3(11, -0.05, 33), Vector3(-11, -0.05, 33)]:
 		_tree(bark, foliage, leaf_dark, leaf_cards, at, 5.5 + absf(at.x) * 0.06)
 	_mesh(festival, bark, _material("Mall trees", Color("#6d5440"), 0.0, 0.82))
 	_mesh(festival, foliage, _campus_finish("Mall sunlit canopy", Color("#658449"), 6))
