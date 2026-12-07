@@ -7,7 +7,7 @@ An original steam-locomotive roadster modelled with kit.py and the shared fittin
 body_parts.py: a black enamel boiler hood with brass bands and handrails, a copper-capped
 stack and a brass steam dome, a smokebox face with a big warm headlamp and an 01 plate, a
 slatted cowcatcher, gold side tanks with XTRA SPECIAL maker plates and a gold coal tender
-over brass megaphones that end at the boost jets. It exports as one mesh with nine
+over brass megaphones that end at the boost jets. It exports as one mesh with ten
 surfaces; --parts lists the triangle cost of each part.
 """
 import random
@@ -21,8 +21,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import kit  # noqa: E402
-from body_parts import (Finish, axles, bucket_seat, floor_tub, megaphones, plate,  # noqa: E402
-                        round_lamp, valance)
+from body_parts import (Finish, axles, bucket_seat, floor_tub, megaphones,  # noqa: E402
+                        number_plate, plate, round_lamp, valance)
 from kit import station as st  # noqa: E402
 
 ROOT = HERE.parent
@@ -32,9 +32,8 @@ BOILER_Y, BOILER_R, SMOKEBOX_R = .49, .228, .250
 # Where the cowl's loft hands over to the plain boiler barrel, under a brass band.
 BARREL_START = .58
 
-# Blender-space rotations for lettering that faces forward, backward or out of a flank.
+# Blender-space rotation for lettering that faces forward.
 FACING_FORWARD = Matrix.Rotation(pi / 2, 3, "X")
-FACING_BACK = Matrix.Rotation(pi, 3, "Z") @ Matrix.Rotation(pi / 2, 3, "X")
 
 # A unit icosahedron: twenty flat facets make a convincing lump of anthracite.
 _PHI = (1.0 + 5.0 ** .5) * .5
@@ -203,7 +202,7 @@ def coal_lumps(kart, f, heap, seed=11):
 
 
 def tender(kart, f):
-    """A gold coal tender over the exhausts, with brass-bezel tail lamps and an 01 plate."""
+    """A gold coal tender over the exhausts, with dark-bezel tail lamps and a cream 01 plate."""
     body = kit.Loft([
         st(-1.26, .420, .535, .745, et=.35, eb=.45, belt=.40),
         st(-1.18, .440, .530, .760, et=.35, eb=.45, belt=.40),
@@ -223,11 +222,9 @@ def tender(kart, f):
               cap_rings=2)
     coal_lumps(kart, f, heap)
     for side in (-1.0, 1.0):
-        round_lamp(kart, "Tail lamp", (side * .30, .645, -1.292), (0.0, 0.0, -1.0), .05, f,
-                   lens=f.tail, segments=16)
-    plate(kart, "Tender plate", (0.0, .645, -1.294), (.15, .066, .014), f.chrome)
-    kart.text("Tender plate figures", "01", (0.0, .645, -1.3015), .046, f.dark, basis=FACING_BACK,
-              resolution=3)
+        round_lamp(kart, "Tail lamp", (side * .30, .645, -1.292), (0.0, 0.0, -1.0), .064, f,
+                   lens=f.tail, segments=16, bezel=f.dark)
+    number_plate(kart, f, (0.0, .645, -1.294), "01")
 
 
 def build(kart, f):

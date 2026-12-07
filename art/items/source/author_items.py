@@ -595,8 +595,9 @@ def scallop(mesh, lobes, amount, start):
 
 def mushroom(golden=False):
     if golden:
-        cap, spot = paint("#ffc21f", METAL), paint("#fff6dc", LIT)
-        under, stem = paint("#e09a1c", METAL), paint("#ffd864", METAL)
+        # Deep, saturated gold, so the sky's reflection in the metal finish cannot wash it out to cream.
+        cap, spot = paint("#e8a000", METAL), paint("#ffe7a0", LIT)
+        under, stem = paint("#bd8010", METAL), paint("#f2b21c", METAL)
     else:
         cap, spot = paint("#e61d27", GLOSS), paint("#fdfcf7", GLOSS)
         under, stem = paint("#ecd6ab", SATIN), paint("#fcf0d8", SATIN)

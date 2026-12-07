@@ -3,6 +3,7 @@ extends Node3D
 ## Reading tables, layered glazing and the light canopy follow the published Turner interiors.
 
 const SURFACE := preload("res://map/campus_surface.gdshader")
+const WalcDressing := preload("res://map/interiors/walc_dressing.gd")
 const DETAIL := preload("res://art/surface/campus-detail.png")
 const CAMERA_LAYER := 1 << 1
 const WEST := -8.4
@@ -85,6 +86,17 @@ func _construct() -> void:
 	_sign("ACTIVE LEARNING CLASSROOMS", Vector3(15.3, 2.95, NORTH + 0.37), Vector3.BACK, 25)
 	_sign("CENTENNIAL MALL", Vector3(30.7, 4.91, 31.25), Vector3.FORWARD, 32)
 	_flush()
+	_dress()
+
+
+func _dress() -> void:
+	# Race-day props and crowds batch on their own and read the course route
+	# from the campus to keep clear of the lanes.
+	var dressing := WalcDressing.new()
+	dressing.name = "WALC dressing"
+	add_child(dressing)
+	var content := get_parent()
+	dressing.build(content.get_parent() if content != null else null)
 
 
 func _portals(limestone: Material, brick: Material, frame: Material,

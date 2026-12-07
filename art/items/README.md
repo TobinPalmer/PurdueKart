@@ -25,8 +25,11 @@ Vertex alpha selects a finish in `racing/item_finish.gdshader`:
 | 0.2 | Self-lit glow (fireball, slipstream) |
 
 `racing/item_model.gd` mounts the props. It also places the moving parts: the
-winged shell's flapping wings, the bomb's fuse spark, the fireball halo, and
-the Pit Kit ring. The Boo prop uses the translucent `racing/item_ghost.gdshader`.
+winged shell's flapping wings, the bomb's fuse spark, the fireball halo, the
+white glints that twinkle on the gold props, and the Pit Kit ring. The star,
+fire flower, and ink squid get a stronger rim and glow of their own, so they
+read at a glance from the chase camera. The Boo prop uses the translucent
+`racing/item_ghost.gdshader`.
 
 To regenerate every GLB, run Blender 5.2 in the background from the project
 root. Pass `--only=` with comma-separated names to rebuild some props.

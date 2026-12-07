@@ -207,6 +207,7 @@ func _build_horizon(course_index: int) -> void:
 
 func _build_campus_scenery(course_index: int, reservations: Array[Rect2]) -> void:
 	_build_active_interiors(course_index)
+	preload("res://map/set_pieces/set_pieces.gd").new().build(self, course_index, reservations)
 	_build_tree_inventory(reservations)
 	_build_landscape(course_index, reservations)
 	_build_dressing(course_index, reservations)
@@ -216,13 +217,12 @@ func _build_dressing(course_index: int, reservations: Array[Rect2]) -> void:
 	if not CourseDressing.STYLES.has(course_index):
 		return
 	var stands: Array[Vector3] = []
-	if course_index < FEATURED_COURSE_START:
-		# Supporter stands are placed along the race route, which starts at the
-		# start sample. Their sides count +1 on the driver's left.
-		var first: int = _course_data.get("start_sample", 0)
-		var start: float = CourseRoute.distances(route)[first]
-		for site: Vector2 in Spectators.SITES[posmod(course_index, Spectators.SITES.size())]:
-			stands.append(Vector3(start + site.x, -site.y, 9.5))
+	# Supporter stands are placed along the race route, which starts at the
+	# start sample. Their sides count +1 on the driver's left.
+	var first: int = _course_data.get("start_sample", 0)
+	var start: float = CourseRoute.distances(route)[first]
+	for site: Vector3 in Spectators.sites_for(course_index):
+		stands.append(Vector3(start + site.x, -site.y, site.z))
 	dressing = CourseDressing.new()
 	dressing.name = "Trackside dressing"
 	_content.add_child(dressing)
