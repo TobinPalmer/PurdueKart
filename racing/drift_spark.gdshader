@@ -5,7 +5,7 @@ render_mode unshaded, blend_add, cull_disabled, depth_draw_never, shadows_disabl
 // Each instance sits at the streak midpoint with its basis z running head to tail and
 // its basis y as wide as the streak. The instance colour stays at or below 1.0, so tier
 // colours keep their hue through tonemapping; only the core runs hot enough to bloom.
-uniform float core_gain = 2.4;
+uniform float core_gain = 1.6;
 
 varying vec4 spark_tint;
 varying vec2 ribbon;
@@ -39,7 +39,7 @@ void fragment() {
 	float dist = ribbon.y < 0.0 ? length(ribbon) : abs(ribbon.x);
 	float edge = dist / radius;
 	float body = (1.0 - smoothstep(0.5, 1.0, edge)) * (1.0 - smoothstep(0.3, 1.0, along));
-	float core = (1.0 - smoothstep(0.0, 0.45, edge)) * (1.0 - smoothstep(0.0, 0.55, along));
+	float core = (1.0 - smoothstep(0.0, 0.25, edge)) * (1.0 - smoothstep(0.0, 0.30, along));
 	ALBEDO = spark_tint.rgb * body + vec3(1.0, 0.97, 0.92) * core * core_gain;
 	ALPHA = clamp(spark_tint.a, 0.0, 1.0);
 }

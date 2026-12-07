@@ -365,7 +365,7 @@ func _update_preview(driver: int, chassis: int, paint: int) -> void:
 	_kart = Kart.new()
 	_turntable.add_child(_kart)
 	var color := KartCatalog.paint_for(paint, KartCatalog.TEAM_COLORS[_slot])
-	_kart.setup(PackedVector3Array(PREVIEW_ROUTE), _slot, color, false, 0, 0, driver, chassis)
+	_kart.setup(PackedVector3Array(PREVIEW_ROUTE), _slot, color, false, 0, KartCatalog.SIGNATURE_WHEEL, driver, chassis)
 	_kart.position = Vector3.ZERO
 	_kart.rotation = Vector3.ZERO
 	if _still:
