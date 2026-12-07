@@ -559,9 +559,7 @@ def ellis():
     C = np.array((0.0, .53, .05))
     skin = shade(ELLIS_SKIN, spots=[((.1, .49, .225), .055, ELLIS_BLUSH, .6),
                                     ((-.1, .49, .225), .055, ELLIS_BLUSH, .6)])
-    skull_cage = jaw(blob(C, (.212, .2, .2), n=5, bumps=[((0, -.55, 1), .05, .45), ((.75, -.5, .55), .05, .4),
-                                                         ((-.75, -.5, .55), .05, .4), ((0, .25, -1), .03, .6)]),
-                     C, taper=.16, chin=.08)
+    skull_cage = jaw(blob(C, (.212, .2, .2), n=5, bumps=SKULL_BUMPS), C, taper=.24, chin=.08)
     skull = SkullMap(ch.add("Head", skull_cage, skin, "skin", 1, "skull"), C)
 
     # Face: big warm eyes, short brows, a button nose, an open grin and freckles.
@@ -742,9 +740,7 @@ def mara():
                                    ((-.1, .49, .225), .055, MARA_BLUSH, .45),
                                    ((0.0, .6, .24), .08, MARA_SKIN_LIGHT, .3),
                                    ((0.0, .36, .15), .08, MARA_SKIN_LIGHT, .35)])
-    skull_cage = jaw(blob(C, (.21, .2, .2), n=5, bumps=[((0, -.55, 1), .05, .45), ((.75, -.5, .55), .05, .4),
-                                                        ((-.75, -.5, .55), .05, .4), ((0, .25, -1), .03, .6)]),
-                     C, taper=.22, chin=.14)
+    skull_cage = jaw(blob(C, (.21, .2, .2), n=5, bumps=SKULL_BUMPS), C, taper=.22, chin=.14)
     skull = SkullMap(ch.add("Head", skull_cage, skin, "skin", 1, "skull"), C)
 
     # Face: confident eyes with a flick of lashes, strong brows, a broad nose and a
@@ -893,9 +889,7 @@ def jun():
     C = np.array((0.0, .53, .05))
     skin = shade(JUN_SKIN, spots=[((.1, .475, .225), .055, JUN_BLUSH, .55),
                                   ((-.1, .475, .225), .055, JUN_BLUSH, .55)])
-    skull_cage = jaw(blob(C, (.21, .2, .2), n=5, bumps=[((0, -.55, 1), .05, .45), ((.75, -.5, .55), .05, .4),
-                                                        ((-.75, -.5, .55), .05, .4), ((0, .25, -1), .03, .6)]),
-                     C, taper=.22, chin=.14)
+    skull_cage = jaw(blob(C, (.21, .2, .2), n=5, bumps=SKULL_BUMPS), C, taper=.22, chin=.14)
     skull = SkullMap(ch.add("Head", skull_cage, skin, "skin", 1, "skull"), C)
 
     # Face: bright eyes, soft brows, a button nose, a big open smile and a band-aid.
@@ -1078,8 +1072,14 @@ def jun():
 # middle = Mara and Jun) plus a broad heavy build about 1.25x Mara's shoulder width.
 
 HEAD_C = np.array((0.0, .53, .05))
+# Skull swells shared by every face, heroes included: (direction, amount, width) as in
+# blob(). The lower-face push, the jaw corners and the back of the skull, then round
+# cheeks under the eyes, a small chin knob and a soft brow ridge, so a face reads
+# sculpted instead of moon-round.
 SKULL_BUMPS = [((0, -.55, 1), .05, .45), ((.75, -.5, .55), .05, .4), ((-.75, -.5, .55), .05, .4),
-               ((0, .25, -1), .03, .6)]
+               ((0, .25, -1), .03, .6),
+               ((.55, -.35, .8), .05, .3), ((-.55, -.35, .8), .05, .3), ((0, -.85, .5), .03, .3),
+               ((0, .25, .95), .02, .25)]
 
 BUILDS = {
     "light": dict(
