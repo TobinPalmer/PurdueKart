@@ -948,13 +948,14 @@ func _spectator_input(event: InputEvent) -> bool:
 				direction = -1
 			elif event.keycode == keys[3] or (use_arrows and event.keycode == KEY_RIGHT):
 				direction = 1
-			advance = event.keycode == keys[5]
+			# A solo driver also has Enter, which the guide bar shows.
+			advance = event.keycode == keys[5] or (use_arrows and event.keycode in [KEY_ENTER, KEY_KP_ENTER])
 		elif event is InputEventJoypadButton and event.pressed and event.device == driver_pads[screen]:
 			if event.button_index == JOY_BUTTON_DPAD_LEFT:
 				direction = -1
 			elif event.button_index == JOY_BUTTON_DPAD_RIGHT:
 				direction = 1
-			advance = event.button_index == ITEM_BUTTON
+			advance = event.button_index in [JOY_BUTTON_A, ITEM_BUTTON]
 		if direction != 0:
 			_using_pad[screen] = event is InputEventJoypadButton
 			cycle_spectator(screen, direction)
@@ -975,17 +976,19 @@ func _show_spectator(screen: int, owner: int) -> int:
 		_spectator_targets[screen] = target
 		update_camera(screen, 1.0)
 	var label := ""
-	var hint := "A / D" if screen == 0 else "← / →"
-	if _using_pad[screen]:
-		hint = "D-PAD"
 	if not lan.is_client:
 		var final := _championship.get_race_index() + 1 == _championship.get_lineup().size()
-		label = "FINAL RESULTS" if final else "NEXT RACE"
-		var keys: Array = DRIVER_KEYS[screen]
-		var action := _pad_item_label(Input.get_joy_name(driver_pads[screen])) if _using_pad[screen] else OS.get_keycode_string(keys[5])
-		hint += "  ·  " + action
-	var driver_name: String = ("P%d  ·  " % (target + 1) if target < players else "CPU  ·  ") + _driver_name(target)
-	ui.show_grand_prix_spectator(screen, driver_name, finish_times[owner], label, hint, target)
+		label = "Final Results" if final else "Next Race"
+	# A solo view also takes the arrow keys and Enter, so its guide bar shows those.
+	var keys: Array = DRIVER_KEYS[screen]
+	var single_view := screen == 0 and cameras.size() == 1
+	var cycle := PackedStringArray(["Left", "Right"]) if single_view \
+		else PackedStringArray([OS.get_keycode_string(keys[2]), OS.get_keycode_string(keys[3])])
+	var advance_key: Key = KEY_ENTER
+	if not single_view:
+		advance_key = keys[5]
+	var driver_name: String = ("P%d · " % (target + 1) if target < players else "CPU · ") + _driver_name(target)
+	ui.show_grand_prix_spectator(screen, driver_name, label, cycle, advance_key, _using_pad[screen], target)
 	return target
 
 func ranks_ahead(a:int, b:int) -> bool:

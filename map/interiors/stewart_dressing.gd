@@ -1,10 +1,12 @@
 extends "res://map/interiors/interior_props.gd"
 ## Race-day dressing for the Stewart Center foyer. A gold terrazzo border runs
-## along both lane edges, with brass stanchions and velvet ropes behind it and
-## spectators packed behind them. Set pieces fill the plaza inside the hairpin,
-## the reading-room aisles, the gallery plinths and the foyer corners. Every
-## prop is batched by the shared interior helper and clears the lane quads of
-## the course being built.
+## along both lane edges, with brass stanchions, velvet ropes and low chevron
+## boards behind it and spectators packed behind them. Set pieces fill the
+## plaza inside the hairpin, the reading-room aisles, the gallery plinths and
+## the foyer corners, with visitors between them. Pennant strings, banners and
+## painted title boards dress the ceiling and walls. Every prop is batched by
+## the shared interior helper and clears the lane quads of the course being
+## built.
 
 const AREA := Rect2(11.75, 149.0, 63.5, 54.1)
 const FLOOR := 0.09
@@ -15,6 +17,8 @@ const ROWS := [1.85, 2.5, 3.15]
 const ROW_ODDS := [1.0, 0.6, 0.28]
 const CLUSTER_STEP := 2.9
 const ROPES := ["#8e2433", "#7a1f2c"]
+# Every third rope span on each side gets a low chevron board.
+const BOARD_EVERY := 3
 # Lane-edge floor border: a gold terrazzo band and a brass line, in metres
 # beyond the lane edge, inside the stanchions.
 const BORDER := Vector2(0.12, 0.86)
@@ -36,6 +40,31 @@ const AISLE_CASES := [
 	Vector3(46.6, 184.0, 1.0), Vector3(46.6, 190.5, 1.0), Vector3(46.6, 197.0, 1.0),
 ]
 const AISLE_TREES := [Vector2(33.3, 187.25), Vector2(33.3, 193.75), Vector2(46.7, 187.25), Vector2(46.7, 193.75)]
+# Pennant strings hang from hooks just under the beams and slats.
+const HOOK := 4.68
+const PENNANT := Vector2(0.42, 0.46)
+# Swag anchors west to east: the walls and the wood slat groups. Rows over the
+# reading room stop short of its roof; a negative anchor breaks the row.
+const SWAGS := [12.2, 16.48, 36.08, 45.98, 66.48, 73.0]
+const PARTED_SWAGS := [12.2, 16.48, 33.6, -1.0, 46.4, 66.48, 73.0]
+# Rows run under the beams and between the lamp bands.
+const PENNANT_ROWS := [153.0, 170.0, 182.75, 195.5, 201.0]
+# Lines across the hairpin apex, clear of the lamp columns, beam to beam.
+const APEX_LINES := [31.5, 34.3, 37.6, 41.6, 45.0, 48.2, 50.6]
+const APEX_BEAMS := [153.0, 161.5, 170.0]
+# Ceiling-hung banners stay this far from every lane, outside the camera's
+# reach as it swings through the bends.
+const BANNER_CLEAR := 3.4
+const BANNER_SIZE := Vector2(1.3, 2.3)
+const BANNER_TOP := 4.6
+const GALLERY_FACE := 73.15
+# Visitors chatting in the foyers, away from the lanes.
+const VISITORS := [
+	Vector2(13.9, 163.6), Vector2(13.9, 168.2), Vector2(13.9, 186.6),
+	Vector2(24.6, 152.4), Vector2(30.4, 151.5), Vector2(47.6, 151.5), Vector2(52.9, 152.5), Vector2(59.7, 152.4),
+	Vector2(67.3, 151.9), Vector2(36.5, 201.6), Vector2(43.5, 201.6),
+	Vector2(71.0, 162.25), Vector2(71.0, 171.55), Vector2(71.0, 180.85), Vector2(71.0, 190.15),
+]
 
 ## Set pieces that did not fit the course being built.
 var missed := PackedStringArray()
@@ -54,6 +83,10 @@ func build(campus: Node) -> void:
 	_coffee_corner()
 	_info_corner()
 	_trophy_corner()
+	_banners()
+	_gallery_hangings()
+	_bunting()
+	_signs()
 	for index in _chains.size():
 		for side: float in [1.0, -1.0]:
 			inlay_lane_band(_chains[index], side, BORDER.x, BORDER.y, Color(BORDER_COLOR), 0.5, BAND_LIFT)
@@ -62,6 +95,9 @@ func build(campus: Node) -> void:
 	for index in _chains.size():
 		for side: float in [1.0, -1.0]:
 			_spectators(_chains[index], side, index)
+	# Visitors take what room the crowd leaves.
+	_visitors()
+	_bench_sitters()
 	_finish()
 
 
@@ -362,8 +398,8 @@ func _coffee_corner() -> void:
 			cafe_set(spot(table, random.randf() * TAU), random, random.randi_range(1, 3))
 
 
-## A staffed information desk by the west entrance, with a sign hung above
-## it, a kiosk and a tree.
+## A staffed information desk by the west entrance, with a titled sign hung
+## above it, a kiosk and a tree.
 func _info_corner() -> void:
 	var at := Vector2(14.1, 195.0)
 	var frame := spot(at, -PI * 0.5)
@@ -371,8 +407,7 @@ func _info_corner() -> void:
 		return
 	var random := rng(45)
 	info_desk(frame, random, 2.6, 2)
-	hanging_banner(at + Vector2(0.3, 0.0), -PI * 0.5, 3.8, Vector2(2.4, 0.66), Color(INK), Color(GOLD), CEILING,
-		Shape.BOARD, 2.3)
+	hanging_sign(at + Vector2(0.3, 0.0), -PI * 0.5, 3.8, Vector2(2.4, 0.66), "INFO", 0.4, CEILING)
 	var kiosk_at := Vector2(13.4, 192.4)
 	if _site(kiosk_at, 0.45, "information kiosk"):
 		kiosk(spot(kiosk_at, -PI * 0.5), Color("#9fd3ff"))
@@ -417,6 +452,84 @@ func _gear(frame: Transform3D, centre: Vector3, radius: float, teeth: int, color
 		Basis(Vector3.RIGHT, PI * 0.5))
 
 
+# --- Walls and ceiling -------------------------------------------------------
+
+## Race-day banners hung over the west windows and along the north wall,
+## gold and black in turn.
+func _banners() -> void:
+	var n := 0
+	for z: float in [160.0, 168.0, 176.0, 184.0, 192.0, 200.0]:
+		if _banner(Vector2(12.05, z), -PI * 0.5, n):
+			n += 1
+	for x: float in [14.8, 24.9, 52.6, 66.6]:
+		if _banner(Vector2(x, 149.05), PI, n):
+			n += 1
+
+
+## Hangs one banner facing along `yaw` when both its edges clear the lanes.
+func _banner(at: Vector2, yaw: float, n: int) -> bool:
+	var half := Vector2(cos(yaw), -sin(yaw)) * BANNER_SIZE.x * 0.5
+	if minf(lane_gap(at - half), lane_gap(at + half)) < BANNER_CLEAR:
+		census.skipped += 1
+		return false
+	var gold := n % 2 == 0
+	hanging_banner(at, yaw, BANNER_TOP, BANNER_SIZE, Color(GOLD) if gold else Color(INK),
+		Color(INK) if gold else Color(GOLD), CEILING, Shape.SWALLOWTAIL if n % 4 >= 2 else Shape.BANNER,
+		fmod(n * 1.37, 7.9))
+	return true
+
+
+## Fabric panels over the white plaster beside each gallery artwork, and a
+## chevron frieze above it pointing toward the exit.
+func _gallery_hangings() -> void:
+	for i in 5:
+		var z := 157.6 + 9.3 * i
+		var gold := i % 2 == 0
+		var field := Color(GOLD) if gold else Color(INK)
+		var trim := Color(INK) if gold else Color(GOLD)
+		for side: float in [-1.0, 1.0]:
+			var frame := Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(GALLERY_FACE, 0.0, z + side * 1.775))
+			wall_print(frame, Vector3(0, 2.7, 0), Vector2(0.55, 2.4), field, trim, Shape.PANEL, fmod(i * 2.3 + side, 7.9))
+		var frieze := Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(GALLERY_FACE, 0.0, z))
+		wall_print(frieze, Vector3(0, 3.7, 0), Vector2(2.84, 0.46), Color(INK), Color(GOLD), Shape.LANE, 0.5)
+
+
+## Pennant strings under the ceiling: rows across the room and lines over the
+## hairpin apex. Every pennant hangs above HANG_FLOOR.
+func _bunting() -> void:
+	for row in PENNANT_ROWS.size():
+		var z: float = PENNANT_ROWS[row]
+		var anchors: Array = PARTED_SWAGS if z > 179.0 and z < 200.5 else SWAGS
+		var colors := [GOLD, INK, GOLD, CREAM, INK, BLOOMS[row % BLOOMS.size()]]
+		for k in anchors.size() - 1:
+			var west: float = anchors[k]
+			var east: float = anchors[k + 1]
+			if west < 0.0 or east < 0.0:
+				continue
+			_swag(Vector3(west, HOOK, z), Vector3(east, HOOK, z), colors, k == 0 or anchors[k - 1] < 0.0)
+	for x: float in APEX_LINES:
+		for k in APEX_BEAMS.size() - 1:
+			_swag(Vector3(x, HOOK, APEX_BEAMS[k]), Vector3(x, HOOK, APEX_BEAMS[k + 1]), BLOOMS, k == 0)
+
+
+## One sagging pennant string between hooks at `a` and `b`, with the hook at
+## `b` and, when `first`, the one at `a`.
+func _swag(a: Vector3, b: Vector3, colors: Array, first: bool) -> void:
+	for end: Vector3 in ([a, b] if first else [b]):
+		rod(Kind.FINE_ROD, Transform3D.IDENTITY, end, Vector3(end.x, CEILING, end.z), 0.02, Color(IRON))
+	var span := Vector2(b.x - a.x, b.z - a.z).length()
+	pennant_string(a, b, clampf(span * 0.005, 0.02, 0.06), 0.5, PENNANT, colors, Color(DEEP_GOLD), HANG_FLOOR)
+
+
+## Painted title boards for the event, high on the north wall where each
+## leg of the route runs at them.
+func _signs() -> void:
+	var north := Basis(Vector3.UP, PI)
+	titled_board(Transform3D(north, Vector3(19.85, 0.0, 148.66)), Vector3(0, 3.95, 0), Vector2(7.6, 0.95),
+		"CAMPUS CIRCUIT", 0.55)
+	titled_board(Transform3D(north, Vector3(59.6, 0.0, 148.66)), Vector3(0, 3.95, 0), Vector2(4.6, 0.95), "RACE DAY", 0.55)
+
+
 # --- Lane edges --------------------------------------------------------------
 
 func _stanchion_line(chain: Dictionary, side: float) -> void:
@@ -425,6 +538,7 @@ func _stanchion_line(chain: Dictionary, side: float) -> void:
 	var previous := Vector3.ZERO
 	var linked := false
 	var color := Color(ROPES[0] if side > 0.0 else ROPES[1])
+	var boards := 0
 	for n in count + 1:
 		var frame := lane_frame(chain, total * n / count, side, STANCHION_DEPTH)
 		var p := _plan(frame.origin)
@@ -436,6 +550,12 @@ func _stanchion_line(chain: Dictionary, side: float) -> void:
 		var top := frame.origin + Vector3.UP * 0.93
 		if linked and previous.distance_to(top) < 3.3:
 			rope(previous, top, color)
+			if n % BOARD_EVERY == 0:
+				# Chain order is travel order, so the chevrons run from post to post.
+				var gold := boards % 2 == 1
+				lane_board(previous + Vector3.DOWN * 0.93, frame.origin, frame.basis.z, top - previous,
+					Color(GOLD) if gold else Color(INK), Color(INK) if gold else Color(GOLD))
+				boards += 1
 		previous = top
 		linked = true
 
@@ -477,3 +597,45 @@ func _bend(chain: Dictionary, s: float) -> float:
 	var b := lane_frame(chain, s + 6.0, 1.0, 0.0)
 	# Each frame's +X runs with travel on the right side.
 	return -a.basis.x.cross(b.basis.x).y
+
+
+# --- Visitors ----------------------------------------------------------------
+
+## Chatting groups in the foyers and gallery, and viewers at the artworks.
+func _visitors() -> void:
+	var random := rng(47)
+	for at: Vector2 in VISITORS:
+		chat_group(at, random.randi_range(2, 4), random, BACK)
+	for i in 5:
+		var placed := false
+		for side: float in [-0.55, 0.55]:
+			var at := Vector2(72.2, 157.6 + 9.3 * i + side)
+			var roll := random.randf()
+			if roll < 0.25 or not take(at, 0.27, BACK):
+				continue
+			person(spot(at, -PI * 0.5 + random.randf_range(-0.3, 0.3)), Vector3.ZERO, 0.0,
+				Pose.POINT if roll > 0.85 else Pose.STAND, random)
+			placed = true
+		if placed:
+			_prop()
+
+
+## Visitors resting on the shell's window and north-wall benches.
+func _bench_sitters() -> void:
+	var random := rng(48)
+	for z: float in [158.7, 182.1, 199.5]:
+		for offset: float in [-1.1, 0.0, 1.1]:
+			_sit(Vector2(12.6, z + offset), -PI * 0.5, 0.065, random)
+	for x: float in [20.5, 55.8, 63.5]:
+		for offset: float in [-1.6, -0.55, 0.55, 1.6]:
+			_sit(Vector2(x + offset, 150.95), PI, 0.16, random)
+
+
+## Seats a visitor `lift` above the floor at `p` on about half the seats. The
+## benches are fixed room features, so only earlier props are checked.
+func _sit(p: Vector2, yaw: float, lift: float, random: RandomNumberGenerator) -> void:
+	if random.randf() > 0.55 or lane_gap(p) < BACK - 0.3 or not unclaimed(p, 0.3):
+		return
+	claim(p, 0.3)
+	_prop()
+	person(spot(p, yaw + random.randf_range(-0.15, 0.15)), Vector3(0, lift, 0), 0.0, Pose.SEATED, random)
