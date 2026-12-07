@@ -43,13 +43,13 @@ import bpy  # noqa: E402
 import numpy as np  # noqa: E402
 
 import driver_kit as kit  # noqa: E402
-from driver_kit import Character, Geo, Surface, blob, lathe, norm, Rx, Ry, Rz, UP, smoothstep as ss  # noqa: E402
+from driver_kit import RIM, Character, Geo, Surface, blob, lathe, norm, Rx, Ry, Rz, UP, smoothstep as ss  # noqa: E402
 from driver_parts import (  # noqa: E402
-    PlaneFrame, SkullMap, above_rim, add_eyes, closed_spline, drop_faces, grip_point, orient_out, pillow,
-    rim_radial, ribbon, seat_blob, shade, shell, skull_blob)
+    RIM_TUBE, PlaneFrame, SkullMap, above_rim, add_eyes, closed_spline, drop_faces, grip_point,
+    orient_out, pillow, rim_dir, rim_radial, rim_section, ribbon, seat_blob, shade, shell, skull_blob)
 from author_drivers import (  # noqa: E402
-    BUILDS, HEAD_C, SKULL_BUMPS, SMILE, SMIRK, badge, body, closed_tube, finish_head, gloved_arms, head_base,
-    limbs, mirrored_add, mouth, smile_mouth, strap_path, wrap_angle)
+    BUILDS, GRIN, HEAD_C, SKULL_BUMPS, SMILE, SMIRK, arm_pivot, badge, body, closed_tube, collar, finish_head,
+    gloved_arms, head_base, limbs, mirrored_add, mouth, smile_mouth, strap_path, trim_tube, wrap_angle)
 
 OUT = SOURCE.parent / "cast"
 # Finishes beyond driver_kit.FINISHES (registered in main before the shared materials).
@@ -614,11 +614,230 @@ def wisp():
 
 
 # ---------------------------------------------------------------------------
+# 5 gusto: Gusto, the dining-hall chef (heavy). A tall pleated toque leaning a little to the
+# left, with a tomato stripe round its band; a short crop of tight black curls under it,
+# scalloped round the back; big rosy cheeks, thick friendly brows, a round nose and a wide
+# grin; a tomato neckerchief knotted at the throat; a white double-breasted coat with
+# tomato piping and two rows of tomato buttons; quilted tomato oven mitts on the wheel;
+# charcoal trousers and black clogs.
+
+GU_SKIN = "#a86a42"
+GU_SKIN_LIGHT = "#c08055"
+GU_BLUSH = "#d65f4f"
+GU_HAIR = "#241813"
+GU_HAIR_LIGHT = "#55392b"
+GU_BROW = "#1a100c"
+GU_WHITE = "#fbfaf6"
+GU_WHITE_LOW = "#d9dce6"
+GU_TOMATO = "#e2412f"
+GU_TOMATO_LOW = "#b02a1e"
+GU_PANTS = "#34363e"
+GU_CLOG = "#1c1c22"
+
+GU_EYE = dict(rx=.031, ry=.05, tilt=-.03, power=2.1, lid=(0.0, .008),
+              iris=(.0225, .044, -.002, .005), iris_colors=("#3a1a08", "#b8742e"),
+              pupil=(.011, .021, 0.0, .001), samples=24)
+GU_EYE_AZ, GU_EYE_EL = .27, .04
+GU_BROW_CURVE = ((-.032, .064), (-.008, .078), (.018, .081), (.042, .07))
+
+# Toque, authored on the head before place_head: band base centre and its lean (top to the
+# driver's left and a touch back). Crown profile (radius, height) from inside the band up
+# to the puffed top; GU_PLEATS folds run up the crown and fade into the puff.
+GU_TOQUE_BASE = np.array((0.0, .662, .042))
+GU_TOQUE_TURN = Rz(-.06) @ Rx(-.06)
+GU_TOQUE = [(.182, -.04), (.19, -.005), (.193, .04), (.197, .085), (.207, .13), (.221, .172), (.235, .208),
+            (.245, .236), (.248, .256), (.241, .274), (.222, .29), (.185, .302), (.12, .31)]
+GU_BAND = [(.191, -.012), (.2, -.008), (.204, .004), (.204, .062), (.2, .072), (.191, .076)]
+GU_PLEATS = 12
+# Hairline as (wrap angle from the front, elevation) keys: hidden under the band at the
+# front, short sideburns, up over the ears and down to the nape.
+GU_HAIRLINE = ((0.0, .5), (.55, .45), (.85, .12), (1.05, -.02), (1.22, .2), (1.42, .24), (1.62, .2), (2.0, -.2),
+               (2.5, -.46), (pi, -.52))
+# Curls round the head (one centred on the nape): a low row scallops the hairline behind
+# the ears and a staggered second row fades out under the toque band.
+GU_CURLS = 13
+# Coat front: the double-breasted flap edge and the two button columns (frame uv).
+GU_FLAP_U = -.032
+GU_BUTTONS = [(u, v) for u in (-.072, .072) for v in (.085, .015, -.055)]
+
+
+def gusto_curl(a, phase=0.0):
+    """0..1 weight of the curl round azimuth a, mirror-symmetric, one centred on the nape."""
+    return (.5 + .5 * cos(GU_CURLS * (pi - wrap_angle(a)) + phase)) ** 1.5
+
+
+def gusto_rows(a, s):
+    """Curl weights of the low and the staggered high row at azimuth a, rim distance s."""
+    low = gusto_curl(a) * (1 - ss(.06, .16, s))
+    high = gusto_curl(a, pi) * ss(.04, .14, s) * (1 - ss(.24, .38, s))
+    return low, high
+
+
+def gusto_rim(a):
+    """Hairline elevation at azimuth a: GU_HAIRLINE eased key to key, scalloped behind the
+    ears by the low row of curls."""
+    w = wrap_angle(a)
+    e = GU_HAIRLINE[-1][1]
+    for (w0, e0), (w1, e1) in zip(GU_HAIRLINE, GU_HAIRLINE[1:]):
+        if w <= w1:
+            e = e0 + (e1 - e0) * ss(w0, w1, w)
+            break
+    return e - .12 * ss(1.2, 1.7, w) * gusto_curl(a)
+
+
+def gusto_hair_offset(a, s):
+    """Short curly crop: a tucked lip, then two staggered rows of round curls."""
+    if s < 0:
+        return -.005
+    low, high = gusto_rows(a, s)
+    return .014 + .006 * ss(0.0, .2, s) + .012 * low + .01 * high
+
+
+def gusto_hair(sheen):
+    """Hair colour: `sheen` darkened in the clefts between the curls."""
+    def color(P):
+        P = np.asarray(P, float)
+        D = P - HEAD_C
+        a = np.arctan2(D[:, 0], D[:, 2])
+        el = np.arcsin(np.clip(D[:, 1] / np.maximum(np.linalg.norm(D, axis=1), 1e-9), -1.0, 1.0))
+        cleft = np.zeros(len(P))
+        for i, (ai, ei) in enumerate(zip(a, el)):
+            rim = gusto_rim(ai)
+            s = (ei - rim) / (pi / 2 - rim)
+            cleft[i] = (1 - ss(.15, .6, max(gusto_rows(ai, s)))) * (1 - ss(.3, .45, s))
+        return sheen(P) * (1 - .4 * cleft[:, None])
+    return color
+
+
+def toque(ch):
+    """Pleated crown and a band with a tomato stripe on the Head; returns the crown surface."""
+    M = GU_TOQUE_TURN
+
+    def place(geo):
+        return geo.turned(M).moved(GU_TOQUE_BASE)
+
+    def pleat(V):
+        y = V[:, 1]
+        a = np.arctan2(V[:, 2], V[:, 0])
+        amp = .05 * ss(.07, .13, y) * (1 - .75 * ss(.24, .3, y))
+        f = 1 + amp * np.cos(GU_PLEATS * a)
+        V[:, 0] *= f
+        V[:, 2] *= f
+        return V
+
+    cloth = shade(GU_WHITE, vertical=(.62, .9, GU_WHITE_LOW, GU_WHITE))
+    crown = ch.add("Head", place(lathe(GU_TOQUE, K=48).warped(pleat)), cloth, "satin", 1, "toque")
+    white, red = kit.rgb(GU_WHITE), kit.rgb(GU_TOMATO)
+
+    def band_color(P):
+        L = (np.asarray(P, float) - GU_TOQUE_BASE) @ M
+        t = (1 - ss(.006, .009, np.abs(L[:, 1] - .036)))[:, None]
+        return white * (1 - t) + red * t
+
+    band = orient_out(lathe(GU_BAND, K=48, cap_bottom=False, cap_top=False), np.zeros(3))
+    ch.add("Head", place(band), band_color, "satin", 1, "toque_band")
+
+    surface = Surface(crown)
+    ch.cull(("hair", "skull"), surface, .002)
+    axis_up = M @ UP
+    drop_faces(ch, "toque", lambda V: (V - GU_TOQUE_BASE) @ axis_up < -.025)
+    return surface
+
+
+def mitten(phi=1.01, k=1.2):
+    """Oven-mitt pouch closed round the steering rim at rim angle phi (driver's left): one
+    padded shell where fist()'s four fingers would wrap from the knuckle ridge over the far
+    face and tuck in at the inner edge."""
+    rf = .024 * k
+    half = 1.5 * 1.88 * rf + .45 * rf
+    S = np.linspace(-1.0, 1.0, 7)
+    A = np.array((-.45, .15, .75, 1.35, 1.95, 2.45, 2.85))
+    base = RIM_TUBE + .84 * rf
+    rho = np.interp(A, (-.45, .42, 2.85), (.055 * k, base + .005, base - .001))
+    thick = 2.15 * rf
+    P = np.zeros((len(A), len(S), 3))
+    N = np.zeros_like(P)
+    for i, a in enumerate(A):
+        narrow = 1 - .2 * ss(1.6, 2.85, a)
+        for j, s in enumerate(S):
+            ph = phi + s * half * narrow / RIM
+            P[i, j] = rim_section(ph, a, rho[i], 1.0)
+            N[i, j] = rim_dir(ph, a, 1.0)
+    return slab(P, N, thick)
+
+
+def gusto():
+    ch = Character("gusto", "Gusto")
+    C = HEAD_C
+    skull = head_base(ch, GU_SKIN, GU_BLUSH, "heavy", light=GU_SKIN_LIGHT, taper=.12, chin=.08,
+                      radii=(.216, .205, .2), blush_y=.46, blush_amount=.6)
+
+    # Face: warm brown eyes, thick arched brows, a round nose and a wide grin.
+    add_eyes(ch, skull, GU_EYE_AZ, GU_EYE_EL, GU_EYE)
+    for side in (1.0, -1.0):
+        geo, _ = ribbon(skull.anchor(side * GU_EYE_AZ, GU_EYE_EL), np.asarray(GU_BROW_CURVE) * (side, 1.0),
+                        (.013, .019, .017, .009), height=.008, bevel=.007, base=-.001, across=4, samples=10)
+        ch.add_final("Head", geo, GU_BROW, "satin", "brow")
+    p, n = skull.point(0.0, -.14)
+    ch.add("Head", skull_blob(skull, 0.0, -.14, (.034, .027, .019), sink=.42, n=2),
+           shade(GU_SKIN, spots=[(p + n * .035, .03, GU_BLUSH, .35)]), "skin", 1, "nose")
+    smile_mouth(ch, skull, -.4, GRIN, (1.18, 1.08))
+
+    # Hair: a short crop of tight black curls under the band, ears clear of it.
+    hair = gusto_hair(shade(GU_HAIR, spots=[((.16, .56, .08), .07, GU_HAIR_LIGHT, .45),
+                                            ((-.16, .56, .08), .07, GU_HAIR_LIGHT, .45),
+                                            ((0.0, .52, -.17), .1, GU_HAIR_LIGHT, .4)]))
+    crop = shell(skull, gusto_rim, gusto_hair_offset, samples=(-.04, 0.0, .05, .1, .16, .23, .32, .46, .72), K=64)
+    ch.add("Head", crop, hair, "satin", 1, "hair")
+    drop_faces(ch, "skull", above_rim(C, gusto_rim, .12))
+    mirrored_add(ch, "Head", skull_blob(skull, 1.42, -.12, (.035, .049, .022), sink=.45, lift=.012), GU_SKIN, "skin",
+                 1, "ear")
+    toque(ch)
+
+    # Coat: white double-breasted front with tomato piping down the flap edge and two rows
+    # of tomato buttons.
+    coat = shade(GU_WHITE, vertical=(.02, .42, GU_WHITE_LOW, GU_WHITE))
+    suit = body(ch, "heavy", coat, "matte")
+    frame = PlaneFrame(suit, (0.0, .3, .2), (0.0, .3, 1.0))
+    edge = []
+    for v in (.15, .1, .04, -.03, -.1, -.17, -.24):
+        P, _ = frame(np.array([(GU_FLAP_U + .012 * ss(.05, .15, v), v)]), .006)
+        edge.append(P[0])
+    trim_tube(ch, "Body", suit, edge, .0062, GU_TOMATO, "satin", samples=24, lift=.003, name="piping")
+    for uv in GU_BUTTONS:
+        P, N = frame(np.array([uv]))
+        ch.add("Body", seat_blob(P[0], N[0], (.016, .016, .01), sink=.2, n=1), GU_TOMATO, "gloss", 1, "button")
+    mitt = shade(GU_TOMATO, vertical=(.06, .24, GU_TOMATO_LOW, GU_TOMATO))
+    limbs(ch, "heavy", sleeve=coat, glove=mitt, pants=GU_PANTS, shoe=GU_CLOG, cuff_color=GU_WHITE,
+          cuff_profile=[(.05, 0.0), (.068, .007), (.072, .027), (.057, .039)])
+    # Oven mitts: one padded pouch over the rim instead of the four fingers.
+    ch.parts = [q for q in ch.parts if q.name != "finger"]
+    ch.mirror_add(arm_pivot, mitten(1.01, BUILDS["heavy"]["hand"][0] / .08), mitt, "satin", 1, "mitt")
+
+    # Neckerchief: a tomato roll round the collar, knotted at the throat with two short tails
+    # (before finish_head, so they rise with the stretched chest).
+    collar(ch, "heavy", shade(GU_TOMATO, vertical=(.43, .48, GU_TOMATO_LOW, GU_TOMATO)), drop=.03,
+           thick=(.03, .044), name="scarf")
+    knot = np.array((.012, .452, .138))
+    ch.add("Body", blob(knot, (.022, .02, .016), n=2), GU_TOMATO, "satin", 1, "scarf_knot")
+    for spin, off in ((.35, (.022, -.03, -.004)), (-.15, (-.006, -.034, -.002))):
+        tail = blob((0.0, 0.0, 0.0), (.018, .034, .008), n=2,
+                    warp=lambda P: P * np.column_stack((.75 + .25 * ss(.03, -.03, P[:, 1]), np.ones(len(P)),
+                                                        np.ones(len(P)))))
+        ch.add("Body", tail.turned(Rz(spin) @ Rx(-.25)).moved(knot + off),
+               shade(GU_TOMATO, vertical=(.38, .44, GU_TOMATO_LOW, GU_TOMATO)), "satin", 1, "scarf_tail")
+
+    finish_head(ch, "heavy", GU_SKIN)
+    return ch
+
+
+# ---------------------------------------------------------------------------
 
 # slug (racing/driver_roster.gd SLUGS): builder. Builders are added as each character lands.
 DRIVERS = {
     "presto": presto,
     "wisp": wisp,
+    "gusto": gusto,
 }
 
 
