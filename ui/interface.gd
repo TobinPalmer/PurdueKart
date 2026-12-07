@@ -166,9 +166,12 @@ class RaceEffects extends Control:
 	## Soot seconds at the latest hit, and how far the drips have run (0 to 1).
 	var _soot_peak := 0.0
 	var _soot_drip := 0.0
+	## Seconds before a queued confetti burst starts.
+	var _burst_wait := 0.0
 
-	func celebrate() -> void:
+	func celebrate(delay := 0.0) -> void:
 		_burst = 0.0
+		_burst_wait = maxf(delay, 0.0)
 		set_process(true)
 
 	func announce_final_lap() -> void:
@@ -209,7 +212,10 @@ class RaceEffects extends Control:
 		_lap_flash = move_toward(_lap_flash, 0.0, delta / 0.9)
 		_flash = maxf(_flash - delta, 0.0)
 		if _burst >= 0.0:
-			_burst += delta
+			if _burst_wait > 0.0:
+				_burst_wait = maxf(_burst_wait - delta, 0.0)
+			else:
+				_burst += delta
 			if _burst > 2.6:
 				_burst = -1.0
 		var soot_target := clampf(obscured / SOOT_FADE_TIME, 0.0, 1.0)
@@ -245,7 +251,7 @@ class RaceEffects extends Control:
 					var tint: Color = COLORS[i % COLORS.size()]
 					tint.a = fade * (1.0 - i * 0.084)
 					draw_line(anchor + offset, anchor + offset + Vector2(side * (13.0 - i), -4.0), tint, 2.5, true)
-		if _burst >= 0.0:
+		if _burst >= 0.0 and _burst_wait <= 0.0:
 			var fade := 1.0 - smoothstep(1.25, 2.6, _burst)
 			for index in 82:
 				var side := -1.0 if index % 2 == 0 else 1.0
@@ -1696,7 +1702,8 @@ func announce(screen: int, kind: int, value := "") -> void:
 			fields.finished = true
 			message.show_banner(kind, "FINISH!")
 			fields.lane_panel.set_cue(-1, 0)
-			fields.effects.celebrate()
+			# The confetti fountains start as FINISH! lands.
+			fields.effects.celebrate(RaceHud.RaceBanner.FINISH_IN)
 			_finish_flourish(fields)
 		_:
 			message.show_banner(kind, value)

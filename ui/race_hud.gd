@@ -1172,9 +1172,18 @@ class RaceBanner extends HudWidget:
 	const LAP_IN := 0.28
 	const LAP_HOLD := 1.2
 	const LAP_OUT := 0.22
-	const FINISH_IN := 0.22
+	const FINISH_IN := 0.3
+	## FINISH! drops from this scale and lands with a short squash and shake.
+	const FINISH_FROM := 2.4
+	const FINISH_IMPACT := 0.2
 	const FINISH_HOLD := 1.3
 	const FINISH_FADE := 0.2
+	## Confetti thrown out of FINISH! as it lands.
+	const CONFETTI := 48
+	const CONFETTI_LIFE := 1.5
+	const CONFETTI_DRAG := 2.4
+	const CONFETTI_COLORS := [Color("#ff3b4e"), Color("#ffd23f"), Color("#36d17a"), Color("#3aa8ff"),
+		Color("#ffffff"), Color("#ff8a1f"), Color("#b46bff")]
 	const NOTE_TIME := 1.6
 	const CLEAR_TIME := 0.15
 	const STREAKS := [0.18, 0.34, 0.5, 0.66, 0.82]
@@ -1476,16 +1485,65 @@ class RaceBanner extends HudWidget:
 		var grow := 1.0
 		var angle := 0.0
 		var alpha := 1.0
-		if t < FINISH_IN:
-			var u := Ink.ease_back(t / FINISH_IN)
-			grow = lerpf(2.0, 1.0, u)
-			angle = lerpf(deg_to_rad(-6.0), 0.0, u)
-			alpha = minf(1.0, t / 0.06)
-		elif t >= FINISH_IN + FINISH_HOLD:
-			alpha = 1.0 - (t - FINISH_IN - FINISH_HOLD) / FINISH_FADE
+		var center := size * Vector2(0.5, 0.3)
 		var k := _pixels / 150.0
-		_draw_text(display, size * Vector2(0.5, 0.3), Vector2.ONE * grow, angle, alpha, KEY_FILL,
+		if t < FINISH_IN:
+			# Accelerate down onto the screen so the drop stays big long enough to read.
+			var u := t / FINISH_IN
+			grow = lerpf(FINISH_FROM, 1.0, u * u)
+			angle = lerpf(deg_to_rad(-8.0), 0.0, u * u)
+			alpha = minf(1.0, t / 0.08)
+		else:
+			var landed := t - FINISH_IN
+			if landed < FINISH_IMPACT:
+				var v := landed / FINISH_IMPACT
+				grow = 1.0 - 0.09 * sin(v * TAU) * (1.0 - v)
+				center += Vector2(sin(landed * 97.0), cos(landed * 83.0)) * 6.0 * k * (1.0 - v)
+			if t >= FINISH_IN + FINISH_HOLD:
+				alpha = 1.0 - (t - FINISH_IN - FINISH_HOLD) / FINISH_FADE
+			_draw_landing(size * Vector2(0.5, 0.3), landed, k)
+		_draw_text(display, center, Vector2.ONE * grow, angle, alpha, KEY_FILL,
 			6.0 * k, 9.0 * k, 5.0 * k)
+
+	## The ring and confetti thrown out when FINISH! lands. Every piece follows a fixed path
+	## from its index, so nothing is stored or allocated while it plays.
+	func _draw_landing(center: Vector2, landed: float, k: float) -> void:
+		var smooth := not retro
+		if landed < 0.3:
+			var v := landed / 0.3
+			var reach := _width * lerpf(0.35, 0.8, Ink.ease_out(v))
+			draw_set_transform(center, 0.0, Vector2(1.0, 0.42))
+			draw_arc(Vector2.ZERO, reach, 0.0, TAU, 48, Color(1.0, 1.0, 1.0, 0.7 * (1.0 - v)),
+				maxf(2.0, 10.0 * k * (1.0 - v)), smooth)
+		if landed >= CONFETTI_LIFE:
+			draw_set_transform_matrix(Transform2D.IDENTITY)
+			return
+		var fade := 1.0 - smoothstep(CONFETTI_LIFE - 0.4, CONFETTI_LIFE, landed)
+		var travel := (1.0 - exp(-CONFETTI_DRAG * landed)) / CONFETTI_DRAG
+		for index in CONFETTI:
+			var a := fposmod(sin(index * 12.9898) * 43758.5453, 1.0)
+			var b := fposmod(sin(index * 78.233 + 1.7) * 24634.6345, 1.0)
+			var c := fposmod(sin(index * 37.719 + 4.1) * 15731.743, 1.0)
+			# Mostly up and out from the word, a few falling short below it.
+			var heading := -PI * 0.5 + (a - 0.5) * PI * 1.7
+			var speed := lerpf(420.0, 1150.0, b) * k
+			var start := center + Vector2((c - 0.5) * _width * 0.8, (a - 0.5) * _pixels * 0.4)
+			var point := start + Vector2.from_angle(heading) * speed * travel
+			point += Vector2(sin(landed * (5.0 + 4.0 * c) + index) * 9.0 * k, 190.0 * k * landed * landed)
+			var flip := cos(landed * (9.0 + 9.0 * b) + index)
+			flip = signf(flip) * maxf(absf(flip), 0.18)
+			var piece := Vector2(lerpf(8.0, 13.0, c), lerpf(4.5, 7.0, a)) * maxf(k, 0.6)
+			var color: Color = CONFETTI_COLORS[index % CONFETTI_COLORS.size()]
+			color.a = fade
+			if retro:
+				# Pixel confetti stays square to the grid and flips by narrowing.
+				var block := Vector2(piece.x if absf(flip) > 0.5 else 2.0, piece.y).round()
+				draw_set_transform_matrix(Transform2D.IDENTITY)
+				draw_rect(Rect2((point - block * 0.5).round(), block), color)
+				continue
+			draw_set_transform(point, index * 0.7 + landed * (4.0 + 6.0 * a), Vector2(flip, 1.0))
+			draw_rect(Rect2(piece * -0.5, piece), color)
+		draw_set_transform_matrix(Transform2D.IDENTITY)
 
 	func _draw_plain(display: Font, center: Vector2, alpha: float, grow: float) -> void:
 		if alpha <= 0.0:
