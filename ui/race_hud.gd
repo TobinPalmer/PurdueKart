@@ -731,6 +731,9 @@ class CoinLapStrip extends HudWidget:
 	var _icon_center := Vector2.ZERO
 	var _first_x := 0.0
 	var _first_width := 0.0
+	## Coins and laps sit on two adjacent plates: the first ends here, the second starts at _plate_x.
+	var _first_end := 0.0
+	var _plate_x := 0.0
 	var _mark_x := 0.0
 	var _second_x := 0.0
 	var _second_width := 0.0
@@ -781,8 +784,12 @@ class CoinLapStrip extends HudWidget:
 		_first_x = x
 		_first_width = _width_of("00", _pixels)
 		x += _first_width
+		_first_end = x
+		_plate_x = x
 		if _has_second():
-			x += roundf(h * 0.38)
+			_first_end = x + pad
+			_plate_x = _first_end + roundf(h * 0.12)
+			x = _plate_x + roundf(h * 0.1)
 			_mark_x = x
 			x += roundf(h * 0.66) + roundf(h * 0.1)
 			_second_x = x
@@ -901,11 +908,11 @@ class CoinLapStrip extends HudWidget:
 			return
 		var shift := reveal_shift()
 		draw_set_transform(shift)
-		var box := Rect2(Vector2.ZERO, size)
-		if retro:
-			Ink.pixel_plate(self, box, PLATE, 2.0)
+		if _has_second():
+			_draw_plate(Rect2(0.0, 0.0, _first_end, size.y))
+			_draw_plate(Rect2(_plate_x, 0.0, size.x - _plate_x, size.y))
 		else:
-			draw_style_box(_style, box)
+			_draw_plate(Rect2(Vector2.ZERO, size))
 		if battle_mode < 0:
 			_draw_coin()
 		elif battle_mode == 0:
@@ -959,6 +966,12 @@ class CoinLapStrip extends HudWidget:
 			_number(display, _second_small, Vector2(small_x, baseline), 0.0, _small_pixels, Color.WHITE, 1.0, shift)
 		_number(display, _second, Vector2(_second_x, baseline), second_width, _pixels, tint, grow, shift)
 		draw_set_transform(Vector2.ZERO)
+
+	func _draw_plate(box: Rect2) -> void:
+		if retro:
+			Ink.pixel_plate(self, box, PLATE, 2.0)
+		else:
+			draw_style_box(_style, box)
 
 	func _number(display: Font, text: String, at: Vector2, width: float, pixels: int, fill: Color, grow: float,
 			shift: Vector2) -> void:
