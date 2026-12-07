@@ -179,6 +179,7 @@ func _run() -> void:
 	_check_item_use_settles_reel(ui)
 	await _check_results_text_floors(viewport, ui)
 	await _check_item_slot(viewport, ui)
+	_check_shell_badge()
 	await _check_retro_skin(viewport, ui)
 	await _check_retro_spectator_cue(viewport, ui)
 	_check_finish_opaque()
@@ -851,6 +852,22 @@ func _check_item_slot(viewport: SubViewport, ui: CanvasLayer) -> void:
 	var lit := Color(disc.gradient.sample(middle), 1.0).blend(glow)
 	var contrast := _contrast(lit, RaceHud.OUTLINE)
 	_check(contrast >= 3.0, "item outline ink stands off the disc at 3:1 or more, not %.1f:1" % contrast)
+
+
+## The incoming-shell badge keeps its #ffd400 "!" and rims its dark red, green or blue body in
+## white at α .9, which stands off the body and a mid-grey road at 3:1 or more.
+func _check_shell_badge() -> void:
+	var rim: Color = Interface.ShellAlert.RIM
+	_check(_same_rgb(rim, Color.WHITE) and absf(rim.a - 0.9) < 0.01 and Interface.ShellAlert.RIM_WIDTH >= 2.5,
+		"the shell badge has a 2.5 px white rim at α .9")
+	for body: Color in Interface.ShellAlert.BODIES:
+		var on_body := _contrast(body.blend(rim), body)
+		var road := Color(0.5, 0.5, 0.5)
+		var on_road := _contrast(road.blend(rim), road)
+		_check(on_body >= 3.0 and on_road >= 3.0,
+			"the shell badge rim stands off its #%s body and the road at 3:1 or more, not %.1f:1 and %.1f:1"
+				% [body.to_html(false), on_body, on_road])
+	_check(_same_rgb(Interface.ShellAlert.BADGE, Color("#ffd400")), "the shell badge keeps its #ffd400 \"!\"")
 
 
 func _same_rgb(a: Color, b: Color) -> bool:

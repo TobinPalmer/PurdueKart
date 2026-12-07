@@ -390,7 +390,11 @@ class ShellAlert extends Control:
 	## Blinks per second and colours, indexed by ItemField.Kind (green, red and blue shells).
 	const PULSE_RATES := [2.4, 1.6, 2.4, 3.4]
 	const ACCENTS := [Color("#ff6266"), Color("#5ee06e"), Color("#ff6266"), Color("#5aa2ff")]
-	const BODIES := [Color("#4a0f1c"), Color("#0f3a1e"), Color("#4a0f1c"), Color("#0f2152")]
+	const BODIES := [Color("#6e1424"), Color("#17552c"), Color("#6e1424"), Color("#1a3478")]
+	## A white rim just outside the accent ring, inside a dark edge, sets the badge off from
+	## light and dark scenery alike.
+	const RIM := Color(1.0, 1.0, 1.0, 0.9)
+	const RIM_WIDTH := 2.5
 	const BADGE := Color("#ffd400")
 	const BADGE_INK := Color("#231d08")
 	var kind := -1
@@ -428,11 +432,12 @@ class ShellAlert extends Control:
 		var radius := minf(size.x, size.y) * 0.5 - 6.0
 		var phase := fposmod(_age * rate, 1.0)
 		# A ping ring spreads out from the badge on every blink.
-		draw_arc(Vector2.ZERO, radius + 1.0 + phase * 8.0, 0.0, TAU, 40, Color(accent, 0.6 * (1.0 - phase)),
+		draw_arc(Vector2.ZERO, radius + RIM_WIDTH + 1.0 + phase * 8.0, 0.0, TAU, 40, Color(accent, 0.6 * (1.0 - phase)),
 			0.75 + 2.5 * (1.0 - phase), smooth)
-		draw_circle(Vector2(0.0, 2.5), radius + 1.5, Color(0.02, 0.0, 0.03, 0.55), true, -1.0, smooth)
+		draw_circle(Vector2(0.0, 1.5), radius + RIM_WIDTH + 1.5, Color(0.02, 0.0, 0.03, 0.6), true, -1.0, smooth)
 		draw_circle(Vector2.ZERO, radius, BODIES[style], true, -1.0, smooth)
 		draw_circle(Vector2.ZERO, radius * 0.8, BODIES[style].lightened(0.12), true, -1.0, smooth)
+		draw_arc(Vector2.ZERO, radius + RIM_WIDTH * 0.5, 0.0, TAU, 40, RIM, RIM_WIDTH, smooth)
 		var blink := 0.5 + 0.5 * cos(phase * TAU)
 		draw_arc(Vector2.ZERO, radius - 1.75, 0.0, TAU, 40, accent.lerp(Color.WHITE, blink), 3.5, smooth)
 		var icon := RetroSprites.item_icon(retro, ItemField.MAP_ROLES[kind])
