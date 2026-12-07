@@ -15,3 +15,11 @@ static func make(tint: Color, metal: float, roughness: float, glow := Color.BLAC
 	material.set_shader_parameter(&"glow_energy", energy)
 	material.set_shader_parameter(&"vertex_ink", vertex_ink)
 	return material
+
+
+## Authored item props carry colour in vertex RGB and their finish in vertex alpha.
+static func make_props(rim := 0.3) -> ShaderMaterial:
+	var material := make(Color.WHITE, 0.0, 0.45, Color.BLACK, 0.0, true)
+	material.set_shader_parameter(&"vertex_finish", true)
+	material.set_shader_parameter(&"rim_light", rim)
+	return material

@@ -17,18 +17,21 @@ func _check_pickup_rows(route: PackedVector3Array, course: int) -> bool:
 	var passed := true
 	var markers := Pickups.new()
 	markers.build(route)
-	if markers.get_child_count() != Kart.PICKUP_FRACTIONS.size() * 3:
+	if markers.get_child_count() != Kart.PICKUP_FRACTIONS.size():
 		markers.free()
-		return _check(false, "Each pickup station should have three marked lanes")
+		return _check(false, "Each pickup station should have one row of item boxes")
 	var driver := Kart.new()
 	root.add_child(driver)
-	for lane in 3:
-		driver.setup(route, 0, Color.ORANGE, false)
-		for station in Kart.PICKUP_FRACTIONS.size():
-			var stand := markers.get_child(station * 3 + lane) as Node3D
-			var forward := stand.transform.basis.z
+	for station in Kart.PICKUP_FRACTIONS.size():
+		var row := markers.get_child(station) as Node3D
+		passed = _check(row.get_child_count() >= 4 and row.get_child_count() <= 6,
+			"Course %d station %d should float four to six item boxes" % [course, station]) and passed
+		var forward := row.transform.basis.z
+		for box in row.get_child_count():
+			driver.setup(route, 0, Color.ORANGE, false)
 			var distance: float = driver.get_route_length() * Kart.PICKUP_FRACTIONS[station]
-			var approach := stand.position - forward * 1.2 + Vector3.UP * 0.04
+			var at := row.transform * (row.get_child(box) as Node3D).position
+			var approach := at - forward * 1.2 + Vector3.UP * 0.04
 			driver.progress = driver._track_projection(approach, distance).w
 			driver._place_on_route(driver.progress, 0.0)
 			driver.position = approach
@@ -37,10 +40,10 @@ func _check_pickup_rows(route: PackedVector3Array, course: int) -> bool:
 				driver.step(STEP, 1.0, 0.0, false, false, false)
 				if not driver.item_name.is_empty():
 					break
-			var offset := driver.position.distance_to(stand.position)
+			var offset := driver.position.distance_to(at)
 			passed = _check(not driver.item_name.is_empty() and offset < 0.5,
-				"Course %d station %d lane %d should award an item at the medallion (offset %.2f m)" %
-				[course, station, lane, offset]) and passed
+				"Course %d station %d box %d should award an item under the box (offset %.2f m)" %
+				[course, station, box, offset]) and passed
 			driver.item_name = ""
 	driver.free()
 	markers.free()
