@@ -398,7 +398,7 @@ class ShellAlert extends Control:
 		var blink := 0.5 + 0.5 * cos(phase * TAU)
 		draw_arc(Vector2.ZERO, radius - 1.75, 0.0, TAU, 40, accent.lerp(Color.WHITE, blink), 3.5, smooth)
 		var icon := RetroSprites.item_icon(retro, ItemField.MAP_ROLES[kind])
-		var icon_size := Vector2.ONE * radius * 1.42
+		var icon_size := Vector2.ONE * radius * 1.75
 		draw_texture_rect(icon, Rect2(-icon_size / 2.0, icon_size), false)
 		# A yellow "!" badge on the upper right.
 		var badge := Vector2(radius * 0.74, -radius * 0.74)
