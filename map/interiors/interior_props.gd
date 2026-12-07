@@ -29,7 +29,8 @@ const CLEARANCE := 0.8
 const CLAIM_CELL := 4.0
 const LANE_CELL := 8.0
 const LANE_REACH := 10.0
-# Floor inlay heights above the room floor: below the 0.11 race deck.
+# Floor inlay heights above the room floor. Lane bands and lines stay under
+# the 0.11 race deck; rugs sit just above it, over the shell's floor strips.
 const RUG_LIFT := 0.022
 const BAND_LIFT := 0.016
 const LINE_LIFT := 0.019
@@ -200,8 +201,10 @@ func lane_gap(p: Vector2) -> float:
 ## True when a prop of `radius` fits at `p` inside the room, `margin` beyond
 ## the lane edge, outside fixed room features and earlier props.
 func fits(p: Vector2, radius: float, margin := CLEARANCE) -> bool:
-	if not _area.grow(-radius).has_point(p):
-		return false
+	return _area.grow(-radius).has_point(p) and _clear(p, radius, margin)
+
+
+func _clear(p: Vector2, radius: float, margin: float) -> bool:
 	if lane_gap(p) < margin + radius:
 		return false
 	for rect in _blocked:
@@ -211,6 +214,35 @@ func fits(p: Vector2, radius: float, margin := CLEARANCE) -> bool:
 		var gap := item.z + radius
 		if p.distance_squared_to(Vector2(item.x, item.y)) < gap * gap:
 			return false
+	return true
+
+
+## Claims a `size` footprint centred on `frame`, frame X by frame Z, when all
+## of it fits, as a row of circles along its long side. Set pieces stay whole:
+## one that does not fit is skipped, never cut.
+func take_rect(frame: Transform3D, size: Vector2, margin := CLEARANCE) -> bool:
+	var along := _plan(_flat(frame.basis.x))
+	var across := _plan(_flat(frame.basis.z))
+	var origin := _plan(frame.origin)
+	for corner: Vector2 in [Vector2(-0.5, -0.5), Vector2(0.5, -0.5), Vector2(0.5, 0.5), Vector2(-0.5, 0.5)]:
+		if not _area.has_point(origin + along * corner.x * size.x + across * corner.y * size.y):
+			census.skipped += 1
+			return false
+	var axis := along if size.x >= size.y else across
+	var length := maxf(size.x, size.y)
+	var short := maxf(minf(size.x, size.y), 0.05)
+	var count := maxi(1, ceili(length / short - 0.01))
+	var step := length / count
+	var radius := sqrt(short * short + step * step) * 0.5
+	var spots: Array[Vector2] = []
+	for n in count:
+		spots.append(origin + axis * (-length * 0.5 + step * (n + 0.5)))
+	for p in spots:
+		if not _clear(p, radius, margin):
+			census.skipped += 1
+			return false
+	for p in spots:
+		claim(p, radius)
 	return true
 
 
@@ -322,6 +354,19 @@ func rod(kind: Kind, frame: Transform3D, a: Vector3, b: Vector3, thickness: floa
 	elif direction.dot(Vector3.UP) < 0.9999:
 		turn = Basis(Quaternion(Vector3.UP, direction))
 	part(kind, frame, (a + b) * 0.5, Vector3(thickness, length, thickness), color, finish, glow, turn)
+
+
+## A ring of rods around `centre` in the plane of `turn`'s X and Y axes, in
+## frame space. Segments overlap a little so the joints stay closed.
+func hoop(kind: Kind, frame: Transform3D, centre: Vector3, radius: float, thickness: float, color: Color,
+		turn := Basis.IDENTITY, segments := 18, finish := Finish.METAL, glow := 0.0) -> void:
+	for n in segments:
+		var a := TAU * n / segments
+		var b := TAU * (n + 1) / segments
+		var p := centre + turn * (Vector3(cos(a), sin(a), 0.0) * radius)
+		var q := centre + turn * (Vector3(cos(b), sin(b), 0.0) * radius)
+		var middle := (p + q) * 0.5
+		rod(kind, frame, middle + (p - middle) * 1.08, middle + (q - middle) * 1.08, thickness, color, finish, glow)
 
 
 ## A flat print facing the frame's -Z, `size` wide and tall.
@@ -874,3 +919,155 @@ func wall_print(frame: Transform3D, offset: Vector3, size: Vector2, field: Color
 	_prop()
 	part(Kind.BOX, frame, offset + Vector3(0, 0, 0.012), Vector3(size.x + 0.08, size.y + 0.08, 0.02), border)
 	print_part(frame, offset, size, field, trim, shape, phase)
+
+
+## An upholstered armchair facing -Z, sometimes with a reader.
+func armchair(frame: Transform3D, random: RandomNumberGenerator, color: Color, guest := false) -> void:
+	_prop()
+	part(Kind.BOX, frame, Vector3(0, 0.22, 0), Vector3(0.84, 0.3, 0.8), color.darkened(0.15), Finish.FABRIC)
+	part(Kind.BOX, frame, Vector3(0, 0.42, -0.05), Vector3(0.58, 0.12, 0.66), color, Finish.FABRIC)
+	part(Kind.BOX, frame, Vector3(0, 0.7, 0.32), Vector3(0.84, 0.66, 0.18), color.darkened(0.08), Finish.FABRIC)
+	for x: float in [-0.36, 0.36]:
+		part(Kind.BOX, frame, Vector3(x, 0.5, 0), Vector3(0.14, 0.34, 0.8), color.darkened(0.12), Finish.FABRIC)
+	if guest:
+		person(frame, Vector3(0, 0, 0.04), 0.0, Pose.SEATED, random)
+
+
+## A low table with a few books and cups on top, its long side along X.
+func coffee_table(frame: Transform3D, random: RandomNumberGenerator, size := Vector2(1.1, 0.6)) -> void:
+	_prop()
+	part(Kind.BOX, frame, Vector3(0, 0.4, 0), Vector3(size.x, 0.05, size.y), Color(DARK_WOOD))
+	for x: float in [-size.x * 0.42, size.x * 0.42]:
+		part(Kind.FINE_BOX, frame, Vector3(x, 0.19, 0), Vector3(0.06, 0.38, size.y * 0.8), Color(IRON), Finish.METAL)
+	for n in 3:
+		var turn := Basis(Vector3.UP, random.randf_range(-0.4, 0.4))
+		part(Kind.FINE_BOX, frame, Vector3(-size.x * 0.25, 0.445 + n * 0.04, 0.02), Vector3(0.3, 0.04, 0.22),
+			pick(GOODS, random), Finish.PAINT, 0.0, turn)
+	part(Kind.FINE_ROD, frame, Vector3(size.x * 0.22, 0.48, -0.06), Vector3(0.08, 0.11, 0.08), Color(CREAM), Finish.GLOSS)
+
+
+## A woven rug inlay with a border, a diamond and a centre square.
+func rug(centre: Vector2, size: Vector2, yaw: float, field: Color, border: Color, motif: Color) -> void:
+	inlay_rect(centre, size, yaw, border, 0.0, RUG_LIFT)
+	inlay_rect(centre, size - Vector2(0.32, 0.32), yaw, field, 0.0, RUG_LIFT + 0.002)
+	var x := Vector2(cos(yaw), -sin(yaw)) * (size.x * 0.5 - 0.5)
+	var z := Vector2(sin(yaw), cos(yaw)) * (size.y * 0.5 - 0.5)
+	inlay_quad(centre - x, centre - z, centre + x, centre + z, motif, 0.0, RUG_LIFT + 0.004)
+	inlay_rect(centre, Vector2(0.56, 0.56), yaw + PI * 0.25, border, 0.0, RUG_LIFT + 0.006)
+
+
+## A cup trophy `height` tall standing at `at` in frame space.
+func trophy(frame: Transform3D, at: Vector3, height: float, metal: Color) -> void:
+	var s := height
+	part(Kind.FINE_BOX, frame, at + Vector3(0, s * 0.08, 0), Vector3(s * 0.42, s * 0.16, s * 0.42), Color(INK), Finish.GLOSS)
+	part(Kind.FINE_ROD, frame, at + Vector3(0, s * 0.3, 0), Vector3(s * 0.09, s * 0.3, s * 0.09), metal, Finish.METAL)
+	part(Kind.FINE_ROUND, frame, at + Vector3(0, s * 0.62, 0), Vector3(s * 0.46, s * 0.5, s * 0.46), metal, Finish.METAL)
+	part(Kind.FINE_ROD, frame, at + Vector3(0, s * 0.86, 0), Vector3(s * 0.48, s * 0.05, s * 0.48), metal, Finish.METAL)
+	for x: float in [-0.27, 0.27]:
+		part(Kind.FINE_ROUND, frame, at + Vector3(x * s, s * 0.66, 0), Vector3(s * 0.08, s * 0.26, s * 0.18), metal,
+			Finish.METAL)
+
+
+## A lit, glazed trophy cabinet `long` wide against a wall, facing -Z.
+func trophy_cabinet(frame: Transform3D, random: RandomNumberGenerator, long := 3.0) -> void:
+	_prop()
+	part(Kind.BOX, frame, Vector3(0, 0.42, 0), Vector3(long, 0.84, 0.5), Color(DARK_WOOD))
+	part(Kind.BOX, frame, Vector3(0, 0.6, -0.255), Vector3(long - 0.3, 0.1, 0.02), Color(GOLD), Finish.METAL)
+	part(Kind.BOX, frame, Vector3(0, 1.5, 0.22), Vector3(long, 1.32, 0.06), Color("#2c2a33"), Finish.FABRIC)
+	part(Kind.GLASS, frame, Vector3(0, 1.5, -0.02), Vector3(long - 0.06, 1.32, 0.44), Color(0.82, 0.92, 0.95, 0.14))
+	part(Kind.BOX, frame, Vector3(0, 2.21, 0), Vector3(long + 0.06, 0.1, 0.54), Color(DARK_WOOD))
+	part(Kind.BOX, frame, Vector3(0, 2.15, -0.04), Vector3(long - 0.2, 0.02, 0.28), Color("#fff3d6"), Finish.PAINT, 1.0)
+	var bays := maxi(1, roundi(long / 1.0))
+	for n in bays + 1:
+		part(Kind.BOX, frame, Vector3(-long * 0.5 + n * long / bays, 1.5, 0), Vector3(0.05, 1.32, 0.5), Color(DARK_WOOD))
+	var colors := [Color(GOLD), Color("#d9dadc"), Color("#c98b4f"), Color(GOLD)]
+	for level in 2:
+		var y := 0.84 + level * 0.66
+		if level > 0:
+			part(Kind.BOX, frame, Vector3(0, y, 0), Vector3(long - 0.1, 0.025, 0.42), Color("#dfe9ea"), Finish.GLOSS)
+		var count := maxi(2, floori(long / 0.42))
+		for n in count:
+			var x := -long * 0.5 + (n + 0.5) * long / count
+			trophy(frame, Vector3(x, y + 0.013, 0.02), random.randf_range(0.3, 0.5), pick(colors, random))
+	for n in bays:
+		part(Kind.FINE_BOX, frame, Vector3(-long * 0.5 + (n + 0.5) * long / bays, 0.36, -0.255), Vector3(0.36, 0.12, 0.02),
+			Color(BRASS), Finish.METAL)
+
+
+## A tall bookcase against a wall facing -Z, stocked with spines.
+func bookcase(frame: Transform3D, random: RandomNumberGenerator, long := 1.8, height := 2.1) -> void:
+	_prop()
+	part(Kind.BOX, frame, Vector3(0, height * 0.5, 0.17), Vector3(long, height, 0.04), Color(DARK_WOOD))
+	for x: float in [-long * 0.5, long * 0.5]:
+		part(Kind.BOX, frame, Vector3(x, height * 0.5, 0), Vector3(0.05, height, 0.38), Color(WOOD))
+	var shelves := maxi(3, floori(height / 0.42))
+	for level in shelves + 1:
+		var y := 0.06 + level * (height - 0.1) / shelves
+		part(Kind.BOX, frame, Vector3(0, y, 0), Vector3(long, 0.04, 0.38), Color(WOOD))
+		if level == shelves:
+			break
+		var x := -long * 0.5 + 0.05
+		while x < long * 0.5 - 0.12:
+			var width := random.randf_range(0.1, 0.3)
+			width = minf(width, long * 0.5 - 0.05 - x)
+			var tall := random.randf_range(0.22, 0.32)
+			part(Kind.FINE_BOX, frame, Vector3(x + width * 0.5, y + 0.02 + tall * 0.5, 0.02), Vector3(width - 0.01, tall, 0.26),
+				pick(GOODS, random).darkened(random.randf_range(0.1, 0.4)), Finish.FABRIC)
+			x += width + random.randf_range(0.0, 0.08)
+
+
+## A staffed information desk facing -Z with a stone top, a lit fascia and
+## brochure racks.
+func info_desk(frame: Transform3D, random: RandomNumberGenerator, long := 2.6, staff := 1) -> void:
+	_prop()
+	part(Kind.BOX, frame, Vector3(0, 0.52, 0), Vector3(long, 1.04, 0.6), Color(DARK_WOOD))
+	part(Kind.BOX, frame, Vector3(0, 0.78, -0.305), Vector3(long, 0.08, 0.02), Color(GOLD), Finish.PAINT, 0.6)
+	part(Kind.BOX, frame, Vector3(0, 1.065, -0.02), Vector3(long + 0.12, 0.05, 0.72), Color(CREAM), Finish.STONE)
+	for x: float in [-long * 0.5, long * 0.5]:
+		part(Kind.BOX, frame, Vector3(x, 0.52, 0), Vector3(0.08, 1.04, 0.64), Color(BRASS), Finish.METAL)
+	part(Kind.BOX, frame, Vector3(0, 0.38, 1.0), Vector3(long - 0.2, 0.76, 0.4), Color("#3a3f45"))
+	for n in 2:
+		var x := (n - 0.5) * long * 0.5
+		part(Kind.BOX, frame, Vector3(x, 1.28, 0.12), Vector3(0.5, 0.32, 0.04), Color(INK), Finish.GLOSS)
+		part(Kind.FINE_BOX, frame, Vector3(x, 1.28, 0.098), Vector3(0.44, 0.26, 0.01), Color("#9fd3ff"), Finish.GLOSS, 0.8)
+		part(Kind.FINE_BOX, frame, Vector3(x, 1.12, 0.14), Vector3(0.06, 0.1, 0.06), Color(INK))
+	for n in 4:
+		var turn := Basis(Vector3.RIGHT, -0.3)
+		part(Kind.FINE_BOX, frame, Vector3(-long * 0.42 + n * 0.16, 1.16, -0.24), Vector3(0.13, 0.18, 0.03), pick(SIGNS, random),
+			Finish.PAINT, 0.0, turn)
+	for n in staff:
+		person(frame, Vector3((n - (staff - 1) * 0.5) * long * 0.45, 0, 0.55), random.randf_range(-0.2, 0.2),
+			Pose.STAND, random, Color(GOLD))
+
+
+## A coffee cart facing -Z: counter, espresso machine, cups, a striped awning,
+## a lit menu board and a barista behind.
+func coffee_cart(frame: Transform3D, random: RandomNumberGenerator, field: Color, trim: Color) -> void:
+	_prop()
+	part(Kind.BOX, frame, Vector3(0, 0.62, 0), Vector3(2.0, 0.84, 0.9), field, Finish.GLOSS)
+	part(Kind.BOX, frame, Vector3(0, 0.66, -0.455), Vector3(2.0, 0.14, 0.02), trim, Finish.PAINT, 0.35)
+	part(Kind.BOX, frame, Vector3(0, 1.065, 0), Vector3(2.12, 0.05, 1.02), Color(DARK_WOOD))
+	for x: float in [-0.74, 0.74]:
+		part(Kind.ROD, frame, Vector3(x, 0.18, -0.3), Vector3(0.36, 0.1, 0.36), Color(INK), Finish.PAINT, 0.0,
+			Basis(Vector3.BACK, PI * 0.5))
+		part(Kind.FINE_ROD, frame, Vector3(x, 0.18, -0.36), Vector3(0.16, 0.03, 0.16), Color("#c9c4bb"), Finish.METAL, 0.0,
+			Basis(Vector3.RIGHT, PI * 0.5))
+	part(Kind.BOX, frame, Vector3(-0.45, 1.32, 0.12), Vector3(0.62, 0.46, 0.44), Color("#c9c4bb"), Finish.METAL)
+	part(Kind.BOX, frame, Vector3(-0.45, 1.57, 0.12), Vector3(0.64, 0.04, 0.46), Color(INK), Finish.GLOSS)
+	for x: float in [-0.6, -0.3]:
+		part(Kind.FINE_ROD, frame, Vector3(x, 1.12, -0.14), Vector3(0.05, 0.12, 0.05), Color(INK), Finish.METAL)
+	for n in 5:
+		part(Kind.FINE_ROD, frame, Vector3(0.12 + n * 0.14, 1.15, -0.26), Vector3(0.08, 0.12, 0.08),
+			Color(CREAM) if n % 2 == 0 else trim, Finish.GLOSS)
+	part(Kind.FINE_BOX, frame, Vector3(0.62, 1.2, 0.18), Vector3(0.32, 0.24, 0.3), Color("#f4f1de"), Finish.GLOSS)
+	for x: float in [-1.0, 1.0]:
+		rod(Kind.FINE_ROD, frame, Vector3(x, 1.09, 0.42), Vector3(x, 2.34, 0.42), 0.05, Color(IRON))
+	for n in 6:
+		var x := -1.1 + (n + 0.5) * 2.2 / 6.0
+		var stripe := trim if n % 2 == 0 else Color(CREAM)
+		part(Kind.BOX, frame, Vector3(x, 2.28, -0.05), Vector3(2.2 / 6.0 + 0.01, 0.04, 1.34), stripe, Finish.FABRIC, 0.0,
+			Basis(Vector3.RIGHT, -0.22))
+		part(Kind.FINE_BOX, frame, Vector3(x, 2.07, -0.72), Vector3(2.2 / 6.0 - 0.02, 0.2, 0.02), stripe, Finish.FABRIC)
+	print_part(frame, Vector3(0, 2.72, 0.42), Vector2(1.7, 0.56), Color(INK), trim, Shape.LIT_BOARD, random.randf() * 7.9)
+	part(Kind.BOX, frame, Vector3(0, 2.72, 0.44), Vector3(1.78, 0.64, 0.03), Color(IRON), Finish.METAL)
+	person(frame, Vector3(0.35, 0, 0.78), 0.0, Pose.STAND, random, trim)
