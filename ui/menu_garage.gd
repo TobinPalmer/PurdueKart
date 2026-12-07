@@ -261,10 +261,12 @@ class Art:
 
 
 ## One choice in a column: a driver's portrait, a kart or a paint chip over its name. A
-## driver without a portrait shows a numbered helmet instead.
+## driver without a portrait shows a numbered helmet instead. As in MK8D, no pick carries a
+## check: the frame and the column's middle band show which pick is equipped.
 class Pick extends MenuKit.Tile:
-	## The driver portrait's side, over the name.
-	const PORTRAIT_SIDE := 80.0
+	## The driver portrait's side and its top edge, over the name.
+	const PORTRAIT_SIDE := 73.0
+	const PORTRAIT_TOP := 18.0
 	var kind := DRIVER
 	var id := 0
 	var row := 0
@@ -300,36 +302,50 @@ class Pick extends MenuKit.Tile:
 		super()
 		_place_portrait()
 
-	## Centres the portrait over the name, its cut-off shoulders on the name's box.
 	func _place_portrait() -> void:
 		if portrait:
-			var top := caption_box().position.y - PORTRAIT_SIDE + 1.0
-			portrait.position = Vector2(roundf((size.x - PORTRAIT_SIDE) * 0.5), top)
-			portrait.size = Vector2.ONE * PORTRAIT_SIDE
+			var box := portrait_box()
+			portrait.position = box.position
+			portrait.size = box.size
+
+	## Where the driver portrait, or the helmet standing in for it, sits: centred over the name and
+	## low enough that the frame's down chevron on the row above ends short of the driver's hair,
+	## with the cut-off shoulders just above the name's letters.
+	func portrait_box() -> Rect2:
+		return Rect2(roundf((size.x - PORTRAIT_SIDE) * 0.5), PORTRAIT_TOP, PORTRAIT_SIDE, PORTRAIT_SIDE)
 
 	func _draw() -> void:
 		var box := Rect2(Vector2.ZERO, size)
 		if is_hovered() and not has_focus() and not disabled:
 			MenuKit.Pen.fill(self, box.grow(-2.0), 16.0, Color(1.0, 1.0, 1.0, 0.45))
-		var art := Rect2(6.0, 4.0, size.x - 12.0, size.y - 46.0)
+		var art := art_box()
 		match kind:
 			DRIVER:
 				if portrait == null or portrait.texture == null:
+					# The helmet's dome and chin guard span 1.94 s, centred in the portrait's box.
 					var colors: Array = HELMETS[clampi(id, 0, HELMETS.size() - 1)]
-					var s := art.size.y * 0.46
-					Art.helmet(self, art.get_center() + Vector2(0.0, s * 0.11), s, colors[0], colors[1], id + 1, retro)
+					var face := portrait_box()
+					var s := face.size.y * 0.46
+					Art.helmet(self, face.get_center() + Vector2(0.0, s * 0.03), s, colors[0], colors[1], id + 1, retro)
 			KART:
 				var s := minf(art.size.x / 2.6, art.size.y / 1.4)
 				Art.kart(self, art.get_center() + Vector2(0.0, s * 0.06), s, id, tint, retro)
 			_:
-				Art.swatch(self, art.get_center(), minf(art.size.x, art.size.y) * 0.42, tint, id == 0, retro)
+				var chip := swatch_box()
+				Art.swatch(self, chip.get_center(), chip.size.x * 0.5, tint, id == 0, retro)
 		_caption()
-		if marked:
-			if retro:
-				var side := MenuKit.Pen.retro_check_side(2.0)
-				MenuKit.Pen.retro_check(self, Vector2(size.x - 16.0, 16.0) - Vector2(side, side) * 0.5, 2.0)
-			else:
-				_check(Vector2(size.x - 17.0, 17.0), 12.0)
+
+	## The box a kart or paint chip is drawn in, over the name.
+	func art_box() -> Rect2:
+		return Rect2(6.0, 4.0, size.x - 12.0, size.y - 46.0)
+
+	## The paint chip's bounds: low in the art box, so the frame's down chevron on the row above
+	## ends short of it, with its shadow still well clear of the name.
+	func swatch_box() -> Rect2:
+		var art := art_box()
+		var radius := minf(art.size.x, art.size.y) * 0.42
+		var centre := art.get_center() + Vector2(0.0, 7.0)
+		return Rect2(centre - Vector2.ONE * radius, Vector2.ONE * radius * 2.0)
 
 	## The box the name sits in, under the art.
 	func caption_box() -> Rect2:
@@ -615,7 +631,7 @@ class Frame extends Control:
 		focus_mode = Control.FOCUS_NONE
 
 	func _draw() -> void:
-		var top_tab := _tab(body.position.y, 450.0 if tall_tab else 236.0, 404.0 if tall_tab else 196.0,
+		var top_tab := _tab(body.position.y, 326.0 if tall_tab else 236.0, 280.0 if tall_tab else 196.0,
 			body.position.y - 4.0 if tall_tab else 16.0, -1.0)
 		var bottom_tab := _tab(body.end.y, 236.0, 196.0, 16.0, 1.0)
 		if retro:
@@ -738,9 +754,11 @@ class Stats extends Control:
 				MenuKit.Pen.fill(self, Rect2(lit.position, Vector2(lit.size.x, lit.size.y * 0.45)), 3.0, Color(1.0, 1.0, 0.85, 0.5))
 
 
-## A player pill above the columns in split screen. The active player's pill is solid.
+## A player pill above the columns in split screen. The active player's pill is solid, and a
+## player who has confirmed their setup gets a check after their tag.
 class PlayerTab extends MenuKit.Tile:
 	var active := false
+	var done := false
 	var team := Color.WHITE
 
 	func _init() -> void:
@@ -770,5 +788,23 @@ class PlayerTab extends MenuKit.Tile:
 				MenuKit.Pen.stroke(self, box.grow(-1.0), r - 1.0, Color(1.0, 1.0, 1.0, 0.55), 2.0)
 			draw_circle(Vector2(r, r), r * 0.46, Color.WHITE, true, -1.0, true)
 			draw_circle(Vector2(r, r), r * 0.34, team, true, -1.0, true)
-		MenuKit.Pen.label(self, MenuKit.Pen.font(800), caption, Rect2(r * 1.7, 0.0, size.x - r * 2.2, size.y), label_pixels,
-			ink, 0.0, 0.5)
+		if done:
+			var check := check_box()
+			if retro:
+				MenuKit.Pen.retro_check(self, check.position, 2.0)
+			else:
+				_check(check.get_center(), check.size.x * 0.5)
+		MenuKit.Pen.label(self, MenuKit.Pen.font(800), caption, label_box(), label_pixels, ink, 0.0, 0.5)
+
+	## The box the tag is centred in: right of the team dot, and short of the check once done.
+	func label_box() -> Rect2:
+		var r := size.y * 0.5
+		var label := Rect2(r * 1.7, 0.0, size.x - r * 2.2, size.y)
+		if done:
+			label.size.x = check_box().position.x - 4.0 - label.position.x
+		return label
+
+	## Where the check sits once the player is done: at the pill's right end, inside its rim.
+	func check_box() -> Rect2:
+		var side := MenuKit.Pen.retro_check_side(2.0) if retro else size.y * 0.6
+		return Rect2(size.x - size.y * 0.5 - side * 0.5, (size.y - side) * 0.5, side, side)

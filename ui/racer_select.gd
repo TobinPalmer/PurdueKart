@@ -1,7 +1,8 @@
 extends Control
 ## Racer setup in the garage style: columns of drivers, karts and paints that equip as focus moves
 ## onto them, a turntable preview of the race kart and the stat bars for the equipped loadout.
-## OK confirms; in split screen the first OK passes setup on to Player 2.
+## OK confirms; in split screen the first OK passes setup on to Player 2. Each pick names itself
+## under its art, so the guide bar carries no title that would only repeat the focused name.
 
 const DriverRoster := preload("res://racing/driver_roster.gd")
 const KartCatalog := preload("res://racing/kart_catalog.gd")
@@ -17,9 +18,9 @@ const COLUMN_SIZE := Vector2(200, 548)
 const COLUMN_NAMES := ["Driver", "Kart", "Paint"]
 const PREVIEW_RECT := Rect2(676, 24, 580, 330)
 const STATS_RECT := Rect2(688, 372, 556, 252)
-const TAB_X := [155.0, 351.0]
+const TAB_X := [218.0, 354.0]
 const TAB_Y := 10.0
-const TAB_SIZE := Vector2(186, 36)
+const TAB_SIZE := Vector2(120, 36)
 ## Weight bar segments for light, middle and heavy drivers.
 const WEIGHT_SEGMENTS := [2.0, 3.5, 5.0]
 ## The turntable rocks gently around the angle the player last dragged it to.
@@ -69,14 +70,13 @@ func populate(interface: CanvasLayer, slot: int) -> void:
 	if _ui._players == 2:
 		for player in 2:
 			var tab := Garage.PlayerTab.new()
-			tab.setup("Player %d" % (player + 1))
+			tab.setup("P%d" % (player + 1))
 			tab.name = "Player%d" % (player + 1)
 			tab.position = Vector2(TAB_X[player], TAB_Y)
 			tab.size = TAB_SIZE
 			tab.team = KartCatalog.TEAM_COLORS[player]
 			tab.set_retro(retro)
 			tab.pressed.connect(_choose_player.bind(player))
-			tab.focus_entered.connect(_update_title)
 			add_child(tab)
 			_tabs.append(tab)
 	_centre_columns()
@@ -331,22 +331,25 @@ func _refresh(animate: bool) -> void:
 	var team: Color = KartCatalog.TEAM_COLORS[_slot]
 	for column in _columns:
 		for pick in column.picks:
-			pick.marked = pick.id == _selected(pick.kind)
+			var equipped := pick.id == _selected(pick.kind)
 			if pick.kind == Garage.KART:
 				pick.tint = KartCatalog.paint_for(paint, team)
 			elif pick.kind == Garage.PAINT:
 				pick.tint = KartCatalog.paint_for(pick.id, team)
-			pick.accessibility_name = pick.caption + (", equipped" if pick.marked else "")
+			pick.accessibility_name = pick.caption + (", equipped" if equipped else "")
 			pick.queue_redraw()
 	for index in _tabs.size():
-		_tabs[index].active = index == _slot
-		_tabs[index].queue_redraw()
+		var tab := _tabs[index]
+		tab.active = index == _slot
+		# Player 1's tab checks off once they confirm and hand setup on to Player 2.
+		tab.done = index == 0 and _confirmed_first and _slot == 1
+		tab.accessibility_name = "Player %d%s" % [index + 1, ", ready" if tab.done else ""]
+		tab.queue_redraw()
 	var stats := KartCatalog.stats_for(chassis, driver)
 	_stats.show_values(PackedFloat32Array([_segments(stats.x), _segments(stats.y),
 		WEIGHT_SEGMENTS[DriverRoster.WEIGHTS[driver]], _segments(stats.z), _segments(stats.w)]), animate)
 	_update_preview(driver, chassis, paint)
 	_link()
-	_update_title()
 
 
 ## Maps a stat multiplier to bar segments: the stock 1.0 fills three of six.
@@ -400,14 +403,3 @@ func _link() -> void:
 			own.set(side, own.get_path_to(other))
 		own.focus_neighbor_top = own.get_path_to(own)
 		own.focus_neighbor_bottom = own.get_path_to(_equipped(Garage.DRIVER))
-
-
-## The guide bar names the focused pick, or the current driver while a player tab has focus.
-func _update_title() -> void:
-	var focused := get_viewport().gui_get_focus_owner() if is_inside_tree() else null
-	var pick := focused as Garage.Pick
-	if pick != null and is_ancestor_of(pick):
-		_ui._overlay_title = pick.caption
-	else:
-		_ui._overlay_title = DriverRoster.name_for(_ui._selected_drivers[_slot])
-	_ui._sync_menu_bar()

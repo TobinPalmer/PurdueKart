@@ -2480,7 +2480,9 @@ func _modal(title: String, cancel := Callable(), bounds := Rect2(384, 156, 512, 
 		var page := MenuKit.Backdrop.new()
 		page.name = "Shade"
 		page.use_retro(_retro_backdrop if _retro else null)
-		page.set_purple(_menu_page == "course", false)
+		# A dialog over course select shares its purple; racer setup, the one full page, keeps the
+		# garage's blue wherever it opens from.
+		page.set_purple(framed and _menu_page == "course", false)
 		page.mouse_filter = Control.MOUSE_FILTER_STOP
 		_overlay.add_child(page)
 	if not framed:

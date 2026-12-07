@@ -68,6 +68,14 @@ func _run() -> void:
 		_check_focus(viewport, ui._content, "course select")
 		_check_controls_fit(viewport, ui._content, "course select")
 		_check_clear_of_bar(ui, "course select")
+	# Racer setup keeps the garage's blue backdrop even when it opens over course select.
+	ui._show_drivers(0)
+	await process_frame
+	var shade := ui._overlay.get_node_or_null("Shade") if is_instance_valid(ui._overlay) else null
+	_check(shade != null and is_zero_approx(float(shade.get("_purple"))),
+		"racer setup over course select keeps the garage's blue backdrop")
+	ui.hide_pause()
+	await process_frame
 	_joypad_press(viewport, JOY_BUTTON_B)
 	await create_timer(SETTLE).timeout
 	_check(ui._menu_page == "title" and ui._menu_stack.is_empty(), "Controller Back returns from course select to the title")
@@ -122,9 +130,17 @@ func _run() -> void:
 	var second := setup.get_node("Player2") as Button
 	_check(first.get_node(first.focus_neighbor_left) == second
 		and second.get_node(second.focus_neighbor_right) == first, "racer tabs wrap in player order")
+	_check(first.get("caption") == "P1" and second.get("caption") == "P2", "the racer tabs read P1 and P2")
+	_check(not first.get("done") and not second.get("done"), "no racer tab is checked off before OK")
 	_check_focus(viewport, ui._overlay, "racer setup")
 	var pick := viewport.gui_get_focus_owner()
-	_check(pick != null and ui._menu_bar.title == str(pick.get("caption")), "racer setup titles the guide bar with the focused pick")
+	_check(pick is Garage.Pick and not str(pick.get("caption")).is_empty() and ui._menu_bar.visible
+		and ui._menu_bar.title.is_empty(), "racer setup names the focused pick once, under its art, not in the guide bar")
+	var checked := 0
+	for column: Garage.Column in setup.get("_columns"):
+		for each: Garage.Pick in column.picks:
+			checked += int(each.marked)
+	_check(checked == 0, "no garage pick carries a check before OK, not %d" % checked)
 	for resolution in SIZES:
 		viewport.size = resolution
 		await process_frame
@@ -136,10 +152,18 @@ func _run() -> void:
 	ui._menu_bar.accept_pressed.emit()
 	await process_frame
 	_check(_racer_setup_open(ui) and setup.get("_slot") == 1, "OK on Player 1's racer setup passes it to Player 2")
+	_check(first.get("done") and not second.get("done"), "Player 1's tab checks off once they confirm, while Player 2 picks")
+	var tab := first as Garage.PlayerTab
+	var tab_check := tab.check_box()
+	_check(Rect2(Vector2.ZERO, tab.size).encloses(tab_check) and tab.label_box().end.x < tab_check.position.x
+		and MenuKit.Pen.text_width(MenuKit.Pen.font(800), tab.caption, tab.label_pixels) <= tab.label_box().size.x,
+		"Player 1's check sits inside their tab, right of the whole tag")
+	_check(ui._menu_bar.title.is_empty(), "Player 2's racer setup leaves the guide bar untitled too")
 	_check_focus(viewport, ui._overlay, "player 2 racer setup")
 	ui._menu_bar.back_pressed.emit()
 	await process_frame
 	_check(_racer_setup_open(ui) and setup.get("_slot") == 0, "Back on Player 2's racer setup returns to Player 1")
+	_check(not first.get("done"), "Back to Player 1's racer setup clears their check")
 	ui.hide_pause()
 
 	var hud_sizes := SIZES.duplicate()
@@ -520,7 +544,9 @@ func _check_garage_names() -> void:
 ## 3 px past each base corner, under the down chevron at most 4 px deeper and under the up one
 ## sharing its tip; in Retro Arcade a yellow face of 32 x 9 in an outline of 40 x 12. At the
 ## pulse's peak the up chevron's outermost shape, soft edge and all, stays at least 3 px clear of
-## the ink of the name on the row above, on every row of every column in both skins.
+## the ink of the name on the row above, on every row of every column in both skins, and the down
+## chevron ends at least 2 px short of the art on the row below: a driver's hair, outline and
+## all, or a paint chip.
 func _check_garage_chevrons(ui: CanvasLayer) -> void:
 	ui._choose_players(1)
 	ui._show_drivers(0)
@@ -562,6 +588,23 @@ func _check_garage_chevrons(ui: CanvasLayer) -> void:
 					lowest = maxf(lowest, top + _label_ink(font, line[0], line[1], above.label_pixels).y)
 				_check(tip - lowest >= 3.0, "the garage's up chevron%s reaches y %.1f, %.1f px under \"%s\" above, not 3"
 					% [" in Retro Arcade" if snap else "", tip, tip - lowest, above.caption])
+			var reach := Garage.Highlight.chevron(frame, 1.0, Garage.Highlight.chevron_shapes(snap, 1.0)[0])[2].y + soft
+			for row in column.picks.size() - 1:
+				column.centre_on(row, false)
+				var below := column.picks[row + 1]
+				var art := 0.0
+				if below.portrait != null:
+					# The atlas keeps each silhouette GUTTER cell pixels inside its cell, and the outline
+					# reaches rim past it.
+					art = (below.portrait.position.y - below.portrait.rim
+						+ below.portrait.size.y * DriverPortraits.GUTTER / float(DriverPortraits.CELL))
+				elif below.kind == Garage.PAINT:
+					art = below.swatch_box().position.y
+				else:
+					continue
+				art += (column.position + column.strip.position + below.position - highlight.position).y
+				_check(art - reach >= 2.0, "the garage's down chevron%s reaches y %.1f, %.1f px over the art of \"%s\" below, not 2"
+					% [" in Retro Arcade" if snap else "", reach, art - reach, below.caption])
 	setup.call("_centre_columns")
 	ui.hide_pause()
 
@@ -945,11 +988,28 @@ func _check_driver_portraits(viewport: SubViewport, ui: CanvasLayer) -> void:
 				_check(pick.portrait == null, "the garage's %s pick has no portrait" % pick.caption)
 				continue
 			shown += int(_shows_portrait(pick.portrait, pick.id))
-			_check(pick.portrait != null and pick.portrait.get_rect().end.y <= pick.caption_box().position.y + 1.0
-				and pick.portrait.position.y >= 0.0, "the garage portrait of %s sits over its name" % pick.caption)
+			_check_garage_portrait(pick)
 	_check(shown == DriverRoster.TOTAL, "the garage's Driver column shows all %d portraits, not %d"
 		% [DriverRoster.TOTAL, shown])
 	ui.hide_pause()
+
+
+## A garage driver's portrait fills its pick's portrait box, and its cut-off shoulders, outline and
+## all, end at least 2 px above the ink of the name under it. The atlas keeps each silhouette
+## GUTTER cell pixels inside its cell, and the outline reaches rim past it.
+func _check_garage_portrait(pick: Garage.Pick) -> void:
+	var portrait := pick.portrait
+	if portrait == null:
+		_check(false, "the garage's %s pick has a portrait" % pick.caption)
+		return
+	var box := portrait.get_rect()
+	var shoulders := box.end.y + portrait.rim - box.size.y * DriverPortraits.GUTTER / float(DriverPortraits.CELL)
+	var letters := INF
+	for line: Array in pick.caption_lines():
+		letters = minf(letters, _label_ink(MenuKit.Pen.font(800), line[0], line[1], pick.label_pixels).x)
+	_check(box == pick.portrait_box() and box.position.y >= 0.0 and letters - shoulders >= 2.0,
+		"the garage portrait of %s fills %s over its name, shoulders %.1f px above the letters, not 2"
+		% [pick.caption, box, letters - shoulders])
 
 
 ## The results rows on screen by the name they show.
