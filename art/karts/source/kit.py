@@ -46,7 +46,8 @@ def material(name, code, metallic=0.0, roughness=0.5, coat=0.0, emission=0.0):
     shader.inputs["Metallic"].default_value = metallic
     shader.inputs["Roughness"].default_value = roughness
     shader.inputs["Coat Weight"].default_value = coat
-    shader.inputs["Coat Roughness"].default_value = .12
+    # The same glossy clear coat that kart.gd lacquers onto the garage paint.
+    shader.inputs["Coat Roughness"].default_value = .05
     if emission > 0.0:
         shader.inputs["Emission Color"].default_value = color
         shader.inputs["Emission Strength"].default_value = emission

@@ -35,8 +35,17 @@ Each build prints its triangle count per joint and the finishes it uses. Keep a
 driver at or below 14,200 triangles and five materials. The models use vertex
 colours only and no textures.
 
-Godot imports each GLB with [driver_import.gd](driver_import.gd), which every
-`art/drivers/*.glb.import` names in `import_script/path`. The script puts each
+The joints pivot where the body bends. `Head` sits at the top of the neck,
+inside the skull, at about (0, 0.55–0.60, 0) depending on the build, and the neck
+itself belongs to `Body`. Drift glances, look-backs, and finish nods therefore
+swing the head about the neck without lifting the neck out of the collar. The arm
+joints sit at the visual shoulders, and `CarrySocket` stays at (0.137, 0.162,
+0.456) on the carry glove. The kart poses each joint relative to its rest
+transform, so a pivot only changes where a part turns, not where it sits.
+
+Godot imports each GLB that `author_drivers.py` builds with
+[driver_import.gd](driver_import.gd), which its `.glb.import` file names in
+`import_script/path`. The earlier models still import without it. The script puts each
 surface on the matching shared material in [materials](materials)
 (`driver_matte`, `driver_satin`, `driver_gloss`, `driver_metal`, and
 `driver_eye`). Those materials take their colour from the vertex colours, which
@@ -48,11 +57,11 @@ again.
 
 The roster is moving to `author_drivers.py` one character at a time:
 
-- `author_drivers.py` builds Ellis, Mara, and Jun.
+- `author_drivers.py` builds Ellis, Mara, Jun, Inez, Dev, Rowan, and Asha.
 - [author_roster.py](source/author_roster.py) still builds the earlier models of
-  Inez, Dev, Rowan, Asha, Beatrix, Omar, Tess, Finn, and Niki. It also rewrites
-  `ellis.glb`, `mara.glb`, and `jun.glb` with their earlier models, so rebuild
-  those three with `author_drivers.py` after running it.
+  Beatrix, Omar, Tess, Finn, and Niki. It also rewrites the GLBs of the seven
+  characters above with their earlier models, so rebuild those with
+  `author_drivers.py` after running it.
 - `author_purdue_pete.py` builds Purdue Pete, as described below.
 
 ```sh

@@ -124,12 +124,22 @@ void fragment() {
 	field = min(field, min(grit * main_scale, side_grit * side_scale));
 
 	float pixel = max(fwidth(field) * 0.80, 0.00035);
-	// As it fades the ink thins out in patches rather than evenly.
-	float thinning = clamp(opacity * 1.6 - 0.6 * noise(UV * vec2(7.0, 4.5) + 11.0), 0.0, 1.0);
-	float alpha = (1.0 - smoothstep(-pixel, pixel, field))
+	// A soft edge of about 3 px, so the ink looks soaked in rather than cut out.
+	float edge = max(pixel * 3.75, 0.0013);
+	// As it fades the ink thins out in patches rather than evenly. The patches spread most mid-fade,
+	// while the overall strength still follows opacity.
+	float patch = noise(UV * vec2(7.0, 4.5) + 11.0) - 0.5;
+	float thinning = clamp(opacity - patch * 3.0 * opacity * (1.0 - opacity), 0.0, 1.0);
+	float alpha = (1.0 - smoothstep(-edge, edge, field))
 		* smoothstep(0.0, 0.17, coverage) * thinning;
 	float powder = noise(UV * vec2(155.0, 115.0));
 	float grain = mix(0.08, 0.38, smoothstep(0.0, 0.024, -field)) * powder;
 	vec3 pigment = mix(vec3(0.013, 0.012, 0.011), vec3(0.047, 0.038, 0.030), grain);
+	// A wet sheen just inside the top of each blob, as if lit from above and a little to the left.
+	// The slope is taken per screen pixel, with signs matched to UV so up is always up.
+	vec2 slope = vec2(dFdx(field) * sign(dFdx(UV.x)), dFdy(field) * sign(dFdy(UV.y)));
+	float facing = clamp(dot(slope / max(length(slope), 1e-6), normalize(vec2(-0.35, -1.0))), 0.0, 1.0);
+	float rim = smoothstep(0.0, 0.004, -field) * (1.0 - smoothstep(0.008, 0.022, -field));
+	pigment = mix(pigment, vec3(0.62, 0.66, 0.74), 0.3 * rim * facing * facing);
 	COLOR = vec4(pigment, alpha);
 }
