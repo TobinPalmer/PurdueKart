@@ -9,11 +9,16 @@ const SMOKE_SHADER := preload("res://racing/rocket_smoke.gdshader")
 const FLAME_LENGTH := 2.5
 const FLAME_FLICKER := 0.15
 const FLICKER_RATE := 20.0
-## Ten smoke puffs a second. Each grows from SMOKE_START to SMOKE_END metres across over its life.
-const SMOKE_AMOUNT := 6
-const SMOKE_LIFETIME := 0.6
+## About thirteen smoke puffs a second, each living long enough to overlap the next, so they read as one trail.
+## Each grows from SMOKE_START to SMOKE_END metres across over its life and is at most SMOKE_ALPHA opaque.
+const SMOKE_AMOUNT := 12
+const SMOKE_LIFETIME := 0.9
 const SMOKE_START := 0.4
 const SMOKE_END := 1.4
+const SMOKE_ALPHA := 0.35
+## Puffs closer to the camera than this many metres thin out, so the trail coming back under the chase camera
+## stays a haze instead of greying the bottom of the view.
+const SMOKE_NEAR_FADE := 3.5
 
 static var _flame_quad: QuadMesh
 static var _flame_materials: Dictionary = {}
@@ -63,7 +68,7 @@ func _init(paint: Color) -> void:
 	_exhaust = Node3D.new()
 	_exhaust.position = Vector3(0, 0.88, -1.47)
 	add_child(_exhaust)
-	_flame(_exhaust, false, Vector3(0.42, 1.0, FLAME_LENGTH), 0.0, 1.5)
+	_flame(_exhaust, false, Vector3(0.42, 1.0, FLAME_LENGTH), 0.0, 2.0)
 	_flame(_exhaust, false, Vector3(0.24, 1.0, FLAME_LENGTH * 0.5), 3.7, 1.2)
 	_flame(_exhaust, true, Vector3.ONE * 0.62, 0.0, 1.4)
 	_smoke = _smoke_trail()
@@ -111,7 +116,7 @@ static func _flame(parent: Node3D, glow: bool, size: Vector3, licks: float, ener
 
 
 ## Grey smoke puffs stream back out of the flame, falling behind faster and faster, so the trail runs about
-## 5 m behind the rocket and the chase camera sees them come back to it. The puffs ride with the rocket rather
+## 6 m behind the rocket and the chase camera sees them come back to it. The puffs ride with the rocket rather
 ## than staying where they were left, which at full speed would carry them past the chase camera in a tenth
 ## of a second. They draw with a shader of their own: a StandardMaterial3D puff drew a black disc over the
 ## flame for the first half second after the rocket was built.
@@ -128,8 +133,8 @@ static func _smoke_trail() -> CPUParticles3D:
 	smoke.spread = 12.0
 	smoke.initial_velocity_min = 2.5
 	smoke.initial_velocity_max = 3.5
-	smoke.linear_accel_min = 14.0
-	smoke.linear_accel_max = 20.0
+	smoke.linear_accel_min = 6.0
+	smoke.linear_accel_max = 9.0
 	smoke.gravity = Vector3(0, 0.8, 0)
 	smoke.angle_min = -180.0
 	smoke.angle_max = 180.0
@@ -141,8 +146,8 @@ static func _smoke_trail() -> CPUParticles3D:
 	# The puffs take their grey from the material, so the ramp only fades them in and out.
 	var fade := Gradient.new()
 	fade.offsets = PackedFloat32Array([0.0, 0.1, 0.55, 0.8, 1.0])
-	fade.colors = PackedColorArray([Color(1, 1, 1, 0.0), Color(1, 1, 1, 0.5), Color(1, 1, 1, 0.5),
-		Color(1, 1, 1, 0.3), Color(1, 1, 1, 0.0)])
+	fade.colors = PackedColorArray([Color(1, 1, 1, 0.0), Color(1, 1, 1, SMOKE_ALPHA), Color(1, 1, 1, SMOKE_ALPHA),
+		Color(1, 1, 1, SMOKE_ALPHA * 0.6), Color(1, 1, 1, 0.0)])
 	smoke.color_ramp = fade
 	smoke.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# The puffs turn to the camera, so the bounds cover the whole trail whichever way it is seen from.
@@ -153,6 +158,7 @@ static func _smoke_trail() -> CPUParticles3D:
 		var material := ShaderMaterial.new()
 		material.shader = SMOKE_SHADER
 		material.set_shader_parameter(&"shade", Color("#8a8a8a"))
+		material.set_shader_parameter(&"far_fade", SMOKE_NEAR_FADE)
 		_smoke_quad.material = material
 	smoke.mesh = _smoke_quad
 	return smoke
