@@ -45,11 +45,13 @@ import numpy as np  # noqa: E402
 import driver_kit as kit  # noqa: E402
 from driver_kit import RIM, Character, Geo, Surface, blob, lathe, norm, Rx, Ry, Rz, UP, smoothstep as ss  # noqa: E402
 from driver_parts import (  # noqa: E402
-    RIM_TUBE, PlaneFrame, SkullMap, above_rim, add_eyes, closed_spline, drop_faces, grip_point,
-    orient_out, pillow, rim_dir, rim_radial, rim_section, ribbon, seat_blob, shade, shell, skull_blob)
+    RIM_TUBE, PlaneFrame, SkullMap, above_rim, add_eyes, boundary_distance, ccw, closed_spline, drop_faces,
+    ellipse_outline, eye_layers, frame_matrix, grip_point, lift_profile, orient_like, orient_out, pillow, rim_dir,
+    rim_radial, rim_section, ribbon, seat_blob, shade, shell, skull_blob)
 from author_drivers import (  # noqa: E402
     BUILDS, GRIN, HEAD_C, SKULL_BUMPS, SMILE, SMIRK, arm_pivot, badge, body, closed_tube, collar, finish_head,
-    gloved_arms, head_base, limbs, mirrored_add, mouth, smile_mouth, strap_path, trim_tube, wrap_angle)
+    gloved_arms, head_base, jaw, limbs, lock, mirrored_add, mouth, patch, rounded_polygon, smile_mouth, strap_path,
+    trim_tube, wrap_angle)
 
 OUT = SOURCE.parent / "cast"
 # Finishes beyond driver_kit.FINISHES (registered in main before the shared materials).
@@ -744,13 +746,15 @@ def toque(ch):
     return surface
 
 
-def mitten(phi=1.01, k=1.2):
+def mitten(phi=1.01, k=1.2, span=(-1.0, 1.0)):
     """Oven-mitt pouch closed round the steering rim at rim angle phi (driver's left): one
     padded shell where fist()'s four fingers would wrap from the knuckle ridge over the far
-    face and tuck in at the inner edge."""
+    face and tuck in at the inner edge. span picks the stretch of the pouch's width along
+    the rim (-1 toward the top of the wheel, 1 toward the bottom), so two pouches with a gap
+    between them make a cloven hoof."""
     rf = .024 * k
     half = 1.5 * 1.88 * rf + .45 * rf
-    S = np.linspace(-1.0, 1.0, 7)
+    S = np.linspace(span[0], span[1], 7)
     A = np.array((-.45, .15, .75, 1.35, 1.95, 2.45, 2.85))
     base = RIM_TUBE + .84 * rf
     rho = np.interp(A, (-.45, .42, 2.85), (.055 * k, base + .005, base - .001))
@@ -832,12 +836,276 @@ def gusto():
 
 
 # ---------------------------------------------------------------------------
+# 4 bessie: Bessie, the Purdue Ag dairy cow (heavy). A big round white head with black
+# Holstein patches (one round the right eye, more over the back of the head), a wide pink
+# muzzle with two nostrils and an open smile, long-lashed brown eyes, stubby cream horns,
+# floppy black ears with pink insides and a yellow tag in the left one, and a black forelock;
+# a red polka-dot bandana knotted behind the neck, a gold-and-black prize rosette on the
+# chest, a white hide with big black patches, white fetlock cuffs and glossy cloven hooves.
+
+BE_WHITE = "#f8f5ef"
+BE_WHITE_LOW = "#d9d3cf"
+BE_BLACK = "#24212b"
+BE_BLACK_SHEEN = "#4a4452"
+BE_PINK = "#f5a6b8"
+BE_PINK_LOW = "#dc7d95"
+BE_PINK_LIGHT = "#ffd0da"
+BE_EAR_PINK = "#f6a9bc"
+BE_NOSTRIL = "#8a3550"
+BE_BLUSH = "#f39aae"
+BE_HORN = "#f4e4c1"
+BE_HORN_TIP = "#d8bd86"
+BE_HOOF = "#4a3f45"
+BE_HOOF_LOW = "#2a2328"
+BE_RED = "#d93a30"
+BE_RED_LOW = "#a8251d"
+BE_DOT = "#fff6ea"
+BE_TAG = "#ffd23a"
+BE_GOLD = "#ffc738"
+BE_INK = "#1d1824"
+BE_LID = "#3a2c36"
+
+BE_SKULL = (.222, .218, .2)
+BE_EYE = dict(rx=.033, ry=.054, tilt=.05, power=2.1, lid=(0.0, .009), lid_color=BE_LID,
+              lashes=((.35, .01, .16), (.62, .012, .16), (.88, .009, .15)),
+              iris=(.0235, .046, -.003, .005), iris_colors=("#3b1d0c", "#a5642c"),
+              pupil=(.0115, .022, 0.0, .001), samples=24)
+BE_EYE_AZ, BE_EYE_EL = .3, .24
+# The right eye sits on a hide patch, so its decals ride this much further off the skull.
+BE_EYE_RAISE = .003
+BE_MUZZLE_C = np.array((0.0, .425, .205))
+BE_MUZZLE_R = (.15, .088, .1)
+BE_MUZZLE_TURN = Rx(.12)
+BE_NOSTRIL_AT = (.75, .2)  # muzzle (az, el) of the left nostril
+BE_HORN_AT = (.8, .68)  # skull (az, el) of the left horn root
+BE_EAR_AT = (1.38, .3)
+BE_EAR = (.078, .048, .022)  # half length, half width, half thickness
+# Forelock locks as skull (az, el) paths, root to tip.
+BE_TUFT = ([(0.0, 1.22), (.02, 1.02), (0.0, .87)], [(.15, 1.18), (.2, 1.02), (.25, .92)],
+           [(-.14, 1.18), (-.19, 1.03), (-.23, .93)])
+# Hide patches: (az, el, rx, ry, phases) on the skull and (point, direction, rx, ry, phases)
+# on the torso and the left sleeve; phases shape each blobby outline.
+BE_HEAD_PATCHES = [(-.33, .25, .082, .094, (.5, 1.7, 2.6)), (pi - .45, .5, .13, .12, (1.1, .2, 2.8)),
+                   (-2.3, -.05, .07, .06, (2.2, .9, .3))]
+BE_BODY_PATCHES = [((-.06, .28, -.3), (-.15, .05, -1.0), .12, .1, (.3, 2.1, 1.2)),
+                   ((.15, .4, -.2), (.5, .3, -.8), .065, .06, (1.9, .4, 2.4)),
+                   ((-.1, .16, .3), (-.3, 0.0, 1.0), .075, .065, (2.7, 1.3, .6))]
+BE_ARM_PATCH = ((.29, .33, .06), (1.0, .2, -.1), .05, .045, (1.4, 2.2, .8))
+# Bandana: the chest triangle (frame uv), its dots and the knot behind the left of the neck.
+BE_BANDANA = [(-.11, .045), (.11, .045), (0.0, -.1)]
+BE_DOTS = [(-.06, .022), (0.0, .022), (.06, .022), (-.03, -.012), (.03, -.012), (0.0, -.046)]
+BE_KNOT = (.062, .502, -.105)
+BE_ROSETTE = ((.1, .3, .2), (.35, .05, 1.0))  # point, direction on the chest
+
+
+def holstein_outline(rx, ry, phases, samples=48):
+    """Blobby hide-patch outline, star-shaped about its centre so hide_fill() can fan it."""
+    t = 2 * pi * np.arange(samples) / samples
+    a, b, c = phases
+    r = 1 + .13 * np.cos(2 * t + a) + .08 * np.cos(3 * t + b) + .05 * np.cos(5 * t + c)
+    return np.column_stack((rx * r * np.cos(t), ry * r * np.sin(t)))
+
+
+def hide_fill(frame, outline, height, bevel=.002, base=-.001, rings=4):
+    """Raised fill for a big decal: even rings across the middle plus one ring just inside the
+    outline, so the decal keeps its full height out to a narrow bevel. (pillow()'s clustered
+    fan leaves long centre triangles that dip between the vertices of a coarse skull and let
+    its white show through a wide patch.)"""
+    outline = ccw(outline)
+    S = len(outline)
+    inset = 1 - 1.5 * bevel / np.linalg.norm(outline, axis=1).min()
+    steps = list(inset * np.arange(1, rings + 1) / rings) + [1.0]
+    uv = [np.zeros(2)] + [outline * f for f in steps]
+    faces = [(0, 1 + j, 1 + (j + 1) % S) for j in range(S)]
+    for k in range(1, len(steps)):
+        a0, a1 = 1 + (k - 1) * S, 1 + k * S
+        faces += [(a0 + j, a1 + j, a1 + (j + 1) % S, a0 + (j + 1) % S) for j in range(S)]
+    uv = np.vstack(uv)
+    P, N = frame(uv, lift_profile(boundary_distance(uv, outline), height, bevel, base))
+    return orient_like(Geo(P, faces), N)
+
+
+def hide_patch(ch, frame, rx, ry, phases, pivot="Body", height=.0022):
+    """Black Holstein patch decal on a surface frame, with rings about every 2 cm."""
+    geo = hide_fill(frame, holstein_outline(rx, ry, phases), height, rings=max(3, round(max(rx, ry) / .02)))
+    ch.add_final(pivot, geo, BE_BLACK, "satin", "hide_patch")
+
+
+class Raised:
+    """Decal frame lifted `extra` further off its surface (an eye drawn over a hide patch)."""
+
+    def __init__(self, frame, extra):
+        self.frame, self.extra = frame, extra
+
+    def __call__(self, uv, lift=0.0):
+        return self.frame(uv, np.asarray(lift, float) + self.extra)
+
+
+def raised_eyes(ch, skull, az, el, spec, extra):
+    """add_eyes() with the (left, right) eye `extra` metres further off the skull."""
+    centers = []
+    for side, e in zip((1.0, -1.0), extra):
+        frame = Raised(skull.anchor(side * az, el), e)
+        for name, geo, color, finish, colors in eye_layers(frame, spec, mirror=side < 0):
+            ch.add_final("Eyes", geo, color, finish, name, colors)
+        centers.append(skull.point(side * az, el)[0])
+    ch.eyes_center = (centers[0] + centers[1]) / 2
+
+
+def cow_muzzle(ch):
+    """Wide pink muzzle over the lower face with two nostrils and an open smile; returns its
+    geometry."""
+    c = BE_MUZZLE_C
+    color = shade(BE_PINK, spots=[(c + (0.0, .05, .08), .06, BE_PINK_LIGHT, .4)],
+                  vertical=(c[1] - .08, c[1] + .02, BE_PINK_LOW, BE_PINK))
+    geo = ch.add("Head", blob(c, BE_MUZZLE_R, n=4, turn=BE_MUZZLE_TURN), color, "skin", 1, "muzzle")
+    snout = SkullMap(geo, c)
+    az, el = BE_NOSTRIL_AT
+    for side in (1.0, -1.0):
+        outline = ellipse_outline(.021, .0135, 20, tilt=side * .45)
+        nostril, _ = pillow(snout.anchor(side * az, el), outline, height=.0012, bevel=.0015, base=-.001, rings=2,
+                            cluster=1.2, center=(0.0, 0.0))
+        ch.add_final("Head", nostril, BE_NOSTRIL, "satin", "nostril")
+    smile_mouth(ch, snout, -.42, SMILE, (1.15, .8), teeth=False)
+    return geo
+
+
+def cow_horns(ch, skull):
+    """Stubby cream horns curving out, up and a little forward, darkening to the tips."""
+    p, n = skull.point(*BE_HORN_AT)
+    out, fwd = np.array((1.0, 0.0, 0.0)), np.array((0.0, 0.0, 1.0))
+    knots = [p - n * .016, p + n * .022 + out * .006, p + n * .05 + out * .022 + UP * .012,
+             p + n * .066 + out * .04 + UP * .03 + fwd * .014]
+    cage = kit.tube(kit.catmull(knots, 10), kit.resample([.031, .027, .02, .012], 10), K=10, dome=2,
+                    ends=(False, True))
+    cream, tip = kit.rgb(BE_HORN), kit.rgb(BE_HORN_TIP)
+
+    def color(P):
+        Q = np.abs(np.asarray(P, float)) * (1.0, 0.0, 0.0) + np.asarray(P, float) * (0.0, 1.0, 1.0)
+        t = ss(.04, .095, np.linalg.norm(Q - p, axis=1))[:, None]
+        return cream * (1 - t) + tip * t
+
+    mirrored_add(ch, "Head", cage, color, "gloss", 1, "horn")
+
+
+def cow_ears(ch, skull):
+    """Floppy black ears with pink insides under the horns, and a yellow tag in the left ear."""
+    p, _ = skull.point(*BE_EAR_AT)
+    M = frame_matrix((1.0, -.3, .12), (.25, .4, 1.0))
+    rx, ry, rz = BE_EAR
+    c = p + M[:, 0] * .046
+
+    def leaf(P):
+        x = P[:, 0] / rx
+        out = P.copy()
+        out[:, 1] *= .6 + .4 * ss(-1.0, .15, x)
+        out[:, 2] *= .8 + .2 * ss(-1.0, .15, x)
+        out[:, 1] -= .014 * np.clip(x, 0.0, 1.0) ** 2
+        return out
+
+    ear = shade(BE_BLACK, spots=[(c + M @ np.array((.02, .02, 0.0)), .04, BE_BLACK_SHEEN, .35)])
+    mirrored_add(ch, "Head", blob(c, (rx, ry, rz), n=3, turn=M, warp=leaf), ear, "satin", 1, "ear")
+    pad = blob(c + M @ np.array((.012, -.002, rz * .62)), (rx * .68, ry * .5, .007), n=2, turn=M, warp=leaf)
+    mirrored_add(ch, "Head", pad, BE_EAR_PINK, "skin", 1, "ear_pad")
+    edge = c + M @ np.array((.016, -ry * .86, .004))
+    T = frame_matrix((1.0, 0.0, -.25), (.25, 0.0, 1.0)) @ Rz(.12)
+    ch.add("Head", blob(edge + T @ np.array((0.0, -.025, .002)), (.018, .024, .0045), n=2, exps=(3.2, 3.2, 2.0),
+                        turn=T), BE_TAG, "gloss", 1, "ear_tag")
+    ch.add("Head", blob(edge + T @ np.array((0.0, -.004, .003)), (.0075, .0075, .007), n=1, turn=T), BE_TAG,
+           "gloss", 1, "ear_tag")
+
+
+def bandana(ch, suit):
+    """Red bandana: a band round the neck, a polka-dot triangle on the chest and a knot with two
+    tails behind the left of the neck (before finish_head, so it rises with the chest)."""
+    red = shade(BE_RED, vertical=(.38, .48, BE_RED_LOW, BE_RED))
+    collar(ch, "heavy", red, drop=.03, thick=(.024, .016), name="bandana")
+    frame = patch(ch, suit, (0.0, .41, .2), (0.0, .35, 1.0), rounded_polygon(BE_BANDANA, .02), red, "matte",
+                  height=.008, name="bandana")
+    for u, v in BE_DOTS:
+        dot, _ = pillow(frame, ellipse_outline(.0085, .0085, 12, center=(u, v)), height=.0098, bevel=.0012,
+                        base=.0072, rings=1, cluster=1.0, center=(u, v))
+        ch.add_final("Body", dot, BE_DOT, "matte", "bandana_dot")
+    knot = np.array(BE_KNOT)
+    ch.add("Body", blob(knot, (.022, .019, .016), n=2), red, "matte", 1, "bandana")
+    for spin, off in ((.4, (.016, -.032, -.006)), (-.1, (-.008, -.035, -.008))):
+        tail = blob((0.0, 0.0, 0.0), (.016, .032, .007), n=2,
+                    warp=lambda P: P * np.column_stack((.75 + .25 * ss(.03, -.03, P[:, 1]), np.ones(len(P)),
+                                                        np.ones(len(P)))))
+        ch.add("Body", tail.turned(Rz(spin) @ Rx(.25)).moved(knot + off), red, "matte", 1, "bandana")
+
+
+def rosette(ch, suit):
+    """Gold-and-black prize rosette with two notched tails, pinned on the left of the chest."""
+    point, direction = (np.asarray(v, float) for v in BE_ROSETTE)
+    tail = np.array([(-.012, 0.0), (.012, 0.0), (.012, -.06), (0.0, -.049), (-.012, -.06)])
+    for spin in (.32, -.18):
+        patch(ch, suit, point, direction, tail, BE_GOLD, "satin", height=.004, name="rosette", spin=spin)
+    t = 2 * pi * np.arange(56) / 56
+    r = .042 * (1 + .085 * np.cos(14 * t))
+    pleats = np.column_stack((r * np.cos(t), r * np.sin(t)))
+    badge(ch, PlaneFrame(suit, point, direction), [(pleats, BE_GOLD, .006, "satin"),
+                                                   (ellipse_outline(.027, .027, 32), BE_INK, .0085, "satin"),
+                                                   (ellipse_outline(.013, .013, 20), BE_GOLD, .011, "gloss")],
+          name="rosette")
+
+
+def bessie():
+    ch = Character("bessie", "Bessie")
+    ch.ao_strength.update(muzzle=.2, ear_pad=.2)
+    spots = [((.17, .52, .15), .045, BE_BLUSH, .5), ((-.17, .52, .15), .045, BE_BLUSH, .5)]
+    cage = jaw(blob(HEAD_C, BE_SKULL, n=5, bumps=SKULL_BUMPS), HEAD_C, taper=.1, chin=.05)
+    skull = SkullMap(ch.add("Head", cage, shade(BE_WHITE, spots=spots), "satin", 1, "skull"), HEAD_C)
+
+    # Face: a wide pink muzzle, long-lashed brown eyes (the right one on a black patch), black
+    # patches over the back of the head, stubby horns, floppy ears and a black forelock.
+    snout = cow_muzzle(ch)
+    raised_eyes(ch, skull, BE_EYE_AZ, BE_EYE_EL, BE_EYE, (0.0, BE_EYE_RAISE))
+    for az, el, rx, ry, phases in BE_HEAD_PATCHES:
+        hide_patch(ch, skull.anchor(az, el), rx, ry, phases, pivot="Head", height=.0018)
+    cow_horns(ch, skull)
+    cow_ears(ch, skull)
+    tuft = shade(BE_BLACK, spots=[((0.0, .74, .17), .05, BE_BLACK_SHEEN, .5)])
+    for path in BE_TUFT:
+        lock(ch, skull, path, width=.022, thickness=.012, curl=.018, color=tuft, name="tuft", K=8)
+    ch.cull(("skull",), Surface(snout), .002)
+
+    # Hide: a white body and sleeves with black patches, white fetlock cuffs and cloven hooves.
+    hide = shade(BE_WHITE, vertical=(0.0, .36, BE_WHITE_LOW, BE_WHITE))
+    suit = body(ch, "heavy", hide, "satin")
+    for point, direction, rx, ry, phases in BE_BODY_PATCHES:
+        hide_patch(ch, PlaneFrame(suit, np.asarray(point, float), np.asarray(direction, float)), rx, ry, phases)
+    hoof = shade(BE_HOOF, vertical=(.06, .24, BE_HOOF_LOW, BE_HOOF))
+    limbs(ch, "heavy", sleeve=hide, glove=hoof, pants=hide, shoe=BE_HOOF, cuff_color=BE_WHITE,
+          cuff_profile=[(.05, 0.0), (.068, .007), (.074, .025), (.06, .038)], glove_finish="gloss")
+    ch.parts = [q for q in ch.parts if q.name not in ("finger", "thumb")]
+    k = BUILDS["heavy"]["hand"][0] / .08
+    for span in ((-1.0, -.08), (.08, 1.0)):
+        ch.mirror_add(arm_pivot, mitten(1.01, k, span), hoof, "gloss", 1, "hoof")
+    sleeve = next(q.geo for q in ch.parts if q.name == "sleeve" and q.pivot == "CarryArm")
+    point, direction, rx, ry, phases = BE_ARM_PATCH
+    hide_patch(ch, PlaneFrame(Surface(sleeve), np.asarray(point, float), np.asarray(direction, float)), rx, ry,
+               phases, pivot="CarryArm")
+
+    bandana(ch, suit)
+    rosette(ch, suit)
+    finish_head(ch, "heavy", BE_WHITE)
+    # Hide everywhere is satin (the shared helpers give the neck skin and the sleeves and
+    # legs matte).
+    for q in ch.parts:
+        if q.name in ("neck", "sleeve", "leg"):
+            q.finishes = ["satin"] * len(q.finishes)
+    return ch
+
+
+# ---------------------------------------------------------------------------
 
 # slug (racing/driver_roster.gd SLUGS): builder. Builders are added as each character lands.
 DRIVERS = {
     "presto": presto,
     "wisp": wisp,
     "gusto": gusto,
+    "bessie": bessie,
 }
 
 
@@ -883,8 +1151,12 @@ def build_and_export(slug, materials, layout_index=None, parts=False, bounds=Fal
         print("  " + ", ".join(f"{k} {v}" for k, v in sorted(named.items(), key=lambda kv: -kv[1])))
     if bounds:
         print_bounds(ch)
+    # Rename the exported objects and their meshes so the next driver built in this session
+    # gets the same unsuffixed names ("BodyGeometry", not "BodyGeometry.001") in its GLB.
     for obj in collection.objects:
         obj.name = f"{slug}_{obj.name}"
+        if obj.data is not None:
+            obj.data.name = f"{slug}_{obj.data.name}"
     if layout_index is not None:
         root.location.x = (layout_index % 5 - 2) * .9
     return total
