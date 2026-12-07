@@ -36,10 +36,21 @@ are the only lettering on the karts, meshed from Blender's built-in text font (B
 ## Wheels
 
 `wheels.glb` holds three tires (`TireSlick`, `TireBlock`, `TireTurbine`) and three rims (`Rim0`,
-`Rim1`, `Rim2`) that `_build_wheel` pairs by wheel model. The rims' `KartAccent` surface takes the
-garage trim. A set of four wheels costs 10,680 triangles for model 0 (the default), 10,648 for
-model 1 and 10,872 for model 2. Tires are authored in tread space and stay inside the torus that
-seats them on the road, so the tire clearance checks keep passing.
+`Rim1`, `Rim2`) that `_build_wheel` pairs by wheel model. Each body runs its own set, listed in
+`KartCatalog.WHEELS`:
+
+| Model | Tire | Bodies | Tire triangles | Rim triangles | Set of four |
+| --- | --- | --- | --- | --- | --- |
+| 0 | Slicks: a smooth centre rib between 24 shoulder lugs a side | Redline, Silver Arrow | 2,320 | 1,050 | 13,480 |
+| 1 | Block tread: four staggered rows of 24 blocks | Gold Rush, Limewire, Boilermaker | 2,640 | 1,042 | 14,728 |
+| 2 | Turbine chevrons: 28 directional chevrons that lead with their tips | Riptide, Afterglow | 2,416 | 978 | 13,576 |
+
+Tread blocks stand 20 mm above the groove floor. Every tire has two fixed finishes: a matte
+`Tread` (#1c1d22, roughness 0.9) on the crown, shoulders and blocks, and a satin `Sidewall`
+(#3a3c44, roughness 0.65) with a raised ring at three quarters of the radius. Both cull back
+faces, because the tires are closed. The rims' `KartAccent` surface takes the garage trim. Tires
+are authored in tread space and stay inside the torus that seats them on the road, so the tire
+clearance checks keep passing.
 
 ## Sources and rebuilding
 

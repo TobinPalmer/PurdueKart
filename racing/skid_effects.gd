@@ -2,7 +2,7 @@ extends Node3D
 ## World-space tire marks, sparks, and smoke from the two rear contact patches.
 
 const MAX_MARKS := 200
-const MAX_SPARKS := 160
+const MAX_SPARKS := 192
 const MAX_PUFFS := 32
 const SPRAY_INTERVAL := 0.032
 const PUFF_INTERVAL := 0.085
@@ -27,9 +27,11 @@ const SPARK_SATURATION := 1.15
 const SPARK_HUE_LEAD := 0.35
 const FLARE_HUE_LEAD := 0.6
 ## Mini-turbo sparks per tyre per spray and flare size in wheel-rig units, by charge tier.
-const TIER_SPARKS: Array[int] = [0, 2, 4, 6]
+const TIER_SPARKS: Array[int] = [0, 6, 7, 8]
 const TIER_FLARE: Array[float] = [0.0, 0.85, 1.05, 1.25]
 const TIER_PULSE_TIME := 0.12
+## Sparks per tyre in the fan a new boost tier throws.
+const BURST_SPARKS := 12
 const MARK_SHADER := preload("res://racing/skid_mark.gdshader")
 const SMOKE_SHADER := preload("res://racing/drift_smoke.gdshader")
 const GLOW_SHADER := preload("res://racing/drift_glow.gdshader")
@@ -152,7 +154,7 @@ func drive(dt: float, ground: Transform3D, skidding: bool, tier: int, tint: Colo
 	_update_batches(dt)
 
 
-## Flash the tyre flares and throw a ring of sparks when the drift reaches a new boost tier.
+## Flash the tyre flares and throw a fan of sparks when the drift reaches a new boost tier.
 func pulse_tier() -> void:
 	_pulse = TIER_PULSE_TIME
 	_burst = true
@@ -260,15 +262,24 @@ func _emit_drift_sparks(contact: Vector3, count: int, tint: Color) -> void:
 			0.10 + 0.08 * mix, color, true)
 
 
-## A new boost tier throws a small ring of sparks around each rear contact patch.
+## A new boost tier throws a fan of sparks from each rear contact patch: steeper and
+## denser than the spray, from 10 degrees inboard to 29 outboard and 20 to 72 degrees
+## up, so it flashes above the tyre without landing more than 0.6 m from it.
 func _emit_burst(contact: Vector3, tint: Color) -> void:
 	var color := _spark_rim(tint)
-	for i in 8:
+	var side := signf(contact.x)
+	for i in BURST_SPARKS:
 		if _spark_points.size() == MAX_SPARKS:
 			break
 		_serial += 1
-		var angle := TAU * (i + 0.5 * fposmod(_serial * 0.618034, 1.0)) / 8.0
-		_add_spark(contact + Vector3.UP * 0.12, Vector3(cos(angle) * 1.9, 1.4, sin(angle) * 1.9), 0.15, color, true)
+		var mix := fposmod(_serial * 0.618034, 1.0)
+		var fan := (i + 0.5) / BURST_SPARKS
+		var pitch := lerpf(0.35, 1.25, fan)
+		var yaw := side * lerpf(-0.17, 0.5, fposmod(fan * 5.0 + mix * 0.3, 1.0))
+		var speed := 2.5 + 0.7 * mix
+		var flat := cos(pitch) * speed
+		_add_spark(contact + Vector3(0.0, 0.06, -0.04), Vector3(sin(yaw) * flat, sin(pitch) * speed, -cos(yaw) * flat),
+			0.12 + 0.04 * mix, color, true)
 
 
 func _add_spark(point: Vector3, velocity: Vector3, life: float, color: Color, local: bool) -> void:
