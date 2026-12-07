@@ -112,6 +112,23 @@ func _run() -> void:
 	_check(first.get_node(first.focus_neighbor_left) == second
 		and second.get_node(second.focus_neighbor_right) == first, "racer tabs wrap in player order")
 	_check_focus(viewport, ui._overlay, "racer setup")
+	var pick := viewport.gui_get_focus_owner()
+	_check(pick != null and ui._menu_bar.title == str(pick.get("caption")), "racer setup titles the guide bar with the focused pick")
+	for resolution in SIZES:
+		viewport.size = resolution
+		await process_frame
+		await process_frame
+		_check_focus(viewport, ui._overlay, "racer setup")
+		_check_overlay_clear_of_bar(ui, "racer setup")
+	viewport.size = SIZES[0]
+	await process_frame
+	ui._menu_bar.accept_pressed.emit()
+	await process_frame
+	_check(_racer_setup_open(ui) and setup.get("_slot") == 1, "OK on Player 1's racer setup passes it to Player 2")
+	_check_focus(viewport, ui._overlay, "player 2 racer setup")
+	ui._menu_bar.back_pressed.emit()
+	await process_frame
+	_check(_racer_setup_open(ui) and setup.get("_slot") == 0, "Back on Player 2's racer setup returns to Player 1")
 	ui.hide_pause()
 
 	var hud_sizes := SIZES.duplicate()
@@ -259,10 +276,13 @@ func _walk(ui: CanvasLayer, names: Array) -> void:
 		await process_frame
 
 
+## Confirms racer setup with the guide bar's OK, once for each player in split screen.
 func _finish_racer_setup(ui: CanvasLayer) -> void:
-	if _racer_setup_open(ui):
-		_press(ui._overlay.find_child("RacerSetupDone", true, false) as BaseButton)
-	await process_frame
+	for player in 2:
+		if _racer_setup_open(ui):
+			_check(ui._menu_bar.visible, "racer setup shows the guide bar")
+			ui._menu_bar.accept_pressed.emit()
+		await process_frame
 
 
 func _racer_setup_open(ui: CanvasLayer) -> bool:
@@ -298,6 +318,7 @@ func _check_retro_skin(viewport: SubViewport, ui: CanvasLayer) -> void:
 	ui._show_drivers(0)
 	await process_frame
 	_check_focus(viewport, ui._overlay, "retro racer setup")
+	_check_overlay_clear_of_bar(ui, "retro racer setup")
 	ui.hide_pause()
 
 	ui.show_race(2)
@@ -815,6 +836,27 @@ func _check_clear_of_bar(ui: CanvasLayer, name: String) -> void:
 	for control: Control in ui._content.find_children("*", "Control", true, false):
 		if control.is_visible_in_tree() and control.focus_mode != Control.FOCUS_NONE:
 			_check(_bounds(control).end.y <= bar_top + 0.5, "%s control %s sits under the guide bar" % [name, control.name])
+
+
+## Dialog controls stay above the guide bar too, counting only the part a clipping parent shows,
+## so rows scrolled out of a list are ignored.
+func _check_overlay_clear_of_bar(ui: CanvasLayer, name: String) -> void:
+	_check(ui._menu_bar.visible, "%s shows the guide bar" % name)
+	# Siblings draw and take clicks in tree order: the page, then the dialog, then the guide bar.
+	_check(ui._overlay.get_index() > ui._content.get_index(), "%s draws above the page it covers" % name)
+	_check(ui._menu_bar.get_index() > ui._overlay.get_index(), "%s keeps the guide bar clickable" % name)
+	var bar_top := _bounds(ui._menu_bar).position.y
+	for control: Control in ui._overlay.find_children("*", "Control", true, false):
+		if not control.is_visible_in_tree() or control.focus_mode == Control.FOCUS_NONE:
+			continue
+		var shown := _bounds(control)
+		var parent := control.get_parent_control()
+		while parent != null and shown.has_area():
+			if parent.clip_contents:
+				shown = shown.intersection(_bounds(parent))
+			parent = parent.get_parent_control()
+		if shown.has_area():
+			_check(shown.end.y <= bar_top + 0.5, "%s control %s sits under the guide bar" % [name, control.name])
 
 
 func _check(condition: bool, message: String) -> void:
