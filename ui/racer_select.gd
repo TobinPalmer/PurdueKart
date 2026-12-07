@@ -1,8 +1,9 @@
 extends Control
 ## Racer setup in the garage style: columns of drivers, karts and paints that equip as focus moves
 ## onto them, a turntable preview of the race kart and the stat bars for the equipped loadout.
-## OK confirms; in split screen the first OK passes setup on to Player 2. Each pick names itself
-## under its art, so the guide bar carries no title that would only repeat the focused name.
+## OK confirms; in split screen the first OK passes setup on to Player 2. As in MK8D the picks
+## carry no names: the guide bar names the focused pick, or the equipped driver while a player tab
+## has focus.
 
 const DriverRoster := preload("res://racing/driver_roster.gd")
 const KartCatalog := preload("res://racing/kart_catalog.gd")
@@ -77,6 +78,7 @@ func populate(interface: CanvasLayer, slot: int) -> void:
 			tab.team = KartCatalog.TEAM_COLORS[player]
 			tab.set_retro(retro)
 			tab.pressed.connect(_choose_player.bind(player))
+			tab.focus_entered.connect(_update_title)
 			add_child(tab)
 			_tabs.append(tab)
 	_centre_columns()
@@ -350,6 +352,7 @@ func _refresh(animate: bool) -> void:
 		WEIGHT_SEGMENTS[DriverRoster.WEIGHTS[driver]], _segments(stats.z), _segments(stats.w)]), animate)
 	_update_preview(driver, chassis, paint)
 	_link()
+	_update_title()
 
 
 ## Maps a stat multiplier to bar segments: the stock 1.0 fills three of six.
@@ -403,3 +406,14 @@ func _link() -> void:
 			own.set(side, own.get_path_to(other))
 		own.focus_neighbor_top = own.get_path_to(own)
 		own.focus_neighbor_bottom = own.get_path_to(_equipped(Garage.DRIVER))
+
+
+## The guide bar names the focused pick, or the equipped driver while a player tab has focus.
+func _update_title() -> void:
+	var focused := get_viewport().gui_get_focus_owner() if is_inside_tree() else null
+	var pick := focused as Garage.Pick
+	if pick != null and is_ancestor_of(pick):
+		_ui._overlay_title = pick.caption
+	else:
+		_ui._overlay_title = DriverRoster.name_for(_ui._selected_drivers[_slot])
+	_ui._sync_menu_bar()

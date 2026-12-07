@@ -260,13 +260,14 @@ class Art:
 		_ellipse(canvas, c + top * s, Vector2(0.05, 0.12) * s, METAL_DEEP, edge, width, aa)
 
 
-## One choice in a column: a driver's portrait, a kart or a paint chip over its name. A
-## driver without a portrait shows a numbered helmet instead. As in MK8D, no pick carries a
-## check: the frame and the column's middle band show which pick is equipped.
+## One choice in a column: a driver's portrait, a kart or a paint chip, centred in its row with
+## no name under it. As in MK8D the guide bar names the focused pick, so each name shows once. A
+## driver without a portrait shows a numbered helmet instead, and no pick carries a check: the
+## frame and the column's middle band show which pick is equipped.
 class Pick extends MenuKit.Tile:
-	## The driver portrait's side and its top edge, over the name.
-	const PORTRAIT_SIDE := 73.0
-	const PORTRAIT_TOP := 18.0
+	## How far the art keeps from the pick's top and bottom edges. At the pulse's peak the frame's
+	## chevrons, soft edges and all, reach 15 px into the row below and 11 px into the row above.
+	const ART_INSET := 18.0
 	var kind := DRIVER
 	var id := 0
 	var row := 0
@@ -279,7 +280,6 @@ class Pick extends MenuKit.Tile:
 		super()
 		hover_focus = false
 		mouse_filter = Control.MOUSE_FILTER_PASS
-		label_pixels = 18
 
 	func _ready() -> void:
 		if kind != DRIVER:
@@ -308,75 +308,74 @@ class Pick extends MenuKit.Tile:
 			portrait.position = box.position
 			portrait.size = box.size
 
-	## Where the driver portrait, or the helmet standing in for it, sits: centred over the name and
-	## low enough that the frame's down chevron on the row above ends short of the driver's hair,
-	## with the cut-off shoulders just above the name's letters.
+	## Where the driver portrait, or the helmet standing in for it, sits: a square as tall as the art
+	## box, centred in the pick.
 	func portrait_box() -> Rect2:
-		return Rect2(roundf((size.x - PORTRAIT_SIDE) * 0.5), PORTRAIT_TOP, PORTRAIT_SIDE, PORTRAIT_SIDE)
+		var art := art_box()
+		return Rect2(roundf((size.x - art.size.y) * 0.5), art.position.y, art.size.y, art.size.y)
 
 	func _draw() -> void:
 		var box := Rect2(Vector2.ZERO, size)
 		if is_hovered() and not has_focus() and not disabled:
 			MenuKit.Pen.fill(self, box.grow(-2.0), 16.0, Color(1.0, 1.0, 1.0, 0.45))
-		var art := art_box()
 		match kind:
 			DRIVER:
 				if portrait == null or portrait.texture == null:
-					# The helmet's dome and chin guard span 1.94 s, centred in the portrait's box.
 					var colors: Array = HELMETS[clampi(id, 0, HELMETS.size() - 1)]
-					var face := portrait_box()
-					var s := face.size.y * 0.46
-					Art.helmet(self, face.get_center() + Vector2(0.0, s * 0.03), s, colors[0], colors[1], id + 1, retro)
+					var s := helmet_scale()
+					Art.helmet(self, helmet_centre(), s, colors[0], colors[1], id + 1, retro)
 			KART:
-				var s := minf(art.size.x / 2.6, art.size.y / 1.4)
-				Art.kart(self, art.get_center() + Vector2(0.0, s * 0.06), s, id, tint, retro)
+				Art.kart(self, kart_centre(), kart_scale(), id, tint, retro)
 			_:
 				var chip := swatch_box()
 				Art.swatch(self, chip.get_center(), chip.size.x * 0.5, tint, id == 0, retro)
-		_caption()
 
-	## The box a kart or paint chip is drawn in, over the name.
+	## The band the art fills: the pick's width less a margin, between the reach of the frame's
+	## chevrons on the rows above and below.
 	func art_box() -> Rect2:
-		return Rect2(6.0, 4.0, size.x - 12.0, size.y - 46.0)
+		return Rect2(6.0, ART_INSET, size.x - 12.0, size.y - ART_INSET * 2.0)
 
-	## The paint chip's bounds: low in the art box, so the frame's down chevron on the row above
-	## ends short of it, with its shadow still well clear of the name.
+	## The helmet's scale and centre: its dome and chin guard span about 1.9 s, centred in the
+	## portrait's box.
+	func helmet_scale() -> float:
+		return portrait_box().size.y * 0.5
+
+	func helmet_centre() -> Vector2:
+		return portrait_box().get_center() + Vector2(0.0, helmet_scale() * 0.03)
+
+	## The kart's scale: the longest kart spans 2.6 s and the tallest 1.4 s from cab to shadow.
+	func kart_scale() -> float:
+		var art := art_box()
+		return minf(art.size.x / 2.6, art.size.y / 1.4)
+
+	## The kart's centre, a little low in the art box, since its shadow reaches less far below the
+	## centre than the tallest cab does above it.
+	func kart_centre() -> Vector2:
+		return art_box().get_center() + Vector2(0.0, kart_scale() * 0.06)
+
+	## The paint chip's bounds, centred in the art box.
 	func swatch_box() -> Rect2:
 		var art := art_box()
-		var radius := minf(art.size.x, art.size.y) * 0.42
-		var centre := art.get_center() + Vector2(0.0, 7.0)
-		return Rect2(centre - Vector2.ONE * radius, Vector2.ONE * radius * 2.0)
+		var radius := minf(art.size.x, art.size.y) * 0.47
+		return Rect2(art.get_center() - Vector2.ONE * radius, Vector2.ONE * radius * 2.0)
 
-	## The box the name sits in, under the art.
-	func caption_box() -> Rect2:
-		return Rect2(4.0, size.y - 42.0, size.x - 8.0, 40.0)
-
-	## The name's lines, each with the box it is centred in: one line when the name fits the
-	## caption box, and two split at the space nearest the middle when it does not. One line sits a
-	## pixel above the box's centre, which keeps its descenders clear of the frame's up chevron on
-	## the row below.
-	func caption_lines() -> Array:
-		var box := caption_box()
-		var space := _middle_space()
-		if space < 0 or MenuKit.Pen.text_width(MenuKit.Pen.font(800), caption, label_pixels) <= box.size.x:
-			return [[caption, Rect2(box.position, box.size - Vector2(0.0, 2.0))]]
-		var line := Rect2(box.position + Vector2(0.0, 1.0), Vector2(box.size.x, box.size.y * 0.5 - 1.0))
-		var below := Rect2(line.position + Vector2(0.0, box.size.y * 0.5 - 2.0), line.size)
-		return [[caption.left(space), line], [caption.substr(space + 1), below]]
-
-	## The name under the art, on two lines when it is too wide for one.
-	func _caption() -> void:
-		var font := MenuKit.Pen.font(800)
-		var ink := MenuKit.RETRO_INK if retro else MenuKit.INK
-		for line: Array in caption_lines():
-			MenuKit.Pen.label(self, font, line[0], line[1], label_pixels, ink, 0.0)
-
-	func _middle_space() -> int:
-		var best := -1
-		for index in caption.length():
-			if caption[index] == " " and (best < 0 or absf(index - caption.length() * 0.5) < absf(best - caption.length() * 0.5)):
-				best = index
-		return best
+	## The bounds of the pick's ink, outlines and drop shadows included: the portrait's silhouette,
+	## which the atlas keeps GUTTER cell pixels inside its cell, and its outline; the helmet standing
+	## in for it; the kart from its longest nose and tallest cab to its shadow; or the paint chip and
+	## its shadow. The frame's chevrons end short of it.
+	func art_bounds() -> Rect2:
+		match kind:
+			DRIVER:
+				if portrait != null and portrait.texture != null:
+					var box := portrait_box()
+					return box.grow(portrait.rim - box.size.y * DriverPortraits.GUTTER / float(DriverPortraits.CELL))
+				var s := helmet_scale()
+				return Rect2(helmet_centre() + Vector2(-1.03, -1.01) * s, Vector2(2.06, 1.88) * s)
+			KART:
+				var s := kart_scale()
+				return Rect2(kart_centre() + Vector2(-1.22, -0.74) * s, Vector2(2.52, 1.42) * s)
+		var chip := swatch_box()
+		return Rect2(chip.position - Vector2.ONE, chip.size + Vector2(2.0, 1.0 + maxf(2.0, chip.size.x * 0.04)))
 
 
 ## Frosted fades over the top and bottom of a column, so rows away from the middle recede.

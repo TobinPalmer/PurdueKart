@@ -133,9 +133,11 @@ func _run() -> void:
 	_check(first.get("caption") == "P1" and second.get("caption") == "P2", "the racer tabs read P1 and P2")
 	_check(not first.get("done") and not second.get("done"), "no racer tab is checked off before OK")
 	_check_focus(viewport, ui._overlay, "racer setup")
-	var pick := viewport.gui_get_focus_owner()
-	_check(pick is Garage.Pick and not str(pick.get("caption")).is_empty() and ui._menu_bar.visible
-		and ui._menu_bar.title.is_empty(), "racer setup names the focused pick once, under its art, not in the guide bar")
+	var pick := viewport.gui_get_focus_owner() as Garage.Pick
+	_check(pick != null and ui._menu_bar.visible and not pick.caption.is_empty() and ui._menu_bar.title == pick.caption,
+		"racer setup titles the guide bar with the focused pick, the one place its name shows")
+	if pick != null:
+		await _check_racer_title_follows_focus(ui, setup, pick, first)
 	var checked := 0
 	for column: Garage.Column in setup.get("_columns"):
 		for each: Garage.Pick in column.picks:
@@ -158,7 +160,8 @@ func _run() -> void:
 	_check(Rect2(Vector2.ZERO, tab.size).encloses(tab_check) and tab.label_box().end.x < tab_check.position.x
 		and MenuKit.Pen.text_width(MenuKit.Pen.font(800), tab.caption, tab.label_pixels) <= tab.label_box().size.x,
 		"Player 1's check sits inside their tab, right of the whole tag")
-	_check(ui._menu_bar.title.is_empty(), "Player 2's racer setup leaves the guide bar untitled too")
+	_check(ui._menu_bar.title == str(viewport.gui_get_focus_owner().get("caption")),
+		"Player 2's racer setup titles the guide bar with their focused pick, not \"%s\"" % ui._menu_bar.title)
 	_check_focus(viewport, ui._overlay, "player 2 racer setup")
 	ui._menu_bar.back_pressed.emit()
 	await process_frame
@@ -225,7 +228,7 @@ func _run() -> void:
 	await _check_retro_spectator_cue(viewport, ui)
 	_check_pixel_b()
 	await _check_retro_faces(viewport, ui)
-	_check_garage_names()
+	await _check_garage_art(ui)
 	await _check_garage_chevrons(ui)
 	_check_finish_opaque()
 	_check_finish_glide()
@@ -517,29 +520,63 @@ func _retro_faces(ui: CanvasLayer) -> Array[bool]:
 	return faces
 
 
-## Garage names letter in Nunito 800 at 18 px, and none shrinks or spills: a name too wide for
-## one line splits in two, and each line fits its box whole with its ink inside the caption box,
-## under the art.
-func _check_garage_names() -> void:
-	var font := MenuKit.Pen.font(800)
-	for category in RacerSelect.COLUMN_NAMES.size():
-		for id: int in RacerSelect._ids(category):
-			var pick := Garage.Pick.new()
-			pick.setup(RacerSelect._caption(category, id))
-			pick.size = Garage.PICK_SIZE
-			var box := pick.caption_box()
-			_check(pick.label_pixels == 18, "the garage letters \"%s\" at %d px, not 18" % [pick.caption, pick.label_pixels])
-			var lines := pick.caption_lines()
-			_check(lines.size() <= 2, "the garage name \"%s\" takes %d lines, not one or two" % [pick.caption, lines.size()])
-			for line: Array in lines:
-				var text: String = line[0]
-				var line_box: Rect2 = line[1]
-				var width := MenuKit.Pen.text_width(font, text, pick.label_pixels)
-				var ink := _label_ink(font, text, line_box, pick.label_pixels)
-				_check(width <= line_box.size.x and ink.x >= box.position.y and ink.y <= box.end.y,
-					"the garage name line \"%s\" fits whole at %d px: %.0f px wide in %.0f, ink rows %.1f..%.1f in %.0f..%.0f"
-					% [text, pick.label_pixels, width, line_box.size.x, ink.x, ink.y, box.position.y, box.end.y])
-			pick.free()
+## Garage picks carry no names, as in MK8D, where the guide bar names the focused pick: every
+## pick's art, in both skins, sits centred in its pick and stands at least 0.58 of the row pitch
+## tall, which leaves no room for a line of text under it. Each kind fills the art box: a portrait
+## or helmet as tall as it, a kart as long or as tall, and a paint chip nearly as tall.
+func _check_garage_art(ui: CanvasLayer) -> void:
+	ui._choose_players(1)
+	for quality: int in [Presentation.Quality.BALANCED, Presentation.Quality.RETRO]:
+		ui.set_graphics_quality(quality, {}, {}, false)
+		ui._show_drivers(0)
+		await process_frame
+		var setup: Control = ui._overlay.get_node("RacerSelect")
+		for column: Garage.Column in setup.get("_columns"):
+			for pick: Garage.Pick in column.picks:
+				var art := pick.art_bounds()
+				var box := pick.art_box()
+				var middle := pick.size * 0.5
+				var fills := box.size.y
+				if pick.kind == Garage.KART:
+					fills = minf(box.size.x / 2.6, box.size.y / 1.4) * 1.4
+				elif pick.kind == Garage.PAINT:
+					fills = box.size.y * 0.94
+				_check(pick.retro == (quality == Presentation.Quality.RETRO) and Rect2(Vector2.ZERO, pick.size).encloses(art)
+					and absf(art.get_center().x - middle.x) <= 3.0 and absf(art.get_center().y - middle.y) <= 4.0
+					and art.size.y >= Garage.PITCH * 0.58 and art.size.y >= fills - 1.0,
+					"the garage's %s art fills %s centred in its %s pick, at least %.0f px tall, with no name under it"
+					% [pick.caption, art, pick.size, maxf(Garage.PITCH * 0.58, fills - 1.0)])
+		ui.hide_pause()
+		await process_frame
+	ui.set_graphics_quality(Presentation.Quality.BALANCED, {}, {}, false)
+	await process_frame
+
+
+## The racer setup's guide bar title follows focus: to the next driver down the Driver column, to
+## the equipped kart and paint, and onto Player 1's tab, where it names their equipped driver.
+## Focus then returns to the first pick, which equips that driver again.
+func _check_racer_title_follows_focus(ui: CanvasLayer, setup: Control, pick: Garage.Pick, tab: Button) -> void:
+	var columns: Array = setup.get("_columns")
+	var drivers: Garage.Column = columns[Garage.DRIVER]
+	var other := drivers.picks[(pick.row + 1) % drivers.picks.size()]
+	other.grab_focus()
+	await process_frame
+	_check(ui._menu_bar.title == other.caption and other.caption != pick.caption,
+		"the racer setup's guide bar follows focus to %s, not \"%s\"" % [other.caption, ui._menu_bar.title])
+	for category: int in [Garage.KART, Garage.PAINT]:
+		var equipped: Garage.Pick = setup.call("_equipped", category)
+		equipped.grab_focus()
+		await process_frame
+		_check(ui._menu_bar.title == equipped.caption, "the racer setup's guide bar names the focused %s, %s, not \"%s\""
+			% [RacerSelect.COLUMN_NAMES[category], equipped.caption, ui._menu_bar.title])
+	tab.grab_focus()
+	await process_frame
+	_check(ui._menu_bar.title == other.caption, "with Player 1's tab focused the guide bar names their driver, %s, not \"%s\""
+		% [other.caption, ui._menu_bar.title])
+	pick.grab_focus()
+	await process_frame
+	_check(ui._menu_bar.title == pick.caption and ui._selected_drivers[0] == pick.id,
+		"the racer setup's guide bar names %s again once focus returns to them, not \"%s\"" % [pick.caption, ui._menu_bar.title])
 
 
 ## The garage frame marks more rows above and below with flat chevrons, each shape based on the
@@ -547,16 +584,14 @@ func _check_garage_names() -> void:
 ## 3 px past each base corner, under the down chevron at most 4 px deeper and under the up one
 ## sharing its tip; in Retro Arcade a yellow face of 32 x 9 in an outline of 40 x 12. At the
 ## pulse's peak the up chevron's outermost shape, soft edge and all, stays at least 3 px clear of
-## the ink of the name on the row above, on every row of every column in both skins, and the down
-## chevron ends at least 2 px short of the art on the row below: a driver's hair, outline and
-## all, or a paint chip.
+## the art on the row above, and the down chevron ends at least 2 px short of the art on the row
+## below, on every row of every column in both skins.
 func _check_garage_chevrons(ui: CanvasLayer) -> void:
 	ui._choose_players(1)
 	ui._show_drivers(0)
 	await process_frame
 	var setup: Control = ui._overlay.get_node("RacerSelect")
 	var highlight: Control = setup.get("_highlight")
-	var font := MenuKit.Pen.font(800)
 	var up_shapes := Garage.Highlight.chevron_shapes(false, -1.0)
 	var down_shapes := Garage.Highlight.chevron_shapes(false, 1.0)
 	var face := Garage.Highlight.CHEVRON
@@ -585,28 +620,17 @@ func _check_garage_chevrons(ui: CanvasLayer) -> void:
 			for row in range(1, column.picks.size()):
 				column.centre_on(row, false)
 				var above := column.picks[row - 1]
-				var top := (column.position + column.strip.position + above.position - highlight.position).y
-				var lowest := -INF
-				for line: Array in above.caption_lines():
-					lowest = maxf(lowest, top + _label_ink(font, line[0], line[1], above.label_pixels).y)
-				_check(tip - lowest >= 3.0, "the garage's up chevron%s reaches y %.1f, %.1f px under \"%s\" above, not 3"
+				var lowest := (column.position + column.strip.position + above.position - highlight.position).y
+				lowest += above.art_bounds().end.y
+				_check(tip - lowest >= 3.0, "the garage's up chevron%s reaches y %.1f, %.1f px under the art of %s above, not 3"
 					% [" in Retro Arcade" if snap else "", tip, tip - lowest, above.caption])
 			var reach := Garage.Highlight.chevron(frame, 1.0, Garage.Highlight.chevron_shapes(snap, 1.0)[0])[2].y + soft
 			for row in column.picks.size() - 1:
 				column.centre_on(row, false)
 				var below := column.picks[row + 1]
-				var art := 0.0
-				if below.portrait != null:
-					# The atlas keeps each silhouette GUTTER cell pixels inside its cell, and the outline
-					# reaches rim past it.
-					art = (below.portrait.position.y - below.portrait.rim
-						+ below.portrait.size.y * DriverPortraits.GUTTER / float(DriverPortraits.CELL))
-				elif below.kind == Garage.PAINT:
-					art = below.swatch_box().position.y
-				else:
-					continue
+				var art := below.art_bounds().position.y
 				art += (column.position + column.strip.position + below.position - highlight.position).y
-				_check(art - reach >= 2.0, "the garage's down chevron%s reaches y %.1f, %.1f px over the art of \"%s\" below, not 2"
+				_check(art - reach >= 2.0, "the garage's down chevron%s reaches y %.1f, %.1f px over the art of %s below, not 2"
 					% [" in Retro Arcade" if snap else "", reach, art - reach, below.caption])
 	setup.call("_centre_columns")
 	ui.hide_pause()
@@ -617,25 +641,6 @@ func _polygon_bounds(points: PackedVector2Array) -> Rect2:
 	for point in points:
 		bounds = bounds.expand(point)
 	return bounds
-
-
-## The top and bottom ink rows of text set by MenuKit.Pen.label without a rim: shrunk to fit the
-## box's width and centred on its height, from the glyph outlines.
-func _label_ink(font: Font, text: String, box: Rect2, pixels: int) -> Vector2:
-	var size := pixels
-	var width := MenuKit.Pen.text_width(font, text, pixels)
-	if width > box.size.x and width > 0.0:
-		size = maxi(9, floori(pixels * box.size.x / width))
-	var baseline := box.position.y + (box.size.y + font.get_ascent(size) - font.get_descent(size)) * 0.5
-	var server := TextServerManager.get_primary_interface()
-	var rid: RID = font.get_rids()[0]
-	var rows := Vector2(INF, -INF)
-	for index in text.length():
-		var glyph := server.font_get_glyph_index(rid, size, text.unicode_at(index), 0)
-		var outline: Dictionary = server.font_get_glyph_contours(rid, size, glyph)
-		for point: Vector3 in outline.get("points", PackedVector3Array()):
-			rows = Vector2(minf(rows.x, baseline + point.y), maxf(rows.y, baseline + point.y))
-	return rows
 
 
 ## The retro check is one mark at two sizes: a 2 px ink frame around a green face of 6 x 6 cells,
@@ -997,22 +1002,20 @@ func _check_driver_portraits(viewport: SubViewport, ui: CanvasLayer) -> void:
 	ui.hide_pause()
 
 
-## A garage driver's portrait fills its pick's portrait box, and its cut-off shoulders, outline and
-## all, end at least 2 px above the ink of the name under it. The atlas keeps each silhouette
-## GUTTER cell pixels inside its cell, and the outline reaches rim past it.
+## A garage driver's portrait fills its pick's portrait box: a square as tall as the art box,
+## centred in the pick.
 func _check_garage_portrait(pick: Garage.Pick) -> void:
 	var portrait := pick.portrait
 	if portrait == null:
 		_check(false, "the garage's %s pick has a portrait" % pick.caption)
 		return
 	var box := portrait.get_rect()
-	var shoulders := box.end.y + portrait.rim - box.size.y * DriverPortraits.GUTTER / float(DriverPortraits.CELL)
-	var letters := INF
-	for line: Array in pick.caption_lines():
-		letters = minf(letters, _label_ink(MenuKit.Pen.font(800), line[0], line[1], pick.label_pixels).x)
-	_check(box == pick.portrait_box() and box.position.y >= 0.0 and letters - shoulders >= 2.0,
-		"the garage portrait of %s fills %s over its name, shoulders %.1f px above the letters, not 2"
-		% [pick.caption, box, letters - shoulders])
+	var middle := pick.size * 0.5
+	_check(box == pick.portrait_box() and is_equal_approx(box.size.x, pick.art_box().size.y)
+		and is_equal_approx(box.size.x, box.size.y) and absf(box.get_center().x - middle.x) <= 0.5
+		and absf(box.get_center().y - middle.y) <= 0.5,
+		"the garage portrait of %s fills %s, a square as tall as the art box centred in its %s pick"
+		% [pick.caption, box, pick.size])
 
 
 ## The results rows on screen by the name they show.
