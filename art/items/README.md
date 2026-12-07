@@ -11,8 +11,9 @@ Some props differ from their counterparts on purpose. The mushrooms, bomb,
 and bullet have no faces. The bomb has no feet. The Track Hound is an
 original brass mechanical hound head on a bellows neck, and its lamp eyes
 are the only face on any prop. The Decoy Pennant is a see-through lavender
-pennant on a gold staff, not a creature. The winged shell uses generic
-feathered wings.
+pennant on a gold staff, and the Chalk Cloud is a cream canister puffing
+chalk dust. Neither is a creature. The winged shell uses generic feathered
+wings.
 
 Each prop is a single mesh about 1 m across at `ItemModel.mount` size 1.0.
 A part that moves on its own is a second mesh, such as the Track Hound's
@@ -33,11 +34,12 @@ finish in `racing/item_finish.gdshader`:
 Track Hound's jaw (`set_bite()` opens it, and it idles on the bite beat until
 something drives it), the winged shell's flapping wings, the bomb's fuse
 spark, the fireball halo, the white glints that twinkle on the gold props,
-and the Pit Kit ring. The star, fire flower, and ink squid get a stronger rim
-and glow of their own, so they read at a glance from the chase camera. The
-Decoy Pennant draws with `racing/item_ghost.gdshader`. Vertex alpha 1 marks
-its solid staff. The lower-alpha cloth lets the backdrop through, brightens
-at its silhouette, and waves at 3 Hz, swinging more toward the tail.
+and the Pit Kit ring. The star, fire flower, and Chalk Cloud canister get a
+stronger rim and glow of their own, so they read at a glance from the chase
+camera. The Decoy Pennant draws with `racing/item_ghost.gdshader`. Vertex
+alpha 1 marks its solid staff. The lower-alpha cloth lets the backdrop
+through, brightens at its silhouette, and waves at 3 Hz, swinging more toward
+the tail.
 
 To regenerate every GLB, run Blender 5.2 in the background from the project
 root. Pass `--only=` with comma-separated names to rebuild some props.

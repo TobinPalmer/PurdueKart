@@ -827,31 +827,73 @@ def bullet_bill():
     return lathe(profile, body_paint, 36).transformed(R('X', 90.0))
 
 
-def blooper():
-    """A cream squid: pointed mantle, two fins and eight curled arms with accent tips."""
-    cream = paint("#f8f6ee", GLOSS)
-    shade = paint("#e4e0d4", GLOSS)
-    accent = paint("#8f7cf2", GLOSS)
-    m = lathe([(0.0, -0.08), (0.15, -0.08), (0.205, -0.055), (0.238, 0.0), (0.25, 0.065), (0.245, 0.14),
-               (0.225, 0.215), (0.19, 0.29), (0.148, 0.355), (0.10, 0.415), (0.05, 0.46), (0.0, 0.48)], cream, 32)
-    fin_outline = rounded_polygon([(0.0, -0.10), (0.21, 0.03), (0.02, 0.17)], [0.02, 0.05, 0.03])
-    for side in (-1.0, 1.0):
-        fin = inflate(fin_outline, 0.018, 0.03, lambda p, key, a: blend(accent, cream, smooth(0.0, 0.8, a)),
-                      spacing=0.03, back=1.0)
-        if side < 0:
-            fin = fin.transformed(S(-1.0, 1.0, 1.0))
-        m.extend(fin.transformed(T(side * 0.16, 0.29, 0.0) @ R('Y', side * 12.0)))
-    m.extend(torus((0.0, -0.09, 0.0), 0.17, 0.05, shade, R('X', 90.0), 28, 10))
-    for k in range(8):
-        a = math.radians(22.5 + 45.0 * k)
-        out = Vector((math.sin(a), 0.0, math.cos(a)))
-        reach = 1.0 if k % 2 == 0 else 0.8
-        ctrl = [Vector((0.0, -0.10, 0.0)) + out * 0.10, Vector((0.0, -0.24 * reach, 0.0)) + out * 0.13,
-                Vector((0.0, -0.36 * reach, 0.0)) + out * 0.13, Vector((0.0, -0.44 * reach, 0.0)) + out * 0.19,
-                Vector((0.0, -0.41 * reach, 0.0)) + out * 0.26]
-        m.extend(tube(catmull(ctrl, 4), lambda u: 0.042 * (1.0 - u) + 0.016,
-                      lambda p, key, u: blend(cream, accent, smooth(0.6, 0.95, u)), sides=10, cap0=None, cap1=1.0))
-    return m
+CANISTER_NOZZLE_TILT = 35.0
+
+
+def _cloud_outline(circles, base, count=56):
+    """A cloud emblem outline: the union of circles (x, y, r) seen from the origin, cut flat at y = base."""
+    out = []
+    for i in range(count):
+        a = math.tau * i / count
+        d = (math.cos(a), math.sin(a))
+        reach = 0.0
+        for cx, cy, r in circles:
+            along = d[0] * cx + d[1] * cy
+            disc = along * along - (cx * cx + cy * cy) + r * r
+            if disc >= 0.0:
+                reach = max(reach, along + math.sqrt(disc))
+        if d[1] < -1e-6:
+            reach = min(reach, base / d[1])
+        out.append((d[0] * reach, d[1] * reach))
+    return out
+
+
+def chalk_canister():
+    """The Chalk Cloud: a stubby cream chalk-dust canister with a banded cap, a nozzle and a puff of chalk.
+
+    The nozzle leans toward +X, so the puff stands clear of the body beside the cap from the chase camera.
+    A dark cloud emblem on the front says what is inside. No creature features.
+    """
+    cream = paint("#d9d3c5", GLOSS)
+    cream_light = paint("#ece7da", GLOSS)
+    band = paint("#8d8676", GLOSS)
+    band_dark = paint("#6f695c", SATIN)
+    chalk = paint("#fbf9f3", SATIN)
+    chalk_shade = paint("#e3ded2", SATIN)
+    # Body: a squat barrel on a rounded foot, with a bottom band and a cap band under a low domed top.
+    profile = [(0.0, -0.33), (0.15, -0.33), (0.205, -0.325), (0.225, -0.31), (0.232, -0.29), (0.226, -0.27),
+               (0.236, -0.25), (0.244, -0.18), (0.246, -0.08), (0.244, 0.02), (0.236, 0.07), (0.226, 0.09),
+               (0.234, 0.105), (0.236, 0.13), (0.226, 0.15), (0.19, 0.168), (0.14, 0.18), (0.0, 0.185)]
+
+    def body_paint(p, key, a):
+        if p.y < -0.262 or (0.088 < p.y < 0.152 and math.hypot(p.x, p.z) > 0.2):
+            return band
+        return blend(cream, cream_light, smooth(-0.2, 0.05, p.y) * 0.6)
+
+    body = lathe(profile, body_paint, 36)
+    tree = body.bvh()
+    m = Mesh().extend(body)
+    cloud = _cloud_outline([(-0.068, -0.004, 0.044), (0.0, 0.022, 0.06), (0.07, -0.002, 0.042)], -0.04)
+    m.extend(decal(body, (0.0, -0.10, 0.0), (0.0, 0.0, 1.0), band_dark, outline=cloud, spacing=0.02, tree=tree))
+    # The nozzle: a collar on the cap, then a spout leaning toward +X with a flared mouth.
+    lean = R('Z', -CANISTER_NOZZLE_TILT)
+    m.extend(tube([(0.0, 0.165, 0.0), (0.0, 0.215, 0.0)], [0.07, 0.07], band, sides=20, cap0=None, cap1=0.0))
+    spout = [Vector((0.0, 0.2, 0.0)) + lean @ Vector((0.0, y, 0.0)) for y in (0.0, 0.05, 0.11, 0.15)]
+    m.extend(tube([tuple(p) for p in spout], [0.036, 0.034, 0.033, 0.046], band_dark, sides=14, cap0=None,
+                  cap1=0.0))
+    mouth = spout[-1]
+    up = (lean @ Vector((0.0, 1.0, 0.0))).normalized()
+    # The puff: overlapping chalk balls billowing out of the mouth, the biggest a little beyond it.
+    for along, side, depth, radius in ((0.07, 0.0, 0.0, 0.085), (0.12, 0.07, 0.02, 0.07), (0.14, -0.05, 0.0, 0.075),
+                                       (0.19, 0.02, -0.01, 0.08), (0.2, 0.09, 0.03, 0.055),
+                                       (0.09, -0.03, 0.06, 0.05)):
+        center = mouth + up * along + Vector((side, 0.0, depth))
+
+        def puff_paint(p, key, a, c=center, r=radius):
+            return blend(chalk_shade, chalk, smooth(-0.5, 0.6, (p.y - c.y) / r))
+
+        m.extend(ellipsoid(tuple(center), (radius, radius * 0.92, radius), puff_paint, 16, 8))
+    return m.transformed(T(-0.03, -0.08, 0.0))
 
 
 def lightning():
@@ -1241,7 +1283,7 @@ PROPS = {
     "banana": banana,
     "bob_omb": bob_omb,
     "bullet_bill": bullet_bill,
-    "blooper": blooper,
+    "chalk_canister": chalk_canister,
     "lightning": lightning,
     "star": star,
     "fire_flower": fire_flower,
