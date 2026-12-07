@@ -6,6 +6,7 @@ enum Quality { PERFORMANCE, BALANCED, HIGH, ULTRA, KYLE, RETRO }
 
 const RETRO_SHADER := preload("res://race_day/retro_arcade.gdshader")
 const RetroRayContacts := preload("res://race_day/retro_ray_contacts.gd")
+const SpeedLines := preload("res://racing/speed_lines.gd")
 
 const PIXEL_VIEW_SIZE := Vector2(640, 360)
 
@@ -488,38 +489,110 @@ func _apply_world_quality(split: bool) -> void:
 			not full_effect_buffers, 0.5, 4, 40.0 if ultra else 50.0, 160.0 if ultra else 300.0)
 
 
+# Chase rig sizes are in course metres before WORLD_SCALE. The rig holds a fixed
+# distance behind the kart and smooths yaw, height and lens, so the kart keeps the
+# same size near the bottom of the view at any speed.
+const CHASE_DISTANCE := 5.55
+const CHASE_HEIGHT := 2.25
+const CHASE_FOV := 50.0
+const CHASE_PACE_FOV := 5.0
+# Split panes are wide, so their lens is narrower and the rig sits farther back and lower.
+const CHASE_SPLIT_DISTANCE := 6.4
+const CHASE_SPLIT_HEIGHT := 1.95
+const CHASE_SPLIT_LENS := 0.65
+# The kart's rear tyres sit this far down the half-view below the centre (88% of the height).
+const CHASE_BASE_LINE := 0.76
+const CHASE_BASE_SETBACK := 0.8
+const TUNNEL_DISTANCE := 2.35
+const TUNNEL_HEIGHT := 2.95
+# The short tunnel rig needs a wide lens, in split panes too, to keep the whole kart in view.
+const TUNNEL_FOV := 74.0
+# Up close the rear bumper sits well behind the tyres, so the tunnel frames a higher base line.
+const TUNNEL_BASE_LINE := 0.6
+const FINISH_ORBIT_TIME := 1.6
+
+
 func follow(camera: Camera3D, kart_position: Vector3, heading: float, speed: float,
-		boost_time: float, drifting: bool, delta: float, collision_mask: int, rear_view := false, tunnel_weight := 0.0) -> void:
-	var forward := Vector3(sin(heading), 0.0, cos(heading))
-	if rear_view:
-		forward = -forward
-	var pace := clampf(absf(speed) / 39.0, 0.0, 1.0)
-	var boost := clampf(boost_time * 5.0, 0.0, 1.0)
-	var distance := lerpf(6.4 + pace * 0.5 + boost, 2.35, tunnel_weight) * CourseRoute.WORLD_SCALE
-	var height := lerpf(3.18 + pace * 0.20, 2.95, tunnel_weight) * CourseRoute.WORLD_SCALE
-	var target := kart_position - forward * distance + Vector3.UP * height
-	var ahead_of_kart := (camera.global_position - kart_position).dot(forward) > 0.0
-	var snap := delta >= 0.5 or camera.global_position.distance_squared_to(target) > 235.0
-	snap = snap or (is_zero_approx(tunnel_weight) and ahead_of_kart)
-	var blend := 1.0 if snap else 1.0 - exp(-lerpf(11.0, 31.0, tunnel_weight) * delta)
+		boost_time: float, drifting: bool, delta: float, collision_mask: int, rear_view := false,
+		tunnel_weight := 0.0, split := false, finished := false) -> void:
+	var rig: Dictionary = camera.get_meta(&"chase_rig", {})
+	var anchor: Vector3 = rig.get(&"anchor", kart_position)
+	var snap := delta >= 0.5 or rig.is_empty() or anchor.distance_squared_to(kart_position) > 235.0
+	var step := INF if snap else delta
+	# Estimate the travel direction from motion so LAN guests get the same drift framing.
+	var travel: float = rig.get(&"travel", heading)
+	var moved := Vector2(kart_position.x - anchor.x, kart_position.z - anchor.z)
+	var direction := atan2(moved.x, moved.y)
+	if snap or moved.length_squared() < 0.0004 or absf(angle_difference(heading, direction)) > 1.0:
+		direction = heading
+	travel = lerp_angle(travel, direction, _approach(14.0, step))
+	var drift_look := lerpf(rig.get(&"drift", 0.0), 1.0 if drifting and not rear_view else 0.0, _approach(4.0, step))
+	var target_yaw := lerp_angle(heading, travel, 0.6 * drift_look) + (PI if rear_view else 0.0)
+	var yaw := lerp_angle(rig.get(&"yaw", target_yaw), target_yaw, _approach(lerpf(8.5, 31.0, tunnel_weight), step))
+	var pace := lerpf(rig.get(&"pace", 0.0), clampf(absf(speed) / 39.0, 0.0, 1.0), _approach(3.0, step))
+	# Kick the lens on ignition, harder for longer boosts, and let it settle after the boost.
+	var peak: float = rig.get(&"peak", 0.0)
+	if boost_time > float(rig.get(&"boost", 0.0)) + 0.05 or (snap and boost_time > 0.0):
+		peak = boost_time
+	var kick_target := lerpf(5.0, 9.0, clampf((peak - 0.46) / 1.44, 0.0, 1.0)) if boost_time > 0.0 else 0.0
+	var kick: float = rig.get(&"kick", 0.0)
+	kick = lerpf(kick, kick_target, _approach(16.0 if kick_target > kick else 2.9, step))
+	var orbit_time: float = rig.get(&"orbit_time", 0.0) + minf(delta, 0.1) if finished else 0.0
+	var settle := clampf(orbit_time / FINISH_ORBIT_TIME, 0.0, 1.0)
+	settle = settle * settle * (3.0 - 2.0 * settle)
+	var look_yaw := yaw + PI * settle
+	var look := Vector3(sin(look_yaw), 0.0, cos(look_yaw))
+	var distance := lerpf((CHASE_SPLIT_DISTANCE if split else CHASE_DISTANCE) * lerpf(1.0, 0.8, settle)
+		+ 0.35 * kick / 9.0, TUNNEL_DISTANCE, tunnel_weight) * CourseRoute.WORLD_SCALE
+	var height := lerpf((CHASE_SPLIT_HEIGHT if split else CHASE_HEIGHT) * lerpf(1.0, 0.75, settle),
+		TUNNEL_HEIGHT, tunnel_weight) * CourseRoute.WORLD_SCALE
+	# Carry the short rig with the kart through the grade so height damping cannot
+	# leave it above the descending road and outside the tunnel mouth.
+	var rig_y: float = rig.get(&"y", kart_position.y + height) + (kart_position.y - anchor.y) * tunnel_weight
+	rig_y = lerpf(rig_y, kart_position.y + height, _approach(lerpf(9.0, 31.0, tunnel_weight), step))
+	var candidate := Vector3(kart_position.x, rig_y, kart_position.z) - look * distance
 	var pivot := kart_position + Vector3.UP * (lerpf(1.5, 2.0, tunnel_weight) * CourseRoute.WORLD_SCALE)
-	var previous_anchor: Vector3 = camera.get_meta(&"chase_anchor", kart_position)
-	camera.set_meta(&"chase_anchor", kart_position)
-	# Carry the short rig with the kart through the grade. Otherwise position
-	# damping leaves it above the descending road and outside the tunnel mouth.
-	var carried := camera.global_position + (kart_position - previous_anchor) * tunnel_weight
-	var candidate := carried.lerp(target, blend)
-	# Sweep the smoothed position so camera lag cannot carry the view through a wall.
+	# Sweep from above the kart so the rig cannot pass through a wall or ceiling.
 	_camera_query.transform.origin = pivot
 	_camera_query.motion = candidate - pivot
 	_camera_query.collision_mask = collision_mask
 	var hit := camera.get_world_3d().direct_space_state.cast_motion(_camera_query)
 	camera.global_position = pivot + _camera_query.motion * hit[0] if not hit.is_empty() else candidate
-	var aim_height := lerpf(1.50, 0.70, tunnel_weight)
-	var aim_distance := lerpf(6.0 + pace * 2.1, 1.65, tunnel_weight)
-	var aim := kart_position + (Vector3.UP * aim_height + forward * aim_distance) * CourseRoute.WORLD_SCALE
-	var lateral := (camera.global_position - target).dot(forward.cross(Vector3.UP))
-	var bank := clampf(lateral * (0.024 if drifting else 0.009), -0.045, 0.045)
-	camera.look_at(aim, Vector3.UP.rotated(forward, bank))
-	camera.fov = lerpf(camera.fov, 63.0 + pace * 11.0 + boost * 7.0 + tunnel_weight * 9.0,
-		1.0 if snap else 1.0 - exp(-6.0 * delta))
+	var lens := lerpf(CHASE_FOV + CHASE_PACE_FOV * pace * (1.0 - settle), TUNNEL_FOV + CHASE_PACE_FOV * pace,
+		tunnel_weight)
+	var narrow := lerpf(CHASE_SPLIT_LENS, 1.0, tunnel_weight) if split else 1.0
+	var fov := _chase_lens(lens + kick, narrow)
+	camera.fov = fov
+	# Speed lines race out to the view edges while the boost kick holds the lens open.
+	var lines := camera.get_node_or_null(^"SpeedLines") as SpeedLines
+	if lines == null:
+		lines = SpeedLines.new()
+		camera.add_child(lines)
+	lines.set_strength(0.0 if rear_view else clampf(kick / 5.0, 0.0, 1.0) * (1.0 - settle))
+	# Pitch so the rear tyres land on the base line whatever the lens and height. Only
+	# half the boost kick is framed out, so the kart still drops back into the view.
+	var framed := tan(deg_to_rad(_chase_lens(lens + kick * 0.5, narrow)) * 0.5)
+	var to_kart := kart_position - camera.global_position
+	var flat := Vector3(to_kart.x, 0.0, to_kart.z)
+	flat = flat.normalized() if flat.length_squared() > 0.01 else look
+	var base := kart_position - flat * CHASE_BASE_SETBACK - camera.global_position
+	var pitch := atan2(-base.y, Vector2(base.x, base.z).length()) \
+		- atan(lerpf(CHASE_BASE_LINE, TUNNEL_BASE_LINE, tunnel_weight) * framed)
+	var aim := flat * cos(pitch) + Vector3.DOWN * sin(pitch)
+	# Roll a little into sustained turns, more while drifting.
+	var bank_target := clampf(-angle_difference(yaw, target_yaw) * (0.25 if drifting else 0.1), -0.05, 0.05)
+	var bank := lerpf(rig.get(&"bank", 0.0), bank_target, _approach(10.0, step))
+	camera.look_at(camera.global_position + aim, Vector3.UP.rotated(look, bank))
+	camera.set_meta(&"chase_rig", {&"anchor": kart_position, &"travel": travel, &"drift": drift_look,
+		&"yaw": yaw, &"pace": pace, &"peak": peak if boost_time > 0.0 else 0.0, &"boost": boost_time,
+		&"kick": kick, &"orbit_time": orbit_time, &"y": rig_y, &"bank": bank})
+
+
+# Fraction of the remaining gap closed this frame; an infinite step snaps.
+func _approach(rate: float, step: float) -> float:
+	return 1.0 - exp(-rate * step)
+
+
+# Narrow (or keep, at 1.0) a vertical lens by scaling its half-angle tangent.
+func _chase_lens(fov: float, narrow: float) -> float:
+	return rad_to_deg(2.0 * atan(tan(deg_to_rad(fov) * 0.5) * narrow))

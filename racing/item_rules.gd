@@ -5,6 +5,9 @@ const Field = preload("res://racing/item_field.gd")
 const ROLE = Catalog.Role
 const KIND = Field.Kind
 const SOOT_EARLIEST_USE := 10.0
+## A forward toss lands this far ahead of where the thrower will be at touchdown.
+const LOB_LEAD := 13.0
+const LOB_MAX_REACH := 32.0
 
 const PROJECTILES := {
 	ROLE.TRAP: KIND.TRAP,
@@ -20,6 +23,12 @@ const PROJECTILES := {
 
 static func causes_spinout(kind: int) -> bool:
 	return kind in [KIND.TRAP, KIND.RICOCHET, KIND.FORWARD_SEEKER, KIND.LEADER_SEEKER]
+
+
+# Hits that throw the struck kart into an airborne tumble. The tumble is visual only.
+static func causes_launch(kind: int) -> bool:
+	return kind in [KIND.STRAIGHT, KIND.RICOCHET, KIND.FORWARD_SEEKER, KIND.LEADER_SEEKER, KIND.TIMED_BLAST,
+		KIND.RADIUS_SWEEP, KIND.RETURN_DISC]
 
 
 static func protects_on_release(item: String, charges: int) -> bool:
@@ -46,7 +55,8 @@ static func release(field: Node3D, karts: Array, slot: int, on_hit: Callable, re
 		var at: Vector3 = kart.global_position
 		var lob := kind == KIND.TRAP and throw_banana and not rearward
 		if kind in [KIND.TRAP, KIND.TIMED_BLAST]:
-			at = field.clamp_release_point(at, at + forward * (7.0 if lob else -2.1))
+			var reach := clampf(maxf(kart.speed, 0.0) * Field.TRAP_LOB_TIME + LOB_LEAD, LOB_LEAD, LOB_MAX_REACH)
+			at = field.clamp_release_point(at, at + forward * (reach if lob else -2.1))
 			if kart._airborne() or lob:
 				var surface: Vector4 = kart._track_projection(at, kart.progress)
 				var lateral := Vector3(at.x - surface.x, 0.0, at.z - surface.z)

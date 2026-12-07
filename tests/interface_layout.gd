@@ -86,9 +86,15 @@ func _run() -> void:
 			for player in players:
 				var cell := Rect2(Vector2(0, player) * cell_size, cell_size)
 				var fields := ui._hud[player]
-				for control: Control in [fields.place.get_parent(), fields.time.get_parent(), fields.item.panel,
-						fields.reserve.panel, fields.speed.get_parent(), ui._minimaps[player]]:
-					_check(cell.encloses(_bounds(control)), "player %d HUD lies outside its %s viewport" % [player + 1, resolution])
+				for control: Control in [fields.place, fields.time, fields.item, fields.reserve, fields.strip,
+						fields.lane_panel, fields.shell_alert, ui._minimaps[player]]:
+					_check(cell.grow(0.5).encloses(_bounds(control)),
+						"player %d HUD %s lies outside its %s viewport" % [player + 1, control.get_class(), resolution])
+				var corner_widgets: Array[Control] = [fields.item, fields.strip, fields.place, ui._minimaps[player]]
+				for index in corner_widgets.size():
+					for other in range(index + 1, corner_widgets.size()):
+						_check(not _bounds(corner_widgets[index]).intersects(_bounds(corner_widgets[other])),
+							"player %d HUD corners overlap at %s" % [player + 1, resolution])
 		ui.show_pause()
 		_check_focus(viewport, ui._overlay, "pause")
 		ui._show_handling(true)
@@ -131,16 +137,16 @@ func _check_retro_skin(viewport: SubViewport, ui: CanvasLayer) -> void:
 
 	ui.show_race(2)
 	for fields in ui._hud:
-		ui._update_item_slot(fields.item, "Turbo Trio", 3)
-		_check(fields.item.icon.texture.atlas.resource_path.ends_with("/retro-item-icons.png"),
+		ui._update_items(fields, "Turbo Trio", 3, 0.0, "")
+		_check(fields.item.texture.atlas.resource_path.ends_with("/retro-item-icons.png"),
 			"Both drivers have pixel item icons")
-		_check(fields.item.panel.get_theme_stylebox("panel") is Interface.RetroSurface,
-			"Both drivers have retro item bezels")
+		_check(fields.item.retro and fields.place.retro and fields.strip.retro, "Both drivers have retro HUD frames")
 	ui.set_graphics_quality(Presentation.Quality.BALANCED, {}, {}, false)
 	for fields in ui._hud:
-		_check(fields.item.icon.texture.atlas.resource_path.ends_with("/campus-item-icons.png"),
+		_check(fields.item.texture.atlas.resource_path.ends_with("/campus-item-icons.png"),
 			"Returning to a standard preset updates equipped item art")
-		_check(fields.item.count.text == "×3", "Preset changes preserve live HUD state")
+		_check(not fields.item.retro and fields.item.item == "Turbo Trio" and fields.item.charges == 3,
+			"Preset changes preserve live HUD state")
 
 
 func _joypad_press(viewport: SubViewport, button: JoyButton) -> void:
