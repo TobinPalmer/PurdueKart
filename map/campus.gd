@@ -61,6 +61,7 @@ const CONTEXT_REACH := 8.0
 const VERGE_CELL := 24.0
 const VERGE_REACH := 12.0
 const STONE_COLORS := [Color("#d9c3a3"), Color("#c8b293"), Color("#bcb6a4")]
+const START_LAMP_COLUMNS := 3
 
 var titles: Array[String] = CourseCatalog.titles()
 var route := PackedVector3Array()
@@ -73,6 +74,7 @@ var course_banks := PackedFloat32Array()
 var lane_boosts := {}
 var crossing_sample := 0
 var dynamic_sample := -1
+var start_light_stage := 0
 var _course_data := {}
 var _dressing_blocked := PackedVector3Array()
 ## Batched trackside props, built after the landscape on dressed courses.
@@ -102,6 +104,8 @@ var _verge_cells: Dictionary[Vector2i, PackedInt32Array] = {}
 var _every_building := PackedInt32Array()
 var _every_road := PackedInt32Array()
 var _race_shells: Dictionary[int, Array] = {}
+var _start_lamps: Array[MeshInstance3D] = []
+var _start_lamp_finishes: Array[Material] = []
 
 
 static func is_course_selectable(index: int) -> bool:
@@ -1787,7 +1791,6 @@ func _track_markings(course_index: int) -> void:
 	_finish_stripe(first)
 	var steel := _material("Gantry graphite", Color("#204e54") if union else Color("#332a24"))
 	var metal := _material("Gantry trim", Color("#c09765") if union else Color("#b78b43"))
-	var light := _material("Gantry amber", Color("#f4b84d"), 0.25)
 	for edge: float in [-1.0, 1.0]:
 		var foot := start + side * (edge * 5.15)
 		_block_dressing(foot, 1.0)
@@ -1806,9 +1809,72 @@ func _track_markings(course_index: int) -> void:
 		for i in range(3):
 			var detail := _oriented_box(face + side * (sign_value * (4.06 + i * 0.27)), Vector3(0.13, 0.38, 0.05), metal, heading)
 			detail.rotate_object_local(Vector3.FORWARD, -0.39)
-	for i in range(5):
-		_oriented_box(start + side * ((i - 2) * 0.48) + Vector3.UP * 3.98, Vector3(0.28, 0.23, 0.53), steel, heading)
-		_oriented_box(start + side * ((i - 2) * 0.48) + Vector3.UP * 3.98 - forward * 0.29, Vector3(0.16, 0.11, 0.025), light, heading)
+	_build_start_lights(start, forward, side, heading, steel, metal)
+
+
+## Lights the start gantry for the countdown: 0 dark, 1-3 the red columns from the
+## driver's left, 4 all green.
+func set_start_lights(stage: int) -> void:
+	start_light_stage = clampi(stage, 0, START_LAMP_COLUMNS + 1)
+	for column in _start_lamps.size():
+		var lamp := _start_lamps[column]
+		if not is_instance_valid(lamp):
+			continue
+		var finish := 0
+		if start_light_stage > START_LAMP_COLUMNS:
+			finish = 2
+		elif column < start_light_stage:
+			finish = 1
+		lamp.material_override = _start_lamp_finishes[finish]
+
+
+func _build_start_lights(start: Vector3, forward: Vector3, side: Vector3, heading: float,
+		steel: Material, metal: Material) -> void:
+	# Three lamp columns hang under the sign and repeat down both legs for the front
+	# of the grid. Each column is one mesh, so set_start_lights only swaps finishes.
+	_start_lamps.clear()
+	start_light_stage = 0
+	_start_lamp_finishes = [
+		_material("Start lamp dark", Color("#2a1a17")),
+		_material("Start lamp red", Color("#ff1c10"), 2.4),
+		_material("Start lamp green", Color("#24ff3a"), 2.2),
+	]
+	_oriented_box(start + Vector3.UP * 3.86, Vector3(3.3, 0.5, 0.34), steel, heading)
+	var bezels := _surface()
+	var lenses: Array[SurfaceTool] = []
+	for column in START_LAMP_COLUMNS:
+		lenses.append(_surface())
+		var across := side * ((column - 1) * 1.05)
+		for height: float in [3.985, 3.735]:
+			_start_lamp(lenses[column], bezels, start + across + Vector3.UP * height - forward * 0.18,
+				forward, side, 0.1)
+	for edge: float in [-1.0, 1.0]:
+		var face := start + side * (edge * 5.15) - forward * 0.25
+		_oriented_box(face + Vector3.UP * 2.55 - forward * 0.05, Vector3(0.36, 1.06, 0.1), steel, heading)
+		for column in START_LAMP_COLUMNS:
+			_start_lamp(lenses[column], bezels, face + Vector3.UP * (2.2 + column * 0.35) - forward * 0.11,
+				forward, side, 0.12)
+	var rims := _mesh_node(bezels.commit(), metal)
+	rims.name = "Start lamp bezels"
+	rims.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for column in START_LAMP_COLUMNS:
+		var lamp := _mesh_node(lenses[column].commit(), _start_lamp_finishes[0])
+		lamp.name = "Start lamp %d" % (column + 1)
+		lamp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_start_lamps.append(lamp)
+
+
+func _start_lamp(lens: SurfaceTool, bezel: SurfaceTool, centre: Vector3, forward: Vector3, side: Vector3,
+		radius: float) -> void:
+	# A lens disc facing the grid, ringed by a bezel set just behind it.
+	var normal := -forward
+	var rim := centre + forward * 0.005
+	for k in 12:
+		var a := side * cos(TAU * k / 12.0) + Vector3.UP * sin(TAU * k / 12.0)
+		var b := side * cos(TAU * (k + 1) / 12.0) + Vector3.UP * sin(TAU * (k + 1) / 12.0)
+		_triangle(lens, centre, centre + b * radius, centre + a * radius, normal)
+		_triangle(bezel, rim + a * radius * 0.9, rim + b * radius * 0.9, rim + b * (radius + 0.03), normal)
+		_triangle(bezel, rim + a * radius * 0.9, rim + b * (radius + 0.03), rim + a * (radius + 0.03), normal)
 
 
 func _finish_stripe(first: int) -> void:
