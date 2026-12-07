@@ -298,15 +298,26 @@ func show_item(item: String, charges := 1, orbit_anchor: Node3D = null, trail_an
 				ItemModel.mount(_model, role, Vector3.ZERO, ORBIT_SIZE)
 		# The model turns to face back (rotation.y is PI), so its -x points out along the carry arm.
 		elif count == 1:
-			ItemModel.mount(_model, hand_role, Vector3(-HAND_OUT, HAND_LIFT, 0.0), HAND_SIZE)
+			_cast_shadow(ItemModel.mount(_model, hand_role, Vector3(-HAND_OUT, HAND_LIFT, 0.0), HAND_SIZE))
 		else:
 			for i in count:
 				var offset := float(i) - float(count - 1) * 0.5
-				ItemModel.mount(_model, role, Vector3(offset * 0.29 - HAND_OUT, HAND_LIFT + absf(offset) * 0.15,
-					-absf(offset) * 0.17), STACK_SIZE)
+				_cast_shadow(ItemModel.mount(_model, role, Vector3(offset * 0.29 - HAND_OUT,
+					HAND_LIFT + absf(offset) * 0.15, -absf(offset) * 0.17), STACK_SIZE))
 		if new_item:
 			_add_pickup_gleam(_model.get_child(0) as Node3D)
 		_pose_model(0.0)
+
+
+## A prop in the hand casts a real shadow onto the driver, the kart and the road, which seats it in the scene.
+## Only its solid parts do: flares stay out, and the ghost's blended, see-through finish keeps it out of the
+## shadow pass on its own.
+## Props elsewhere (orbits, trails, thrown) keep their own contact shadows or none.
+static func _cast_shadow(model: Node3D) -> void:
+	for child in model.get_children():
+		var part := child as MeshInstance3D
+		if part != null and part.name != &"Spark" and part.name != &"Halo":
+			part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 
 
 func _add_pickup_gleam(prop: Node3D) -> void:
