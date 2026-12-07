@@ -9,11 +9,12 @@ const ICON_SIZE := 96
 const COLUMNS := 7
 const STACK_CELLS := {"Turbo Trio": 21, "Marker Trio": 22, "Bank Trio": 23, "Finder Trio": 24}
 const PICKUP_TIME := 0.36
-## A single prop is about the size of the driver's head. It sits low in the raised hand, at the helmet's
-## side rather than on top of it, pushed out along the carry arm so the bigger prop clears the head.
-const HAND_SIZE := 0.75
-const HAND_LIFT := 0.06
-const HAND_OUT := 0.16
+## A single prop is a little narrower than the driver's head, about 0.7 to 0.9 of its width. It rides up in the
+## raised hand beside the helmet, lifted along the hand's up axis and only just out along the carry arm, so it
+## neither hides the face from the side nor sits over the head from behind.
+const HAND_SIZE := 0.50
+const HAND_LIFT := 0.10
+const HAND_OUT := 0.05
 const STACK_SIZE := 0.50
 ## Stacked charges circle the kart at bumper height, on an ellipse wide enough to clear the wheels and the nose.
 const ORBIT_SIZE := 0.70
@@ -21,8 +22,32 @@ const ORBIT_HEIGHT := 0.45
 const ORBIT_RADIUS := Vector2(1.66, 2.10)
 ## A newly granted item stays out of the hand while the HUD reel rolls, so the prop lands with the slot.
 const REVEAL_TIME: float = RaceHud.ItemRing.SPIN_TIME
+## A Track Hound grows a potted plant on the front bumper for its whole run. It bites at once and then every
+## BITE_EVERY seconds, as item_rules.gd sets plant_time and plant_bite_cooldown, lunging about PLANT_LUNGE
+## metres forward over the bumper within 0.2 s. It pivots on its pot, which sits on the nose at PLANT_SEAT.
+const PLANT_TIME := 3.0
+const BITE_EVERY := 0.85
+const PLANT_SIZE := 0.92
+const PLANT_SEAT := Vector3(0.0, 0.50, 1.28)
+const PLANT_LUNGE := 0.4
+## The plant's own clock runs ahead of the kart's plant_time by at most this much, so it stops with the race.
+const PLANT_LEAD := 0.06
+## A Decoy Pennant's ghost flies from the user's hand to the rival it robs, hovers there in a puff of wisps,
+## and carries the item back, tucking into the hand just as the HUD reel lands on it.
+const GHOST_SIZE := 1.0
+const GHOST_OUT := 0.42
+const GHOST_HOVER := 0.18
+const GHOST_TUCK := 0.12
+const GHOST_BACK: float = REVEAL_TIME - GHOST_OUT - GHOST_HOVER - GHOST_TUCK
+const WISP_SHADER := preload("res://racing/rocket_smoke.gdshader")
+## The user turns see-through (alpha 0.35) for the steal's 2 s guard (item_rules.gd ROLE.STEAL).
+const HAUNT_TIME := 2.0
+const HAUNT_FADE := 0.65
 static var _icons: Dictionary = {}
 static var _gleam_mesh: BoxMesh
+static var _wisp_quad: QuadMesh
+## Every carried prop in the scene, so a ghost can find the rival who just lost the item it stole.
+static var _carriers: Array = []
 
 var _item := ""
 var _model_count := 0
@@ -41,6 +66,33 @@ var _granted_charges := 0
 var _granted_reserve := ""
 var _granted_use_time := 0.0
 var _reveal_left := 0.0
+## The item this driver last lost, and the physics frame it went.
+var _lost_item := ""
+var _lost_frame := -1
+var _plant: Node3D
+var _plant_age := 0.0
+## The age the kart's plant_time last gave.
+var _plant_target := 0.0
+## Seconds into a plant's early exit; below zero while it runs.
+var _plant_end := -1.0
+var _ghost: Node3D
+var _ghost_trail: CPUParticles3D
+## Seconds into the ghost's flight; below zero when there is none.
+var _steal_age := -1.0
+var _steal_frame := -1
+var _stolen := ""
+## The robbed rival's body, while the ghost looks for it (_victim_search frames) and after it is found.
+var _victim: Node3D
+var _victim_search := 0
+var _victim_found := false
+var _victim_at := Vector3.ZERO
+var _burst_done := false
+## The user's meshes the guard turns see-through, and their own transparency while it is laid on.
+var _haunt_parts: Array = []
+var _haunt_own := PackedFloat32Array()
+var _haunt_applied := false
+## Seconds into the user's see-through guard; below zero when there is none.
+var _haunt_age := -1.0
 
 static func icon_for(role: ItemCatalog.Role, item := "") -> AtlasTexture:
 	if role == ItemCatalog.Role.NONE:
@@ -60,11 +112,38 @@ func _ready() -> void:
 	set_process(false)
 
 
+func _enter_tree() -> void:
+	_carriers.append(self)
+
+
+func _exit_tree() -> void:
+	_carriers.erase(self)
+	if is_instance_valid(_plant):
+		_plant.queue_free()
+	if is_instance_valid(_ghost):
+		_ghost.queue_free()
+	_end_haunt()
+
+
 func _process(delta: float) -> void:
 	_reveal_left = maxf(0.0, _reveal_left - delta)
+	_animate_plant(delta)
+	_animate_ghost(delta)
+	if _haunt_age >= 0.0:
+		_haunt_age += delta
+		if _haunt_age >= HAUNT_TIME:
+			_end_haunt()
 	if not is_instance_valid(_model):
-		set_process(_reveal_left > 0.0)
+		set_process(_busy())
 		return
+	_pose_model(delta)
+
+
+func _busy() -> bool:
+	return _reveal_left > 0.0 or is_instance_valid(_plant) or _steal_age >= 0.0 or _haunt_age >= 0.0
+
+
+func _pose_model(delta: float) -> void:
 	_pose_time += delta
 	# A quick overshoot on equip gives way to a small sway in the driver's hand.
 	var entry := minf(_pose_time / 0.30, 1.0)
@@ -111,13 +190,26 @@ func _process(delta: float) -> void:
 ## the reel lands. The reserve stepping forward slides into the slot without a reel and shows at once. Using
 ## or trailing the item mid-reel snaps the reel, so the prop appears then. A LAN guest sees the same edges in
 ## its snapshots. hidden keeps the prop away (finished, autopilot) without losing track of the reel.
+## Returns true on the frame a Decoy Pennant steal lands, when the ghost sets off for the robbed rival.
 func carry(item: String, charges: int, reserve: String, use_time: float, hidden := false,
-		orbit_anchor: Node3D = null, trail_anchor: Node3D = null) -> void:
+		orbit_anchor: Node3D = null, trail_anchor: Node3D = null) -> bool:
+	var stole := false
 	if item != _granted:
 		var promoted := item == _granted_reserve and reserve != _granted_reserve
 		_reveal_left = 0.0 if item.is_empty() or promoted else REVEAL_TIME
-	elif charges < _granted_charges or use_time > _granted_use_time:
-		_reveal_left = 0.0
+		if not _granted.is_empty():
+			_lost_item = _granted
+			_lost_frame = Engine.get_physics_frames()
+		# A steal swaps the pennant for the rival's item in one step; spending it otherwise leaves nothing or
+		# promotes the reserve.
+		stole = ItemCatalog.get_role(_granted) == ItemCatalog.Role.STEAL and not item.is_empty() and not promoted
+	else:
+		if charges < _granted_charges or use_time > _granted_use_time:
+			_reveal_left = 0.0
+		# A reserve of the same name stepping into the slot still means the item in hand went.
+		if not item.is_empty() and reserve != _granted_reserve and _granted_reserve == item:
+			_lost_item = item
+			_lost_frame = Engine.get_physics_frames()
 	if trail_anchor != null:
 		_reveal_left = 0.0
 	_granted = item
@@ -127,6 +219,9 @@ func carry(item: String, charges: int, reserve: String, use_time: float, hidden 
 	if _reveal_left > 0.0:
 		set_process(true)
 	show_item("" if hidden or _reveal_left > 0.0 else item, charges, orbit_anchor, trail_anchor)
+	if stole:
+		_launch_ghost(item)
+	return stole
 
 
 ## True while a newly granted item waits for the HUD reel to land.
@@ -144,7 +239,7 @@ func show_item(item: String, charges := 1, orbit_anchor: Node3D = null, trail_an
 	_trail_anchor = trail_anchor
 	if item == _item and count == _model_count and trail_role == _trail_role:
 		if trail_anchor != null:
-			_process(0.0)
+			_pose_model(0.0)
 		return
 	var new_item := item != _item
 	_item = item
@@ -156,7 +251,7 @@ func show_item(item: String, charges := 1, orbit_anchor: Node3D = null, trail_an
 		_model = null
 		_gleam = null
 	visible = role != ItemCatalog.Role.NONE
-	set_process(visible or _reveal_left > 0.0)
+	set_process(visible or _busy())
 	if visible:
 		_pose_time = 0.0
 		if new_item:
@@ -181,7 +276,7 @@ func show_item(item: String, charges := 1, orbit_anchor: Node3D = null, trail_an
 					-absf(offset) * 0.17), STACK_SIZE)
 		if new_item:
 			_add_pickup_gleam(_model.get_child(0) as Node3D)
-		_process(0.0)
+		_pose_model(0.0)
 
 
 func _add_pickup_gleam(prop: Node3D) -> void:
@@ -200,3 +295,308 @@ func _add_pickup_gleam(prop: Node3D) -> void:
 		spark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		spark.rotation.z = (float(i) + 0.25) * TAU / 5.0
 		_gleam.add_child(spark)
+
+
+## Keeps the Track Hound's plant on the front bumper in step with the kart's plant_time. The plant grows out of
+## its pot when the time starts, bites on the item rules' beat, and sinks back as the time runs out, or within
+## 0.15 s when it is cut short (time_left 0: the race ends or the kart resets).
+func plant(time_left: float) -> void:
+	if time_left <= 0.0:
+		if is_instance_valid(_plant) and _plant_end < 0.0:
+			_plant_end = 0.0
+		return
+	var age := PLANT_TIME - time_left
+	_plant_target = age
+	if not is_instance_valid(_plant):
+		if not is_instance_valid(_orbit_anchor):
+			return
+		_plant = Node3D.new()
+		_plant.name = "BumperPlant"
+		_orbit_anchor.add_child(_plant)
+		# The plant pivots on the bottom of its pot.
+		var mesh := ItemModel.prop_mesh(ItemModel.PROPS[ItemCatalog.Role.BITE])
+		var base := mesh.get_aabb().position.y if mesh != null else 0.0
+		ItemModel.mount(_plant, ItemCatalog.Role.BITE, Vector3(0.0, -base * PLANT_SIZE, 0.0), PLANT_SIZE)
+		_plant_age = age
+		set_process(true)
+	elif absf(age - _plant_age) > 0.3:
+		# A second Track Hound restarts the plant.
+		_plant_age = age
+	_plant_end = -1.0
+	_animate_plant(0.0)
+
+
+func _animate_plant(delta: float) -> void:
+	if not is_instance_valid(_plant):
+		return
+	_plant_age = clampf(_plant_age + delta, _plant_target - 0.12, _plant_target + PLANT_LEAD)
+	var age := _plant_age
+	# It springs up out of the pot with an overshoot, and shrinks back into it over its last 0.2 s.
+	var size := _pop(age / 0.25) * (1.0 - smoothstep(PLANT_TIME - 0.2, PLANT_TIME, age))
+	if _plant_end >= 0.0:
+		_plant_end += delta
+		size *= 1.0 - smoothstep(0.0, 0.15, _plant_end)
+		if _plant_end >= 0.15:
+			_plant.queue_free()
+			_plant = null
+			return
+	# Each bite snaps forward within 0.06 s and eases back by 0.2 s, and the head draws back a little before the
+	# next one. Between bites it sways and looks about.
+	var bite := fposmod(age, BITE_EVERY)
+	var reach := 0.0
+	if bite < 0.06:
+		reach = sin(bite / 0.06 * PI * 0.5)
+	elif bite < 0.2:
+		reach = 1.0 - smoothstep(0.06, 0.2, bite)
+	elif bite > BITE_EVERY - 0.2:
+		reach = -0.25 * sin((bite - BITE_EVERY + 0.2) / 0.2 * PI)
+	var lunge := maxf(reach, 0.0)
+	var sway := 1.0 - lunge
+	_plant.position = PLANT_SEAT + Vector3(0.0, sin(age * 9.0) * 0.012, reach * 0.08)
+	# Tipping about 0.5 rad on its pot carries the head PLANT_LUNGE forward.
+	_plant.rotation = Vector3(reach * 0.5, sin(age * 2.3 + 0.5) * 0.5 * sway, sin(age * 3.1) * 0.12 * sway)
+	_plant.scale = Vector3(1.0, 1.0 - lunge * 0.06, 1.0 + lunge * 0.12) * maxf(size, 0.001)
+
+
+## Rises from 0 to 1 as t does, overshooting by about a sixth halfway.
+static func _pop(t: float) -> float:
+	var e := clampf(t, 0.0, 1.0)
+	return 1.0 - (1.0 - e) * (1.0 - e) * cos(e * TAU * 0.75)
+
+
+func _launch_ghost(stolen: String) -> void:
+	if not is_instance_valid(_orbit_anchor):
+		return
+	if is_instance_valid(_ghost):
+		_ghost.queue_free()
+	_ghost = Node3D.new()
+	_ghost.name = "StealGhost"
+	# It flies free of the kart, which leaves it solid while the kart turns see-through.
+	_ghost.top_level = true
+	_orbit_anchor.add_child(_ghost)
+	_ghost.global_position = global_position
+	ItemModel.mount(_ghost, ItemCatalog.Role.STEAL, Vector3.ZERO, GHOST_SIZE)
+	_ghost_trail = _wisps(false)
+	_ghost.add_child(_ghost_trail)
+	_stolen = stolen
+	_steal_frame = Engine.get_physics_frames()
+	_steal_age = 0.0
+	_victim = null
+	_victim_found = false
+	_victim_search = 6
+	_burst_done = false
+	set_process(true)
+
+
+## The body of the rival who lost the stolen item on the steal's physics frame, nearest first. The item rules
+## take it from them in the same step that hands it over, so both edges reach carry() together.
+func _find_victim() -> Node3D:
+	var found: Node3D
+	var nearest := INF
+	for carrier in _carriers:
+		if carrier == self or not is_instance_valid(carrier):
+			continue
+		if carrier._lost_item != _stolen or absi(carrier._lost_frame - _steal_frame) > 2:
+			continue
+		var body: Node3D = carrier._orbit_anchor
+		if not is_instance_valid(body):
+			continue
+		var distance := body.global_position.distance_squared_to(global_position)
+		if distance < nearest:
+			found = body
+			nearest = distance
+	return found
+
+
+## The ghost arcs out of the hand to hover over the robbed rival, bursts into wisps as it takes the item, and
+## arcs back to tuck into the hand as the reel lands. With no rival robbed it flies out ahead and back.
+func _animate_ghost(delta: float) -> void:
+	if _steal_age < 0.0:
+		return
+	if not is_instance_valid(_ghost) or not is_instance_valid(_orbit_anchor):
+		_end_ghost()
+		return
+	_steal_age += delta
+	if _victim_search > 0:
+		_victim = _find_victim()
+		_victim_found = _victim != null
+		_victim_search = 0 if _victim_found else _victim_search - 1
+	if is_instance_valid(_victim):
+		_victim_at = _victim.global_position + Vector3.UP * 2.0
+	elif not _victim_found:
+		_victim_at = _orbit_anchor.to_global(Vector3(0.0, 2.4, 8.0))
+	var t := _steal_age
+	var hand := global_position
+	var start := hand + Vector3.UP * 0.25
+	var back := GHOST_OUT + GHOST_HOVER
+	var tuck := back + GHOST_BACK
+	var at := start
+	var size := 1.0
+	if t < GHOST_OUT:
+		at = _arc(start, _victim_at, smoothstep(0.0, 1.0, t / GHOST_OUT))
+		size = _pop(t / 0.2)
+	elif t < back:
+		if not _burst_done:
+			_burst_done = true
+			_burst_wisps(_victim_at)
+		var hover := t - GHOST_OUT
+		at = _victim_at + Vector3(sin(hover * 17.0) * 0.12, sin(hover * 11.0) * 0.08, 0.0)
+	elif t < tuck:
+		at = _arc(_victim_at, start, smoothstep(0.0, 1.0, (t - back) / GHOST_BACK))
+	elif t < REVEAL_TIME:
+		var k := (t - tuck) / GHOST_TUCK
+		at = start.lerp(hand, k)
+		size = 1.0 - k
+	else:
+		_end_ghost()
+		return
+	# It faces the way it is going, rocking as it flies.
+	var travel := (_victim_at - start) if t < back else (start - _victim_at)
+	var heading := atan2(travel.x, travel.z)
+	_ghost.global_transform = Transform3D(Basis.from_euler(Vector3(0.0, heading, sin(t * 9.0) * 0.18))
+		.scaled(Vector3.ONE * maxf(size, 0.001)), at)
+	if is_instance_valid(_ghost_trail):
+		# The trail stops a puff's life before the ghost goes, so no puff vanishes with it.
+		_ghost_trail.emitting = t < REVEAL_TIME - _ghost_trail.lifetime
+
+
+func _end_ghost() -> void:
+	if is_instance_valid(_ghost):
+		_ghost.queue_free()
+	_ghost = null
+	_ghost_trail = null
+	_victim = null
+	_steal_age = -1.0
+
+
+## A curve from `from` to `to` that rises over the middle, higher for longer flights.
+static func _arc(from: Vector3, to: Vector3, u: float) -> Vector3:
+	var top := (from + to) * 0.5 + Vector3.UP * minf(1.0 + from.distance_to(to) * 0.1, 5.0)
+	return from.lerp(top, u).lerp(top.lerp(to, u), u)
+
+
+## A puff of wisps where the ghost takes the item. It rides with the robbed rival.
+func _burst_wisps(at: Vector3) -> void:
+	var burst := _wisps(true)
+	if is_instance_valid(_victim):
+		_victim.add_child(burst)
+	else:
+		burst.top_level = true
+		_orbit_anchor.add_child(burst)
+	burst.global_position = at
+	burst.emitting = true
+	burst.finished.connect(burst.queue_free)
+
+
+## Pale ghost wisps: a one-shot burst, or a trail left in the air behind the flying ghost.
+static func _wisps(burst: bool) -> CPUParticles3D:
+	var wisps := CPUParticles3D.new()
+	wisps.name = "Wisps"
+	wisps.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	wisps.direction = Vector3.UP
+	if burst:
+		wisps.one_shot = true
+		wisps.explosiveness = 0.85
+		wisps.amount = 10
+		wisps.lifetime = 0.6
+		wisps.local_coords = true
+		wisps.emission_sphere_radius = 0.5
+		wisps.spread = 75.0
+		wisps.initial_velocity_min = 0.9
+		wisps.initial_velocity_max = 1.8
+	else:
+		wisps.amount = 12
+		wisps.lifetime = 0.4
+		wisps.local_coords = false
+		wisps.emission_sphere_radius = 0.2
+		wisps.spread = 180.0
+		wisps.initial_velocity_min = 0.1
+		wisps.initial_velocity_max = 0.4
+	wisps.gravity = Vector3(0.0, 0.7, 0.0)
+	wisps.angle_min = -180.0
+	wisps.angle_max = 180.0
+	var growth := Curve.new()
+	growth.add_point(Vector2(0.0, 0.35))
+	growth.add_point(Vector2(1.0, 1.0))
+	wisps.scale_amount_curve = growth
+	# The wisps take their colour from the material, so the ramp only fades them in and out.
+	var fade := Gradient.new()
+	fade.offsets = PackedFloat32Array([0.0, 0.15, 0.6, 1.0])
+	fade.colors = PackedColorArray([Color(1, 1, 1, 0.0), Color(1, 1, 1, 0.55), Color(1, 1, 1, 0.35),
+		Color(1, 1, 1, 0.0)])
+	wisps.color_ramp = fade
+	wisps.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# A trail is left in the air along the whole flight, so its bounds are wide.
+	wisps.custom_aabb = AABB(Vector3.ONE * -2.0, Vector3.ONE * 4.0) if burst else AABB(Vector3.ONE * -40.0,
+		Vector3.ONE * 80.0)
+	if _wisp_quad == null:
+		_wisp_quad = QuadMesh.new()
+		_wisp_quad.size = Vector2.ONE * 0.7
+		var material := ShaderMaterial.new()
+		material.shader = WISP_SHADER
+		material.set_shader_parameter(&"shade", Color("#ece6ff"))
+		_wisp_quad.material = material
+	wisps.mesh = _wisp_quad
+	return wisps
+
+
+## Turns the user see-through for a steal's guard: every mesh under `rigs`, but not under `skip` or the effects
+## that fly free of the kart. presentation.gd fades karts near a camera through the same transparency and keeps
+## what it found there, so the guard is laid on just before each frame draws and lifted again before the next
+## frame's scripts run.
+func haunt(rigs: Array, skip: Array) -> void:
+	_end_haunt()
+	for rig in rigs:
+		if is_instance_valid(rig):
+			_collect_haunt(rig, skip)
+	if _haunt_parts.is_empty() or not is_inside_tree():
+		_haunt_parts.clear()
+		return
+	_haunt_own.resize(_haunt_parts.size())
+	_haunt_age = 0.0
+	RenderingServer.frame_pre_draw.connect(_haunt_draw)
+	get_tree().process_frame.connect(_haunt_lift)
+	set_process(true)
+
+
+func _collect_haunt(node: Node, skip: Array) -> void:
+	for child in node.get_children():
+		if child in skip or child == _plant:
+			continue
+		if child is Node3D and (child as Node3D).top_level:
+			continue
+		if child is GeometryInstance3D:
+			_haunt_parts.append(child)
+		_collect_haunt(child, skip)
+
+
+func _end_haunt() -> void:
+	_haunt_lift()
+	if RenderingServer.frame_pre_draw.is_connected(_haunt_draw):
+		RenderingServer.frame_pre_draw.disconnect(_haunt_draw)
+	if is_inside_tree() and get_tree().process_frame.is_connected(_haunt_lift):
+		get_tree().process_frame.disconnect(_haunt_lift)
+	_haunt_parts.clear()
+	_haunt_own.clear()
+	_haunt_age = -1.0
+
+
+func _haunt_draw() -> void:
+	# It fades in over 0.12 s and back out over the guard's last 0.25 s.
+	var fade := HAUNT_FADE * minf(_haunt_age / 0.12, 1.0) * clampf((HAUNT_TIME - _haunt_age) / 0.25, 0.0, 1.0)
+	for i in _haunt_parts.size():
+		var part = _haunt_parts[i]
+		if is_instance_valid(part):
+			_haunt_own[i] = part.transparency
+			part.transparency = maxf(part.transparency, fade)
+	_haunt_applied = true
+
+
+func _haunt_lift() -> void:
+	if not _haunt_applied:
+		return
+	_haunt_applied = false
+	for i in _haunt_parts.size():
+		var part = _haunt_parts[i]
+		if is_instance_valid(part):
+			part.transparency = _haunt_own[i]

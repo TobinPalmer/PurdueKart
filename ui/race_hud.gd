@@ -3,7 +3,8 @@ extends RefCounted
 ## lap strip, the place numeral, race banners, the race clock and the boost lane
 ## cue. Every shape is drawn in code and item art comes from the shared icon
 ## atlas through RetroSprites. Widgets hold a display font and a retro font so
-## the Retro Arcade skin can switch without rebuilding the HUD.
+## the Retro Arcade skin can switch without rebuilding the HUD. The retro font only
+## letters large text without digits; numbers keep the display font in every skin.
 
 const ItemCatalog := preload("res://racing/item_catalog.gd")
 const HeldItem := preload("res://racing/held_item.gd")
@@ -189,6 +190,9 @@ class Ink:
 ## Base for HUD widgets. Reveal and fade change the drawing and alpha, never the
 ## node position, because the race layout owns node positions.
 class HudWidget extends Control:
+	## Smallest size the retro font letters text at. Below it Pixelify's C closes into an O,
+	## and at any size its 5 reads as an S, so small text and numbers keep the display font.
+	const PIXEL_FONT_MIN := 33
 	var retro := false:
 		set(value):
 			if retro == value:
@@ -220,8 +224,21 @@ class HudWidget extends Control:
 	func _skin_changed() -> void:
 		pass
 
-	func active_font() -> Font:
-		return retro_font if retro and retro_font != null else font
+	## True when text at pixels reads clearly in the pixel font: PIXEL_FONT_MIN or larger,
+	## with no digits.
+	static func pixel_legible(text: String, pixels: int) -> bool:
+		if pixels < PIXEL_FONT_MIN:
+			return false
+		for index in text.length():
+			var code := text.unicode_at(index)
+			if code >= 48 and code <= 57:
+				return false
+		return true
+
+	## The face for text at pixels: the retro font in the retro skin when the text is
+	## pixel_legible, else the display font, so places, laps, coins and times stay in Nunito.
+	func face_for(text: String, pixels: int) -> Font:
+		return retro_font if retro and retro_font != null and pixel_legible(text, pixels) else font
 
 	func reveal_shift() -> Vector2:
 		return reveal_offset * (1.0 - reveal)
@@ -245,6 +262,14 @@ class ItemRing extends HudWidget:
 	const SLIDE_TIME := 0.22
 	const PAIR := [Vector2(-0.17, -0.13), Vector2(0.17, 0.13)]
 	const TRIO := [Vector2(0.0, -0.19), Vector2(-0.19, 0.12), Vector2(0.19, 0.12)]
+	## The glossy well behind the icon, from its lit centre to its edge.
+	const DISC_CENTER := Color("#3a3f48eb")
+	const DISC_EDGE := Color("#0d0f14f2")
+	## Peak strength of the white glow behind the icon, which lifts dark items (tire,
+	## bomb, hound) off the dark disc.
+	const GLOW_ALPHA := 0.35
+	## Share of an icon cell that its art fills, so icon_side can size the art itself.
+	const ICON_ART_FILL := 0.83
 
 	var ring_color := Color.WHITE:
 		set(value):
@@ -284,6 +309,7 @@ class ItemRing extends HudWidget:
 	var _gloss := PackedVector2Array()
 	var _gloss_colors := PackedColorArray()
 	static var _interior: GradientTexture2D
+	static var _glow: GradientTexture2D
 
 	func _ready() -> void:
 		_rng.randomize()
@@ -308,9 +334,9 @@ class ItemRing extends HudWidget:
 	func inner_radius() -> float:
 		return outer_radius() - ring_width()
 
-	## The icon edge: about three quarters of the ring.
+	## The icon cell's edge, sized so the item art spans three quarters of the disc.
 	func icon_side() -> float:
-		var side := outer_radius() * 1.5
+		var side := inner_radius() * 1.5 / ICON_ART_FILL
 		if retro:
 			side = maxf(RetroSprites.CELL_SIZE, floorf(side / RetroSprites.CELL_SIZE) * RetroSprites.CELL_SIZE)
 		return side
@@ -496,9 +522,8 @@ class ItemRing extends HudWidget:
 	static func _interior_texture() -> GradientTexture2D:
 		if _interior == null:
 			var gradient := Gradient.new()
-			# A mid-grey centre keeps dark icons (tire, bomb, squid) readable inside the rim.
-			gradient.offsets = PackedFloat32Array([0.0, 0.55, 1.0])
-			gradient.colors = PackedColorArray([Color("#4a505ceb"), Color("#2e333dee"), Color("#1a1d24f2")])
+			gradient.offsets = PackedFloat32Array([0.0, 1.0])
+			gradient.colors = PackedColorArray([DISC_CENTER, DISC_EDGE])
 			_interior = GradientTexture2D.new()
 			_interior.gradient = gradient
 			_interior.fill = GradientTexture2D.FILL_RADIAL
@@ -507,6 +532,22 @@ class ItemRing extends HudWidget:
 			_interior.width = 128
 			_interior.height = 128
 		return _interior
+
+	## A round white glow, GLOW_ALPHA across the middle where the art sits, gone by the disc's edge.
+	static func _glow_texture() -> GradientTexture2D:
+		if _glow == null:
+			var gradient := Gradient.new()
+			gradient.offsets = PackedFloat32Array([0.0, 0.65, 1.0])
+			gradient.colors = PackedColorArray([Color(1.0, 1.0, 1.0, GLOW_ALPHA), Color(1.0, 1.0, 1.0, GLOW_ALPHA * 0.8),
+				Color(1.0, 1.0, 1.0, 0.0)])
+			_glow = GradientTexture2D.new()
+			_glow.gradient = gradient
+			_glow.fill = GradientTexture2D.FILL_RADIAL
+			_glow.fill_from = Vector2(0.5, 0.5)
+			_glow.fill_to = Vector2(0.5, 0.0)
+			_glow.width = 128
+			_glow.height = 128
+		return _glow
 
 	func _ring_scale() -> float:
 		if _showing:
@@ -542,6 +583,8 @@ class ItemRing extends HudWidget:
 		var outer := outer_radius()
 		draw_circle(center + Vector2(0.0, outer * 0.06), outer + 1.5, Color(0.0, 0.0, 0.0, 0.3), true, -1.0, true)
 		draw_colored_polygon(_disc, Color.WHITE, _disc_uv, _interior_texture())
+		var inner := inner_radius()
+		draw_texture_rect(_glow_texture(), Rect2(center - Vector2.ONE * inner, Vector2.ONE * inner * 2.0), false)
 		draw_polygon(_gloss, _gloss_colors)
 
 	func _rim_color() -> Color:
@@ -772,7 +815,7 @@ class CoinLapStrip extends HudWidget:
 		return battle_mode <= 0
 
 	func _width_of(text: String, pixels: int) -> float:
-		var display := active_font()
+		var display := face_for(text, pixels)
 		if display == null:
 			return pixels * 0.6 * text.length()
 		return display.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x
@@ -905,8 +948,7 @@ class CoinLapStrip extends HudWidget:
 		set_process(_coin_spin >= 0.0 or _coin_pop >= 0.0 or _coin_loss >= 0.0 or _lap_pulse >= 0.0)
 
 	func _draw() -> void:
-		var display := active_font()
-		if display == null or _flag.is_empty():
+		if font == null or _flag.is_empty():
 			return
 		var shift := reveal_shift()
 		draw_set_transform(shift)
@@ -931,7 +973,8 @@ class CoinLapStrip extends HudWidget:
 		var pop := 1.0
 		if _coin_pop >= 0.0:
 			pop = lerpf(1.3, 1.0, Ink.ease_back(_coin_pop / COIN_POP))
-		_number(display, coin_text, Vector2(_first_x + shake, baseline), _first_width, _pixels, fill, pop, shift)
+		_number(face_for(coin_text, _pixels), coin_text, Vector2(_first_x + shake, baseline), _first_width, _pixels,
+			fill, pop, shift)
 		if not _has_second():
 			draw_set_transform(Vector2.ZERO)
 			return
@@ -965,8 +1008,10 @@ class CoinLapStrip extends HudWidget:
 					draw_circle(glow, reach, Color(1.0, 1.0, 1.0, 0.3 * flash), true, -1.0, true)
 		if battle_mode < 0:
 			var small_x := _second_x + second_width + 1.0
-			_number(display, _second_small, Vector2(small_x, baseline), 0.0, _small_pixels, Color.WHITE, 1.0, shift)
-		_number(display, _second, Vector2(_second_x, baseline), second_width, _pixels, tint, grow, shift)
+			_number(face_for(_second_small, _small_pixels), _second_small, Vector2(small_x, baseline), 0.0,
+				_small_pixels, Color.WHITE, 1.0, shift)
+		_number(face_for(_second, _pixels), _second, Vector2(_second_x, baseline), second_width, _pixels, tint, grow,
+			shift)
 		draw_set_transform(Vector2.ZERO)
 
 	func _draw_plate(box: Rect2) -> void:
@@ -1101,8 +1146,12 @@ class PlaceBadge extends HudWidget:
 		var left := right - _suffix_width - _digit_width + digit_pixels * 0.03
 		return Vector2((left + right) * 0.5, _baseline() - digit_pixels * 0.36)
 
+	## The place numeral's face. The suffix shares it, so "2nd" reads as one numeral.
+	func numeral_font() -> Font:
+		return face_for(_digits, digit_pixels)
+
 	func _measure() -> void:
-		var display := active_font()
+		var display := numeral_font()
 		if display == null:
 			return
 		_digit_width = display.get_string_size(_digits, HORIZONTAL_ALIGNMENT_LEFT, -1, digit_pixels).x
@@ -1138,7 +1187,7 @@ class PlaceBadge extends HudWidget:
 		queue_redraw()
 
 	func _draw() -> void:
-		var display := active_font()
+		var display := numeral_font()
 		if display == null or _digits.is_empty():
 			return
 		var digits := _digits
@@ -1204,7 +1253,7 @@ class RaceBanner extends HudWidget:
 	const GO_FADE := 0.45
 	## GO! slams up to full size first, then keeps zooming out while it fades.
 	const GO_POP := 0.1
-	const GO_START := 0.55
+	const GO_START := 0.6
 	const GO_PEAK := 1.3
 	const LAP_IN := 0.28
 	const LAP_HOLD := 1.2
@@ -1326,10 +1375,12 @@ class RaceBanner extends HudWidget:
 		set_process(false)
 		queue_redraw()
 
+	## The face for the current announcement. In the retro skin the countdown digits and
+	## small notes keep the display font; GO!, FINAL LAP, FINISH! and PAUSED stay pixel.
 	func _display_font() -> Font:
 		if (kind == Kind.PAUSED or kind == Kind.NOTE) and label_font != null and not retro:
 			return label_font
-		return active_font()
+		return face_for(text, _pixels)
 
 	func _measure() -> void:
 		var display := _display_font()
@@ -1513,11 +1564,15 @@ class RaceBanner extends HudWidget:
 		var k := _pixels / 72.0
 		_draw_text(display, center, Vector2(stretch, 1.0), 0.0, 1.0, KEY_FILL, 2.5 * k, 5.0 * k, 3.5 * k)
 
+	## FINISH!'s opacity t seconds into it. It drops in fully opaque, because its strokes and
+	## drop shadow seen through a see-through fill read as a second, ghosted FINISH!.
+	static func finish_alpha(t: float) -> float:
+		return clampf(1.0 - (t - FINISH_IN - FINISH_HOLD) / FINISH_FADE, 0.0, 1.0)
+
 	func _draw_finish(display: Font) -> void:
 		var t := _time
 		var grow := 1.0
 		var angle := 0.0
-		var alpha := 1.0
 		var center := size * Vector2(0.5, 0.3)
 		var k := _pixels / 150.0
 		if t < FINISH_IN:
@@ -1525,17 +1580,14 @@ class RaceBanner extends HudWidget:
 			var u := t / FINISH_IN
 			grow = lerpf(FINISH_FROM, 1.0, u * u)
 			angle = lerpf(deg_to_rad(-8.0), 0.0, u * u)
-			alpha = minf(1.0, t / 0.08)
 		else:
 			var landed := t - FINISH_IN
 			if landed < FINISH_IMPACT:
 				var v := landed / FINISH_IMPACT
 				grow = 1.0 - 0.09 * sin(v * TAU) * (1.0 - v)
 				center += Vector2(sin(landed * 97.0), cos(landed * 83.0)) * 6.0 * k * (1.0 - v)
-			if t >= FINISH_IN + FINISH_HOLD:
-				alpha = 1.0 - (t - FINISH_IN - FINISH_HOLD) / FINISH_FADE
 			_draw_landing(size * Vector2(0.5, 0.3), landed, k)
-		_draw_text(display, center, Vector2.ONE * grow, angle, alpha, KEY_FILL,
+		_draw_text(display, center, Vector2.ONE * grow, angle, finish_alpha(t), KEY_FILL,
 			6.0 * k, 9.0 * k, 5.0 * k)
 
 	## The ring and confetti thrown out when FINISH! lands. Every piece follows a fixed path
@@ -1652,7 +1704,7 @@ class RaceClock extends HudWidget:
 		queue_redraw()
 
 	func _measure() -> void:
-		var display := active_font()
+		var display := face_for(text, _pixels)
 		if display != null:
 			_width = display.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, _pixels).x
 
@@ -1664,7 +1716,7 @@ class RaceClock extends HudWidget:
 		queue_redraw()
 
 	func _draw() -> void:
-		var display := active_font()
+		var display := face_for(text, _pixels)
 		if display == null:
 			return
 		var shift := reveal_shift()
@@ -1685,9 +1737,10 @@ class RaceClock extends HudWidget:
 			Ink.layered(self, display, Vector2(size.x - _width - 4.0, baseline), text, _pixels, fill, dark, 0, drop)
 		if not split_text.is_empty() and _split_time >= 0.0:
 			var alpha := 1.0 - clampf((_split_time - SPLIT_TIME) / SPLIT_FADE, 0.0, 1.0)
-			var width := display.get_string_size(split_text, HORIZONTAL_ALIGNMENT_LEFT, -1, _split_pixels).x
+			var split_face := face_for(split_text, _split_pixels)
+			var width := split_face.get_string_size(split_text, HORIZONTAL_ALIGNMENT_LEFT, -1, _split_pixels).x
 			var split_line := roundf(_row + 4.0 + _split_pixels * 0.8)
-			Ink.layered(self, display, Vector2(size.x - width - 4.0, split_line), split_text, _split_pixels,
+			Ink.layered(self, split_face, Vector2(size.x - width - 4.0, split_line), split_text, _split_pixels,
 				_split_color, Ink.stroke(2.0 if retro else maxf(2.0, _split_pixels * 0.08)), 0, drop, alpha)
 		draw_set_transform(Vector2.ZERO)
 

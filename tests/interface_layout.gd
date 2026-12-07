@@ -135,15 +135,7 @@ func _run() -> void:
 	hud_sizes.reverse()
 	for players: int in [1, 2]:
 		ui.show_race(players)
-		# The first digit pops in step with the gantry lights, above the fading page curtain.
-		ui.banner("3")
-		var curtain: ColorRect = ui._curtain
-		for player in players:
-			_check(not is_instance_valid(curtain) or ui._hud[player].banner.z_index > curtain.z_index,
-				"player %d countdown digit draws under the page curtain" % [player + 1])
 		await create_timer(0.4).timeout
-		for player in players:
-			_check(ui._hud[player].banner.z_index == 0, "player %d countdown banner stays above the race page" % [player + 1])
 		for resolution in hud_sizes:
 			viewport.size = resolution
 			await process_frame
@@ -173,7 +165,14 @@ func _run() -> void:
 	await _check_results_record_once(viewport, ui)
 	_check_item_use_settles_reel(ui)
 	await _check_results_text_floors(viewport, ui)
+	await _check_item_slot(viewport, ui)
 	await _check_retro_skin(viewport, ui)
+	await _check_retro_spectator_cue(viewport, ui)
+	_check_finish_opaque()
+	_check_count_opens_race(ui)
+	_check_minimap_dots(ui)
+	await _check_results_chips(viewport, ui)
+	await _check_retro_numbers(viewport, ui)
 	viewport.queue_free()
 	await process_frame
 	if _failures == 0:
@@ -334,6 +333,202 @@ func _check_retro_skin(viewport: SubViewport, ui: CanvasLayer) -> void:
 			"Returning to a standard preset updates equipped item art")
 		_check(not fields.item.retro and fields.item.item == "Turbo Trio" and fields.item.charges == 3,
 			"Preset changes preserve live HUD state")
+
+
+## The retro skin letters the spectator cue's driver and key caps in Nunito 900, because
+## Pixelify's C closes up below 33 px ("CPU" read "OPU" at 21 px). The cue follows a skin
+## change while it is on screen, and Pixelify stays for text from 33 px up.
+func _check_retro_spectator_cue(viewport: SubViewport, ui: CanvasLayer) -> void:
+	viewport.size = SIZES[0]
+	ui.show_race(1)
+	ui.show_grand_prix_spectator(0, "CPU · Rowan", "Next Race", PackedStringArray(["A", "D"]), KEY_ENTER, false, 1)
+	await process_frame
+	var cue: ResultsBoard.SpectatorCue = ui._hud[0].spectator.cue
+	var nunito := MenuKit.Pen.font(900)
+	var width := MenuKit.Pen.text_width(nunito, cue.text, ResultsBoard.SpectatorCue.TEXT_PIXELS) + 2.0
+	ui.set_graphics_quality(Presentation.Quality.RETRO, {}, {}, false)
+	await process_frame
+	_check(cue.retro, "Retro Arcade reaches the spectator cue on screen")
+	_check(cue._face(ResultsBoard.SpectatorCue.TEXT_PIXELS) == nunito
+		and cue._face(ResultsBoard.SpectatorCue.KEY_PIXELS) == nunito
+		and cue._face(ResultsBoard.SpectatorCue.KEY_NAME_PIXELS) == nunito,
+		"the retro spectator cue letters its %d px driver and its key caps in Nunito 900, not Pixelify"
+			% ResultsBoard.SpectatorCue.TEXT_PIXELS)
+	_check(is_equal_approx(cue._label_box.size.x, width),
+		"the retro spectator cue measures \"%s\" in Nunito 900: %.1f px, not %.1f" % [cue.text, width, cue._label_box.size.x])
+	_check(cue._face(ResultsBoard.SpectatorCue.PIXEL_FONT_MIN) == MenuKit.Pen.pixel_font(),
+		"the retro spectator cue keeps Pixelify from %d px up" % ResultsBoard.SpectatorCue.PIXEL_FONT_MIN)
+	ui.set_graphics_quality(Presentation.Quality.BALANCED, {}, {}, false)
+	_check(not cue.retro, "a standard preset takes the spectator cue out of Retro Arcade")
+
+
+## FINISH! drops in fully opaque from its first frame: its strokes and shadow seen through a
+## see-through fill read as a second, ghosted FINISH!. It still fades out once it has landed.
+func _check_finish_opaque() -> void:
+	var fade_from: float = RaceHud.RaceBanner.FINISH_IN + RaceHud.RaceBanner.FINISH_HOLD
+	for t: float in [0.0, 1.0 / 60.0, 0.05, RaceHud.RaceBanner.FINISH_IN, fade_from]:
+		_check(RaceHud.RaceBanner.finish_alpha(t) == 1.0,
+			"FINISH! is fully opaque %.3f s in, not %.2f" % [t, RaceHud.RaceBanner.finish_alpha(t)])
+	_check(is_equal_approx(RaceHud.RaceBanner.finish_alpha(fade_from + RaceHud.RaceBanner.FINISH_FADE * 0.5), 0.5)
+		and is_zero_approx(RaceHud.RaceBanner.finish_alpha(fade_from + RaceHud.RaceBanner.FINISH_FADE)),
+		"FINISH! fades out over its last %.1f s" % RaceHud.RaceBanner.FINISH_FADE)
+
+
+## The race opens on its first countdown digit. The page curtain that fades in the race goes
+## the moment the "3" arrives, so the digit pops over an open course in step with the gantry
+## lights and the beep, and it draws in the race page with the rest of the HUD.
+func _check_count_opens_race(ui: CanvasLayer) -> void:
+	for players: int in [1, 2]:
+		var campus := Campus.new()
+		ui.show_menu(campus.titles)
+		campus.free()
+		ui.show_race(players)
+		_check(is_instance_valid(ui._curtain) and ui._curtain.visible,
+			"a page curtain fades in the %d-player race" % players)
+		ui.banner("3")
+		_check(not is_instance_valid(ui._curtain) or not ui._curtain.visible,
+			"the first countdown digit opens the %d-player race at once" % players)
+		for player in players:
+			var digit: RaceHud.RaceBanner = ui._hud[player].banner
+			_check(digit.text == "3" and digit.z_index == 0,
+				"player %d countdown digit draws in the race page, not lifted to z %d" % [player + 1, digit.z_index])
+
+
+## The course map draws computer drivers as 6 px dots (5 px on a split map) inside a dark
+## rim, so they show on the light ribbon, and this player's own marker stays the largest.
+func _check_minimap_dots(ui: CanvasLayer) -> void:
+	for players: int in [1, 2]:
+		ui.show_race(players)
+		var dot := 5.0 if players > 1 else 6.0
+		for player in players:
+			var minimap: Interface.Minimap = ui._minimaps[player]
+			_check(minimap.rival_radius() == dot,
+				"player %d of %d draws %.0f px rival dots, not %.1f" % [player + 1, players, dot, minimap.rival_radius()])
+			_check(minimap.local_radius() > minimap.rival_radius() + 0.8 * minimap._badge_unit(),
+				"player %d of %d keeps their own map marker larger than any rival's" % [player + 1, players])
+
+
+## Results row chips letter at 14 px or more and stay inside their white ring: "P1" and
+## "P2" on a split-screen board, and each other driver's initial.
+func _check_results_chips(viewport: SubViewport, ui: CanvasLayer) -> void:
+	viewport.size = SIZES[0]
+	ui.show_results([
+		{"place": 1, "name": "Purdue Pete", "value": "2:10.645", "local": true, "player": 0, "screen": 0,
+			"tint": Color("#d84a3a")},
+		{"place": 2, "name": "Rowan", "value": "2:11.002", "tint": Color("#3a7bd8")},
+		{"place": 3, "name": "Juniper", "value": "2:12.310", "local": true, "player": 1, "screen": 1,
+			"tint": Color("#3ad86a")}])
+	await process_frame
+	var chips: Array[String] = []
+	for node: Node in ui._content.find_children("*", "Control", true, false):
+		var plate := node as ResultsBoard.RowPlate
+		if plate == null or plate.chip_text.is_empty():
+			continue
+		chips.append(plate.chip_text)
+		_check(plate._chip_pixels >= 14,
+			"the \"%s\" results chip letters at 14 px or more, not %d" % [plate.chip_text, plate._chip_pixels])
+		_check(plate._chip_width <= 2.0 * plate.chip_radius(),
+			"the \"%s\" results chip text fits its chip: %.1f px in %.1f" % [plate.chip_text, plate._chip_width,
+				2.0 * plate.chip_radius()])
+	chips.sort()
+	_check(", ".join(chips) == "P1, P2, R", "split-screen results chips read P1, P2 and an initial, not %s" % [chips])
+
+
+## Retro Arcade letters numbers in the HUD's Nunito: Pixelify's 5 reads as an S and its C
+## as an O, so only text of 33 px or more without digits stays pixel lettered. The place,
+## coins, lap, clock and countdown digits measure in Nunito, as do the results' numerals,
+## chips, times, small labels and tags, while GO! and the champion's name keep Pixelify.
+func _check_retro_numbers(viewport: SubViewport, ui: CanvasLayer) -> void:
+	viewport.size = SIZES[0]
+	ui.set_graphics_quality(Presentation.Quality.RETRO, {}, {}, false)
+	ui.show_race(1)
+	await process_frame
+	var fields: Dictionary = ui._hud[0]
+	var place: RaceHud.PlaceBadge = fields.place
+	var strip: RaceHud.CoinLapStrip = fields.strip
+	var clock: RaceHud.RaceClock = fields.time
+	var banner: RaceHud.RaceBanner = fields.banner
+	place.set_place(5, false)
+	strip.set_coins(5)
+	strip.set_lap(2, 3)
+	clock.set_text("0:55.555")
+	_check(place.retro and strip.retro and clock.retro and banner.retro, "Retro Arcade reaches the race HUD")
+	_check(is_equal_approx(place._digit_width, _width_in(place.font, "5", place.digit_pixels))
+		and is_equal_approx(place._suffix_width, _width_in(place.font, "th", place.suffix_pixels)),
+		"the retro place \"5th\" letters in Nunito, not Pixelify")
+	_check(is_equal_approx(strip._first_width, _width_in(strip.font, "00", strip._pixels))
+		and is_equal_approx(strip._second_width, _width_in(strip.font, "8", strip._pixels)),
+		"the retro coin count and lap letter in Nunito, not Pixelify")
+	_check(is_equal_approx(clock._width, _width_in(clock.font, clock.text, clock._pixels)),
+		"the retro race clock letters in Nunito, not Pixelify")
+	ui.banner("3")
+	_check(banner.text == "3" and is_equal_approx(banner._width, _width_in(banner.font, "3", banner._pixels)),
+		"the retro countdown letters its digits in Nunito, not Pixelify")
+	ui.banner("GO!")
+	_check(banner.text == "GO!" and is_equal_approx(banner._width, _width_in(banner.retro_font, "GO!", banner._pixels)),
+		"the retro countdown keeps GO! in Pixelify")
+
+	ui.show_results([
+		{"place": 1, "name": "Purdue Pete", "value": "2:15.555", "local": true, "player": 0, "screen": 0,
+			"tint": Color("#d84a3a"), "tag": "RECORD"},
+		{"place": 2, "name": "Rowan", "value": "2:15.905", "detail": "+0:00.350", "tone": "behind",
+			"tint": Color("#3a7bd8")}])
+	await process_frame
+	_check_retro_labels(ui, "retro race results")
+	var numerals := 0
+	var chips := 0
+	for node: Node in ui._content.find_children("*", "Control", true, false):
+		var numeral := node as ResultsBoard.RankNumeral
+		if numeral != null and not numeral._text.is_empty():
+			numerals += 1
+			_check(numeral.retro and is_equal_approx(numeral._width, _width_in(numeral.font, numeral._text, numeral.pixels)),
+				"the retro results place %s letters in Nunito, not Pixelify" % numeral._text)
+		var plate := node as ResultsBoard.RowPlate
+		if plate != null and not plate.chip_text.is_empty():
+			chips += 1
+			_check(plate.retro and is_equal_approx(plate._chip_width,
+				_width_in(plate.font, plate.chip_text, plate._chip_pixels)),
+				"the retro results chip \"%s\" letters in Nunito, not Pixelify" % plate.chip_text)
+	_check(numerals == 2 and chips == 2, "retro race results show two place numerals and two chips, not %d and %d"
+		% [numerals, chips])
+
+	var standings: Array[Dictionary] = [
+		{"name": "Purdue Pete", "points": 25, "round_points": 15, "round_place": 1, "rank": 1,
+			"finish": "2:15.555", "local": true, "player": 0, "screen": 0},
+		{"name": "Rowan", "points": 22, "round_points": 12, "round_place": 2, "rank": 2, "finish": "2:15.905"}]
+	ui.show_championship_results(standings, 2, 2, "", "")
+	await process_frame
+	_check_retro_labels(ui, "retro final standings")
+	var champion := false
+	for label: Label in ui._content.find_children("*", "Label", true, false):
+		if label.text == "Purdue Pete" and label.get_theme_font_size("font_size") >= RaceHud.HudWidget.PIXEL_FONT_MIN:
+			champion = label.get_theme_font("font") == ui._retro_display_font
+	_check(champion, "retro final standings keep the champion's name in Pixelify")
+	ui.set_graphics_quality(Presentation.Quality.BALANCED, {}, {}, false)
+
+
+## Labels on the results page use Pixelify only for text of 33 px or more without digits.
+func _check_retro_labels(ui: CanvasLayer, name: String) -> void:
+	var wrong: Array[String] = []
+	for label: Label in ui._content.find_children("*", "Label", true, false):
+		if label.text.is_empty() or label.get_theme_font("font") != ui._retro_display_font:
+			continue
+		var pixels := label.get_theme_font_size("font_size")
+		if pixels < RaceHud.HudWidget.PIXEL_FONT_MIN or _has_digit(label.text):
+			wrong.append("\"%s\" %d px" % [label.text, pixels])
+	_check(wrong.is_empty(), "%s letter numbers and small text in Nunito, not Pixelify: %s" % [name, ", ".join(wrong)])
+
+
+func _has_digit(text: String) -> bool:
+	for index in text.length():
+		var code := text.unicode_at(index)
+		if code >= 48 and code <= 57:
+			return true
+	return false
+
+
+func _width_in(font: Font, text: String, pixels: int) -> float:
+	return font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x
 
 
 ## The results answer the menu kit's guide bar rather than focused buttons: Menu on Esc,
@@ -549,6 +744,52 @@ func _check_results_text(ui: CanvasLayer, floor_pixels: int, caption: String, na
 	_check(small.is_empty(), "%s letter everything at %d px or more: %s" % [name, floor_pixels, ", ".join(small)])
 	_check(captions == 1, "%s caption the header \"%s\" at 20 px" % [name, caption])
 	_check(faint.is_empty(), "%s show --:--.--- at 70%% or more, not %s" % [name, ", ".join(faint)])
+
+
+## The held item slot measures 104 px with a 7 px stroke in solo at 1280×720 and 72 px or
+## more in split screen. Its disc shades from #3a3f48 to #0d0f14, the art spans three
+## quarters of it, and a white glow at α .35 behind the art sets the icons' dark outline
+## ink off the disc at 3:1 or more.
+func _check_item_slot(viewport: SubViewport, ui: CanvasLayer) -> void:
+	viewport.size = SIZES[0]
+	ui.show_race(1)
+	await process_frame
+	var ring: RaceHud.ItemRing = ui._hud[0].item
+	_check(is_equal_approx(ring.size.x, 104.0) and is_equal_approx(ring.ring_width(), 7.0),
+		"the solo item ring measures 104 px with a 7 px stroke, not %d px with %d px" % [ring.size.x, ring.ring_width()])
+	var art := ring.icon_side() * RaceHud.ItemRing.ICON_ART_FILL / (ring.inner_radius() * 2.0)
+	_check(absf(art - 0.75) < 0.01, "item art spans 75%% of the disc, not %d%%" % roundi(art * 100.0))
+	ui.show_race(2)
+	await process_frame
+	for player in 2:
+		var view_ring: RaceHud.ItemRing = ui._hud[player].item
+		_check(view_ring.size.x >= 72.0, "player %d's split-screen item ring measures 72 px or more" % [player + 1])
+	var disc := RaceHud.ItemRing._interior_texture()
+	_check(_same_rgb(disc.gradient.sample(0.0), Color("#3a3f48"))
+		and _same_rgb(disc.gradient.sample(1.0), Color("#0d0f14")), "the item disc shades from #3a3f48 to #0d0f14")
+	var glow := RaceHud.ItemRing._glow_texture().gradient.sample(0.0)
+	_check(_same_rgb(glow, Color.WHITE) and absf(glow.a - 0.35) < 0.01, "a white glow at α .35 sits behind the item art")
+	# The disc under the middle of the art, where its gradient runs from fill_from to fill_to.
+	var middle := Vector2(0.5, 0.5).distance_to(disc.fill_from) / disc.fill_to.distance_to(disc.fill_from)
+	var lit := Color(disc.gradient.sample(middle), 1.0).blend(glow)
+	var contrast := _contrast(lit, RaceHud.OUTLINE)
+	_check(contrast >= 3.0, "item outline ink stands off the disc at 3:1 or more, not %.1f:1" % contrast)
+
+
+func _same_rgb(a: Color, b: Color) -> bool:
+	return a.to_html(false) == b.to_html(false)
+
+
+## The WCAG contrast ratio between two opaque colours.
+func _contrast(a: Color, b: Color) -> float:
+	var first := _luminance(a)
+	var second := _luminance(b)
+	return (maxf(first, second) + 0.05) / (minf(first, second) + 0.05)
+
+
+func _luminance(color: Color) -> float:
+	var linear := color.srgb_to_linear()
+	return 0.2126 * linear.r + 0.7152 * linear.g + 0.0722 * linear.b
 
 
 func _key_press(viewport: SubViewport, key: Key) -> void:
