@@ -881,20 +881,31 @@ func _look_behind_pressed(driver: int) -> bool:
 		or (pad >= 0 and Input.is_joy_button_pressed(pad, JOY_BUTTON_LEFT_SHOULDER))
 
 
+## The race slot of the kart view `i` follows: its player's own, or a spectator target.
+func _view_kart(i: int) -> int:
+	var target := _spectator_targets[i]
+	return target if target >= 0 else (local_index if networked else i)
+
+
 func update_camera(i:int,dt:float):
 	var target := _spectator_targets[i]
-	var kart = karts[target if target >= 0 else (local_index if networked else i)]
+	var index := _view_kart(i)
+	var kart = karts[index]
 	var camera := cameras[i]
 	var rear_view := state == "race" and not client_overlay and target < 0 and _look_behind_pressed(i)
 	var switched_view := rear_view != _rear_views[i]
 	_rear_views[i] = rear_view
 	var collision_mask := Campus.CAMERA_COLLISION_MASK if battle.rules.get_mode() < 0 \
 		else BattleRound.Arena.CAMERA_COLLISION_MASK
-	var tunnel: float = campus.tunnel_camera_weight(kart.progress) if battle.rules.get_mode() < 0 else 0.0
+	# Behind the results board the karts drive on along _results_route while their scored
+	# progress holds, so the underpass rig reads where the kart has really got to.
+	var progress: float = _results_route[index] if state == "results" and index < _results_route.size() \
+		else kart.progress
+	var tunnel: float = campus.tunnel_camera_weight(progress) if battle.rules.get_mode() < 0 else 0.0
 	# Swing round to the driver once a player's own kart finishes; spectating stays a chase view.
 	presentation.follow(camera, kart.position, kart.heading, kart.speed * race_pace, kart.boost_time, kart.drifting,
 		1.0 if switched_view else dt, collision_mask, rear_view, tunnel, cameras.size() > 1,
-		kart.finished and target < 0, presentation.route_ahead(kart) if tunnel > 0.0 else PackedVector3Array())
+		kart.finished and target < 0, presentation.route_ahead(kart, progress) if tunnel > 0.0 else PackedVector3Array())
 
 func _can_spectate(screen: int) -> bool:
 	if state != "race" or client_overlay or _championship.get_race_index() < 0 or screen < 0 or screen >= cameras.size():

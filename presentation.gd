@@ -571,11 +571,10 @@ func finish_view(camera: Camera3D) -> void:
 	camera.set_meta(&"chase_rig", rig)
 
 
-## The route ahead of `kart` that follow() reads in underpasses, moved across so it
-## passes through the kart. The points sit at fixed distances along the route, so the
-## crests they trace hold still from frame to frame.
-func route_ahead(kart: Node3D) -> PackedVector3Array:
-	var progress: float = kart.progress
+## The route ahead of `kart`, from route distance `progress`, that follow() reads in
+## underpasses, moved across so it passes through the kart. The points sit at fixed
+## distances along the route, so the crests they trace hold still from frame to frame.
+func route_ahead(kart: Node3D, progress: float) -> PackedVector3Array:
 	var shift: Vector3 = kart.position - kart.sample_route(progress)
 	var points := PackedVector3Array()
 	var at := (floorf(progress / TUNNEL_AHEAD_STEP) + 1.0) * TUNNEL_AHEAD_STEP

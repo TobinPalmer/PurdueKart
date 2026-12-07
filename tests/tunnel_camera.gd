@@ -39,6 +39,8 @@ func _run() -> void:
 		await physics_frame
 		for speed: float in [25.0, 39.0, 51.0]:
 			_drive_tunnel(game, speed)
+		if course == 1:
+			_drive_results(game, 39.0)
 	await create_timer(0.45).timeout
 	game.queue_free()
 	await create_timer(0.40).timeout
@@ -93,6 +95,42 @@ func _drive_tunnel(game, speed: float) -> void:
 	_check(max_rise <= DROP_RISE * Presentation.CHASE_HEIGHT * CourseRoute.WORLD_SCALE,
 		"The camera rides down into the underpass instead of hanging high over the kart")
 	_check(min_width >= DROP_WIDTH, "The kart stays large in the frame as it drops into the underpass")
+
+
+# Behind the results board every kart drives on along the route while its scored
+# progress holds where the race left it. The camera must follow that drive through
+# the underpass just as it would in the race.
+func _drive_results(game, speed: float) -> void:
+	var kart = game.karts[0]
+	var camera: Camera3D = game.cameras[0]
+	var mouth: float = game.campus._tunnel_camera_start
+	var start: float = mouth - 27.0
+	var end: float = mouth + 20.0
+	var race_path := PackedVector3Array()
+	var worst := 0.0
+	kart.speed = speed
+	for results: bool in [false, true]:
+		game.state = "results" if results else "race"
+		game._results_route = PackedFloat64Array()
+		game._results_route.resize(game.karts.size())
+		var distance := start
+		var frame := 0
+		while distance < end:
+			kart.progress = start if results else distance
+			game._results_route[0] = distance
+			kart._place_on_route(distance, 0.0)
+			game.update_camera(0, 1.0 if frame == 0 else STEP)
+			if results:
+				worst = maxf(worst, camera.global_position.distance_to(race_path[frame]))
+			else:
+				race_path.append(camera.global_position)
+			frame += 1
+			distance += speed * STEP
+	game.state = "race"
+	game._results_route.clear()
+	print("%s behind the results board at %.0f m/s: camera strays %.3f m from its race path"
+		% [game.campus.titles[game.course], speed, worst])
+	_check(worst < 0.001, "Behind the results board the camera rides through the underpass as it does in the race")
 
 
 # The kart's body and driver as a box in its shell's space.
