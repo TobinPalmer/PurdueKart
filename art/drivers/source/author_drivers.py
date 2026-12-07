@@ -709,8 +709,6 @@ def ellis():
 MARA_SKIN = "#8f5638"
 MARA_SKIN_LIGHT = "#a86a4a"
 MARA_BLUSH = "#c45a49"
-MARA_HAIR = "#3a2216"
-MARA_HAIR_LIGHT = "#6b4430"
 MARA_BROW = "#1e0f0a"
 MARA_CAP = "#19b5c8"
 MARA_CAP_LOW = "#0f8aa1"
@@ -742,7 +740,8 @@ def mara():
     C = np.array((0.0, .53, .05))
     skin = shade(MARA_SKIN, spots=[((.1, .49, .225), .055, MARA_BLUSH, .45),
                                    ((-.1, .49, .225), .055, MARA_BLUSH, .45),
-                                   ((0.0, .6, .24), .08, MARA_SKIN_LIGHT, .3)])
+                                   ((0.0, .6, .24), .08, MARA_SKIN_LIGHT, .3),
+                                   ((0.0, .36, .15), .08, MARA_SKIN_LIGHT, .35)])
     skull_cage = jaw(blob(C, (.21, .2, .2), n=5, bumps=[((0, -.55, 1), .05, .45), ((.75, -.5, .55), .05, .4),
                                                         ((-.75, -.5, .55), .05, .4), ((0, .25, -1), .03, .6)]),
                      C, taper=.22, chin=.14)
@@ -763,11 +762,6 @@ def mara():
                            (-.028, -.004)], 24)
     mouth(ch, skull, -.37, grin, ellipse_outline(.019, .011, 20, center=(.004, -.019)), teeth=upper)
 
-    # Hair: one dark curl escaping the cap on the forehead.
-    hair = shade(MARA_HAIR, spots=[((0.0, .62, .2), .1, MARA_HAIR_LIGHT, .4)])
-    lock(ch, skull, [(-.1, .53), (-.18, .44), (-.13, .37)], width=.027, thickness=.012, curl=.013,
-         color=hair)
-
     # Swim cap: glossy aqua with a rolled edge, a bun pushing it up at the back, a white
     # racing stripe, wave logos on the sides and pink goggles pushed up.
     rim = mara_cap_rim
@@ -781,13 +775,13 @@ def mara():
 
     cap_color = shade(MARA_CAP, vertical=(.42, .66, MARA_CAP_LOW, MARA_CAP))
     cap_geo = ch.add("Head", shell(skull, rim, cap_offset, samples=(-.06, 0.0, .1, .25, .45, .7), K=28),
-                     cap_color, "satin", 1, "cap")
+                     cap_color, "gloss", 1, "cap")
     drop_faces(ch, "skull", above_rim(C, rim, .08))
     cap = SkullMap(cap_geo, C)
     cap_surface = kit.Surface(cap_geo)
-    ch.add("Head", rim_piping(skull, rim, .0095, (.0055, .0072)), cap_color, "satin", 0, "cap_edge")
+    ch.add("Head", rim_piping(skull, rim, .0095, (.0055, .0072)), cap_color, "gloss", 0, "cap_edge")
     p, n = cap.point(pi, .4)
-    ch.add("Head", seat_blob(p, n, (.098, .086, .068), sink=.45, n=3), cap_color, "satin", 1, "cap_bun")
+    ch.add("Head", seat_blob(p, n, (.098, .086, .068), sink=.45, n=3), cap_color, "gloss", 1, "cap_bun")
     t = np.linspace(.6, pi - .95, 13)
     P, _ = arc_points(cap, [np.array((0.0, sin(v), cos(v))) for v in t])
     band(ch, "Head", cap_surface, P, .016, .0024, MARA_STRIPE, finish="gloss", samples=16, K=8, lift=.0012,
@@ -1039,15 +1033,17 @@ def jun():
         ch.add_final("Body", geo, "#1f2a2e", "eye", "pin_eye")
     hood = shade(JUN_HOODIE, vertical=(.38, .5, JUN_HOODIE_LOW, JUN_HOODIE))
     loop = kit.catmull(np.array([(.062, .417, .084), (.105, .455, .03), (.1, .481, -.055), (0.0, .52, -.095),
-                                 (-.1, .481, -.055), (-.105, .455, .03), (-.062, .417, .084)]), 10)
+                                 (-.1, .481, -.055), (-.105, .455, .03), (-.062, .417, .084)]), 8)
     thick = .017 + .019 * (1 - np.linspace(-1, 1, len(loop)) ** 2)
     ch.add("Body", kit.tube(loop, np.column_stack((thick, thick * 1.3)), K=8, dome=1), hood, "matte", 1, "hood")
     ch.add("Body", blob((0.0, .45, -.13), (.112, .07, .056), n=2, bumps=[((0, 1, -.4), .1, .5)]), hood, "matte",
            1, "hood")
     for side in (1.0, -1.0):
-        cord = kit.catmull(np.array([(side * .03, .43, .074), (side * .034, .38, .104), (side * .034, .33, .128)]), 6)
-        ch.add("Body", kit.tube(cord, np.tile((.0042, .0042), (len(cord), 1)), K=6, dome=1), JUN_COAT, "satin", 0,
-               "cord")
+        # Smoothed cord: a short first segment hides the flat top cap (and its subdivision
+        # taper) inside the coat, then one straight run to a rounded end in the lime tip.
+        cord = np.array([(side * .028, .446, .054), (side * .03, .428, .08), (side * .034, .33, .13)])
+        ch.add("Body", kit.tube(cord, np.tile((.0046, .0046), (len(cord), 1)), K=8, ends=(False, True), dome=1),
+               JUN_COAT, "satin", 1, "cord")
         ch.add("Body", blob(cord[-1] + (0.0, -.008, .001), (.0058, .009, .0058), n=1), JUN_LIME, "gloss", 1,
                "cord_tip")
 
