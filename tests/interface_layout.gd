@@ -6,7 +6,10 @@ const Interface := preload("res://ui/interface.gd")
 const Presentation := preload("res://presentation.gd")
 const DriverRoster := preload("res://racing/driver_roster.gd")
 const KartCatalog := preload("res://racing/kart_catalog.gd")
+const MenuKit := preload("res://ui/menu_kit.gd")
 const SIZES := [Vector2i(1280, 720), Vector2i(2560, 1080), Vector2i(1080, 2340)]
+## Long enough for the results guide bar to fade in and start taking presses.
+const RESULTS_BAR_WAIT := 1.1
 
 var _failures := 0
 
@@ -110,10 +113,7 @@ func _run() -> void:
 		_check(viewport.gui_get_focus_owner().name == "PauseHandling", "pause keeps focus when returning from handling")
 		ui.hide_pause()
 
-	ui.show_results(["1ST  Purdue Pete     2:10.645"])
-	await process_frame
-	_check_focus(viewport, ui._content, "results")
-	_check_controls_fit(viewport, ui._content, "results")
+	await _check_results_bar(viewport, ui)
 	await _check_retro_skin(viewport, ui)
 	viewport.queue_free()
 	await process_frame
@@ -155,6 +155,60 @@ func _check_retro_skin(viewport: SubViewport, ui: CanvasLayer) -> void:
 			"Returning to a standard preset updates equipped item art")
 		_check(not fields.item.retro and fields.item.item == "Turbo Trio" and fields.item.charges == 3,
 			"Preset changes preserve live HUD state")
+
+
+## The results answer the menu kit's guide bar rather than focused buttons: Menu on Esc,
+## the main action on Enter. The bar stays on screen at every size, and it only takes
+## presses once the board has played in, so a key still going from the race does nothing.
+func _check_results_bar(viewport: SubViewport, ui: CanvasLayer) -> void:
+	var restarts := [0]
+	var menus := [0]
+	ui.restart_requested.connect(func() -> void: restarts[0] += 1)
+	ui.menu_requested.connect(func() -> void: menus[0] += 1)
+	ui.show_results(["1ST  Purdue Pete     2:10.645"])
+	var bar := ui._content.get_node_or_null("ResultsBar") as MenuKit.BottomBar
+	_check(bar != null and bar.accept_label == "Race Again" and bar.back_label == "Menu" and bar.extra_label.is_empty(),
+		"results show the guide bar with Race Again and Menu")
+	if bar == null:
+		return
+	_key_press(viewport, KEY_ENTER)
+	_check(not bar.handles_input and restarts[0] == 0, "results ignore Enter before the guide bar shows")
+	for resolution in SIZES:
+		viewport.size = resolution
+		await process_frame
+		await process_frame
+		_check(Rect2(Vector2.ZERO, Vector2(viewport.size)).grow(1.0).encloses(_bounds(bar)),
+			"results guide bar lies outside the %s screen" % resolution)
+		_check_controls_fit(viewport, ui._content, "results")
+	viewport.size = SIZES[0]
+	await process_frame
+	await create_timer(RESULTS_BAR_WAIT).timeout
+	_check(bar.handles_input and is_equal_approx(bar.modulate.a, 1.0), "results guide bar shows and takes presses")
+	_key_press(viewport, KEY_ENTER)
+	_check(restarts[0] == 1 and menus[0] == 0, "Enter on the results asks for a restart once")
+	_key_press(viewport, KEY_ESCAPE)
+	_check(menus[0] == 1 and restarts[0] == 1, "Escape on the results asks for the menu once")
+
+	# A LAN guest waits for the host: Enter does nothing and only Menu shows.
+	ui.set_local_index(1)
+	ui.show_results(["1ST  Purdue Pete     2:10.645"])
+	bar = ui._content.get_node_or_null("ResultsBar") as MenuKit.BottomBar
+	_check(bar != null and not bar.accept_enabled and bar.back_enabled and bar.title == "Waiting for host…",
+		"a LAN guest's results only offer Menu while waiting for the host")
+	await create_timer(RESULTS_BAR_WAIT).timeout
+	_key_press(viewport, KEY_ENTER)
+	_check(restarts[0] == 1, "a LAN guest's Enter does not restart the race")
+	ui.set_local_index(-1)
+
+
+func _key_press(viewport: SubViewport, key: Key) -> void:
+	var event := InputEventKey.new()
+	event.keycode = key
+	event.pressed = true
+	viewport.push_input(event)
+	event = event.duplicate()
+	event.pressed = false
+	viewport.push_input(event)
 
 
 func _joypad_press(viewport: SubViewport, button: JoyButton) -> void:

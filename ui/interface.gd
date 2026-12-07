@@ -2088,17 +2088,20 @@ const RESULTS_ROW_HEIGHT := 34.0
 ## How far rows slide in from the right, and the delay between one row and the next.
 const RESULTS_SLIDE := 60.0
 const RESULTS_STAGGER := 0.04
-const RESULTS_BAR := Rect2(52, 636, 1176, 52)
+## The guide bar shows, and starts taking presses, once the board has played in.
+const RESULTS_ACTIONS_DELAY := 0.75
 const RESULTS_AHEAD := Color("#4cb4ff")
 const RESULTS_BEHIND := Color("#ff5a5a")
 ## Whether two local players share the board, so their rows carry P1 and P2 chips.
 var _results_split := false
+## The menu kit's guide bar along the bottom of the results.
+var _results_bar: MenuKit.BottomBar
 
 
 ## Race results. Each row is a dictionary with any of: place, name, value, player,
 ## tint, local, muted, tag, detail, tone and screen. "NAME     VALUE" strings still work.
 func show_results(rows: Array) -> void:
-	_show_results(rows, "%dcc" % _race_cc, _results_course(), "RACE AGAIN  →")
+	_show_results(rows, "%dcc" % _race_cc, _results_course(), "Race Again")
 
 ## A Time Trial gap to the best run as a signed race time: "−0:00.456" ahead of it,
 ## "+0:01.234" behind.
@@ -2120,11 +2123,11 @@ func show_trial_split(delta: float) -> void:
 
 
 func show_trial_results(rows: Array) -> void:
-	_show_results(rows, "TIME TRIAL  ·  %dcc" % _race_cc, _results_course(), "RACE AGAIN  →", true)
+	_show_results(rows, "TIME TRIAL  ·  %dcc" % _race_cc, _results_course(), "Race Again", true)
 
 
 func show_battle_results(rows: Array, title: String) -> void:
-	_show_results(rows, title.to_upper(), BattleArena.TITLE.to_upper(), "PLAY AGAIN")
+	_show_results(rows, title.to_upper(), BattleArena.TITLE.to_upper(), "Restart")
 
 func show_grand_prix_clock(player: int, remaining: int) -> void:
 	if player < 0 or player >= _hud.size():
@@ -2292,21 +2295,14 @@ func show_championship_results(entries: Array[Dictionary], round_number: int, ro
 	else:
 		# Two-player standings show one race view, so there is no split to mark.
 		_results_places(locals, handoff, false)
-	if not final:
-		var next := _results_label(_content, "NEXT  ·  %s" % next_course.to_upper(),
-			Rect2(RESULTS_BAR.position.x, RESULTS_BAR.position.y - 4.0, 440, 30), 18, ResultsBoard.GOLD)
-		next.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		_results_fade_in(next, 0.75)
 	if _local_index == 1:
-		var message := "HOST CAN START A NEW GRAND PRIX" if final else "WAITING FOR THE HOST"
-		var waiting := _results_label(_content, message, Rect2(RESULTS_BAR.position.x,
-			RESULTS_BAR.position.y + (22.0 if not final else 0.0), 440, 30 if not final else RESULTS_BAR.size.y), 15, MUTED)
-		_results_fade_in(waiting, 0.75)
-		_results_buttons([["MAIN MENU", _menu, true]])
-		return
-	var label := "NEW GRAND PRIX" if final else "NEXT RACE  →"
-	var action := championship_restart_requested.emit if final else championship_advance_requested.emit
-	_results_buttons([[label, action, true], ["REPLAY ROUND", _restart, false], ["MAIN MENU", _menu, false]])
+		# A LAN guest follows the host, who picks what happens next.
+		_results_actions("", Callable(), "", Callable(), "Waiting for host…")
+	elif final:
+		_results_actions("New GP", championship_restart_requested.emit, "Restart", _restart)
+	else:
+		_results_actions("Next Race", championship_advance_requested.emit, "Restart", _restart,
+			"Next  ·  " + next_course)
 
 
 func _show_results(rows: Array, tag: String, title: String, retry_label: String, trial := false) -> void:
@@ -2336,9 +2332,9 @@ func _show_results(rows: Array, tag: String, title: String, retry_label: String,
 	if celebrate:
 		_effects(_content, Rect2(Vector2.ZERO, SIZE)).celebrate()
 	if _local_index == 1:
-		_results_buttons([["MAIN MENU", _menu, true]])
+		_results_actions("", Callable(), "", Callable(), "Waiting for host…")
 	else:
-		_results_buttons([[retry_label, _restart, true], ["MAIN MENU", _menu, false]])
+		_results_actions(retry_label, _restart)
 
 
 ## Rows as dictionaries; a plain "NAME     VALUE" string becomes a row placed by its order.
@@ -2639,28 +2635,59 @@ func _results_champion(entry: Dictionary, tie_note: String) -> void:
 		_results_fade_in(fading[index], 0.6 + 0.1 * index)
 
 
-## The bottom bar's buttons, right-aligned: [text, action, primary]. The first one
-## takes focus. They fade in rather than slide, so they never leave the screen.
-func _results_buttons(specs: Array) -> void:
-	var widths := {true: 280.0, false: 216.0}
-	var right := RESULTS_BAR.end.x
-	var buttons: Array[Button] = []
-	for index in range(specs.size() - 1, -1, -1):
-		var spec: Array = specs[index]
-		var width: float = widths[bool(spec[2])]
-		right -= width
-		buttons.push_front(_results_button(spec[0], Rect2(right, RESULTS_BAR.position.y, width, RESULTS_BAR.size.y),
-			spec[1], spec[2]))
-		right -= 14.0
-	for button in buttons:
-		_results_fade_in(button, 0.75)
-	if not buttons.is_empty():
-		buttons[0].grab_focus()
+## The menu kit's guide bar along the bottom of the results: Menu on the left (Esc / B),
+## the main action on the right (Enter / A) and an optional extra action beside it (R / Y).
+## Without an accept action, as for a LAN guest, only Menu shows. The bar answers its keys
+## itself, so nothing on the board needs focus. It fades in with the board and only takes
+## presses once it shows, so a driver still on the throttle or brake does not skip past.
+func _results_actions(accept_label: String, accept: Callable, extra_label := "", extra := Callable(),
+		title := "") -> void:
+	var bar := MenuKit.BottomBar.new()
+	bar.name = "ResultsBar"
+	bar.title = title
+	bar.back_label = "Menu"
+	bar.accept_label = accept_label
+	bar.accept_enabled = accept.is_valid()
+	bar.extra_label = extra_label if extra.is_valid() else ""
+	bar.back_pressed.connect(_results_action.bind(_menu))
+	if accept.is_valid():
+		bar.accept_pressed.connect(_results_action.bind(accept))
+	if extra.is_valid():
+		bar.extra_pressed.connect(_results_action.bind(extra))
+	# Show the glyphs for whatever the driver last used; the menu bar tracks it during races.
+	bar.uses_pad = is_instance_valid(_menu_bar) and _menu_bar.uses_pad
+	bar.set_retro(_retro)
+	# Drawn in page order, so a dialog opened over the results covers the bar too.
+	bar.z_index = 0
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_content.add_child(bar)
+	_results_bar = bar
+	_fit_results_bar()
+	if not get_viewport().size_changed.is_connected(_fit_results_bar):
+		# Deferred, so it runs after _resize has measured the new window.
+		get_viewport().size_changed.connect(_fit_results_bar, CONNECT_DEFERRED)
+	bar.modulate.a = 0.0
+	var reveal := bar.create_tween()
+	reveal.tween_interval(RESULTS_ACTIONS_DELAY)
+	reveal.tween_callback(func() -> void:
+		bar.handles_input = true
+		bar.mouse_filter = Control.MOUSE_FILTER_STOP)
+	reveal.tween_property(bar, "modulate:a", 1.0, 0.25)
 
 
-## A slanted results button: gold for the main action, dark glass for the rest.
-func _results_button(value: String, bounds: Rect2, action: Callable, primary := false) -> Button:
-	return _glass_button(_content, value, bounds, action, primary)
+## Runs a guide bar action, unless the results have gone or a dialog is open over them.
+func _results_action(action: Callable) -> void:
+	if _page == "results" and not is_instance_valid(_overlay):
+		action.call()
+
+
+## Pins the results guide bar to the bottom of the safe area, as the menus pin theirs.
+func _fit_results_bar() -> void:
+	if not is_instance_valid(_results_bar) or _results_bar.is_queued_for_deletion():
+		return
+	var safe := _safe_viewport()
+	var fitting := _screen.scale.x
+	_results_bar.fit(_backdrop, Rect2((safe.position - _screen.position) / fitting, safe.size / fitting))
 
 
 func _glass_button(parent: Control, value: String, bounds: Rect2, action: Callable, primary := false,
