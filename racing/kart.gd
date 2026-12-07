@@ -16,6 +16,7 @@ const StarShader := preload("res://racing/star_rainbow.gdshader")
 const DriverRoster = preload("res://racing/driver_roster.gd")
 const KartCatalog := preload("res://racing/kart_catalog.gd")
 const CourseRoute := preload("res://map/course_route.gd")
+const BoostFlames := preload("res://racing/boost_flames.gd")
 const BODYWORK := [
 	preload("res://art/karts/gold-rush.glb"),
 	preload("res://art/karts/riptide.glb"),
@@ -25,6 +26,13 @@ const BODYWORK := [
 	preload("res://art/karts/silver-arrow.glb"),
 	preload("res://art/karts/boilermaker-xtra-special.glb"),
 ]
+# Tires and rims for each wheel option, authored by art/karts/source/author_wheels.py.
+const WHEELS := preload("res://art/karts/wheels.glb")
+const TIRE_MESHES := ["TireSlick", "TireBlock", "TireTurbine"]
+const RIM_MESHES := ["Rim0", "Rim1", "Rim2"]
+# Rim offset from the wheel centre in tread units, where each lip covers its tire bead.
+const RIM_FACE := [0.0763, 0.0782, 0.0798]
+static var _wheel_meshes := {}
 ## Arcade kart. Distances are in meters along a closed route.
 
 const RACE_LAPS := 3
@@ -80,6 +88,10 @@ const DRAFT_CHARGE_TIME := 0.75
 const DRAFT_BOOST_TIME := 0.65
 const SOOT_DURATION := 8.0
 const SOOT_REHIT_INTERVAL := 12.0
+## Boosting wipes ink this many times faster instead of clearing it at once.
+const SOOT_BOOST_FADE := 4.0
+## Seconds of ink a trick or a slow glider launch shakes off.
+const SOOT_TRICK_WIPE := 1.5
 const DRAFT_SPEED_KICK := 2.5
 const DRAFT_PASS_HOLD := 0.45
 const SLIPSTREAM_DURATION := 0.92
@@ -113,9 +125,23 @@ const TRICK_STYLE_SCALE := 0.125
 const MOTION_PIVOT := Vector3(0.0, 0.55, 0.0)
 const MIN_DRIFT_CHARGE := 0.42
 const FULL_DRIFT_CHARGE := 0.95
-const DRIFT_TINT := Color("#ffb45f")
-const READY_DRIFT_TINT := Color("#7df3e5")
-const FULL_DRIFT_TINT := Color("#e7a8ff")
+const DRIFT_TINT := Color("#f3e9d2")
+const READY_DRIFT_TINT := Color("#3d9bff")
+const FULL_DRIFT_TINT := Color("#ff9a2e")
+## Visual-only drift entry: a short hop, a squash on touchdown, and the body yawed into the slide.
+const DRIFT_HOP_TIME := 0.16
+const DRIFT_HOP_HEIGHT := 0.27
+const DRIFT_SQUASH_TIME := 0.12
+const DRIFT_SQUASH := 0.06
+const DRIFT_VISUAL_YAW := 0.35
+const DRIFT_YAW_RATE := 14.0
+## A boost that starts this soon after a charged drift ends is its mini-turbo and wears the tier colour.
+const MINI_TURBO_WINDOW := 0.15
+## A fresh boost shoves the nose up by BOOST_SQUAT radians over BOOST_PUNCH_TIME.
+const BOOST_PUNCH_TIME := 0.15
+const BOOST_SQUAT := 0.06
+## Shell-space exhaust tip on the left, used when the bodywork has no tip markers.
+const EXHAUST_TIP := Vector3(0.23, 0.402, -1.235)
 
 static var _unit_sphere: SphereMesh
 static var _star_material: ShaderMaterial
@@ -171,11 +197,7 @@ var coins := 0
 var _coin_loss_timer := 0.0
 var pickups_enabled := true
 var pickup_fractions := PICKUP_FRACTIONS
-var boost_time := 0.0:
-	set(value):
-		boost_time = value
-		if value > 0.0:
-			item_obscured = 0.0
+var boost_time := 0.0
 var lap_time := 0.0
 var best_lap := 0.0
 var last_lap := 0.0
@@ -263,6 +285,17 @@ var _contact_shell := Transform3D.IDENTITY
 var _contact_yaw := 0.0
 var _contact_roll := 0.0
 var _driver_steer_roll := 0.0
+var _drift_visual := false
+var _drift_side := 0.0
+var _drift_tier := 0
+var _drift_hop := 0.0
+var _drift_squash := 0.0
+var _drift_yaw := 0.0
+var _flames: BoostFlames
+var _flame_boost := 0.0
+var _release_tier := 0
+var _release_window := 0.0
+var _boost_punch := 0.0
 var _tires: Array[Node3D] = []
 var _wheel_probe := PhysicsRayQueryParameters3D.new()
 var _steering: Array[Node3D] = []
@@ -644,6 +677,9 @@ func animate_remote(dt: float, moving := true) -> void:
 	if moving:
 		_spinout_remaining = maxf(0.0, _spinout_remaining - dt)
 	var turn := angle_difference(_visual_heading, heading) / maxf(dt * 1.8, 0.001)
+	# Guests never see the drift direction, but a slide always turns toward its side.
+	if drifting and _drift_side == 0.0 and absf(turn) > 0.05:
+		_drift_side = signf(turn)
 	_advance_contact_reaction(dt)
 	_trick_pose = maxf(0.0, _trick_pose - dt)
 	_animate(dt, clampf(turn, -1.0, 1.0), moving)
@@ -960,7 +996,7 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 			consume_item()
 			item_pressed = false
 	var soot_dt := wall_dt if wall_dt > 0.0 else dt
-	item_obscured = maxf(0.0, item_obscured - soot_dt)
+	item_obscured = maxf(0.0, item_obscured - soot_dt * (SOOT_BOOST_FADE if boost_time > 0.0 else 1.0))
 	_soot_rehit_timer = maxf(0.0, _soot_rehit_timer - soot_dt)
 	item_stagger = maxf(0.0, item_stagger - dt)
 	apply_spinout_snapshot(item_stagger, spinout_duration if item_stagger > 0.0 else 0.0)
@@ -1655,7 +1691,7 @@ func _update_airborne(dt: float, before: float, trick_pressed: bool, steer: floa
 					_glide_start = trigger
 					_recovery_progress = before
 					if speed < 21.0:
-						item_obscured = 0.0
+						item_obscured = maxf(0.0, item_obscured - SOOT_TRICK_WIPE)
 					speed = maxf(speed, 21.0)
 					trick_pressed = trick_pressed or _glider_trick_buffer > 0.0
 				else:
@@ -1665,7 +1701,7 @@ func _update_airborne(dt: float, before: float, trick_pressed: bool, steer: floa
 	if _airborne() and not _tricked and not _trick_failed and item_stagger <= 0.0 and (trick_pressed or _bot_wants_trick(steer)):
 		_tricked = true
 		_trick_pose = TRICK_DURATION
-		item_obscured = 0.0
+		item_obscured = maxf(0.0, item_obscured - SOOT_TRICK_WIPE)
 		var sequence := int(_gliding)
 		_trick_style = posmod(_grid + _trick_sequences[sequence], KartMotion.GROUND.size())
 		_trick_sequences[sequence] += 1
@@ -1873,7 +1909,7 @@ func _draw_draft(rival: Node3D) -> void:
 		streak.show()
 
 
-func _build_wheel(side: float, axle: float, rubber: Material, metal: Material, graphite: Material, accent: Material) -> void:
+func _build_wheel(side: float, axle: float, rubber: Material, _metal: Material, _graphite: Material, accent: Material) -> void:
 	var pivot := Node3D.new()
 	pivot.position = Vector3(side * 0.79, TIRE_RADIUS, axle)
 	_wheel_rig.add_child(pivot)
@@ -1882,31 +1918,36 @@ func _build_wheel(side: float, axle: float, rubber: Material, metal: Material, g
 	var wheel := Node3D.new()
 	pivot.add_child(wheel)
 	_tires.append(wheel)
-	var tire := _ring(wheel, Vector3.ZERO, TIRE_INNER_RADIUS, TIRE_RADIUS, rubber)
+	# The tread stays the first child: tire seating reads its basis and vertices.
+	var tire := _mesh(wheel, _wheel_mesh(TIRE_MESHES[_wheel_model]), Vector3.ZERO, rubber)
 	tire.rotation.z = PI * 0.5
 	tire.scale.y = 1.88 if axle < 0.0 else 1.58
-	var face_offset := side * (0.158 if axle < 0.0 else 0.13)
-	var sidewall := _oval(wheel, Vector3(face_offset * 0.85, 0.0, 0.0), Vector3(0.031, 0.264, 0.264), rubber)
-	sidewall.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var rim_scale := 1.0 + _wheel_model * 0.08
-	_ring(wheel, Vector3(face_offset, 0.0, 0.0), 0.168 * rim_scale, 0.202 * rim_scale, metal).rotation.z = PI * 0.5
-	_oval(wheel, Vector3(face_offset, 0.0, 0.0), Vector3(0.016, 0.168, 0.168), graphite)
-	var spokes := 6 if _wheel_model == 0 else (5 if _wheel_model == 1 else 9)
-	var sweep := 0.21 if _wheel_model == 0 else (-0.03 if _wheel_model == 1 else 0.42)
-	for spoke in spokes:
-		var angle := TAU * spoke / spokes
-		var root := Vector3(face_offset + side * 0.013, cos(angle), sin(angle))
-		var end := Vector3(root.x, cos(angle + sweep), sin(angle + sweep))
-		_round_tube(wheel, Vector3(root.x, root.y * 0.036, root.z * 0.036),
-			Vector3(end.x, end.y * 0.178 * rim_scale, end.z * 0.178 * rim_scale), 0.021 if _wheel_model == 1 else 0.017, metal)
-	_oval(wheel, Vector3(face_offset + side * 0.027, 0.0, 0.0), Vector3(0.023, 0.066, 0.066), accent)
+	var rim := MeshInstance3D.new()
+	rim.mesh = _wheel_mesh(RIM_MESHES[_wheel_model])
+	rim.position.x = side * RIM_FACE[_wheel_model] * tire.scale.y
+	rim.rotation.z = -side * PI * 0.5
+	for surface in rim.mesh.get_surface_count():
+		if rim.mesh.surface_get_material(surface).resource_name.begins_with("KartAccent"):
+			rim.set_surface_override_material(surface, accent)
+	wheel.add_child(rim)
 
 
-func _build_exhaust(side: float, metal: Material, graphite: Material, flame: Material, core: Material) -> void:
+static func _wheel_mesh(part_name: String) -> Mesh:
+	if _wheel_meshes.is_empty():
+		var source: Node = WHEELS.instantiate()
+		for part in source.find_children("*", "MeshInstance3D", true, false):
+			_wheel_meshes[String(part.name)] = (part as MeshInstance3D).mesh
+		source.free()
+	return _wheel_meshes[part_name]
+
+
+func _build_exhaust(side: float, _metal: Material, _graphite: Material, flame: Material, core: Material) -> void:
 	var tip := Vector3(side * 0.23, 0.402, -1.235)
-	_oval(_shell, tip + Vector3.FORWARD * -0.109, Vector3(0.106, 0.098, 0.212), metal)
-	_ring(_shell, tip, 0.076, 0.108, metal).rotation.x = PI * 0.5
-	_oval(_shell, tip + Vector3.FORWARD * 0.008, Vector3(0.079, 0.079, 0.015), graphite)
+	# Each body bakes its chrome megaphones so they end here; the marker locates the tip.
+	var marker := Marker3D.new()
+	marker.name = "ExhaustTip"
+	marker.position = tip
+	_shell.add_child(marker, true)
 	var jet := _panel(_shell, tip, [
 		Vector4(-1.05, 0.002, 0.002, 0.0), Vector4(-0.76, 0.027, 0.019, 0.012),
 		Vector4(-0.43, 0.052, 0.041, -0.01), Vector4(-0.17, 0.100, 0.084, -0.006),
@@ -2214,6 +2255,46 @@ func _sync_bullet_visual(dt: float) -> bool:
 	return active
 
 
+# Hop into a drift, squash on touchdown, and yaw the body into the slide. Flash the
+# tyres when the charge reaches a new boost tier. Returns the visual yaw to apply.
+func _drift_turn(dt: float, grounded: bool, spinning: bool) -> Basis:
+	var active := drifting and not spinning and not finished
+	if _drift_visual and not active and _drift_tier > 0:
+		_release_tier = _drift_tier
+		_release_window = MINI_TURBO_WINDOW
+	if active and not _drift_visual and grounded and not _gliding:
+		_drift_hop = DRIFT_HOP_TIME
+		_drift_squash = 0.0
+	if not active:
+		_drift_side = 0.0
+	_drift_visual = active
+	var tier := 0
+	if active and drift_charge >= FULL_DRIFT_CHARGE:
+		tier = 2
+	elif active and drift_charge >= MIN_DRIFT_CHARGE:
+		tier = 1
+	if tier > _drift_tier:
+		_skids.pulse_tier()
+	_drift_tier = tier
+	if spinning or _gliding:
+		_drift_hop = 0.0
+		_drift_squash = 0.0
+	if _drift_hop > 0.0:
+		_drift_hop = maxf(0.0, _drift_hop - dt)
+		if _drift_hop <= 0.0:
+			_drift_squash = DRIFT_SQUASH_TIME
+	else:
+		_drift_squash = maxf(0.0, _drift_squash - dt)
+	var side := _drift_sign if _drift_sign != 0.0 else _drift_side
+	if spinning:
+		_drift_yaw = 0.0
+	else:
+		_drift_yaw = lerpf(_drift_yaw, side * DRIFT_VISUAL_YAW if active else 0.0, 1.0 - exp(-dt * DRIFT_YAW_RATE))
+		if not active and absf(_drift_yaw) < 0.001:
+			_drift_yaw = 0.0
+	return Basis.IDENTITY if _drift_yaw == 0.0 else Basis(Vector3.UP, _drift_yaw)
+
+
 func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 	if _sync_bullet_visual(dt if moving else 0.0):
 		return
@@ -2238,7 +2319,8 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 		pitch = -atan2(grade.y, horizontal.length()) * forward.dot(tangent)
 		# Resolve the road gradient along both visual axles when the kart is sideways.
 		var gradient := tangent * (grade.y / maxf(horizontal.length(), 0.001)) + Vector3.UP.cross(tangent) * tan(bank)
-		road_attitude = Vector2(-atan(gradient.dot(forward)), atan(gradient.dot(Vector3.UP.cross(forward))))
+		var axles := Vector3(sin(heading + _drift_yaw), 0.0, cos(heading + _drift_yaw))
+		road_attitude = Vector2(-atan(gradient.dot(axles)), atan(gradient.dot(Vector3.UP.cross(axles))))
 	var grade_blend := 1.0 - exp(-dt * 13.0)
 	_grade_pitch = lerpf(_grade_pitch, pitch, grade_blend)
 	_axle_attitude = _axle_attitude.lerp(road_attitude, grade_blend)
@@ -2268,14 +2350,24 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 	var curb_ripple := _shoulder_load * sin(progress * TAU / 0.61)
 	var chassis_roll := _axle_attitude.y + _corner_load * 0.11 * road_load - _contact_hit.x * recoil * 0.30 - shoulder_side * curb_ripple * 0.028
 	var rev_pitch := rev * (0.027 + 0.014 * sin(_visual_age * 38.0))
-	var chassis_pitch := _axle_attitude.x + _contact_hit.y * recoil * 0.25 - _longitudinal_load * 0.085 * road_load - rev_pitch
+	var boost_squat := BOOST_SQUAT * sin(PI * _boost_punch / BOOST_PUNCH_TIME)
+	var chassis_pitch := (_axle_attitude.x + _contact_hit.y * recoil * 0.25 - _longitudinal_load * 0.085 * road_load
+		- rev_pitch - boost_squat)
 	var compression := (absf(_corner_load) * 0.026 + absf(_longitudinal_load) * 0.012) * road_load
 	var chassis := Transform3D(Basis.from_euler(Vector3(chassis_pitch, _contact_yaw, chassis_roll)),
 		base_origin + Vector3.UP * (curb_ripple * 0.023 - compression))
 	_shell.transform = (chassis if grounded else _contact_shell) * motion
+	# The drift yaw turns the body in place, so contact reactions keep their offsets.
+	var drift_turn := _drift_turn(dt, grounded, spinning)
+	if drift_turn != Basis.IDENTITY:
+		_shell.basis = drift_turn * _shell.basis
 	# Under load the shell moves against the axles. Airborne wheels follow the entire trick pose.
-	var axle_rest := Transform3D(Basis.from_euler(Vector3(_axle_attitude.x, 0.0, _axle_attitude.y)), Vector3.ZERO)
+	var axle_rest := Transform3D(drift_turn * Basis.from_euler(Vector3(_axle_attitude.x, 0.0, _axle_attitude.y)),
+		Vector3.ZERO)
 	_wheel_rig.transform = axle_rest if grounded and not spinning else _shell.transform
+	if _drift_squash > 0.0 and grounded and not spinning:
+		var squash := sin(PI * (1.0 - _drift_squash / DRIFT_SQUASH_TIME)) * DRIFT_SQUASH
+		_shell.transform = _shell.transform.scaled_local(Vector3(1.0 + squash * 0.5, 1.0 - squash, 1.0 + squash * 0.5))
 	var size := LIGHTNING_SCALE if lightning_time > 0.0 and not finished else 1.0
 	_lightning_scale = move_toward(_lightning_scale, size, dt * (4.2 if size < 1.0 else 1.3))
 	var visual_scale := Vector3.ONE * _lightning_scale
@@ -2299,26 +2391,68 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 			var wheel_speed := 11.0 if burnout and tire.get_parent().position.z < 0.0 else speed
 			tire.rotation.x = wrapf(tire.rotation.x + wheel_speed * dt / (TIRE_RADIUS * scale.x), -PI, PI)
 	_seat_tires(grounded, spinning)
+	# The hop lifts the seated kart; tyre marks and sparks stay on the road below it.
+	var skid_ground := _wheel_rig.global_transform
+	if _drift_hop > 0.0:
+		var lift := Vector3.UP * sin(PI * (1.0 - _drift_hop / DRIFT_HOP_TIME)) * DRIFT_HOP_HEIGHT * _lightning_scale
+		_shell.position += lift
+		_wheel_rig.position += lift
 	var boosting := moving and boost_time > 0.0
-	for i in _boost_flames.size():
-		var flame := _boost_flames[i]
-		flame.visible = boosting
-		if boosting:
-			var flicker := sin(_visual_age * 48.0 + i * 1.8)
-			var width := 1.08 + flicker * 0.16
-			flame.scale = Vector3(width, width, 1.16 + flicker * 0.26)
+	_animate_boost(dt, boosting)
 	var spark_tint := DRIFT_TINT
-	if drift_charge >= FULL_DRIFT_CHARGE:
+	if _drift_tier == 2:
 		spark_tint = FULL_DRIFT_TINT
-	elif drift_charge >= MIN_DRIFT_CHARGE:
+	elif _drift_tier == 1:
 		spark_tint = READY_DRIFT_TINT
 	var effects := Vector3(shoulder_side * _shoulder_load, wall_impact, _landing_load if landed else 0.0)
 	if effects.y > 0.0 and is_zero_approx(effects.x):
 		effects.x = -signf(_contact_hit.x) * 0.05
 	if moving and grounded and wall_impact == 0.0 and _shoulder_load > 0.2 and age < 0.085:
 		effects.y = absf(_contact_hit.x) * _contact_hit.z
-	_skids.drive(dt, _wheel_rig.global_transform, moving and grounded and drifting and absf(speed) > 6.0,
-		drift_charge, spark_tint, effects if moving and grounded else Vector3.ZERO, burnout, boosting)
+	_skids.drive(dt, skid_ground, moving and grounded and drifting and absf(speed) > 6.0 and _drift_hop <= 0.0,
+		_drift_tier, spark_tint, effects if moving and grounded else Vector3.ZERO, burnout, boosting)
+
+
+# Every fresh boost lights the exhaust flames with a punch and shoves the nose up.
+# A mini-turbo's flames wear the drift tier colour for their first moments.
+func _animate_boost(dt: float, boosting: bool) -> void:
+	if not is_instance_valid(_flames) or _flames.get_parent() != _shell:
+		_flames = BoostFlames.new(_exhaust_tips())
+		_shell.add_child(_flames)
+		for jet in _boost_flames:
+			jet.hide()
+	_release_window = maxf(0.0, _release_window - dt)
+	_boost_punch = maxf(0.0, _boost_punch - dt)
+	if boosting and boost_time > _flame_boost + 0.05:
+		var tint := Color.TRANSPARENT
+		if _release_window > 0.0:
+			tint = FULL_DRIFT_TINT if _release_tier >= 2 else READY_DRIFT_TINT
+			_release_window = 0.0
+		_flames.ignite(boost_time, tint)
+		_boost_punch = BOOST_PUNCH_TIME
+	_flame_boost = boost_time
+	_flames.drive(dt, boosting)
+
+
+# Shell-space exhaust tips: the bodywork's ExhaustTip markers, else the old jet
+# positions, else the shared pipe positions.
+func _exhaust_tips() -> PackedVector3Array:
+	var tips := PackedVector3Array()
+	for marker in _shell.find_children("ExhaustTip*", "Marker3D", true, false):
+		var place := Transform3D.IDENTITY
+		var node := marker as Node3D
+		while node != null and node != _shell:
+			place = node.transform * place
+			node = node.get_parent() as Node3D
+		tips.append(place.origin)
+	if tips.is_empty():
+		for jet in _boost_flames:
+			if is_instance_valid(jet) and jet.get_parent() == _shell:
+				tips.append(jet.position)
+	if tips.is_empty():
+		tips.append(EXHAUST_TIP)
+		tips.append(EXHAUST_TIP * Vector3(-1.0, 1.0, 1.0))
+	return tips
 
 
 # The visual tires need a contact at each axle end. A smoothed chassis grade
