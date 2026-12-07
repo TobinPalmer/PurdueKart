@@ -222,8 +222,9 @@ var reserve_item_name := ""
 var item_charges := 0
 var item_trailed := false
 var _item_hold_claimed := false
-## Seconds of real time left on the roulette of the item a box just put in the hand. It counts down with the
-## wall clock, as the HUD reel does, and blocks using or trailing that item until it lands.
+## Seconds of real time left on the roulette of an item that just rolled into the hand, from an item box or a
+## steal. It counts down with the wall clock, as the HUD reel does, and blocks using or trailing that item until
+## it lands.
 var item_roulette := 0.0
 var ranked_items := false
 var pickup_place := 1
