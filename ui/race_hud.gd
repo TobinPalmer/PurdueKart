@@ -44,6 +44,8 @@ const GO_COLORS := [Color("#f6ff6e"), Color("#1fbf3a")]
 const FINISH_COLORS := [Color("#ffffff"), Color("#ffbe12")]
 const WHITE_COLORS := [Color("#ffffff"), Color("#ffffff")]
 const FINAL_LAP_PLATE := [Color("#e8322b"), Color("#ff9a1f")]
+## Yellow-to-amber lettering on the FINAL LAP plate, inside a white rim and a dark outline.
+const FINAL_LAP_TEXT := [Color("#fff27a"), Color("#ffb000")]
 ## Icons the item roulette cycles through before it lands on the real item.
 const REEL_ROLES := [
 	ItemCatalog.Role.BOOST, ItemCatalog.Role.TRAP, ItemCatalog.Role.RICOCHET, ItemCatalog.Role.SEEKER,
@@ -695,6 +697,10 @@ class CoinLapStrip extends HudWidget:
 	const LAP_GROW := 0.08
 	const LAP_SETTLE := 0.25
 	const LAP_FLASH := 0.3
+	## Reaching the final lap pops the digit through a white flash, then a brief red tint.
+	const FINAL_PULSE := 1.0
+	const FINAL_FLASH := 0.22
+	const FINAL_TINT := Color("#ff4b3a")
 	const CLOTH := Color("#1d2030")
 	const FLASH := Color("#fff27a")
 	const LOSS := Color("#ff5a5a")
@@ -859,6 +865,9 @@ class CoinLapStrip extends HudWidget:
 		_lap_pulse = 0.0
 		set_process(true)
 
+	func _final_lap() -> bool:
+		return battle_mode < 0 and _lap_total > 1 and _lap_value >= _lap_total
+
 	func set_battle(points: int, shields: int) -> void:
 		var first := shields if battle_mode == 0 else points
 		if first != _coin_value:
@@ -882,7 +891,7 @@ class CoinLapStrip extends HudWidget:
 		_coin_spin = Ink.advance(_coin_spin, delta, COIN_SPIN)
 		_coin_pop = Ink.advance(_coin_pop, delta, COIN_POP)
 		_coin_loss = Ink.advance(_coin_loss, delta, LOSS_TIME)
-		_lap_pulse = Ink.advance(_lap_pulse, delta, LAP_GROW + LAP_SETTLE)
+		_lap_pulse = Ink.advance(_lap_pulse, delta, FINAL_PULSE if _final_lap() else LAP_GROW + LAP_SETTLE)
 		queue_redraw()
 		set_process(_coin_spin >= 0.0 or _coin_pop >= 0.0 or _coin_loss >= 0.0 or _lap_pulse >= 0.0)
 
@@ -923,13 +932,28 @@ class CoinLapStrip extends HudWidget:
 			_draw_star()
 		var grow := 1.0
 		var tint := Color.WHITE
+		var flash := 0.0
 		if _lap_pulse >= 0.0:
 			if _lap_pulse < LAP_GROW:
 				grow = lerpf(1.0, 1.45, _lap_pulse / LAP_GROW)
 			else:
 				grow = lerpf(1.45, 1.0, Ink.ease_back((_lap_pulse - LAP_GROW) / LAP_SETTLE))
-			tint = FLASH.lerp(Color.WHITE, clampf(_lap_pulse / LAP_FLASH, 0.0, 1.0))
+			if _final_lap():
+				flash = 1.0 - clampf(_lap_pulse / FINAL_FLASH, 0.0, 1.0)
+				var red := smoothstep(0.06, 0.16, _lap_pulse) * (1.0 - smoothstep(0.55, FINAL_PULSE, _lap_pulse))
+				tint = Color.WHITE.lerp(FINAL_TINT, red)
+			else:
+				tint = FLASH.lerp(Color.WHITE, clampf(_lap_pulse / LAP_FLASH, 0.0, 1.0))
 		var second_width := _width_of(_second, _pixels)
+		if flash > 0.0:
+			var glow := Vector2(_second_x + second_width * 0.5, _height * 0.5)
+			for ring in 3:
+				var reach := _height * (0.36 + 0.16 * ring) * grow
+				if retro:
+					draw_rect(Rect2((glow - Vector2.ONE * reach).round(), (Vector2.ONE * reach * 2.0).round()),
+						Color(1.0, 1.0, 1.0, 0.3 * flash))
+				else:
+					draw_circle(glow, reach, Color(1.0, 1.0, 1.0, 0.3 * flash), true, -1.0, true)
 		if battle_mode < 0:
 			var small_x := _second_x + second_width + 1.0
 			_number(display, _second_small, Vector2(small_x, baseline), 0.0, _small_pixels, Color.WHITE, 1.0, shift)
@@ -1312,6 +1336,8 @@ class RaceBanner extends HudWidget:
 				pair = COUNT_COLORS.get(text, FINISH_COLORS)
 			Kind.GO:
 				pair = GO_COLORS
+			Kind.FINAL_LAP:
+				pair = FINAL_LAP_TEXT
 			Kind.FINISH:
 				pair = FINISH_COLORS
 		Ink.set_gradient(_gradient, pair[0], pair[1], 4 if retro else 0)
@@ -1478,7 +1504,7 @@ class RaceBanner extends HudWidget:
 		_outline[4] = _plate[0]
 		draw_polyline(_outline, OUTLINE, 3.0, smooth)
 		var k := _pixels / 72.0
-		_draw_text(display, center, Vector2(stretch, 1.0), 0.0, 1.0, Color.WHITE, 0.0, 3.5 * k, 3.0 * k)
+		_draw_text(display, center, Vector2(stretch, 1.0), 0.0, 1.0, KEY_FILL, 2.5 * k, 5.0 * k, 3.5 * k)
 
 	func _draw_finish(display: Font) -> void:
 		var t := _time
