@@ -46,6 +46,9 @@ const RacerSelect := preload("res://ui/racer_select.gd")
 const ItemCatalog := preload("res://racing/item_catalog.gd")
 const RetroSprites := preload("res://ui/retro_sprites.gd")
 const RetroSurface := preload("res://ui/retro_surface.gd")
+const RaceHud := preload("res://ui/race_hud.gd")
+## Race announcement kinds for announce(), from least to most important.
+const Announcement := RaceHud.RaceBanner.Kind
 const GraphicsQuality := preload("res://presentation.gd").Quality
 const GRAPHICS_NAMES := ["Performance", "Balanced", "High", "Ultra", "Kyle's Computer Mode", "Retro Arcade"]
 const GRAPHICS_DESCRIPTIONS := [
@@ -103,7 +106,7 @@ var _portrait_menu := false
 var _race_anchors: Array[Dictionary] = []
 var _race_players := 0
 var _previous_focus: Control
-var _banners: Array[Label] = []
+var _banners: Array[Control] = []
 var _hud: Array[Dictionary] = []
 var _track := 0
 var _players := 1
@@ -131,6 +134,9 @@ var _heading_font := FontVariation.new()
 var _body_font := FontVariation.new()
 var _label_font := FontVariation.new()
 var _retro_heading_font := FontVariation.new()
+var _display_font := FontVariation.new()
+var _digits_font := FontVariation.new()
+var _retro_display_font := FontVariation.new()
 var _theme := Theme.new()
 var _retro_theme := Theme.new()
 var _backdrop_material := ShaderMaterial.new()
@@ -211,8 +217,10 @@ class RaceEffects extends Control:
 		if _lap_flash > 0.0:
 			var travel := smoothstep(0.0, 1.0, 1.0 - _lap_flash)
 			var fade := sin(PI * pow(_lap_flash, 0.62))
+			# Sparks fly off both ends of the FINAL LAP plate.
+			var plate_end := 290.0 if size.y < 500.0 else 410.0
 			for side: float in [-1.0, 1.0]:
-				var anchor := Vector2(size.x * 0.5 + side * (185.0 + 110.0 * travel), size.y - 48.0)
+				var anchor := Vector2(size.x * 0.5 + side * (plate_end + 110.0 * travel), size.y * 0.22)
 				for i in 9:
 					var offset := Vector2(side * (i * 13.0 + travel * i * 3.0), (i % 3 - 1.0) * 12.0)
 					var tint: Color = COLORS[i % COLORS.size()]
@@ -571,6 +579,17 @@ func _ready() -> void:
 	_retro_heading_font.base_font = preload("res://ui/fonts/PixelifySans.ttf")
 	_retro_heading_font.variation_opentype = {"wght": 700}
 	_retro_heading_font.fallbacks = [_heading_font.base_font, symbols]
+	# Nunito is a variable font: "weight" selects its heaviest italic for the race HUD.
+	_display_font.base_font = preload("res://ui/fonts/Nunito-Italic.ttf")
+	_display_font.variation_opentype = {"weight": 950}
+	_display_font.fallbacks = [_heading_font.base_font, symbols]
+	_digits_font.base_font = _display_font.base_font
+	_digits_font.variation_opentype = _display_font.variation_opentype
+	_digits_font.opentype_features = {"tnum": 1}
+	_digits_font.fallbacks = _display_font.fallbacks
+	_retro_display_font.base_font = _retro_heading_font.base_font
+	_retro_display_font.variation_opentype = {"weight": 700}
+	_retro_display_font.fallbacks = [symbols]
 	_build_theme()
 	_screen = Control.new()
 	_screen.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -718,7 +737,8 @@ func _use_skin(node: Control) -> void:
 			node.color = RetroSurface.tint(color) if _retro else color
 	if node is TextureRect and node.has_meta("item_role"):
 		_set_item_icon(node, node.get_meta("item_role"), node.get_meta("item_name"))
-	if node is CircuitArtwork or node is Minimap or node is ShellAlert or node is TrackBand or node is StripeArtwork:
+	if node is CircuitArtwork or node is Minimap or node is ShellAlert or node is TrackBand or node is StripeArtwork \
+			or node is RaceHud.HudWidget:
 		node.retro = _retro
 		node.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if _retro else CanvasItem.TEXTURE_FILTER_PARENT_NODE
 		node.queue_redraw()
@@ -1213,20 +1233,10 @@ func show_race(players: int, time_trial := false, battle_mode := -1) -> void:
 		_rect(_content, Rect2(_backdrop.position.x, 359, _backdrop.size.x, 2), Color("#141815")).name = "Divider"
 	var viewport_size := Vector2(SIZE.x, SIZE.y / players)
 	for player in players:
-		var origin := Vector2(0, player * viewport_size.y)
-		var bounds := Rect2(origin, viewport_size)
+		var bounds := Rect2(Vector2(0, player * viewport_size.y), viewport_size)
 		var effects := _effects(_content, bounds)
 		_anchor_race(effects, player, Vector2.ZERO, true)
 		_build_hud(player, players, bounds, effects, time_trial, battle_mode)
-		var banner_y := origin.y + 0.44 * viewport_size.y - 53
-		var message := _text(_content, "", Rect2(origin.x, banner_y, viewport_size.x, 106),
-			80 if players == 1 else 62, GOLD, _heading_font)
-		message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		message.add_theme_color_override("font_outline_color", INK)
-		message.add_theme_constant_override("outline_size", 12)
-		message.pivot_offset = message.size / 2.0
-		_banners.append(message)
-		_anchor_race(message, player, Vector2(0.5, 0.44))
 	_resize()
 
 
@@ -1265,156 +1275,23 @@ func _layout_race(safe: Rect2) -> void:
 			node.position = entry.position + critical.position - base.position + (critical.size - base.size) * entry.anchor
 
 
+## One player's race HUD, arranged like the classic kart racers: the held item top-left
+## with the next item peeking out behind it, coins and laps bottom-left, the place
+## numeral bottom-right under the course map, and a clock top-right only in modes that
+## race against time.
 func _build_hud(player: int, players: int, viewport: Rect2, effects: RaceEffects, time_trial: bool, battle_mode: int) -> void:
 	var split := players > 1
-	var left := viewport.position.x
-	var right := viewport.end.x
-	var center := viewport.get_center().x
-	var top := viewport.position.y
-	var bottom := viewport.end.y
 	var identity := _local_index if _local_index >= 0 else player
 	var tint: Color = PLAYER_TINTS[identity]
-	var translucent := Color("#1c2e27f2")
-	var standings_width := 190.0 if split else 242.0
-	var standings_bounds := Rect2(left + 16, bottom - 54, standings_width, 41) if split else Rect2(25, bottom - 85, standings_width, 62)
-	if time_trial:
-		standings_bounds.size.x = 88.0
-	var standings := _box(_content, standings_bounds, translucent)
-	_anchor_race(standings, player, Vector2(0, 1))
-	var column := 0 if time_trial else (121 if split else 151)
-	var inset := 11
-	var value_y := 17 if split else 22
-	var value_height := 21 if split else 35
-	var heading_y := 2 if split else 5
-	var place_width := maxf(0, column - inset)
-	_box(standings, Rect2(5, standings_bounds.size.y - 5, standings_bounds.size.x - 10, 4), tint, tint)
-	var place_heading := _text(standings, "P%d  ·  POSITION" % (identity + 1),
-		Rect2(inset, heading_y, place_width, 16), 13 if split else 15, tint, _label_font)
-	var place := _text(standings, "1ST", Rect2(inset, value_y - 2, place_width, value_height),
-		19 if split else 30, PAPER, _heading_font)
-	place_heading.visible = not time_trial
-	place.visible = not time_trial
-	if not time_trial:
-		_rect(standings, Rect2(column, 7, 1, standings_bounds.size.y - 14), FRAME)
-	var stat_title := "LAP" if battle_mode < 0 else ("SHIELD" if battle_mode == 0 else "SCORE")
-	var lap_bounds := Rect2(column + inset, value_y, standings_bounds.size.x - column - inset, value_height)
-	_text(standings, stat_title, Rect2(column + inset, heading_y, 58, 16), 13 if split else 15, tint, _label_font)
-	var lap := _text(standings, "1 / 3", lap_bounds, 17 if split else 24)
+	var left := viewport.position.x
+	var top := viewport.position.y
+	var right := viewport.end.x
+	var bottom := viewport.end.y
+	var center := viewport.get_center().x
+	var margin := Vector2(26, 14) if split else Vector2(36, 26)
 
-	var coin_count: Label
-	if battle_mode < 0:
-		var coin_bounds := Rect2(standings_bounds.end.x + 8.0, standings_bounds.position.y,
-			86.0 if split else 110.0, standings_bounds.size.y)
-		var coin_panel := _box(_content, coin_bounds, translucent)
-		_anchor_race(coin_panel, player, Vector2(0, 1))
-		var coin_icon := TextureRect.new()
-		_set_item_icon(coin_icon, ItemCatalog.Role.TOKEN)
-		coin_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		coin_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		coin_icon.position = Vector2(5, 7) if split else Vector2(7, 12)
-		coin_icon.size = Vector2.ONE * (29.0 if split else 37.0)
-		coin_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		coin_panel.add_child(coin_icon)
-		var coin_text_x := 37.0 if split else 48.0
-		_text(coin_panel, "COINS", Rect2(coin_text_x, heading_y, 58, 16), 13 if split else 15, GOLD, _label_font)
-		coin_count = _text(coin_panel, "00 / 10",
-			Rect2(coin_text_x, value_y, coin_bounds.size.x - coin_text_x, value_height),
-			14 if split else 16, PAPER, _label_font)
-
-	var time_bounds := Rect2(right - 178, top + 12, 162, 43) if split else Rect2(1053, top + 20, 202, 55)
-	var clock := _box(_content, time_bounds, translucent)
-	_anchor_race(clock, player, Vector2(1, 0))
-	var time_heading := _text(clock, "%dcc   ·   TIME" % _race_cc, Rect2(inset, heading_y, time_bounds.size.x - inset * 2, 16),
-		13 if split else 15, tint, _label_font)
-	var time := _text(clock, "0:00.000", Rect2(inset, value_y, time_bounds.size.x - inset * 2, 24 if split else 29),
-		19 if split else 25, PAPER, _label_font)
-	time_heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	time.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-
-	var trial_split: Label
-	if time_trial:
-		var bounds := Rect2(time_bounds.end.x - 258.0, time_bounds.end.y + 3.0, 258.0, 26.0)
-		trial_split = _text(_content, "", bounds, 17, BOOST, _heading_font)
-		_anchor_race(trial_split, player, Vector2(1, 0))
-		trial_split.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		trial_split.add_theme_constant_override("outline_size", 6)
-		trial_split.add_theme_color_override("font_outline_color", INK)
-
-	var item_bounds := Rect2(left + 16, top + 12, 65, 65) if split else Rect2(25, top + 20, 94, 94)
-	var reserve_size := 51.0 if split else 70.0
-	var reserve_bounds := Rect2(item_bounds.end.x + 7.0, item_bounds.position.y + 4.0, reserve_size, reserve_size)
-	var item := _item_slot(item_bounds, tint, true, split)
-	var reserve := _item_slot(reserve_bounds, tint, false, split)
-	var item_status := _text(_content, "", Rect2(item_bounds.position.x, item_bounds.end.y + 5, 375, 23),
-		15 if split else 18, GOLD, _heading_font)
-	for node: Control in [item.panel, reserve.panel, item_status]:
-		_anchor_race(node, player, Vector2.ZERO)
-	item_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	item_status.add_theme_constant_override("outline_size", 6)
-	item_status.add_theme_color_override("font_outline_color", INK)
-
-	var speed_bounds := Rect2(right - 130, bottom - 54, 114, 41) if split else Rect2(1102, bottom - 85, 153, 62)
-	var speed_panel := _box(_content, speed_bounds, translucent)
-	_anchor_race(speed_panel, player, Vector2.ONE)
-	var speed := _text(speed_panel, "0", Rect2(5, 1, 58, 36) if split else Rect2(10, 4, 90, 49),
-		27 if split else 39, PAPER, _heading_font)
-	speed.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_text(speed_panel, "KM/H", Rect2(70, 4, 40, 34) if split else Rect2(105, 18, 45, 30), 14, tint, _label_font)
-	var gauge := _rect(speed_panel, Rect2(6, speed_bounds.size.y - 7, 0, 4), tint)
-	var pace_label := _text(_content, "", Rect2(speed_bounds.position.x - 26, speed_bounds.position.y - 28, speed_bounds.size.x + 26, 26),
-		16 if split else 17, BOOST, _heading_font)
-	_anchor_race(pace_label, player, Vector2.ONE)
-	pace_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	pace_label.add_theme_constant_override("outline_size", 6)
-	pace_label.add_theme_color_override("font_outline_color", INK)
-
-	var notice_bounds := Rect2(center - 190, bottom - 47, 380, 34) if split else Rect2(430, bottom - 76, 420, 53)
-	var notice_panel := _box(_content, notice_bounds, translucent)
-	_anchor_race(notice_panel, player, Vector2(0.5, 1))
-	notice_panel.pivot_offset = notice_bounds.size / 2.0
-	_box(notice_panel, Rect2(7, 3, notice_bounds.size.x - 14, 4), tint, tint)
-	var notice_label := _text(notice_panel, "", Rect2(10, 3, notice_bounds.size.x - 20, notice_bounds.size.y - 5),
-		19 if split else 22, tint, _heading_font)
-	notice_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	notice_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	var notice_timer := Timer.new()
-	notice_timer.one_shot = true
-	notice_timer.wait_time = 1.6
-	notice_timer.timeout.connect(notice_panel.hide)
-	notice_panel.add_child(notice_timer)
-	notice_panel.hide()
-	var lane_panel := _box(_content, Rect2(center - 83, top + (14 if split else 22), 166, 34), translucent, BOOST)
-	var lane_label := _text(lane_panel, "", Rect2(5, 0, 156, 34), 16 if split else 18, BOOST, _heading_font)
-	lane_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_anchor_race(lane_panel, player, Vector2(0.5, 0))
-	lane_panel.hide()
-	var shell_alert := ShellAlert.new()
-	shell_alert.retro = _retro
-	if _retro:
-		shell_alert.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	shell_alert.size = Vector2.ONE * (42 if split else 54)
-	shell_alert.position = Vector2(center - shell_alert.size.x / 2.0, notice_bounds.position.y - shell_alert.size.y - 5.0)
-	shell_alert.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	shell_alert.hide()
-	_content.add_child(shell_alert)
-	_anchor_race(shell_alert, player, Vector2(0.5, 1.0))
-	_hud.append({
-		"place": place, "lap": lap, "time": time, "item": item, "reserve": reserve, "speed": speed,
-		"place_heading": place_heading,
-		"time_heading": time_heading, "trial_split": trial_split,
-		"coins": coin_count,
-		"item_status": item_status,
-		"shell_alert": shell_alert,
-		"gauge_width": speed_bounds.size.x - 12,
-		"gauge": gauge, "notice_panel": notice_panel, "notice_label": notice_label,
-		"notice_timer": notice_timer, "effects": effects, "pace_label": pace_label,
-		"lane_panel": lane_panel, "lane_label": lane_label,
-		"tint": tint, "finished": false, "clock_bounds": time_bounds, "item_bounds": item_bounds
-	})
-
-	var map_bounds := Rect2(right - 160, bottom - 166, 144, 80) if split else Rect2(1040, bottom - 259, 215, 139)
-	var map_panel := _box(_content, map_bounds, Color("#192b23cb"))
-	_anchor_race(map_panel, player, Vector2.ONE)
+	var map_bounds := Rect2(right - margin.x - 132, top + 112, 132, 118) if split \
+		else Rect2(right - margin.x - 196, bottom - margin.y - 352, 196, 186)
 	var minimap := Minimap.new()
 	minimap.retro = _retro
 	if _retro:
@@ -1428,86 +1305,161 @@ func _build_hud(player: int, players: int, viewport: Rect2, effects: RaceEffects
 	_minimaps.append(minimap)
 	_anchor_race(minimap, player, Vector2.ONE)
 
+	var strip := RaceHud.CoinLapStrip.new()
+	_skin_hud_widget(strip)
+	strip.font = _digits_font
+	strip.max_coins = Kart.MAX_COINS
+	strip.setup(battle_mode, 32.0 if split else 44.0)
+	strip.position = Vector2(left + margin.x, bottom - margin.y - strip.size.y)
+	_content.add_child(strip)
+	_anchor_race(strip, player, Vector2(0, 1))
 
-func _item_slot(bounds: Rect2, tint: Color, active: bool, split: bool) -> Dictionary:
-	var edge := Color(tint, 0.88) if active else Color(tint, 0.50)
-	var panel := _box(_content, bounds, GLASS, edge)
-	panel.mouse_filter = Control.MOUSE_FILTER_PASS
-	var bezel := _style(GLASS, edge)
-	bezel.corner_radius_top_left = 18 if split else 24
-	bezel.corner_radius_bottom_right = bezel.corner_radius_top_left
-	bezel.border_width_left = 3 if active else 1
-	_install_style(panel, "panel", bezel)
+	var place_size := Vector2(170, 104) if split else Vector2(250, 158)
+	var place := _hud_widget(RaceHud.PlaceBadge.new(), Rect2(Vector2(right, bottom) - margin - place_size, place_size),
+		player, Vector2.ONE) as RaceHud.PlaceBadge
+	place.configure(100 if split else 168, 36 if split else 60)
+	place.set_player_tint(tint, split)
+	place.spotlight_scale = 1.8 if split else 2.2
+	place.reveal_offset = Vector2(place_size.x + margin.x + 24.0, 0)
+	place.visible = not time_trial
 
-	var icon := TextureRect.new()
-	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	icon.position = Vector2(9, 2)
-	icon.size = Vector2.ONE * (bounds.size.x - 18.0)
-	icon.pivot_offset = icon.size / 2.0
-	panel.add_child(icon)
+	# The next item sits up and to the left, partly hidden behind the held item.
+	var reserve_side := 42.0 if split else 62.0
+	var item_side := 72.0 if split else 104.0
+	var reserve_bounds := Rect2(left + margin.x, top + margin.y, reserve_side, reserve_side)
+	var item_bounds := Rect2(reserve_bounds.position + Vector2(0.82, 0.29) * reserve_side, Vector2.ONE * item_side)
+	var reserve := _hud_widget(RaceHud.ItemRing.new(), reserve_bounds, player, Vector2.ZERO) as RaceHud.ItemRing
+	var item := _hud_widget(RaceHud.ItemRing.new(), item_bounds, player, Vector2.ZERO) as RaceHud.ItemRing
+	for ring: RaceHud.ItemRing in [reserve, item]:
+		ring.ring_color = tint if split else Color.WHITE
+		ring.reveal_offset = Vector2(left - item_bounds.end.x - 24.0, 0)
 
-	var badge_width := 25.0 if split else 31.0
-	var badge_height := 16.0 if split else 20.0
-	var badge := _box(panel, Rect2(bounds.size.x - badge_width - 4, 4, badge_width, badge_height), INK, edge)
-	var count := _text(badge, "", Rect2(0, 0, badge_width, badge_height), 11 if split else 14, PAPER, _heading_font)
-	count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	badge.hide()
-	var timer_badge := _box(panel, Rect2(4, 4, badge_width, badge_height), INK, edge)
-	var timer := _text(timer_badge, "", Rect2(0, 0, badge_width, badge_height), 11 if split else 14, GOLD, _heading_font)
-	timer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	timer_badge.hide()
-	var caption_bounds := Rect2(4, bounds.size.y - 21, bounds.size.x - 8, 15)
-	var caption := _text(panel, "ITEM" if active else "NEXT", caption_bounds,
-		12 if split else 13, tint if active else MUTED, _label_font)
-	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var empty_key := _box(panel, Rect2(0, 0, 54 if split else 61, 25 if split else 30),
-		Color("#1c2e27c9"), Color(tint, 0.61))
-	var empty_style := _flat_style(empty_key, "panel")
-	empty_style.set_corner_radius_all(8)
-	var empty_caption := _text(empty_key, caption.text, Rect2(Vector2.ZERO, empty_key.size),
-		12 if split else 13, tint, _label_font)
-	empty_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var slot := {"panel": panel, "icon": icon, "badge": badge, "count": count, "caption": caption,
-		"timer_badge": timer_badge, "timer": timer, "active": active, "empty_key": empty_key,
-		"empty_caption": empty_caption, "bezel": bezel, "id": "", "tween": null}
-	_style_item_slot(slot, false)
-	return slot
+	var clock_size := Vector2(240, 66) if split else Vector2(300, 84)
+	var clock_bounds := Rect2(Vector2(right - margin.x - clock_size.x, top + margin.y), clock_size)
+	var clock := _hud_widget(RaceHud.RaceClock.new(), clock_bounds, player, Vector2(1, 0)) as RaceHud.RaceClock
+	clock.font = _digits_font
+	clock.setup(24 if split else 32, 32.0 if split else 42.0)
+	clock.set_plate(battle_mode >= 0)
+	clock.visible = time_trial or battle_mode >= 0
+
+	var lane_height := 26.0 if split else 34.0
+	var lane := _hud_widget(RaceHud.LaneCue.new(),
+		Rect2(center - lane_height * 2.0, top + margin.y + 4.0, lane_height * 4.0, lane_height),
+		player, Vector2(0.5, 0)) as RaceHud.LaneCue
+
+	var shell_alert := ShellAlert.new()
+	shell_alert.retro = _retro
+	if _retro:
+		shell_alert.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	shell_alert.size = Vector2.ONE * (42 if split else 54)
+	shell_alert.position = Vector2(center - shell_alert.size.x / 2.0, bottom - margin.y - shell_alert.size.y - 4.0)
+	shell_alert.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	shell_alert.hide()
+	_content.add_child(shell_alert)
+	_anchor_race(shell_alert, player, Vector2(0.5, 1.0))
+
+	var banner := _hud_widget(RaceHud.RaceBanner.new(), viewport, player, Vector2.ZERO, true) as RaceHud.RaceBanner
+	banner.compact = split
+	_banners.append(banner)
+
+	var fields := {
+		"item": item, "reserve": reserve, "strip": strip, "lap": strip, "coins": strip,
+		"place": place, "time": clock, "trial_split": clock, "banner": banner,
+		"lane_panel": lane, "lane_label": lane, "shell_alert": shell_alert, "minimap": minimap,
+		"effects": effects, "tint": tint, "finished": false, "spectating": false, "revealed": false,
+		"split": split, "time_trial": time_trial, "battle_mode": battle_mode, "clock_bounds": clock_bounds,
+		"item_bounds": Rect2(reserve_bounds.position, item_bounds.end - reserve_bounds.position),
+	}
+	_hud.append(fields)
+	# Only the coin and lap strip shows on the grid; the rest slides in at GO.
+	for widget: RaceHud.HudWidget in [reserve, item, place]:
+		widget.reveal = 0.0
+	minimap.modulate.a = 0.0
 
 
-func _style_item_slot(slot: Dictionary, filled: bool) -> void:
-	slot.panel.visible = filled or slot.active
-	slot.bezel.draw_center = filled
-	slot.bezel.set_border_width_all(2 if filled else 0)
-	slot.bezel.border_width_left = 3 if filled and slot.active else slot.bezel.border_width_left
-	slot.caption.visible = filled
-	slot.empty_key.visible = slot.active and not filled
-	slot.panel.mouse_filter = Control.MOUSE_FILTER_PASS if filled else Control.MOUSE_FILTER_IGNORE
+func _skin_hud_widget(widget: RaceHud.HudWidget) -> void:
+	widget.font = _display_font
+	widget.retro_font = _retro_display_font
+	widget.retro = _retro
+	if _retro:
+		widget.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 
 
-func _update_item_slot(slot: Dictionary, item: String, charges: int, use_time := 0.0) -> void:
-	if slot.id != item:
-		slot.id = item
-		var role := ItemCatalog.get_role(item)
-		var icon: TextureRect = slot.icon
-		if slot.tween != null:
-			slot.tween.kill()
-		_set_item_icon(icon, role, item)
-		_style_item_slot(slot, icon.texture != null)
-		slot.panel.tooltip_text = "" if role == ItemCatalog.Role.NONE else (
-			ItemCatalog.get_display_name(item) + "\n" + ItemCatalog.get_description(item))
-		if icon.texture != null:
-			icon.scale = Vector2.ONE * 0.8
-			var tween := icon.create_tween()
-			tween.tween_property(icon, "scale", Vector2.ONE, 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-			slot.tween = tween
-	slot.badge.visible = charges > 1 and slot.icon.texture != null
-	if slot.badge.visible:
-		slot.count.text = "×%d" % charges
-	slot.timer_badge.visible = use_time > 0.0 and slot.icon.texture != null
-	if slot.timer_badge.visible:
-		slot.timer.text = "%ds" % ceili(use_time)
+func _hud_widget(widget: RaceHud.HudWidget, bounds: Rect2, player: int, anchor: Vector2, fill_view := false) -> RaceHud.HudWidget:
+	_skin_hud_widget(widget)
+	widget.position = bounds.position
+	widget.size = bounds.size
+	_content.add_child(widget)
+	_anchor_race(widget, player, anchor, fill_view)
+	return widget
+
+
+## Slide the item slots and place in and fade the map up, once, when the race starts.
+func _reveal_hud(fields: Dictionary) -> void:
+	if fields.revealed:
+		return
+	fields.revealed = true
+	var tween: Tween = (fields.place as Control).create_tween().set_parallel()
+	var delay := 0.0
+	for widget: RaceHud.HudWidget in [fields.reserve, fields.item, fields.place]:
+		tween.tween_property(widget, "reveal", 1.0, 0.42).set_delay(delay) \
+			.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		delay += 0.06
+	tween.tween_property(fields.minimap, "modulate:a", 1.0, 0.3).set_delay(0.12)
+
+
+## After FINISH!, clear the corners and bring the final place to the middle of the view.
+func _finish_flourish(fields: Dictionary) -> void:
+	var place: RaceHud.PlaceBadge = fields.place
+	var tween := place.create_tween().set_parallel()
+	for widget: RaceHud.HudWidget in [fields.item, fields.reserve, fields.strip]:
+		tween.tween_property(widget, "fade", 0.0, 0.3).set_delay(0.5)
+	tween.tween_property(fields.minimap, "modulate:a", 0.0, 0.3).set_delay(0.5)
+	if place.visible and int(fields.battle_mode) < 0:
+		var pane: Rect2 = (fields.effects as Control).get_rect()
+		var target := pane.get_center() + Vector2(0.0, pane.size.y * 0.04)
+		place.spotlight_offset = target - (place.position + place.visual_center())
+		tween.tween_property(place, "spotlight", 1.0, 0.55).set_delay(1.45) \
+			.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+## Return the place numeral and the map to their corners so a finished player can follow the race.
+func _end_finish_flourish(fields: Dictionary, delay: float) -> void:
+	var place: RaceHud.PlaceBadge = fields.place
+	var tween := place.create_tween().set_parallel()
+	tween.tween_property(place, "spotlight", 0.0, 0.4).set_delay(delay) \
+		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	tween.tween_property(fields.strip, "fade", 1.0, 0.3).set_delay(delay + 0.2)
+	tween.tween_property(fields.minimap, "modulate:a", 1.0, 0.3).set_delay(delay + 0.2)
+	tween.tween_callback(func() -> void: fields.spectating = true).set_delay(delay + 0.4)
+
+
+func _update_items(fields: Dictionary, item: String, charges: int, use_time: float, reserve_item: String) -> void:
+	var held: RaceHud.ItemRing = fields.item
+	var next: RaceHud.ItemRing = fields.reserve
+	var next_charges := ItemCatalog.get_charges(reserve_item)
+	# The next item stepped forward when the second slot empties into the held slot.
+	if not next.item.is_empty() and item == next.item and reserve_item != next.item:
+		var from := next.get_rect().get_center() - held.get_rect().get_center()
+		held.promote(item, charges, use_time, from, next.size.x / maxf(held.size.x, 1.0))
+		next.clear_quietly()
+		if not reserve_item.is_empty():
+			next.set_item(reserve_item, next_charges)
+	else:
+		held.set_item(item, charges, use_time)
+		next.set_item(reserve_item, next_charges)
+	_item_tooltip(held)
+	_item_tooltip(next)
+
+
+func _item_tooltip(ring: RaceHud.ItemRing) -> void:
+	if String(ring.get_meta(&"tooltip_item", "")) == ring.item:
+		return
+	ring.set_meta(&"tooltip_item", ring.item)
+	var role := ItemCatalog.get_role(ring.item)
+	ring.tooltip_text = "" if role == ItemCatalog.Role.NONE else (
+		ItemCatalog.get_display_name(ring.item) + "\n" + ItemCatalog.get_description(ring.item))
+	ring.mouse_filter = Control.MOUSE_FILTER_IGNORE if ring.tooltip_text.is_empty() else Control.MOUSE_FILTER_PASS
 
 
 func set_course(route: Variant) -> void:
@@ -1541,9 +1493,7 @@ func _map_points(samples: Variant) -> PackedVector2Array:
 
 func set_item_control(player: int, value: String) -> void:
 	if player >= 0 and player < _hud.size():
-		var fields := _hud[player]
-		fields.item.caption.text = value
-		fields.item.empty_caption.text = value
+		_hud[player].item.control = value
 
 
 func show_shell_warning(player: int, kind: int) -> void:
@@ -1556,56 +1506,39 @@ func show_shell_warning(player: int, kind: int) -> void:
 		minimap.queue_redraw()
 
 
-func show_item_status(player: int, guard: float, obscured: float, stagger: float,
-		timers := Vector4.ZERO, pace := 1.0, lightning := 0.0, trailing := false) -> void:
+## Item effects read from the kart itself and the item ring, so only the chalk cloud and
+## the trailing glow reach the HUD.
+func show_item_status(player: int, _guard: float, obscured: float, _stagger: float,
+		_timers := Vector4.ZERO, _pace := 1.0, _lightning := 0.0, trailing := false) -> void:
 	if player < 0 or player >= _hud.size():
 		return
 	var fields := _hud[player]
-	var indicators := PackedStringArray()
-	if trailing:
-		indicators.append("TRAILING")
-	if fields.item.get("trailing", false) != trailing:
-		fields.item.trailing = trailing
-		var edge := _flat_style(fields.item.panel, "panel")
-		edge.border_color = BOOST if trailing else Color(fields.tint, 0.88)
-	if timers.y > 0.0:
-		indicators.append("SUPER STAR %ds" % ceili(timers.y / pace))
-	if timers.w > 0.0:
-		indicators.append("BULLET BILL %ds" % ceili(timers.w))
-	if guard > 0.0 and timers.y <= 0.0 and timers.w <= 0.0:
-		indicators.append("PROTECTED %ds" % ceili(guard / pace))
-	if timers.z > 0.0:
-		indicators.append("PIRANHA PLANT %ds" % ceili(timers.z / pace))
-	if lightning > 0.0:
-		indicators.append("SHRUNK %ds" % ceili(lightning / pace))
-	elif stagger > 0.0:
-		indicators.append("RECOVERING")
-	if obscured > 0.0:
-		indicators.append(ItemCatalog.get_display_name("Chalk Cloud").to_upper())
-	fields.item_status.text = "  ·  ".join(indicators)
+	var ring: RaceHud.ItemRing = fields.item
+	if ring.trailing != trailing:
+		ring.trailing = trailing
 	fields.effects.show_obscured(obscured)
 
 
 func show_boost_lane(player: int, cue: Vector2i) -> void:
-	var fields := _hud[player]
-	fields.lane_panel.visible = cue.x >= 0
-	if cue.x >= 0:
+	if player >= 0 and player < _hud.size():
 		# Lane 1 lies along the kart's positive lateral axis (left in the chase view).
-		fields.lane_label.text = "◀  BOOST   %d m" % cue.y if cue.x == 1 else "BOOST   %d m  ▶" % cue.y
+		_hud[player].lane_panel.set_cue(cue.x, cue.y)
 
 
-func show_flight(player: int, gliding: bool) -> void:
-	var label: Label = _hud[player].pace_label
-	label.text = "GLIDING" if gliding else "AIRBORNE"
-	label.add_theme_color_override("font_color", BOOST)
+func show_flight(_player: int, _gliding: bool) -> void:
+	pass
 
 
 func show_battle_stats(player: int, mode: int, points: int, shields: int, remaining: float, rank: int) -> void:
+	if player < 0 or player >= _hud.size():
+		return
 	var fields := _hud[player]
-	fields.place.text = "#%d · %d" % [rank, points] if mode == 0 else "#%d" % rank
-	fields.lap.text = str(shields if mode == 0 else points)
-	var seconds := ceili(remaining)
-	fields.time.text = "%d:%02d" % [seconds / 60, seconds % 60]
+	fields.strip.set_battle(points, shields if mode == 0 else 0)
+	fields.place.set_place(rank)
+	var clock: RaceHud.RaceClock = fields.time
+	var seconds := ceili(maxf(remaining, 0.0))
+	clock.set_text("%d:%02d" % [seconds / 60, seconds % 60])
+	clock.warning = seconds <= 10
 
 
 static func _ordinal(place: int) -> String:
@@ -1618,110 +1551,103 @@ static func _ordinal(place: int) -> String:
 	return "%d%s" % [place, suffix]
 
 
-func update_hud(player: int, lap: int, speed: float, place: int, item: String, elapsed: float,
-		boost_time: float = 0.0, drifting := false, drift_charge := 0.0, reserve_item := "", charges := 0, coins := 0,
-		draft_charge := 0.0, item_use_time := 0.0) -> void:
+## Race time as m:ss.mmm, the one format the HUD and results share.
+static func format_race_time(seconds: float) -> String:
+	var millis := roundi(maxf(seconds, 0.0) * 1000.0)
+	return "%d:%02d.%03d" % [millis / 60000, (millis / 1000) % 60, millis % 1000]
+
+
+func update_hud(player: int, lap: int, _speed: float, place: int, item: String, elapsed: float,
+		boost_time: float = 0.0, _drifting := false, _drift_charge := 0.0, reserve_item := "", charges := 0, coins := 0,
+		_draft_charge := 0.0, item_use_time := 0.0) -> void:
 	if player < 0 or player >= _hud.size():
 		return
 	var fields := _hud[player]
-	fields.place.text = _ordinal(place)
-	fields.lap.text = "%d / 3" % clampi(lap, 1, 3)
-	if fields.coins != null:
-		fields.coins.text = "%02d / %d" % [coins, Kart.MAX_COINS]
-	var millis := int(maxf(elapsed, 0.0) * 1000.0)
-	fields.time.text = "%d:%02d.%03d" % [millis / 60000, (millis / 1000) % 60, millis % 1000]
-	_update_item_slot(fields.item, item, charges, item_use_time)
-	_update_item_slot(fields.reserve, reserve_item, ItemCatalog.get_charges(reserve_item))
-	fields.speed.text = str(roundi(absf(speed)))
-	var active := not bool(fields.finished)
-	var boosting := active and boost_time > 0.0
-	var label := "BOOST" if boosting else ""
-	var tint: Color = BOOST if boosting else fields.tint
-	var gauge := absf(speed) / 145.0
-	if active and drifting:
-		if drift_charge >= Kart.FULL_DRIFT_CHARGE:
-			label = "FULL CHARGE"
-			tint = Kart.FULL_DRIFT_TINT
-		elif drift_charge >= Kart.MIN_DRIFT_CHARGE:
-			label = "BOOST READY"
-			tint = Kart.READY_DRIFT_TINT
-		else:
-			label = "DRIFT"
-			tint = Kart.DRIFT_TINT
-		gauge = drift_charge / Kart.FULL_DRIFT_CHARGE
-	elif active and not boosting and draft_charge > 0.0:
-		label = "SLIPSTREAM"
-		tint = BOOST
-		gauge = draft_charge / Kart.DRAFT_CHARGE_TIME
-	fields.pace_label.text = label
-	fields.pace_label.add_theme_color_override("font_color", tint)
-	fields.gauge.color = tint
-	fields.gauge.size.x = fields.gauge_width * clampf(gauge, 0.0, 1.0)
-	fields.effects.show_boost(boost_time if boosting else 0.0)
+	if not fields.revealed and elapsed > 0.0:
+		_reveal_hud(fields)
+	# A finished player's numbers hold still for the finish, unless they go on to follow another driver.
+	var live: bool = not fields.finished or fields.spectating
+	if int(fields.battle_mode) < 0 and live:
+		fields.place.set_place(place)
+		fields.strip.set_lap(clampi(lap, 1, Kart.RACE_LAPS), Kart.RACE_LAPS)
+		fields.strip.set_coins(coins)
+	if fields.time_trial:
+		fields.time.set_text(format_race_time(elapsed))
+	_update_items(fields, item, charges, item_use_time, reserve_item)
+	fields.effects.show_boost(boost_time if not fields.finished and boost_time > 0.0 else 0.0)
 
 
+## Per-player announcements. The race shows most events through the HUD itself, so only these
+## kinds have a banner: the countdown, GO!, FINAL LAP, FINISH!, the host pause and short notes.
+func announce(screen: int, kind: int, value := "") -> void:
+	if screen < 0 or screen >= _hud.size():
+		return
+	var fields := _hud[screen]
+	var message: RaceHud.RaceBanner = fields.banner
+	match kind:
+		Announcement.NONE:
+			message.clear_banner()
+		Announcement.GO:
+			message.show_banner(kind, "GO!" if value.is_empty() else value)
+			_reveal_hud(fields)
+		Announcement.FINAL_LAP:
+			message.show_banner(kind, "FINAL LAP")
+			fields.strip.pulse_lap()
+			fields.effects.announce_final_lap()
+		Announcement.FINISH:
+			if fields.finished:
+				return
+			fields.finished = true
+			message.show_banner(kind, "FINISH!")
+			fields.lane_panel.set_cue(-1, 0)
+			fields.effects.celebrate()
+			fields.effects.show_boost(0.0)
+			_finish_flourish(fields)
+		_:
+			message.show_banner(kind, value)
+
+
+## Older notice strings map onto announcement kinds. Lap changes already pulse the lap
+## counter, and launch, item and trick events have their own sounds and effects.
 func notice(screen_index: int, value: String) -> void:
 	if screen_index < 0 or screen_index >= _hud.size():
 		return
-	var fields := _hud[screen_index]
-	var panel: Control = fields.notice_panel
-	if panel.visible and fields.notice_label.text == "FINAL LAP" and fields.notice_timer.time_left > 0.65 \
-			and not value.is_empty() and value != "FINISHED":
-		return
-	var prior: Variant = panel.get_meta("notice_tween", false)
-	if prior is Tween and prior.is_valid():
-		prior.kill()
-	if value.is_empty():
-		fields.notice_timer.stop()
-		panel.hide()
-		return
-	fields.notice_label.text = value
-	var final_lap := value == "FINAL LAP"
-	fields.notice_label.add_theme_color_override("font_color", GOLD if final_lap else fields.tint)
-	panel.scale = Vector2.ONE * (0.80 if final_lap else 0.93)
-	panel.modulate.a = 0.65
-	panel.show()
-	var reveal := panel.create_tween().set_parallel()
-	panel.set_meta("notice_tween", reveal)
-	reveal.tween_property(panel, "scale", Vector2.ONE, 0.34 if final_lap else 0.20).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	reveal.tween_property(panel, "modulate:a", 1.0, 0.14)
-	if final_lap:
-		fields.effects.announce_final_lap()
-	if value == "FINISHED":
-		fields.finished = true
-		fields.pace_label.text = ""
-		fields.gauge.color = fields.tint
-		fields.effects.celebrate()
-		fields.effects.show_boost(0.0)
-		fields.notice_timer.stop()
-	else:
-		fields.notice_timer.start()
+	match value:
+		"":
+			announce(screen_index, Announcement.NONE)
+		"FINAL LAP":
+			announce(screen_index, Announcement.FINAL_LAP)
+		"FINISHED":
+			announce(screen_index, Announcement.FINISH)
+		"HOST PAUSED":
+			announce(screen_index, Announcement.PAUSED, value)
+		_:
+			if not value.begins_with("LAP "):
+				announce(screen_index, Announcement.NOTE, value)
 
 
+## Announce to every view: the countdown digits, GO!, the host pause, or "" to clear.
 func banner(value: String) -> void:
-	for message in _banners:
-		if message.text == value:
-			continue
-		message.text = value
-		message.add_theme_color_override("font_color", BOOST if value == "GO!" else GOLD)
-		var prior: Variant = message.get_meta("banner_tween", false)
-		if prior is Tween and prior.is_valid():
-			prior.kill()
-		message.scale = Vector2.ONE
-		if not value.is_empty():
-			message.scale = Vector2.ONE * 1.22
-			var pulse := message.create_tween()
-			message.set_meta("banner_tween", pulse)
-			pulse.tween_property(message, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	for screen in _hud.size():
+		match value:
+			"":
+				announce(screen, Announcement.NONE)
+			"GO!":
+				announce(screen, Announcement.GO, value)
+			"HOST PAUSED":
+				announce(screen, Announcement.PAUSED, value)
+			_:
+				announce(screen, Announcement.COUNT if value.is_valid_int() else Announcement.NOTE, value)
 
 
 func _layout_fps_counter(safe: Rect2) -> void:
 	var safe_top_right := (Vector2(safe.end.x, safe.position.y) - _screen.position) / _screen.scale
 	var corner := safe_top_right + Vector2(-8, 2)
 	if _page == "race" and not _hud.is_empty():
-		# Share the top-right corner with the race clock without covering it.
-		var clock: Control = _hud[1 if _hud.size() == 4 else 0].time.get_parent()
-		corner = clock.position + Vector2(-8, (clock.size.y - _fps_counter.size.y) / 2.0)
+		# Sit under the race clock when the mode shows one.
+		var clock: Control = _hud[0].time
+		if clock.visible:
+			corner = Vector2(clock.position.x + clock.size.x - 4.0, clock.position.y + clock.size.y)
 	_fps_counter.position = corner - Vector2(_fps_counter.size.x, 0)
 
 
@@ -1730,6 +1656,7 @@ func _process(delta: float) -> void:
 	if _fps_refresh <= 0.0:
 		_fps_counter.text = "%d FPS" % Engine.get_frames_per_second()
 		_fps_refresh = 0.25
+		_layout_fps_counter(_safe_viewport())
 
 
 func _input(event: InputEvent) -> void:
@@ -1953,11 +1880,9 @@ static func format_trial_delta(delta: float) -> String:
 
 
 func show_trial_split(delta: float) -> void:
-	var label: Label = _hud[0].trial_split
-	if not is_finite(delta):
+	if _hud.is_empty() or not is_finite(delta):
 		return
-	label.text = format_trial_delta(delta)
-	label.add_theme_color_override("font_color", BOOST if delta < 0.005 else GOLD)
+	_hud[0].time.show_split(format_trial_delta(delta), delta < 0.005)
 
 
 func show_trial_results(lines: Array) -> void:
@@ -1967,40 +1892,19 @@ func show_trial_results(lines: Array) -> void:
 func show_battle_results(lines: Array, title: String) -> void:
 	_show_results(lines, title.to_upper(), BattleArena.TITLE.to_upper(), "PLAY AGAIN")
 
-func set_grand_prix_round(round_number: int, round_count: int) -> void:
-	var split := _hud.size() > 1
-	for player in _hud.size():
-		var fields := _hud[player]
-		fields.place_heading.text = "GP  ·  RACE %d/%d" % [round_number, round_count]
-		if round_number > 1:
-			var clock: Rect2 = fields.clock_bounds
-			var height := 42.0 if split else 49.0
-			var bounds := Rect2(clock.position + Vector2(0, clock.size.y + 5.0), Vector2(clock.size.x, height))
-			var panel := _box(_content, bounds, GLASS)
-			_anchor_race(panel, player, Vector2(1, 0))
-			var heading := _text(panel, "PROJECTED CUP", Rect2(9, 2, bounds.size.x - 18, 16),
-				11 if split else 13, fields.tint, _label_font)
-			var value := _text(panel, "", Rect2(9, 16, bounds.size.x - 18, height - 17),
-				16 if split else 21, PAPER, _heading_font)
-			heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-			value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-			panel.hide()
-			fields.cup_projection = panel
-			fields.cup_projection_value = value
-	_layout_race(_safe_viewport())
-
-
-func show_cup_projection(player: int, rank: int, points: int) -> void:
-	var fields := _hud[player]
-	fields.cup_projection.visible = rank > 0
-	if rank > 0:
-		fields.cup_projection_value.text = "%s  ·  %d PTS" % [_ordinal(rank), points]
+func set_grand_prix_round(_round_number: int, _round_count: int) -> void:
+	pass
 
 
 func show_grand_prix_clock(player: int, remaining: int) -> void:
-	var fields := _hud[player]
-	fields.time_heading.text = "TIME LEFT"
-	fields.time.text = "%d:%02d" % [remaining / 60, remaining % 60]
+	if player < 0 or player >= _hud.size():
+		return
+	var clock: RaceHud.RaceClock = _hud[player].time
+	if not clock.visible:
+		clock.set_plate(true)
+		clock.show()
+	clock.set_text("%d:%02d" % [remaining / 60, remaining % 60])
+	clock.warning = remaining <= 10
 
 
 func show_grand_prix_spectator(screen: int, driver_name: String, finish_time: float,
@@ -2012,11 +1916,9 @@ func show_grand_prix_spectator(screen: int, driver_name: String, finish_time: fl
 		if not fields.finished:
 			notice(screen, "FINISHED")
 		notice(screen, "")
-		fields.item.panel.hide()
-		fields.reserve.panel.hide()
-		fields.item_status.hide()
 		fields.effects.show_obscured(0.0)
 		fields.spectator = _build_grand_prix_spectator(screen, fields.item_bounds.position, fields.tint)
+		_end_finish_flourish(fields, 2.4)
 	var view: Dictionary = fields.spectator
 	view.driver.text = driver_name
 	view.finish.text = "YOUR FINISH  ·  %.2f s" % finish_time
