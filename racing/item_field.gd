@@ -51,8 +51,18 @@ const SNAPSHOT_STRIDE := 2
 const VISUAL_FOLLOW_RATE := 44.0
 const MAX_IMPACTS := 8
 const MAX_EXPLOSIONS := 8
-const IMPACT_DARTS := 9
-const IMPACT_LIFETIME := 0.36
+## A hit flashes a star burst, throws spark streaks, and breaks the item into shards that fall and tumble.
+const IMPACT_DARTS := 4
+const IMPACT_SHARDS := 7
+const IMPACT_LIFETIME := 0.5
+const IMPACT_FLASH_TIME := 0.12
+const IMPACT_SPARK_TIME := 0.3
+const SHARD_GRAVITY := 20.0
+## A shell that runs out of road breaks into a few shards and a puff of dust.
+const SHATTER_SHARDS := 5
+const SHATTER_LIFETIME := 0.45
+const SHATTER_PUFF_TIME := 0.4
+const IMPACT_SHADER := preload("res://racing/item_impact.gdshader")
 ## The thrown peel model: its scale, the height of its origin, and its base below that origin.
 const TRAP_SIZE := 1.18
 const TRAP_LIFT := 0.36
@@ -63,6 +73,14 @@ const BLAST_WARNING := 0.3
 const IMPACT_TINTS := [
 	Color("#ffac63"), Color("#82db9f"), Color("#ff8575"), Color("#85bdff"),
 	Color("#ffdc72"), Color("#ffd27d"), Color("#8af3e2"), Color("#c5a8ff"),
+]
+## The two colours of each item's shards, by kind, then the colours of an unknown hit.
+const SHARD_TINTS := [
+	[Color("#ff8a2a"), Color("#ffd23f")], [Color("#27b343"), Color("#f4ecd8")],
+	[Color("#e02b25"), Color("#f4ecd8")], [Color("#2c5fe0"), Color("#f4ecd8")],
+	[Color("#ffd52e"), Color("#7a4a1c")], [Color("#2a2a30"), Color("#ff8a2a")],
+	[Color("#3fd6c0"), Color("#ffffff")], [Color("#2c6fe0"), Color("#ffffff")],
+	[Color("#ffc94a"), Color("#ffffff")],
 ]
 
 class Driver:
@@ -128,6 +146,7 @@ class EffectVisual extends Node3D:
 class ImpactFlash:
 	var point: Vector3
 	var tint: Color
+	var shards: Array
 	var age := 0.0
 	var phase: float
 	var reach: float
@@ -144,7 +163,10 @@ var _warned_slots: Dictionary[int, int] = {}
 var _visuals: Dictionary[int, EffectVisual] = {}
 var _visual_pool: Dictionary[int, Array] = {}
 var _impacts: Array[ImpactFlash] = []
+var _shatters: Array[ImpactFlash] = []
 var _impact_mesh: MultiMesh
+var _flash_mesh: MultiMesh
+var _shard_mesh: MultiMesh
 var _lightning: Node3D
 var _explosions: Node3D
 var _last_presentation_rows := PackedVector4Array()
@@ -363,7 +385,6 @@ func advance(dt: float, slots: Array, previous_positions: PackedVector3Array = P
 func clear() -> void:
 	_effects.clear()
 	_trail_contacts.clear()
-	_impacts.clear()
 	_last_presentation_rows.clear()
 	_retired_visuals.clear()
 	if is_instance_valid(_explosions):
@@ -374,9 +395,15 @@ func clear() -> void:
 		for bolt in _lightning.get_children():
 			bolt.hide()
 			bolt.queue_free()
+	_sync_visuals(PackedVector4Array())
+	# After the visuals go, so the shells they drop leave no shatter behind.
+	_impacts.clear()
+	_shatters.clear()
 	if _impact_mesh != null:
 		_impact_mesh.visible_instance_count = 0
-	_sync_visuals(PackedVector4Array())
+	if _flash_mesh != null:
+		_flash_mesh.visible_instance_count = 0
+		_shard_mesh.visible_instance_count = 0
 	set_process(false)
 
 
@@ -435,13 +462,42 @@ func show_impact(point: Vector3, kind: int = -1, blocked: bool = false) -> void:
 	var flash := ImpactFlash.new()
 	flash.point = point + Vector3.UP * 0.62
 	flash.tint = IMPACT_TINTS[kind] if _valid_kind(kind) else Color("#ffd27d")
+	flash.shards = SHARD_TINTS[kind if _valid_kind(kind) else -1]
 	if blocked:
 		flash.tint = Color("#a6f6e9")
 	flash.phase = fposmod(point.x * 1.73 + point.z * 0.81, TAU)
-	flash.reach = 1.35 if blocked else 2.25
+	flash.reach = 1.3 if blocked else 2.0
+	# A guest can drop the shot from its snapshot just before the hit arrives; the hit replaces that break-up.
+	for i in range(_shatters.size() - 1, -1, -1):
+		if _shatters[i].age < 0.25 and _shatters[i].point.distance_squared_to(flash.point) < 9.0:
+			_shatters.remove_at(i)
 	_impacts.append(flash)
-	if _impact_mesh == null:
-		_build_impact_mesh()
+	_build_impact_batches(true)
+	_update_impacts(0.0)
+	set_process(true)
+
+
+## A shell or fireball that leaves the field without a hit breaks up where it stopped.
+func _shatter(visual: EffectVisual) -> void:
+	if not is_inside_tree():
+		return
+	var point := visual.global_position
+	for flash in _impacts:
+		# A hit or block already burst it.
+		if flash.age < 0.2 and flash.point.distance_squared_to(point) < 9.0:
+			return
+	if _shatters.size() >= MAX_IMPACTS:
+		_shatters.pop_front()
+	var shatter := ImpactFlash.new()
+	var fireball := visual.kind == Kind.STRAIGHT
+	shatter.point = point + Vector3.UP * (0.44 if fireball else 0.4)
+	shatter.tint = Color("#ffb45a") if fireball else Color("#dcd6cc")
+	# A fireball only puffs out.
+	shatter.shards = [] if fireball else SHARD_TINTS[visual.kind]
+	shatter.phase = fposmod(point.x * 1.31 + point.z * 0.57, TAU)
+	shatter.reach = 0.8 if fireball else 1.1
+	_shatters.append(shatter)
+	_build_impact_batches(false)
 	_update_impacts(0.0)
 	set_process(true)
 
@@ -1013,6 +1069,10 @@ func _sync_visuals(rows: PackedVector4Array) -> void:
 	for id in _visuals.keys():
 		var visual := _visuals[id]
 		if not incoming.has(id) or incoming[id] != visual.kind:
+			# A shot that leaves without a hit, block or blast breaks up where it stopped.
+			if visual.visible and visual.kind in [Kind.STRAIGHT, Kind.RICOCHET, Kind.FORWARD_SEEKER] \
+					and not _retired_visuals.has(id):
+				_shatter(visual)
 			var pool: Array = _visual_pool.get(visual.kind, [])
 			visual.hide()
 			if pool.size() < 2:
@@ -1065,7 +1125,7 @@ func _sync_visuals(rows: PackedVector4Array) -> void:
 			visual.body.visible = not warning_active
 		_animate_visual(visual)
 		visual.show()
-	set_process(not _visuals.is_empty() or not _impacts.is_empty())
+	set_process(not _visuals.is_empty() or not _impacts.is_empty() or not _shatters.is_empty())
 
 
 func _process(delta: float) -> void:
@@ -1077,7 +1137,7 @@ func _process(delta: float) -> void:
 		visual.age = move_toward(visual.age, visual.target_age, delta * 1.4)
 		_animate_visual(visual)
 	_update_impacts(delta)
-	if _visuals.is_empty() and _impacts.is_empty():
+	if _visuals.is_empty() and _impacts.is_empty() and _shatters.is_empty():
 		set_process(false)
 
 
@@ -1153,51 +1213,137 @@ func _animate_visual(visual: EffectVisual) -> void:
 			body.rotation.z = sin(age * TAU * 3.0) * 0.24
 
 
-func _build_impact_mesh() -> void:
-	var dart := BoxMesh.new()
-	dart.size = Vector3(0.105, 0.105, 0.40)
-	var material := StandardMaterial3D.new()
-	material.vertex_color_use_as_albedo = true
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	dart.material = material
-	_impact_mesh = MultiMesh.new()
-	_impact_mesh.transform_format = MultiMesh.TRANSFORM_3D
-	_impact_mesh.use_colors = true
-	_impact_mesh.mesh = dart
-	_impact_mesh.instance_count = MAX_IMPACTS * IMPACT_DARTS
-	_impact_mesh.visible_instance_count = 0
-	var sparks := MultiMeshInstance3D.new()
-	sparks.name = "ImpactSparks"
-	sparks.multimesh = _impact_mesh
-	sparks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(sparks)
+## Hits and break-ups share the sprite and shard batches. Only a hit throws spark streaks.
+func _build_impact_batches(sparks: bool) -> void:
+	if _flash_mesh == null:
+		# Star bursts and dust puffs turn to face the camera.
+		var sprite := QuadMesh.new()
+		sprite.size = Vector2(2.0, 2.0)
+		var sprite_material := ShaderMaterial.new()
+		sprite_material.shader = IMPACT_SHADER
+		sprite.material = sprite_material
+		_flash_mesh = _impact_batch("ImpactFlashes", sprite, MAX_IMPACTS * 2, true)
+		# The broken item's shards are lit like the item.
+		var shard := PrismMesh.new()
+		shard.size = Vector3(0.32, 0.27, 0.08)
+		var shard_material := StandardMaterial3D.new()
+		shard_material.vertex_color_use_as_albedo = true
+		shard_material.roughness = 0.3
+		shard.material = shard_material
+		_shard_mesh = _impact_batch("ImpactShards", shard, MAX_IMPACTS * (IMPACT_SHARDS + SHATTER_SHARDS), false)
+	if sparks and _impact_mesh == null:
+		# Thin spark streaks shoot out of the hit and burn away.
+		var streak := BoxMesh.new()
+		streak.size = Vector3(0.06, 0.06, 0.62)
+		var spark_material := _glow_material(Color.WHITE)
+		spark_material.vertex_color_use_as_albedo = true
+		streak.material = spark_material
+		_impact_mesh = _impact_batch("ImpactSparks", streak, MAX_IMPACTS * IMPACT_DARTS, false)
+
+
+func _impact_batch(batch_name: String, mesh: Mesh, capacity: int, custom_data: bool) -> MultiMesh:
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.use_colors = true
+	batch.use_custom_data = custom_data
+	batch.mesh = mesh
+	batch.instance_count = capacity
+	batch.visible_instance_count = 0
+	var instance := MultiMeshInstance3D.new()
+	instance.name = batch_name
+	instance.multimesh = batch
+	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Contact shadows darken the road, not the pieces flying over it.
+	instance.layers = ItemModel.PROP_LAYER
+	add_child(instance)
+	return batch
 
 
 func _update_impacts(delta: float) -> void:
-	if _impacts.is_empty():
+	if _impacts.is_empty() and _shatters.is_empty():
 		return
-	var instance := 0
+	var sparks := 0
+	var sprites := 0
+	var pieces := 0
 	for i in range(_impacts.size() - 1, -1, -1):
 		var flash := _impacts[i]
 		flash.age += delta
 		if flash.age >= IMPACT_LIFETIME:
 			_impacts.remove_at(i)
 			continue
-		var step := flash.age / IMPACT_LIFETIME
-		var radius := lerpf(0.34, flash.reach, 1.0 - pow(1.0 - step, 2.0))
-		var tint := flash.tint.lerp(Color("#fff8dd"), (1.0 - step) * 0.45)
-		tint.a = 1.0 - smoothstep(0.08, 1.0, step)
 		var origin := to_local(flash.point)
-		for dart in IMPACT_DARTS:
-			var angle := flash.phase + dart * TAU / IMPACT_DARTS
-			var ray := Vector3(cos(angle), 0.14 + float(dart % 3) * 0.16, sin(angle))
-			var scale := (1.0 - step * 0.65) * (0.83 + float(dart % 3) * 0.19)
-			var basis := Basis.looking_at(ray).scaled(Vector3(scale, scale, scale))
-			_impact_mesh.set_instance_transform(instance, Transform3D(basis, origin + ray * radius))
-			_impact_mesh.set_instance_color(instance, tint)
-			instance += 1
-	_impact_mesh.visible_instance_count = instance
+		if flash.age < IMPACT_FLASH_TIME:
+			# The star blooms at once and is gone in a blink.
+			var bloom := flash.age / IMPACT_FLASH_TIME
+			var light := flash.tint.lerp(Color.WHITE, 0.4)
+			light.a = 1.0 - bloom * bloom
+			_place_sprite(sprites, origin, 0.5 * flash.reach * lerpf(0.35, 1.0, sqrt(bloom)), light,
+				Color(0.0, flash.phase, 1.0, 0.0))
+			sprites += 1
+		if flash.age < IMPACT_SPARK_TIME:
+			var burn := flash.age / IMPACT_SPARK_TIME
+			var glow := flash.tint.lerp(Color("#fff8dd"), 0.6 * (1.0 - burn))
+			glow.a = 1.0 - burn * burn
+			var travel := 0.3 + 0.55 * flash.reach * (1.0 - pow(1.0 - burn, 3.0))
+			for dart in IMPACT_DARTS:
+				var angle := flash.phase + (float(dart) + 0.5) * TAU / IMPACT_DARTS
+				var ray := Vector3(cos(angle), 0.45 + 0.3 * float(dart % 2), sin(angle)).normalized()
+				var basis := Basis.looking_at(ray) * Basis.from_scale(Vector3(1.0, 1.0, lerpf(1.4, 0.25, burn)))
+				_impact_mesh.set_instance_transform(sparks, Transform3D(basis, origin + ray * travel))
+				_impact_mesh.set_instance_color(sparks, glow)
+				sparks += 1
+		pieces = _place_shards(flash, origin, IMPACT_SHARDS, IMPACT_LIFETIME, 0.58, 1.0, pieces)
+	for i in range(_shatters.size() - 1, -1, -1):
+		var shatter := _shatters[i]
+		shatter.age += delta
+		if shatter.age >= SHATTER_LIFETIME:
+			_shatters.remove_at(i)
+			continue
+		var origin := to_local(shatter.point)
+		if shatter.age < SHATTER_PUFF_TIME:
+			var spread := shatter.age / SHATTER_PUFF_TIME
+			var dust := shatter.tint
+			dust.a = 0.8 * (1.0 - spread)
+			_place_sprite(sprites, origin, lerpf(0.4, shatter.reach, 1.0 - pow(1.0 - spread, 2.0)), dust,
+				Color(1.0, shatter.phase + spread * 1.5, 0.3, 0.0))
+			sprites += 1
+		pieces = _place_shards(shatter, origin, SHATTER_SHARDS, SHATTER_LIFETIME, 0.36, 0.6, pieces)
+	if _impact_mesh != null:
+		_impact_mesh.visible_instance_count = sparks
+	_flash_mesh.visible_instance_count = sprites
+	_shard_mesh.visible_instance_count = pieces
+
+
+## Places one camera-facing sprite. The shape's red picks a star (0) or a puff (1), green spins it,
+## and blue slides it that many metres toward the camera so the hit kart does not cut through it.
+func _place_sprite(index: int, origin: Vector3, radius: float, tint: Color, shape: Color) -> void:
+	_flash_mesh.set_instance_transform(index, Transform3D(Basis.from_scale(Vector3.ONE * radius), origin))
+	_flash_mesh.set_instance_color(index, tint)
+	_flash_mesh.set_instance_custom_data(index, shape)
+
+
+## Shards fly out on arcs, tumble, lie where they land on the road, and shrink away at the end.
+func _place_shards(flash: ImpactFlash, origin: Vector3, count: int, lifetime: float, drop: float,
+		speed: float, index: int) -> int:
+	if flash.shards.is_empty():
+		return index
+	var fade := clampf((lifetime - flash.age) / (lifetime * 0.3), 0.0, 1.0)
+	for shard in count:
+		var jitter := fposmod(sin(flash.phase * 3.7 + float(shard) * 1.618) * 43758.55, 1.0)
+		var angle := flash.phase + (float(shard) + jitter * 0.6) * TAU / count
+		var out := Vector3(cos(angle), 0.0, sin(angle))
+		var lift := speed * (2.2 + 1.6 * jitter)
+		var run := speed * (3.4 + 2.2 * fposmod(jitter * 7.31, 1.0))
+		# The time this shard falls back to the road below the burst.
+		var landing := (lift + sqrt(lift * lift + 2.0 * SHARD_GRAVITY * drop)) / SHARD_GRAVITY
+		var time := minf(flash.age, landing)
+		var offset := out * run * time + Vector3.UP * (lift * time - 0.5 * SHARD_GRAVITY * time * time)
+		var basis := Basis(out.cross(Vector3.UP), time * (14.0 + 10.0 * jitter)) * Basis(Vector3.UP, angle + jitter * PI)
+		_shard_mesh.set_instance_transform(index,
+			Transform3D(basis.scaled(Vector3.ONE * (0.75 + 0.5 * jitter) * fade), origin + offset))
+		_shard_mesh.set_instance_color(index, flash.shards[1] if shard % 3 == 2 else flash.shards[0])
+		index += 1
+	return index
 
 
 func _build_visual(kind: int) -> EffectVisual:

@@ -390,12 +390,50 @@ func _impact_cues() -> void:
 	var max_darts := ItemField.MAX_IMPACTS * ItemField.IMPACT_DARTS
 	_expect(batch.multimesh.instance_count == max_darts and batch.multimesh.visible_instance_count == max_darts,
 		"Multiple impacts share one capped render batch")
+	var flashes := (_field.get_node("ImpactFlashes") as MultiMeshInstance3D).multimesh
+	var shards := (_field.get_node("ImpactShards") as MultiMeshInstance3D).multimesh
+	_expect(flashes.visible_instance_count == ItemField.MAX_IMPACTS
+		and shards.visible_instance_count == ItemField.MAX_IMPACTS * ItemField.IMPACT_SHARDS,
+		"Each capped impact flashes a star and breaks into shards")
 	_field._process(ItemField.IMPACT_LIFETIME + 0.01)
 	_expect(batch.multimesh.visible_instance_count == 0 and _field.presentation_snapshot().is_empty(),
 		"Impact expiry leaves the authoritative item field untouched")
+	_expect(flashes.visible_instance_count == 0 and shards.visible_instance_count == 0, "Impact shards expire too")
 	_field.show_impact(Vector3.ZERO)
 	_field.clear()
 	_expect(batch.multimesh.visible_instance_count == 0, "Course reset also clears cosmetic impacts")
+
+	# A shell that runs out of time breaks up where it stopped, without a hit.
+	_field.spawn(Kind.RICOCHET, 0, Vector3.ZERO)
+	_field.advance(0.1, [])
+	var shell: Vector4 = _field.presentation_snapshot()[0]
+	_field.advance(ItemField.LIFETIMES[Kind.RICOCHET], [])
+	_expect(flashes.visible_instance_count == 1 and shards.visible_instance_count == ItemField.SHATTER_SHARDS
+		and batch.multimesh.visible_instance_count == 0, "An expired shell breaks into shards and a puff")
+	_field._process(ItemField.SHATTER_LIFETIME + 0.01)
+	_expect(flashes.visible_instance_count == 0 and shards.visible_instance_count == 0, "The break-up clears itself")
+	# A hit cue that lands just after the snapshot drops the shell replaces its break-up.
+	_field.spawn(Kind.FORWARD_SEEKER, 0, Vector3.ZERO)
+	_field.advance(0.1, [])
+	shell = _field.presentation_snapshot()[0]
+	_field.advance(ItemField.LIFETIMES[Kind.FORWARD_SEEKER], [])
+	_field.show_impact(Vector3(shell.x, shell.y, shell.z), Kind.FORWARD_SEEKER)
+	_expect(flashes.visible_instance_count == 1 and shards.visible_instance_count == ItemField.IMPACT_SHARDS,
+		"A hit replaces the break-up of the shell it stopped")
+	# And a shell that leaves right after its hit does not break up again.
+	_field._process(ItemField.IMPACT_LIFETIME + 0.01)
+	_field.spawn(Kind.RICOCHET, 0, Vector3.ZERO)
+	_field.advance(0.1, [])
+	shell = _field.presentation_snapshot()[0]
+	_field.show_impact(Vector3(shell.x, shell.y, shell.z), Kind.RICOCHET)
+	_field.advance(ItemField.LIFETIMES[Kind.RICOCHET], [])
+	_expect(flashes.visible_instance_count == 1 and shards.visible_instance_count == ItemField.IMPACT_SHARDS,
+		"A shell that was hit does not also break up")
+	_field.spawn(Kind.STRAIGHT, 0, Vector3.ZERO)
+	_field.advance(0.1, [])
+	_field.clear()
+	_expect(flashes.visible_instance_count == 0 and shards.visible_instance_count == 0,
+		"A course reset removes live shots without breaking them up")
 
 
 func _detonation_cues() -> void:
