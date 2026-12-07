@@ -433,8 +433,14 @@ class ShellAlert extends Control:
 
 
 class Minimap extends Control:
-	const LOCAL_RADIUS := 7.0
-	const RIVAL_RADIUS := 4.4
+	const LOCAL_RADIUS := 8.0
+	## A computer driver's dot: its fill radius on the solo map and on a split map, inside a
+	## MARKER_RIM of RIVAL_RIM_COLOR, so other karts stand out on the light ribbon.
+	const RIVAL_RADIUS := 6.0
+	const RIVAL_RADIUS_COMPACT := 5.0
+	const RIVAL_RIM_COLOR := Color("#1b1b2a")
+	## The dark edge around a marker's fill.
+	const MARKER_RIM := 1.5
 	const MARKER_OUTLINE := Color("#121614")
 	const AI_TINT := Color("#c9ccbf")
 	const RIBBON := Color("#eef1ea")
@@ -454,6 +460,8 @@ class Minimap extends Control:
 	var local_index := 0
 	var human_count := 1
 	var retro := false
+	## A split-screen map, which draws smaller rival dots.
+	var compact := false
 	var _bounds: Rect2
 	var _scale := 1.0
 	var _origin := Vector2.ZERO
@@ -507,13 +515,26 @@ class Minimap extends Control:
 			return AI_TINT
 		return PLAYER_TINTS[index]
 
-	func _draw_marker(point: Vector2, radius: float, tint: Color) -> void:
+	## The fill radius of a computer driver's dot, inside its MARKER_RIM.
+	func rival_radius() -> float:
+		return RIVAL_RADIUS_COMPACT if compact else RIVAL_RADIUS
+
+	## This player's marker radius, which stays larger than any rival's.
+	func local_radius() -> float:
+		return LOCAL_RADIUS * _badge_unit()
+
+	## How large badges draw; small maps keep them legible.
+	func _badge_unit() -> float:
+		return maxf(_unit(), 0.78)
+
+	func _draw_marker(point: Vector2, radius: float, tint: Color, rim := MARKER_OUTLINE) -> void:
 		if retro:
-			draw_rect(Rect2(point - Vector2.ONE * radius, Vector2.ONE * radius * 2.0), MARKER_OUTLINE)
-			draw_rect(Rect2(point - Vector2.ONE * (radius - 1.5), Vector2.ONE * (radius - 1.5) * 2.0), tint)
+			draw_rect(Rect2(point - Vector2.ONE * radius, Vector2.ONE * radius * 2.0), rim)
+			var fill := radius - MARKER_RIM
+			draw_rect(Rect2(point - Vector2.ONE * fill, Vector2.ONE * fill * 2.0), tint)
 			return
-		draw_circle(point, radius, MARKER_OUTLINE, true, -1, true)
-		draw_circle(point, radius - 1.5, tint, true, -1, true)
+		draw_circle(point, radius, rim, true, -1, true)
+		draw_circle(point, radius - MARKER_RIM, tint, true, -1, true)
 
 	## A person's marker: a dark edge, a ring in their color and a white face.
 	func _draw_badge(point: Vector2, radius: float, tint: Color) -> void:
@@ -557,7 +578,7 @@ class Minimap extends Control:
 		draw_polyline(_path, RETRO_EDGE if retro else RIBBON_EDGE, edge, smooth)
 		draw_polyline(_path, RETRO_RIBBON if retro else RIBBON, road, smooth)
 		_draw_start_line(edge)
-		var badge_unit := maxf(unit, 0.78)
+		var badge_unit := _badge_unit()
 		for blast in blasts:
 			var center := _fit_point(Vector2(blast.x, blast.z))
 			var tint := Color("#85cbff") if int(blast.w) == ItemField.Kind.LEADER_SEEKER else Color("#ffc26a")
@@ -577,14 +598,14 @@ class Minimap extends Control:
 			return
 		# Markers stay on the course where the karts are, like the classic racers: computer
 		# drivers first, then the other people, then this player on top.
-		var rival_radius := RIVAL_RADIUS * badge_unit
+		var rival := rival_radius()
 		for index in range(human_count, count):
 			if index != local_index:
-				_draw_kart(index, rival_radius, badge_unit)
+				_draw_kart(index, rival, badge_unit)
 		for index in mini(human_count, count):
 			if index != local_index:
-				_draw_kart(index, rival_radius + 0.8 * badge_unit, badge_unit)
-		_draw_local(LOCAL_RADIUS * badge_unit, badge_unit)
+				_draw_kart(index, rival + 0.8 * badge_unit, badge_unit)
+		_draw_local(local_radius(), badge_unit)
 
 	func _draw_kart(index: int, radius: float, badge_unit: float) -> void:
 		var point := _fit_point(karts[index])
@@ -594,7 +615,7 @@ class Minimap extends Control:
 		elif index < human_count:
 			_draw_badge(point, radius, _driver_tint(index))
 		else:
-			_draw_marker(point, radius, AI_TINT)
+			_draw_marker(point, radius + MARKER_RIM, AI_TINT, RIVAL_RIM_COLOR)
 
 	func _draw_local(radius: float, badge_unit: float) -> void:
 		var point := _fit_point(karts[local_index])
@@ -1910,6 +1931,7 @@ func _build_hud(player: int, players: int, viewport: Rect2, effects: RaceEffects
 		else Rect2(right - margin.x - 196, bottom - margin.y - 352, 196, 186)
 	var minimap := Minimap.new()
 	minimap.retro = _retro
+	minimap.compact = split
 	if _retro:
 		minimap.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE

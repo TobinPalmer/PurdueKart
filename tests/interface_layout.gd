@@ -153,6 +153,7 @@ func _run() -> void:
 	await _check_retro_spectator_cue(viewport, ui)
 	_check_finish_opaque()
 	_check_count_opens_race(ui)
+	_check_minimap_dots(ui)
 	viewport.queue_free()
 	await process_frame
 	if _failures == 0:
@@ -368,6 +369,20 @@ func _check_count_opens_race(ui: CanvasLayer) -> void:
 			var digit: RaceHud.RaceBanner = ui._hud[player].banner
 			_check(digit.text == "3" and digit.z_index == 0,
 				"player %d countdown digit draws in the race page, not lifted to z %d" % [player + 1, digit.z_index])
+
+
+## The course map draws computer drivers as 6 px dots (5 px on a split map) inside a dark
+## rim, so they show on the light ribbon, and this player's own marker stays the largest.
+func _check_minimap_dots(ui: CanvasLayer) -> void:
+	for players: int in [1, 2]:
+		ui.show_race(players)
+		var dot := 5.0 if players > 1 else 6.0
+		for player in players:
+			var minimap: Interface.Minimap = ui._minimaps[player]
+			_check(minimap.rival_radius() == dot,
+				"player %d of %d draws %.0f px rival dots, not %.1f" % [player + 1, players, dot, minimap.rival_radius()])
+			_check(minimap.local_radius() > minimap.rival_radius() + 0.8 * minimap._badge_unit(),
+				"player %d of %d keeps their own map marker larger than any rival's" % [player + 1, players])
 
 
 ## The results answer the menu kit's guide bar rather than focused buttons: Menu on Esc,
