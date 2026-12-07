@@ -78,6 +78,8 @@ var race_world: World3D
 var state := "menu"
 var previous_state := ""
 var _resume_grid_on_focus := false
+## When the race last paused, in Time.get_ticks_msec(). The HUD item reels keep rolling through a pause.
+var _paused_at_msec := 0
 var course := 0
 var selected_cc := EngineClass.DEFAULT_CC
 var race_cc := EngineClass.DEFAULT_CC
@@ -736,6 +738,7 @@ func _pause_race(resume_grid_on_focus := false) -> void:
 	_resume_grid_on_focus = resume_grid_on_focus
 	previous_state = state
 	state = "paused"
+	_paused_at_msec = Time.get_ticks_msec()
 	_pending_presses.fill(0)
 	for kart in karts:
 		kart.item_trailed = false
@@ -754,6 +757,10 @@ func resume_race():
 		return
 	if state != "paused": return
 	state = previous_state
+	# The HUD reels rolled on through the pause, so each new item's roulette catches up with its reel.
+	var paused_for := (Time.get_ticks_msec() - _paused_at_msec) / 1000.0
+	for kart in karts:
+		kart.item_roulette = maxf(0.0, kart.item_roulette - paused_for)
 	audio.cue(&"resume")
 	audio.music_scene(_race_music_scene())
 	ui.hide_pause()
@@ -1347,6 +1354,7 @@ func _step_race(dt: float, wall_dt: float) -> void:
 			kart.item_charges = 0
 			kart.item_trailed = false
 			kart.item_use_time = 0.0
+			kart.item_roulette = 0.0
 			kart.star_time = 0.0
 			kart.lightning_time = 0.0
 	Kart.resolve_contacts(karts, _contact_feedback, previous_positions)
@@ -1509,9 +1517,6 @@ func _play_race_cue(cue: int, slot: int, point: Vector3, item: String, impact: i
 				audio.item_ready(item, screen)
 		Session.RaceCue.ITEM_USED:
 			_race_sparks.burst(point + Vector3.UP * 0.56, Kart.ItemCatalog.get_tint(item), 8, 0.8)
-			if screen >= 0:
-				# Using an item mid-roulette snaps the reel, so it chimes now.
-				audio.item_landed(screen)
 			audio.item_used(item, point, screen >= 0)
 		Session.RaceCue.ITEM_IMPACT:
 			if impact == ItemField.LIGHTNING_HIT:

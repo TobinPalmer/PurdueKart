@@ -100,6 +100,9 @@ const DRAFT_SPEED_KICK := 2.5
 const DRAFT_PASS_HOLD := 0.45
 const SLIPSTREAM_DURATION := 0.92
 const ITEM_SEQUENCE := ["Turbo", "Slipstream", "Grip"]
+## An item box's prize rolls through the roulette for as long as the HUD reel spins (RaceHud.ItemRing.SPIN_TIME),
+## and the kart can't use or trail it until the reel lands.
+const ITEM_ROULETTE_TIME: float = HeldItem.REVEAL_TIME
 const DRIFT_TURN_SCALE := 0.82
 const DRIFT_STEER_SCALE := 0.72
 const DRIFT_STEER_BIAS := 0.34
@@ -219,6 +222,11 @@ var reserve_item_name := ""
 var item_charges := 0
 var item_trailed := false
 var _item_hold_claimed := false
+## Seconds of real time left on the roulette of the item a box just put in the hand. It counts down with the
+## wall clock, as the HUD reel does, and blocks using or trailing that item until it lands.
+var item_roulette := 0.0
+## The item button has been held since the roulette was rolling, so letting it go never uses the item.
+var _item_reel_hold := false
 var ranked_items := false
 var pickup_place := 1
 var pickup_field_size := 6
@@ -446,6 +454,8 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, _body_
 	item_charges = 0
 	item_trailed = false
 	_item_hold_claimed = false
+	item_roulette = 0.0
+	_item_reel_hold = false
 	item_requested = false
 	item_guard = 0.0
 	item_use_time = 0.0
@@ -556,9 +566,12 @@ func sample_route(distance: float) -> Vector3:
 	return _route[i].lerp(_route[(i + 1) % _route.size()], ratio)
 
 
+## Takes an item box's prize. A prize that goes into the empty hand rolls through the roulette first
+## (ITEM_ROULETTE_TIME), and one that goes to the reserve leaves the item in hand ready to use.
 func give_item() -> bool:
 	if finished or not reserve_item_name.is_empty():
 		return false
+	var into_hand := item_name.is_empty()
 	var item: String = ITEM_SEQUENCE[(_item_count + _grid) % ITEM_SEQUENCE.size()]
 	if ranked_items:
 		var exclusions: Array[String] = []
@@ -568,11 +581,15 @@ func give_item() -> bool:
 			pickup_gap, pickup_elapsed, item_name, pickup_item_ready_at, exclusions)
 	if not store_item(item):
 		return false
+	if into_hand:
+		item_roulette = ITEM_ROULETTE_TIME
 	_item_count += 1
 	item_collected.emit(item)
 	return true
 
 
+## Puts an item in the hand, or in the reserve when the hand is full, ready to use without a roulette, as the
+## Time Trial's starting Turbos are. Returns false when both slots are full.
 func store_item(item: String) -> bool:
 	if finished or item.is_empty() or not reserve_item_name.is_empty():
 		return false
@@ -590,6 +607,8 @@ func consume_item() -> void:
 	reserve_item_name = ""
 	item_charges = ItemCatalog.get_charges(item_name)
 	item_use_time = 0.0
+	# The reserve slides into the hand without a reel, so it is ready at once.
+	item_roulette = 0.0
 
 
 func use_item_charge() -> void:
@@ -599,16 +618,22 @@ func use_item_charge() -> void:
 		consume_item()
 
 
+## Turns a driver's item button into a use. A press uses the item in hand, and holding the button trails a
+## trailable item until letting go throws it. While a new item's roulette rolls, presses are dropped rather than
+## saved for the landing, and nothing trails. A button still held as the reel lands may trail the item, but
+## letting that hold go keeps the item in hand; only a fresh press uses or throws it.
 func update_item_input(pressed: bool, held: bool) -> bool:
 	if pressed or not held:
 		_item_hold_claimed = false
-	if item_autopilot > 0.0:
+	var reel_hold := _item_reel_hold
+	_item_reel_hold = held and (item_roulette > 0.0 or (reel_hold and not pressed))
+	if item_autopilot > 0.0 or item_roulette > 0.0:
 		return false
 	if item_trailed:
 		if held:
 			return false
 		item_trailed = false
-		return true
+		return pressed or not reel_hold
 	if held and not _item_hold_claimed and ItemCatalog.trailing_role(item_name, item_charges) != ItemCatalog.Role.NONE:
 		_item_hold_claimed = true
 		item_trailed = true
@@ -1130,6 +1155,8 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 			consume_item()
 			item_pressed = false
 	var soot_dt := wall_dt if wall_dt > 0.0 else dt
+	# The roulette keeps time with the HUD reel, which rolls in real time whatever the engine class.
+	item_roulette = maxf(0.0, item_roulette - soot_dt)
 	item_obscured = maxf(0.0, item_obscured - soot_dt * (SOOT_BOOST_FADE if boost_time > 0.0 else 1.0))
 	_soot_rehit_timer = maxf(0.0, _soot_rehit_timer - soot_dt)
 	item_stagger = maxf(0.0, item_stagger - dt)
@@ -1173,7 +1200,7 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 		item_pressed = false
 	boost_time = maxf(0.0, boost_time - dt)
 	_grip_time = maxf(0.0, _grip_time - dt)
-	if item_pressed and not item_name.is_empty() and item_cooldown <= 0.0:
+	if item_pressed and not item_name.is_empty() and item_cooldown <= 0.0 and item_roulette <= 0.0:
 		match item_name:
 			"Slipstream":
 				_slipstream_requested = true
@@ -1488,7 +1515,9 @@ func _drive_bot(dt: float) -> Vector4:
 				and near_turn * entry_turn > 0.0 and steer * signf(near_turn) > 0.18)
 
 	var use_item := false
-	if not drift and not drifting and boost_time <= dt and speed > 10.0 and edge_risk < 0.1:
+	# A new item can't be used until its roulette lands, so the driver waits and tries again then.
+	if (item_roulette <= 0.0 and not drift and not drifting and boost_time <= dt and speed > 10.0
+			and edge_risk < 0.1):
 		match item_name:
 			"Turbo":
 				use_item = clear_ahead and absf(turn) < 0.17 and _bot_has_straight(28)

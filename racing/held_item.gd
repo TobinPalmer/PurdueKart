@@ -187,9 +187,11 @@ func _pose_model(delta: float) -> void:
 
 
 ## Follows a driver's inventory. A newly granted item rolls through the HUD reel first, so it shows only when
-## the reel lands. The reserve stepping forward slides into the slot without a reel and shows at once. Using
-## or trailing the item mid-reel snaps the reel, so the prop appears then. A LAN guest sees the same edges in
-## its snapshots. hidden keeps the prop away (finished, autopilot) without losing track of the reel.
+## the reel lands. The reserve stepping forward slides into the slot without a reel and shows at once. An item
+## box's prize can't be used or trailed until its roulette lands (kart.gd ITEM_ROULETTE_TIME), so only an item
+## that came without one (store_item(), a Decoy Pennant's prize) can be spent or trailed while the reel still
+## rolls, and doing so ends the reel so the prop appears then. A LAN guest sees the same edges in its snapshots.
+## hidden keeps the prop away (finished, autopilot) without losing track of the reel.
 ## Returns true on the frame a Decoy Pennant steal lands, when the ghost sets off for the robbed rival.
 func carry(item: String, charges: int, reserve: String, use_time: float, hidden := false,
 		orbit_anchor: Node3D = null, trail_anchor: Node3D = null) -> bool:
