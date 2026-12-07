@@ -5,7 +5,9 @@ Shapes are authored in driver space with Godot axes: +X is the driver's left,
 with a Catmull-Clark subdivision surface before export, so the GLBs ship
 smooth meshes without live modifiers. Colours live in a per-corner colour
 attribute and each face uses one of a few shared finishes, which keeps every
-driver at five materials or fewer and needs no image textures.
+driver at six materials or fewer (five finishes plus skin). The meshes carry no
+UVs; the only image texture is the knit normal map that driver_matte.tres
+projects triplanar onto cloth.
 """
 from math import pi, sin, cos, sqrt
 from pathlib import Path
@@ -27,6 +29,9 @@ UP = np.array((0.0, 1.0, 0.0))
 FINISHES = {
     "matte": {"roughness": .8, "metallic": 0.0},
     "satin": {"roughness": .5, "metallic": 0.0},
+    # Skull, nose, ears, neck and bare hands; driver_skin.tres adds rim light and a
+    # little subsurface scattering in Godot.
+    "skin": {"roughness": .55, "metallic": 0.0},
     "gloss": {"roughness": .26, "metallic": 0.0},
     "eye": {"roughness": .08, "metallic": 0.0},
     "metal": {"roughness": .3, "metallic": .85},
@@ -624,8 +629,8 @@ class Character:
         # Parts that receive baked occlusion but do not cast it (see bake_occlusion).
         self.ao_cast_skip = {"nose"}
         # Per-part occlusion strength (the rest use bake_occlusion's default): skin stays
-        # light so faces and necks do not go muddy.
-        self.ao_strength = {"skull": .3, "nose": .3, "ear": .3, "neck": .3}
+        # light so faces and necks do not go muddy under the skin material's scattering.
+        self.ao_strength = {"skull": .15, "nose": .15, "ear": .15, "neck": .15}
 
     def add(self, pivot, cage, colors, finishes="satin", levels=1, name="part", creases=None):
         """Smooth a cage and store it. colors/finishes: one entry or a list indexed by tag."""
