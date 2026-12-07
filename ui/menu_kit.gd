@@ -35,6 +35,14 @@ const POP_TIME := 0.3
 const PRESS_SCALE := 0.95
 ## Width of the white rim around tiles and cards.
 const RIM := 4.0
+## The green of every selection check.
+const CHECK := Color("#22b34a")
+## The Retro Arcade check: a 2 px ink frame around a green face six cells square, with a stepped
+## white tick on these cells, by column and row. 2 px cells make the 16 px check on rows and
+## picks; 4 px cells make the 28 px badge on the current course's card.
+const RETRO_CHECK_FRAME := 2.0
+const RETRO_CHECK_CELLS := 6
+const RETRO_TICK := [Vector2i(1, 3), Vector2i(2, 4), Vector2i(3, 3), Vector2i(4, 2), Vector2i(5, 1)]
 ## Meta for buttons that close or leave a screen: set to true, the button plays the back sound
 ## instead of the confirm sound. Set it before the button enters the tree, when the sound player
 ## reads it.
@@ -192,6 +200,20 @@ class Pen:
 				and text_width(pixel, text, RETRO_PIXELS) <= box.size.x - rim * 2.0:
 			return label(canvas, pixel, text, box, RETRO_PIXELS, fill_color, rim, align)
 		return label(canvas, font(900), text, box, pixels, fill_color, rim, align)
+
+	## The side of the Retro Arcade check drawn in cell-sized pixels.
+	static func retro_check_side(cell: float) -> float:
+		return cell * RETRO_CHECK_CELLS + RETRO_CHECK_FRAME * 2.0
+
+	## The Retro Arcade check, in cell-sized pixels, with its top-left corner at origin.
+	static func retro_check(canvas: CanvasItem, origin: Vector2, cell: float) -> void:
+		var corner := origin.round()
+		var side := retro_check_side(cell)
+		canvas.draw_rect(Rect2(corner, Vector2(side, side)), RETRO_INK)
+		var face := corner + Vector2.ONE * RETRO_CHECK_FRAME
+		canvas.draw_rect(Rect2(face, Vector2.ONE * cell * RETRO_CHECK_CELLS), CHECK)
+		for at: Vector2i in RETRO_TICK:
+			canvas.draw_rect(Rect2(face + Vector2(at) * cell, Vector2(cell, cell)), Color.WHITE)
 
 	## The width key_cap draws for a key or controller button with its name at pixels.
 	static func key_cap_width(key: String, pad := false, pixels := 14) -> float:
@@ -725,7 +747,7 @@ class Tile extends Button:
 	func _check(center: Vector2, r: float) -> void:
 		draw_circle(center + Vector2(0.0, 2.0), r, SHADOW, true, -1.0, true)
 		draw_circle(center, r, Color.WHITE, true, -1.0, true)
-		draw_circle(center, r - 2.5, Color("#22b34a"), true, -1.0, true)
+		draw_circle(center, r - 2.5, CHECK, true, -1.0, true)
 		draw_polyline(PackedVector2Array([center + Vector2(-0.45, 0.02) * r, center + Vector2(-0.12, 0.36) * r,
 			center + Vector2(0.46, -0.32) * r]), Color.WHITE, maxf(2.0, r * 0.26), true)
 
@@ -743,8 +765,9 @@ class Tile extends Button:
 				if not detail.is_empty():
 					room -= Pen.retro_label(self, detail, inner, label_pixels, detail_color, 0.0, 1.0) + 10.0
 				if marked:
-					draw_rect(Rect2(inner.position.x + room - 14.0, inner.get_center().y - 6.0, 12.0, 12.0), Color("#22b34a"))
-					room -= 18.0
+					var side := Pen.retro_check_side(2.0)
+					Pen.retro_check(self, Vector2(inner.position.x + room - side - 2.0, inner.get_center().y - side * 0.5), 2.0)
+					room -= side + 6.0
 				Pen.retro_label(self, caption, Rect2(inner.position, Vector2(room, inner.size.y)), label_pixels,
 					ink, 0.0, 0.5 if detail.is_empty() and not marked else 0.0)
 			Look.CARD:
@@ -772,7 +795,8 @@ class Tile extends Button:
 					Pen.retro_label(self, caption, Rect2(inner.position.x, art.end.y, inner.size.x, band), label_pixels,
 						ink, 0.0)
 		if marked and look != Look.ROW:
-			draw_rect(Rect2(box.end.x - 22.0, box.position.y + 10.0, 12.0, 12.0), Color("#22b34a"))
+			var side := Pen.retro_check_side(2.0)
+			Pen.retro_check(self, Vector2(box.end.x - side - 10.0, box.position.y + 10.0), 2.0)
 
 
 ## Looks up tile palettes from inner classes.
@@ -801,12 +825,12 @@ class Badge extends Control:
 			var center := size * 0.5
 			var r := minf(size.x, size.y) * 0.5 - 1.0
 			if retro:
-				draw_rect(Rect2(Vector2.ZERO, size), RETRO_INK)
-				draw_rect(Rect2(Vector2(3.0, 3.0), size - Vector2(6.0, 6.0)), Color("#22b34a"))
+				var side := Pen.retro_check_side(4.0)
+				Pen.retro_check(self, ((size - Vector2(side, side)) * 0.5).floor(), 4.0)
 				return
 			draw_circle(center + Vector2(0.0, 2.0), r, SHADOW, true, -1.0, true)
 			draw_circle(center, r, Color.WHITE, true, -1.0, true)
-			draw_circle(center, r - 2.5, Color("#22b34a"), true, -1.0, true)
+			draw_circle(center, r - 2.5, CHECK, true, -1.0, true)
 			draw_polyline(PackedVector2Array([center + Vector2(-0.45, 0.02) * r, center + Vector2(-0.12, 0.36) * r,
 				center + Vector2(0.46, -0.32) * r]), Color.WHITE, maxf(2.0, r * 0.26), true)
 			return

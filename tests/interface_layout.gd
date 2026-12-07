@@ -57,6 +57,7 @@ func _run() -> void:
 	_check(ui._content.find_child("Cup0", true, false) != null and ui._content.find_child("Cup1", true, false) != null,
 		"course select offers both cups")
 	_check_course_panel(ui)
+	_check_retro_check(selected.get_node_or_null("Check") as Control)
 	for resolution in SIZES:
 		viewport.size = resolution
 		await process_frame
@@ -428,6 +429,36 @@ func _check_pixel_b() -> void:
 	_check(contours.size() == 3, "the retro B closes both counters: %d contours, not 3" % contours.size())
 	_check(_stem_straight(outlines.B), "the retro B stands on a straight stem, not one notched at its corners")
 	_check(not _stem_straight(outlines["8"]), "the retro 8 keeps its notched corners apart from the B")
+
+
+## The retro check is one mark at two sizes: a 2 px ink frame around a green face of 6 x 6 cells,
+## with a white tick stepping one cell right and up or down at a time, short arm on the left.
+## 2 px cells make the 16 px check on rows and picks, and 4 px cells the 28 px course badge,
+## which its 30 px badge must hold.
+func _check_retro_check(badge: Control) -> void:
+	_check(is_equal_approx(MenuKit.Pen.retro_check_side(2.0), 16.0)
+		and is_equal_approx(MenuKit.Pen.retro_check_side(4.0), 28.0),
+		"the retro check measures 16 px in 2 px cells and 28 px in 4 px cells, not %.0f and %.0f"
+			% [MenuKit.Pen.retro_check_side(2.0), MenuKit.Pen.retro_check_side(4.0)])
+	var tick: Array = MenuKit.RETRO_TICK
+	var inside := true
+	var stepped := true
+	var elbow := 0
+	for index in tick.size():
+		var cell: Vector2i = tick[index]
+		inside = inside and cell.x >= 0 and cell.y >= 0 and cell.x < MenuKit.RETRO_CHECK_CELLS \
+			and cell.y < MenuKit.RETRO_CHECK_CELLS
+		if index > 0:
+			var step: Vector2i = cell - tick[index - 1]
+			stepped = stepped and step.x == 1 and absi(step.y) == 1
+		if cell.y > tick[elbow].y:
+			elbow = index
+	_check(inside and stepped and tick.size() >= 4, "the retro tick steps cell by cell inside its face: %s" % [tick])
+	_check(elbow > 0 and elbow < tick.size() - 1 and elbow * 2 < tick.size(),
+		"the retro tick turns low and left of centre, a check rather than a V: %s" % [tick])
+	_check(badge != null and badge.size.x >= MenuKit.Pen.retro_check_side(4.0)
+		and badge.size.y >= MenuKit.Pen.retro_check_side(4.0),
+		"the course card's check badge holds the 28 px retro check")
 
 
 ## Whether a glyph outline's leftmost edge runs its full height, from the lowest point to the
