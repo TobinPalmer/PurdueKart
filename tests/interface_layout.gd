@@ -12,6 +12,7 @@ const Garage := preload("res://ui/menu_garage.gd")
 const RacerSelect := preload("res://ui/racer_select.gd")
 const RaceHud := preload("res://ui/race_hud.gd")
 const ResultsBoard := preload("res://ui/results_board.gd")
+const DriverPortraits := preload("res://ui/driver_portraits.gd")
 const SIZES := [Vector2i(1280, 720), Vector2i(2560, 1080), Vector2i(1080, 2340)]
 ## Long enough for the results guide bar to fade in and start taking presses.
 const RESULTS_BAR_WAIT := 1.1
@@ -203,6 +204,7 @@ func _run() -> void:
 	_check_minimap_dots(ui)
 	_check_lightning_flash(ui)
 	await _check_results_chips(viewport, ui)
+	await _check_driver_portraits(viewport, ui)
 	await _check_retro_numbers(viewport, ui)
 	await _check_results_heading(viewport, ui)
 	viewport.queue_free()
@@ -725,7 +727,8 @@ func _check_lightning_flash(ui: CanvasLayer) -> void:
 
 
 ## Results row chips letter at 14 px or more and stay inside their white ring: "P1" and
-## "P2" on a split-screen board, and each other driver's initial.
+## "P2" on a split-screen board, as a tag on a portrait or on the chip, and the initial of
+## a driver without a portrait.
 func _check_results_chips(viewport: SubViewport, ui: CanvasLayer) -> void:
 	viewport.size = SIZES[0]
 	ui.show_results([
@@ -748,6 +751,149 @@ func _check_results_chips(viewport: SubViewport, ui: CanvasLayer) -> void:
 				2.0 * plate.chip_radius()])
 	chips.sort()
 	_check(", ".join(chips) == "P1, P2, R", "split-screen results chips read P1, P2 and an initial, not %s" % [chips])
+
+
+## Results rows, Grand Prix standings, split-screen rows, the spectator bar and the garage's
+## Driver column show each driver's portrait from the atlas, drawn with mipmaps, in place of
+## the monogram chip or helmet. A name outside the roster, or a driver whose atlas cell is
+## empty or missing, keeps the monogram.
+func _check_driver_portraits(viewport: SubViewport, ui: CanvasLayer) -> void:
+	viewport.size = SIZES[0]
+	for driver in DriverRoster.TOTAL:
+		_check(DriverPortraits.driver_named(DriverRoster.name_for(driver)) == driver,
+			"the portrait lookup finds %s by name" % DriverRoster.name_for(driver))
+	_check(DriverPortraits.driver_named("Rowan") == -1 and not DriverPortraits.has_portrait(-1)
+		and not DriverPortraits.has_portrait(DriverRoster.TOTAL), "names and ids outside the roster have no portrait")
+	var atlas := Image.load_from_file(ProjectSettings.globalize_path(DriverPortraits.ATLAS_PATH))
+	var blank := DriverPortraits.blank_cells(atlas)
+	for driver in DriverRoster.TOTAL:
+		_check(DriverPortraits.has_portrait(driver) != blank.has(driver),
+			"%s's portrait shows exactly when the atlas cell holds one" % DriverRoster.name_for(driver))
+	var emptied := atlas.duplicate() as Image
+	emptied.fill_rect(Rect2i(DriverPortraits.region_for(3)), Color.TRANSPARENT)
+	var cropped := atlas.get_region(Rect2i(0, 0, atlas.get_width(), DriverPortraits.CELL * 3))
+	_check(DriverPortraits.blank_cells(emptied).has(3) and not DriverPortraits.blank_cells(emptied).has(4),
+		"an empty atlas cell counts as a missing portrait")
+	_check(DriverPortraits.blank_cells(cropped) == PackedInt32Array(range(DriverPortraits.COLUMNS * 3, DriverRoster.TOTAL)),
+		"cells past the atlas's edge count as missing portraits")
+
+	var pete := DriverRoster.name_for(DriverRoster.PETE)
+	var rival := DriverRoster.name_for(5)
+	var rows: Array = [
+		{"place": 1, "name": pete, "value": "2:10.645", "local": true, "player": 0, "screen": 0,
+			"tint": Color("#d84a3a")},
+		{"place": 2, "name": rival, "value": "2:11.002", "tint": Color("#3a7bd8")},
+		{"place": 3, "name": "Rowan", "value": "2:12.310", "tint": Color("#3ad86a")}]
+	ui.show_results(rows)
+	await process_frame
+	var plates := _row_plates(ui)
+	_check_row_portrait(plates.get(pete), DriverRoster.PETE, "", "the solo results row")
+	_check_row_portrait(plates.get(rival), 5, "", "a rival's results row")
+	var stranger: ResultsBoard.RowPlate = plates.get("Rowan")
+	_check(stranger != null and not stranger.has_portrait() and stranger.chip_text == "R",
+		"a results row outside the roster keeps its initial chip")
+
+	DriverPortraits.Cells._blank[5] = true
+	ui.show_results(rows)
+	await process_frame
+	var missing: ResultsBoard.RowPlate = _row_plates(ui).get(rival)
+	_check(missing != null and not missing.has_portrait() and missing.chip_text == rival.left(1).to_upper(),
+		"a driver whose atlas cell is empty keeps the initial chip")
+	DriverPortraits.Cells._blank.erase(5)
+
+	ui.show_results([rows[0], rows[1], rows[2].merged({"local": true, "player": 1, "screen": 1})])
+	await process_frame
+	_check_row_portrait(_row_plates(ui).get(pete), DriverRoster.PETE, "P1", "the split-screen results row")
+
+	var standings: Array[Dictionary] = [
+		{"name": pete, "points": 25, "round_points": 15, "round_place": 1, "rank": 1, "finish": "2:15.555",
+			"local": true, "player": 0, "screen": 0},
+		{"name": rival, "points": 22, "round_points": 12, "round_place": 2, "rank": 2, "finish": "2:15.905"},
+		{"name": "Guest", "character": 7, "points": 10, "round_points": 10, "round_place": 3, "rank": 3,
+			"finish": "2:16.204"}]
+	ui.show_championship_results(standings, 1, 4, "Union Run", "")
+	await process_frame
+	plates = _row_plates(ui)
+	_check_row_portrait(plates.get(pete), DriverRoster.PETE, "", "the Grand Prix standings row")
+	_check_row_portrait(plates.get(rival), 5, "", "a rival's Grand Prix standings row")
+	_check_row_portrait(plates.get("Guest"), 7, "", "a standings row that names its driver id")
+
+	ui.show_race(1)
+	ui.show_grand_prix_spectator(0, "CPU · " + rival, "Next Race", PackedStringArray(["A", "D"]), KEY_ENTER, false, 1)
+	await process_frame
+	var cue: ResultsBoard.SpectatorCue = ui._hud[0].spectator.cue
+	_check(cue.portrait.visible and _shows_portrait(cue.portrait, 5),
+		"the spectator bar shows the followed driver's portrait")
+	var plate_top := ResultsBoard.SpectatorCue.PLATE_TOP
+	var plate_bottom := plate_top + ResultsBoard.SpectatorCue.PLATE_HEIGHT
+	_check(cue._label_box.position.x >= cue.portrait.get_rect().end.x and cue.portrait.size == Vector2(32, 32)
+		and cue.portrait.position.y >= plate_top and cue.portrait.get_rect().end.y <= plate_bottom,
+		"the spectator portrait, 32 px, sits on the cue's plate left of the name")
+	ui.show_grand_prix_spectator(0, "CPU · Rowan", "Next Race", PackedStringArray(["A", "D"]), KEY_ENTER, false, 2)
+	await process_frame
+	_check(not cue.portrait.visible and cue.portrait.texture == null,
+		"the spectator bar drops the portrait for a driver without one")
+
+	ui._choose_players(1)
+	ui._show_drivers(0)
+	await process_frame
+	var setup: Control = ui._overlay.get_node("RacerSelect")
+	var shown := 0
+	for column: Garage.Column in setup.get("_columns"):
+		for pick: Garage.Pick in column.picks:
+			if pick.kind != Garage.DRIVER:
+				_check(pick.portrait == null, "the garage's %s pick has no portrait" % pick.caption)
+				continue
+			shown += int(_shows_portrait(pick.portrait, pick.id))
+			_check(pick.portrait != null and pick.portrait.get_rect().end.y <= pick.caption_box().position.y + 1.0
+				and pick.portrait.position.y >= 0.0, "the garage portrait of %s sits over its name" % pick.caption)
+	_check(shown == DriverRoster.TOTAL, "the garage's Driver column shows all %d portraits, not %d"
+		% [DriverRoster.TOTAL, shown])
+	ui.hide_pause()
+
+
+## The results rows on screen by the name they show.
+func _row_plates(ui: CanvasLayer) -> Dictionary:
+	var plates := {}
+	for node: Node in ui._content.find_children("*", "Control", true, false):
+		var plate := node as ResultsBoard.RowPlate
+		if plate == null or plate.is_queued_for_deletion():
+			continue
+		var labels := plate.find_children("*", "Label", true, false)
+		if not labels.is_empty():
+			plates[(labels[0] as Label).text] = plate
+	return plates
+
+
+## Whether portrait shows driver's cell of the atlas, drawn with mipmaps.
+func _shows_portrait(portrait: DriverPortraits.Portrait, driver: int) -> bool:
+	return (portrait != null and portrait.driver == driver and portrait.texture is AtlasTexture
+		and portrait.texture.atlas != null and portrait.texture.region == DriverPortraits.region_for(driver)
+		and portrait.texture_filter == CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS)
+
+
+## A results row shows driver's portrait, tagged tag, with no chip behind it, its name to
+## the right and its head short of the row above.
+func _check_row_portrait(plate: ResultsBoard.RowPlate, driver: int, tag: String, name: String) -> void:
+	if plate == null:
+		_check(false, "%s is missing" % name)
+		return
+	_check(plate.has_portrait() and _shows_portrait(plate.portrait, driver),
+		"%s shows %s's portrait" % [name, DriverRoster.name_for(driver)])
+	_check(plate.chip_text == tag and plate.portrait.tag == tag, "%s tags its portrait \"%s\", not \"%s\""
+		% [name, tag, plate.portrait.tag])
+	var corner := plate.portrait.tag_box()
+	_check(tag.is_empty() or (plate.portrait.tag_pixels >= 14 and corner.position.y >= plate.portrait.size.y * 0.5
+		and corner.end.x <= plate.portrait.size.x), "%s letters its \"%s\" tag at 14 px or more in the portrait's lower corner"
+		% [name, tag])
+	var side := plate.portrait.size
+	_check(side.x == side.y and side.x >= 34.0 and side.x <= 40.0, "%s draws a 34-40 px portrait, not %s" % [name, side])
+	var line := plate.find_children("*", "HBoxContainer", false, false)
+	_check(not line.is_empty() and (line[0] as Control).position.x >= plate.portrait.get_rect().end.x,
+		"%s starts its name right of the portrait" % name)
+	var gap := Interface.RESULTS_ROW_STEP - Interface.RESULTS_ROW_HEIGHT
+	_check(plate.portrait.position.y > -gap and plate.portrait.get_rect().end.y <= plate.size.y + 1.0,
+		"%s keeps the portrait off the row above" % name)
 
 
 ## Retro Arcade letters numbers in the HUD's Nunito: Pixelify's 5 reads as an S and its C
@@ -792,7 +938,7 @@ func _check_retro_numbers(viewport: SubViewport, ui: CanvasLayer) -> void:
 	await process_frame
 	_check_retro_labels(ui, "retro race results")
 	var numerals := 0
-	var chips := 0
+	var marks := 0
 	for node: Node in ui._content.find_children("*", "Control", true, false):
 		var numeral := node as ResultsBoard.RankNumeral
 		if numeral != null and not numeral._text.is_empty():
@@ -800,13 +946,18 @@ func _check_retro_numbers(viewport: SubViewport, ui: CanvasLayer) -> void:
 			_check(numeral.retro and is_equal_approx(numeral._width, _width_in(numeral.font, numeral._text, numeral.pixels)),
 				"the retro results place %s letters in Nunito, not Pixelify" % numeral._text)
 		var plate := node as ResultsBoard.RowPlate
-		if plate != null and not plate.chip_text.is_empty():
-			chips += 1
+		if plate == null or (not plate.has_portrait() and plate.chip_text.is_empty()):
+			continue
+		marks += 1
+		if not plate.chip_text.is_empty():
 			_check(plate.retro and is_equal_approx(plate._chip_width,
 				_width_in(plate.font, plate.chip_text, plate._chip_pixels)),
 				"the retro results chip \"%s\" letters in Nunito, not Pixelify" % plate.chip_text)
-	_check(numerals == 2 and chips == 2, "retro race results show two place numerals and two chips, not %d and %d"
-		% [numerals, chips])
+		if plate.has_portrait():
+			_check(plate.portrait.retro and plate.portrait.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS,
+				"the retro results portrait samples the nearest mipmap texel")
+	_check(numerals == 2 and marks == 2,
+		"retro race results show two place numerals and two portraits or chips, not %d and %d" % [numerals, marks])
 
 	var standings: Array[Dictionary] = [
 		{"name": "Purdue Pete", "points": 25, "round_points": 15, "round_place": 1, "rank": 1,

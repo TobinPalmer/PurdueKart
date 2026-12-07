@@ -2757,6 +2757,7 @@ func _menu() -> void:
 ## Shown instead of a time for a driver who has not covered enough of the course to project one.
 const NO_TIME := "--:--.---"
 const ResultsBoard := preload("res://ui/results_board.gd")
+const DriverPortraits := preload("res://ui/driver_portraits.gd")
 ## The results rows fill a column on the right of the 1280x720 frame; the local
 ## places show large on the left, over the race that keeps running behind.
 const RESULTS_COLUMN := Vector2(700, 528)
@@ -2855,7 +2856,8 @@ func show_grand_prix_spectator(screen: int, driver_name: String, advance_label: 
 	if bar.uses_pad != use_pad:
 		bar.uses_pad = use_pad
 		bar.queue_redraw()
-	(fields.spectator.cue as ResultsBoard.SpectatorCue).configure(driver_name, cycle_keys, use_pad)
+	(fields.spectator.cue as ResultsBoard.SpectatorCue).configure(driver_name, cycle_keys, use_pad,
+		_spectated_driver(fields.spectator.cue, driver_name))
 	if _minimaps[screen].local_index != target:
 		_minimaps[screen].local_index = target
 		_minimaps[screen].queue_redraw()
@@ -2889,6 +2891,14 @@ func _build_spectator_bar(screen: int, fields: Dictionary) -> Dictionary:
 	bar.modulate.a = 0.0
 	bar.create_tween().tween_property(bar, "modulate:a", 1.0, 0.3)
 	return {"bar": bar, "cue": cue}
+
+
+## The driver id behind a spectator label such as "CPU · Rowan", or -1 for a name outside
+## the roster. The cue already knows the driver while the label stays the same.
+func _spectated_driver(cue: ResultsBoard.SpectatorCue, label: String) -> int:
+	if label == cue.text:
+		return cue.portrait.driver
+	return DriverPortraits.driver_named(label.get_slice(" · ", label.get_slice_count(" · ") - 1))
 
 
 ## Pins a spectating driver's guide bar to the bottom of their view, inside the safe area.
@@ -2968,6 +2978,8 @@ func show_championship_results(entries: Array[Dictionary], round_number: int, ro
 			"value": str(points - gained), "tag": "+%d" % gained if gained > 0 else ""}
 		if entry.has("tint"):
 			row.tint = entry.tint
+		if entry.has("character"):
+			row.character = entry.character
 		if row.local:
 			locals.append({"place": entry.get("round_place", 0), "value": entry.get("finish", ""),
 				"screen": entry.get("screen", locals.size()), "player": entry.get("player", -1)})
@@ -3198,8 +3210,9 @@ func _results_numeral(place: int, top: float, height: float) -> ResultsBoard.Ran
 	return numeral
 
 
-## One row: a slanted plate, gold for a local player, with a colour chip and then the
-## name, an optional tag and detail, and the time or points on the right.
+## One row: a slanted plate, gold for a local player, with the driver's portrait or a
+## colour chip and then the name, an optional tag and detail, and the time or points on
+## the right. A row's driver is its "character" id, or else the roster driver it names.
 func _results_row(entry: Dictionary, top: float, height: float) -> Dictionary:
 	var local := bool(entry.get("local", false))
 	var plate := ResultsBoard.RowPlate.new()
@@ -3207,16 +3220,19 @@ func _results_row(entry: Dictionary, top: float, height: float) -> Dictionary:
 	plate.position = Vector2(RESULTS_COLUMN.x, top)
 	plate.size = Vector2(RESULTS_COLUMN.y, height)
 	var player := int(entry.get("player", -1))
+	var driver := int(entry.get("character", DriverPortraits.driver_named(str(entry.get("name", "")))))
 	var chip := Color.TRANSPARENT
 	var chip_text := ""
 	if _results_split and player >= 0 and player < PLAYER_TINTS.size():
-		# Only split screen needs to say which row is whose.
+		# Only split screen needs to say which row is whose: a tag on the portrait, or the chip.
 		chip = PLAYER_TINTS[player]
 		chip_text = "P%d" % (player + 1)
 	elif entry.get("tint") is Color:
 		chip = entry.tint
-		chip_text = str(entry.get("name", "")).left(1).to_upper()
-	plate.configure(local, chip, chip_text)
+		# A portrait shows who it is; the initial only stands in for a missing one.
+		if not DriverPortraits.has_portrait(driver):
+			chip_text = str(entry.get("name", "")).left(1).to_upper()
+	plate.configure(local, chip, chip_text, driver)
 	_content.add_child(plate)
 	var ink := ResultsBoard.HIGHLIGHT_INK if local else Color.WHITE
 	var line := HBoxContainer.new()
