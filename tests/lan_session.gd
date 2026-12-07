@@ -5,6 +5,11 @@ const Kart = preload("res://racing/kart.gd")
 const Kind = preload("res://racing/item_field.gd").Kind
 const EXPECTED_STATES := ["grid", "race", "paused", "race", "results"]
 const CONTACT_POSE := Vector4(0.6, 0.8, 0.65, 0.14)
+# The host listens before the client process starts, and a cold boot on a
+# loaded machine can take well over 30 s. The wait for the peer is therefore
+# separate from the exchange, which a quiet run finishes in about 5 s.
+const CONNECT_WAIT := 180.0
+const EXCHANGE_WAIT := 30.0
 var _effects := PackedVector4Array([
 	Vector4(3.0, 0.0, 7.0, 1.0), Vector4(Kind.TRAP, 0.0, 0.25, -1.0),
 	Vector4(5.0, 0.0, 9.0, 2.0), Vector4(Kind.FORWARD_SEEKER, 0.0, 0.25, -68.0),
@@ -17,6 +22,7 @@ var _lan = Session.new()
 var _kart = Kart.new()
 var _server := false
 var _accumulated := 0.0
+var _connected_at := -1.0
 var _race_announced := false
 var _state_index := 0
 var _state_age := 0.0
@@ -80,9 +86,10 @@ func _start() -> void:
 
 func _physics_process(delta: float) -> bool:
 	_accumulated += delta
-	# A quiet run finishes in about 5 s, but the host's clock also covers the
-	# client's boot, which can take most of 8 s on a loaded machine.
-	if _accumulated > 30.0 and not _passed:
+	if not _passed and _connected_at < 0.0 and _accumulated > CONNECT_WAIT:
+		_fail("Timed out waiting for the LAN peer to connect")
+		return false
+	if not _passed and _connected_at >= 0.0 and _accumulated - _connected_at > EXCHANGE_WAIT:
 		_fail("Timed out waiting for LAN packets")
 		return false
 	if not _server or not _race_announced or _passed:
@@ -111,6 +118,8 @@ func _physics_process(delta: float) -> bool:
 
 
 func _connection_changed(success: bool, message: String) -> void:
+	if success and _connected_at < 0.0:
+		_connected_at = _accumulated
 	if _server and success:
 		_lan.start_race(1)
 		_race_announced = true
