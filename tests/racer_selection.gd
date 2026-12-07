@@ -21,13 +21,16 @@ func _run() -> void:
 	legacy.set_value("drivers", "player_2", 9)
 	_check(legacy.save(path) == OK, "Create an old driver-only save")
 	var game = _open_game(path)
-	_check(game._selected_drivers == PackedInt32Array([7, 9]) and game._selected_karts[0] == KartCatalog.TEAM_KART,
+	_check(game._selected_drivers.slice(0, 2) == PackedInt32Array([7, 9])
+		and game._selected_drivers.size() == 4 and game._selected_karts[0] == KartCatalog.TEAM_KART,
 		"Old driver IDs stay equipped with the default chassis")
 	game.ui.driver_selection_requested.emit(0, DriverRoster.PETE)
 	game.ui.kart_selection_requested.emit(0, KartCatalog.BOILERMAKER)
 	game.ui.paint_selection_requested.emit(0, 2)
 	game.ui.kart_selection_requested.emit(1, 4)
 	game.ui.paint_selection_requested.emit(1, 5)
+	game.ui.driver_selection_requested.emit(2, 10)
+	game.ui.kart_selection_requested.emit(3, 1)
 	game.ui.kart_selection_requested.emit(0, 99)
 	game.start_race(0, 2)
 	_check(game.karts[0].get_driver_model() == DriverRoster.PETE and game.karts[1].get_driver_model() == 9,
@@ -41,9 +44,9 @@ func _run() -> void:
 	game.queue_free()
 	await process_frame
 	game = _open_game(path)
-	_check(game._selected_drivers == PackedInt32Array([DriverRoster.PETE, 9])
-		and game._selected_karts == PackedInt32Array([KartCatalog.BOILERMAKER, 4])
-		and game._selected_paints == PackedInt32Array([2, 5]), "Both loadouts survive reloading the save")
+	_check(game._selected_drivers.slice(0, 3) == PackedInt32Array([DriverRoster.PETE, 9, 10])
+		and game._selected_karts == PackedInt32Array([KartCatalog.BOILERMAKER, 4, KartCatalog.TEAM_KART, 1])
+		and game._selected_paints.slice(0, 2) == PackedInt32Array([2, 5]), "Four-slot loadouts survive reloading the save")
 	game.queue_free()
 	await process_frame
 	_check_physics()

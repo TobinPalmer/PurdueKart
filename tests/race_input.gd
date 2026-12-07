@@ -69,6 +69,7 @@ func _run() -> void:
 	root.focus_exited.emit()
 	_check(game.state == "race", "Losing focus leaves the other LAN driver's race running")
 	game.networked = false
+	_check_triple_items(game)
 	_check_threat_hud(game)
 
 	game.finish_times = {0: 45.0, 1: 46.0}
@@ -81,6 +82,37 @@ func _run() -> void:
 	await create_timer(0.3).timeout
 	print("Race input and results verification failures: ", _failures)
 	quit(int(_failures > 0))
+
+
+func _check_triple_items(game: Node) -> void:
+	for i in game.karts.size():
+		var kart = game.karts[i]
+		kart._bot = false
+		kart.progress = 20.0 + 22.0 * i
+		kart._place_on_route(kart.progress, 0.0)
+	var player = game.karts[0]
+	for item in ["Turbo Trio", "Marker Trio", "Bank Trio", "Finder Trio"]:
+		player.consume_item()
+		player.item_cooldown = 0.0
+		game.item_field.clear()
+		_key(KEY_U, true)
+		game._step_race(STEP, STEP)
+		player.store_item(item)
+		game._step_race(STEP, STEP)
+		_check(player.item_trailed and player.item_charges == 3 and player._held_item._model.get_child_count() == 3,
+			"Holding U before equipping %s shows all three charges behind the kart" % item)
+		var camera: Camera3D = game.cameras[0]
+		var separation := camera.get_viewport().get_visible_rect().size.x * 0.025
+		var previous := Vector2(-INF, -INF)
+		for prop in player._held_item._model.get_children():
+			var screen := camera.unproject_position(prop.global_position)
+			_check(camera.is_position_in_frustum(prop.global_position) and screen.distance_to(previous) > separation,
+				"%s has separated trail props in the normal chase view" % item)
+			previous = screen
+		_key(KEY_U, false)
+		game._step_race(STEP, STEP)
+		_check(not player.item_trailed and player.item_charges == 2, "Releasing U spends one charge of %s" % item)
+	game.item_field.clear()
 
 
 func _check_threat_hud(game: Node) -> void:

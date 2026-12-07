@@ -209,6 +209,15 @@ func _host() -> void:
 	if not _game.audio.recoveries.is_empty():
 		_fail("Guest recovery played on the host")
 		return
+	host_kart.progress = -45.0
+	host_kart._place_on_route(host_kart.progress, 0.0)
+	if not host_kart.store_item("Pace Car") or not ItemRules.release(_game.item_field, _game.karts, 0, _game._apply_item_hit):
+		_fail("The host could not start Bullet Bill")
+		return
+	if not await _wait_until(func(): return _game.lan._remote_item):
+		_fail("Client failed to acknowledge the Bullet Bill transformation")
+		return
+	_game.lan.remote_controls()
 	# Finish both drivers on the same tick through the normal race classification.
 	_game.karts[0].finished = true
 	_game.karts[1].finished = true
@@ -382,6 +391,11 @@ func _client() -> void:
 	_open_client_menu()
 	if not _game.client_overlay or _game.state != "race":
 		_fail("The client's menu should leave the host race running")
+		return
+	_game.lan.send_controls([0, 0, false, true, false])
+	if not await _wait_until(func(): return (host_driver.item_autopilot > 0.0 and host_driver.has_node("PaceRocket")
+			and not host_driver._shell.visible and host_driver.get_node("PaceRocket").visible)):
+		_fail("The guest still shows the host kart during Bullet Bill")
 		return
 	_game.lan.send_controls([0, 0, false, true, false])
 	if not await _wait_until(func(): return _game.state == "results"):

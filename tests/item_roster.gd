@@ -7,7 +7,7 @@ const Rules = preload("res://racing/item_rules.gd")
 const Held := preload("res://racing/held_item.gd")
 const Kind = Field.Kind
 const TICK := 1.0 / 60.0
-const CATCH_UP_ITEMS := ["Turbo Trio", "Turbo Relay", "Pace Car", "Lead Signal", "Grid Surge", "Pit Kit"]
+const RaceWeights := preload("res://racing/race_item_weights.gd")
 const PROJECTILE_ITEMS := {
 	"Marker": Kind.TRAP,
 	"Marker Trio": Kind.TRAP,
@@ -37,6 +37,7 @@ func _run() -> void:
 	root.add_child(_field)
 	_field.hit.connect(_field_hit)
 	_ranked_pickups()
+	_field_availability()
 	_projectiles()
 	_hit_reactions()
 	_rearward_aim()
@@ -83,31 +84,60 @@ func _item_art() -> void:
 
 
 func _ranked_pickups() -> void:
-	for place in range(1, 13):
-		var band := floori((place - 1) / 3.0)
-		var pool: Array = Catalog.FIRST_POOL if place == 1 else Catalog.RACE_POOLS[band]
-		var deck := []
-		var catch_up_count := 0
-		for draw in pool.size():
-			var item := Catalog.roll(place, 12, 0, draw, false, 532422)
-			_expect(item == Catalog.roll(place, 12, 0, draw + pool.size(), false, 532422),
-				"Seeded deck repeats deterministically over a full cycle")
-			deck.append(item)
-			catch_up_count += int(item in CATCH_UP_ITEMS)
-		deck.sort()
-		var expected := pool.duplicate()
-		expected.sort()
-		_expect(deck == expected, "Seeded deck preserves item weighting in place %d" % place)
-		_expect(catch_up_count == [0, 1, 8, 13][band], "Catch-up loot rates rise through the field")
-
+	var rocket := RaceWeights.ITEMS.find("Pace Car")
+	var coin := RaceWeights.ITEMS.find("Medallion")
+	var bomb := RaceWeights.ITEMS.find("Time Charge")
+	var cloud := RaceWeights.ITEMS.find("Chalk Cloud")
+	var gated_items := ["Chalk Cloud", "Lead Signal", "Pace Car", "Grid Surge", "Turbo Relay", "Pit Kit"]
+	var checked_gates := {}
+	for group in RaceWeights.WEIGHTS.size():
+		var rank: int = RaceWeights.RANK_STARTS.back()[group]
+		for bucket in RaceWeights.WEIGHTS[group].size():
+			var gap := (float(RaceWeights.GAP_THRESHOLDS[bucket]) + 0.01) / Catalog.GAP_UNITS_PER_METRE
+			var before := Catalog.race_weights(rank, 12, gap, 29.99)
+			var after := Catalog.race_weights(rank, 12, gap, 30.0)
+			var source := PackedFloat64Array(RaceWeights.WEIGHTS[group][bucket])
+			_expect(after == source, "Every item uses its full reference weight at 30 seconds")
+			for index in after.size():
+				var item: String = RaceWeights.ITEMS[index]
+				if item in gated_items:
+					_expect(before[index] == 0.0, "%s is blocked before 30 seconds" % item)
+					if source[index] > 0.0:
+						checked_gates[item] = true
+				else:
+					_expect(before[index] == after[index], "%s has no 30-second gate" % item)
+	_expect(checked_gates.size() == gated_items.size(), "All six gated items have tested eligible rows")
+	_expect(Catalog.race_weights(1, 12, 0.0, 100.0)[coin] > 0.69
+		and Catalog.race_weights(1, 12, 500.0, 100.0)[rocket] == 0.0,
+		"The leader uses the front-runner row regardless of the gap")
+	_expect(Catalog.race_weights(1, 12, 0.0, 19.99)[bomb] == 0.0
+		and Catalog.race_weights(1, 12, 0.0, 20.0)[bomb] > 0.0,
+		"Bob-omb unlocks at twenty seconds")
+	_expect(Catalog.race_weights(12, 12, 700.0, 29.99)[rocket] == 0.0
+		and Catalog.race_weights(12, 12, 700.0, 30.0)[rocket] > 0.0,
+		"Bullet Bill requires thirty seconds and a qualifying rank and gap")
+	_expect(Catalog.race_weights(12, 12, 50.0, 100.0)[rocket] == 0.0
+		and Catalog.race_weights(12, 12, 700.0, 100.0, "Pace Car")[rocket] == 0.0,
+		"Nearby and duplicate Bullet Bills are excluded")
+	_expect(Catalog.race_weights(8, 12, 320.0, 100.0, "", {"Chalk Cloud": 105.0})[cloud] == 0.0
+		and Catalog.race_weights(8, 12, 320.0, 106.0)[cloud] > 0.0,
+		"The race-wide item cooldown reroutes that weight until it expires")
+	_expect(Catalog._race_group(0, 12) == 0 and Catalog._race_group(99, 12) == 4
+		and Catalog._race_group(2, 2) == 2, "The reference rank groups support smaller fields")
+	_expect(Catalog.race_weights(12, 12, 189.49, 100.0)[rocket] == 0.0
+		and Catalog.race_weights(12, 12, 189.51, 100.0)[rocket] > 0.0,
+		"At the same rank, the gap to first crosses the calculator's Bullet Bill threshold")
+	var rocket_on_first := false
+	for seed in range(1, 65):
+		var first := Catalog.roll(12, 12, 11, 0, false, seed, 700.0, 30.0)
+		rocket_on_first = rocket_on_first or first == "Pace Car"
+	_expect(rocket_on_first, "A qualifying first pickup can give Bullet Bill at 30 seconds")
 	var different_seed := false
-	for draw in Catalog.LEAD_POOL.size():
-		different_seed = different_seed or Catalog.roll(1, 12, 0, draw, false, 84) != Catalog.roll(1, 12, 0, draw, false, 42)
-	_expect(different_seed, "Different race seeds shuffle the pickup order")
-	_expect(Catalog._race_pool(0, 12) == Catalog.FIRST_POOL and Catalog._race_pool(99, 12) == Catalog.REAR_POOL,
-		"Out-of-range ranks clamp to the nearest valid pool")
-	_expect(Catalog._race_pool(1, 1) == Catalog.FIRST_POOL and Catalog._race_pool(2, 2) == Catalog.REAR_POOL,
-		"Reduced fields still distinguish the leader and last place")
+	for draw in 32:
+		var item := Catalog.roll(1, 12, 0, draw, false, 84)
+		_expect(item == Catalog.roll(1, 12, 0, draw, false, 84), "Race draws replay from the same seed")
+		different_seed = different_seed or item != Catalog.roll(1, 12, 0, draw, false, 42)
+	_expect(different_seed, "Different race seeds change the pickup rolls")
 	var battle_deck := []
 	for draw in Catalog.BATTLE_POOL.size():
 		var item := Catalog.roll(1, 12, 0, draw, true, 532422)
@@ -117,6 +147,33 @@ func _ranked_pickups() -> void:
 	var battle_pool := Catalog.BATTLE_POOL.duplicate()
 	battle_pool.sort()
 	_expect(battle_deck == battle_pool, "Battle deck preserves its original weights")
+
+
+func _field_availability() -> void:
+	_reset()
+	_karts[0].store_item("Grid Surge")
+	_karts[0].store_item("Pace Car")
+	_karts[1].store_item("Pace Car")
+	_karts[1].store_item("Grid Surge")
+	_karts[2].store_item("Grid Surge")
+	_karts[2].store_item("Pit Kit")
+	_karts[2].item_autopilot = 1.0
+	var excluded := Catalog.race_field_exclusions(_karts)
+	_expect(excluded == ["Chalk Cloud", "Pace Car", "Grid Surge"],
+		"Live limits account for front and reserve items, Crazy Eight, and active Bullet Bills")
+	var weights := Catalog.race_weights(12, 12, 700.0, 100.0, "", {}, excluded)
+	_expect(weights[RaceWeights.ITEMS.find("Pace Car")] == 0.0
+		and weights[RaceWeights.ITEMS.find("Grid Surge")] == 0.0,
+		"Unavailable Bullet Bill and Lightning are removed before drawing")
+	var blooper := RaceWeights.ITEMS.find("Chalk Cloud")
+	_expect(Catalog.race_weights(8, 12, 320.0, 100.0)[blooper] > 0.0
+		and Catalog.race_weights(8, 12, 320.0, 100.0, "", {}, excluded)[blooper] == 0.0,
+		"A reserved Crazy Eight blocks an otherwise eligible Blooper")
+	_karts[2].item_autopilot = 0.0
+	_karts[2].consume_item()
+	_karts[2].item_charges = 1
+	_expect(Catalog.race_field_exclusions(_karts).is_empty(),
+		"Availability updates when the active effect and held charges are gone")
 
 
 func _projectiles() -> void:
@@ -328,11 +385,13 @@ func _soot_uses() -> void:
 	var human := _karts[0]
 	human.total_time = Rules.SOOT_EARLIEST_USE
 	human.ranked_items = true
-	human.pickup_place = Kart.RACE_GRID_SIZE
+	human.pickup_place = 8
 	human.pickup_field_size = Kart.RACE_GRID_SIZE
 	var drew_blooper := false
-	for draw in Catalog.REAR_POOL.size():
-		_expect(human.give_item(), "Fill the human driver's slot from the rear pool")
+	human.pickup_gap = 320.0
+	human.pickup_elapsed = 45.0
+	for draw in 64:
+		_expect(human.give_item(), "Fill the human driver's slot from the chase group")
 		drew_blooper = drew_blooper or human.item_name == "Chalk Cloud"
 		human.consume_item()
 	_expect(drew_blooper, "A human can draw Blooper")

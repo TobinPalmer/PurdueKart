@@ -138,6 +138,11 @@ static func make(slot: int) -> Dictionary:
 	if slot == 0:
 		devices.append(Vector2i(WABASH_SERVICE_LINE.y, 0))
 		lane_boosts[WABASH_SERVICE_LINE.y] = WABASH_SERVICE_LANE
+	elif slot == 2:
+		# The narrow ridge-side ramp leaves a parallel ground line through the bend.
+		var ramp := _sample(straights[3], 0.72)
+		devices.append(Vector2i(ramp, 1))
+		lane_boosts[ramp] = Vector2(-2.75, 0.95)
 	devices.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.x < b.x)
 	var bounds := Rect2(Vector2(route[0].x, route[0].z), Vector2.ZERO)
 	for point in route:
@@ -145,7 +150,9 @@ static func make(slot: int) -> Dictionary:
 	return {"route": route, "widths": widths, "devices": devices, "flight": flight, "underpass": tunnel, "lane_boosts": lane_boosts,
 		"rolling_grades": grades, "corner_spans": corners, "bank_spans": bank_spans,
 		"pickup_fractions": _PICKUPS[slot], "ground_bounds": bounds.grow(185.0),
-		"ground_color": _GROUND[slot], "tunnel_name": _TUNNEL[slot], "straights": straights}
+		"ground_color": _GROUND[slot], "tunnel_name": _TUNNEL[slot], "straights": straights,
+		"arc_sample": _sample(straights[10], 0.56) if slot == 1 else -1,
+		"survey_sample": _sample(straights[7], 0.60) if slot == 2 else -1}
 
 
 static func decorate(slot: int, data: Dictionary, parent: Node3D) -> void:

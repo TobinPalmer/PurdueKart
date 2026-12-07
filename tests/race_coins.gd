@@ -98,6 +98,17 @@ func _check() -> void:
 	_expect(kart.coins == 0, "A new race begins with an empty coin count")
 	field.clear()
 	_expect(field.availability().is_empty(), "Course teardown clears the visible field")
+	kart.configure_course(PackedFloat32Array([4.75, 4.75, 4.75, 4.75]), [Vector2i(0, Kart.CourseDevice.GLIDER)])
+	field.build(kart)
+	var air_coin := field._air_start
+	_expect(field._positions.size() == air_coin + 5, "A glider launch has five coins along its flight arc")
+	if air_coin < field._positions.size():
+		kart.position = field._positions[air_coin] - Vector3.UP * CoinField.FLOAT_HEIGHT
+		field.advance(STEP, [kart], PackedVector3Array([kart.position]))
+		_expect(field.is_available(air_coin), "A grounded kart cannot claim the airborne line")
+		kart._gliding = true
+		field.advance(STEP, [kart], PackedVector3Array([kart.position]))
+		_expect(kart.coins == 1 and not field.is_available(air_coin), "A glider collects an aerial coin using the shared field bitmap")
 	field.free()
 	rival.free()
 	kart.free()

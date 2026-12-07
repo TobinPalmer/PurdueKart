@@ -13,6 +13,8 @@ const HeldItem := preload("res://racing/held_item.gd")
 const AirborneVisual = preload("res://racing/airborne_visual.gd")
 const KartMotion = preload("res://racing/kart_motion.gd")
 const StarShader := preload("res://racing/star_rainbow.gdshader")
+const CoolingChannel := preload("res://map/cooling_channel.gd")
+const RaceWeather := preload("res://map/race_weather.gd")
 const DriverRoster = preload("res://racing/driver_roster.gd")
 const KartCatalog := preload("res://racing/kart_catalog.gd")
 const BODYWORK := [
@@ -40,6 +42,11 @@ const COIN_SPEED := 0.12
 const COIN_LOSS := 3
 const COIN_LOSS_COOLDOWN := 0.45
 const BOOST_SPEED := 32.0
+const BULLET_SPEED := TOP_SPEED * 1.65
+const BULLET_MAX_TIMER := 12.0
+const BULLET_HANDOVER_DISTANCE := 18.0
+const BULLET_IMPACT_RADIUS := 2.1
+const PaceRocket := preload("res://racing/pace_rocket.gd")
 const PICKUP_FRACTIONS := [0.28, 0.65]
 const RACE_BODY_SCALE := 0.82
 const KART_RADIUS := 1.42
@@ -104,9 +111,11 @@ const TRICK_STYLE_SCALE := 0.125
 const MOTION_PIVOT := Vector3(0.0, 0.55, 0.0)
 const MIN_DRIFT_CHARGE := 0.42
 const FULL_DRIFT_CHARGE := 0.95
+const MAX_DRIFT_CHARGE := 1.37
 const DRIFT_TINT := Color("#ffb45f")
 const READY_DRIFT_TINT := Color("#7df3e5")
-const FULL_DRIFT_TINT := Color("#e7a8ff")
+const FULL_DRIFT_TINT := Color("#ffcf83")
+const MAX_DRIFT_TINT := Color("#e7a8ff")
 
 static var _unit_sphere: SphereMesh
 static var _star_material: ShaderMaterial
@@ -123,10 +132,15 @@ var item_name := ""
 var reserve_item_name := ""
 var item_charges := 0
 var item_trailed := false
+var _item_hold_claimed := false
 var ranked_items := false
 var pickup_place := 1
 var pickup_field_size := 6
 var pickup_seed := 0
+var pickup_gap := 0.0
+var pickup_elapsed := 0.0
+var pickup_item_ready_at: Dictionary = {}
+var pickup_field: Array = []
 var battle_mode := false
 var battle_collect_tokens := false
 var item_requested := false
@@ -146,6 +160,11 @@ var _spinout_remaining := 0.0
 var _slip_brake_rate := 0.0
 var _stop_on_hit := false
 var item_autopilot := 0.0
+var bullet_exits := PackedFloat64Array([0.0, 0.25, 0.50, 0.75])
+var _bullet_exit_progress := 0.0
+var _bullet_moved := false
+var _bullet_hits: Dictionary[int, bool] = {}
+var _pace_rocket: Node3D
 var item_hop := 0.0
 var item_cooldown := 0.0
 var coins := 0
@@ -165,6 +184,12 @@ var heading := 0.0
 var drifting := false
 var drift_charge := 0.0
 var on_road := true
+var cooling_channel: CoolingChannel.Region
+var weather_course := -1
+var _water_wake: CPUParticles3D
+var _water_splash: CPUParticles3D
+var _surface_spray: CPUParticles3D
+var _was_in_water := false
 var wall_impact := 0.0
 var slipstream_target := -1
 var slipstream_time := 0.0
@@ -247,6 +272,7 @@ var _driver_steer_roll := 0.0
 var _tires: Array[Node3D] = []
 var _steering: Array[Node3D] = []
 var _boost_flames: Array[MeshInstance3D] = []
+var _magnet_lamps: Array[MeshInstance3D] = []
 var _skids: Node3D
 var _draft_streaks: Array[MeshInstance3D] = []
 var _body_model := 0
@@ -273,6 +299,15 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_m
 	_course_devices.clear()
 	_course_banks.clear()
 	_lane_boosts.clear()
+	cooling_channel = null
+	weather_course = -1
+	for emitter in [_water_wake, _water_splash, _surface_spray]:
+		if is_instance_valid(emitter):
+			emitter.queue_free()
+	_water_wake = null
+	_water_splash = null
+	_surface_spray = null
+	_was_in_water = false
 	_magnetic_cooldown = 0.0
 	_last_device = -1
 	_grade_pitch = 0.0
@@ -301,6 +336,7 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_m
 	reserve_item_name = ""
 	item_charges = 0
 	item_trailed = false
+	_item_hold_claimed = false
 	item_requested = false
 	item_guard = 0.0
 	item_use_time = 0.0
@@ -316,6 +352,10 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_m
 	_stop_on_hit = false
 	apply_spinout_snapshot(0.0, 0.0)
 	item_autopilot = 0.0
+	_bullet_exit_progress = 0.0
+	bullet_exits = PackedFloat64Array([0.0, 0.25, 0.50, 0.75])
+	_bullet_moved = false
+	_bullet_hits.clear()
 	item_hop = 0.0
 	item_cooldown = 0.0
 	coins = 0
@@ -407,9 +447,15 @@ func sample_route(distance: float) -> Vector3:
 
 
 func give_item() -> bool:
+	if finished or not reserve_item_name.is_empty():
+		return false
 	var item: String = ITEM_SEQUENCE[(_item_count + _grid) % ITEM_SEQUENCE.size()]
 	if ranked_items:
-		item = ItemCatalog.roll(pickup_place, pickup_field_size, _grid, _item_count, battle_mode, pickup_seed)
+		var exclusions: Array[String] = []
+		if not battle_mode:
+			exclusions = ItemCatalog.race_field_exclusions(pickup_field)
+		item = ItemCatalog.roll(pickup_place, pickup_field_size, _grid, _item_count, battle_mode, pickup_seed,
+			pickup_gap, pickup_elapsed, item_name, pickup_item_ready_at, exclusions)
 	if not store_item(item):
 		return false
 	_item_count += 1
@@ -444,14 +490,21 @@ func use_item_charge() -> void:
 
 
 func update_item_input(pressed: bool, held: bool) -> bool:
+	if pressed or not held:
+		_item_hold_claimed = false
+	if item_autopilot > 0.0:
+		return false
 	if item_trailed:
 		if held:
 			return false
 		item_trailed = false
 		return true
-	if pressed and held and ItemCatalog.trailing_role(item_name, item_charges) != ItemCatalog.Role.NONE:
+	if held and not _item_hold_claimed and ItemCatalog.trailing_role(item_name, item_charges) != ItemCatalog.Role.NONE:
+		_item_hold_claimed = true
 		item_trailed = true
 		return false
+	if held and pressed and not item_name.is_empty():
+		_item_hold_claimed = true
 	return pressed
 
 
@@ -477,7 +530,37 @@ func apply_item_timers_snapshot(timers: Vector4) -> void:
 	item_use_time = timers.x
 	star_time = timers.y
 	plant_time = timers.z
-	item_autopilot = timers.w
+	item_autopilot = clampf(timers.w, 0.0, BULLET_MAX_TIMER)
+	_sync_bullet_visual(0.0)
+
+
+func start_bullet_bill() -> void:
+	var distance := _length
+	for fraction in bullet_exits:
+		var ahead := fposmod(fraction * _length - progress, _length)
+		if ahead > 0.001:
+			distance = minf(distance, ahead)
+	_bullet_exit_progress = minf(progress + distance, RACE_LAPS * _length)
+	item_autopilot = clampf(distance / BULLET_SPEED, 0.001, BULLET_MAX_TIMER)
+	_bullet_hits.clear()
+	item_guard = maxf(item_guard, 0.18)
+	item_obscured = 0.0
+	lightning_time = 0.0
+	item_stagger = 0.0
+	_stop_on_hit = false
+	apply_spinout_snapshot(0.0, 0.0)
+	item_hop = 0.0
+	item_trailed = false
+	_slipstream_requested = false
+	boost_time = 0.0
+	drifting = false
+	drift_charge = 0.0
+	_steer_response = 0.0
+	_contact_velocity = Vector3.ZERO
+	_contact_hit = Vector4.ZERO
+	_trick_pose = 0.0
+	_trick_failed = _airborne()
+	_sync_bullet_visual(0.0)
 
 
 func add_coins(amount: int) -> void:
@@ -506,6 +589,8 @@ func receive_item_hit(duration: float, speed_scale: float, spins := false, inter
 
 
 func receive_obstacle_hit(duration: float) -> bool:
+	if item_autopilot > 0.0:
+		return false
 	return _receive_hit(duration, 0.0, true, false, _spinout_remaining > 0.0)
 
 
@@ -590,6 +675,56 @@ func tire_feedback() -> Vector4:
 		_landing_load if _landing_motion > 0.0 else 0.0)
 
 
+func water_depth() -> float:
+	return cooling_channel.depth_at(position) if cooling_channel != null else 0.0
+
+
+func _update_water_wake(moving: bool) -> void:
+	if cooling_channel == null:
+		return
+	var depth := water_depth()
+	var swimming := moving and absf(speed) > 2.0 and depth > 0.30
+	if swimming and not is_instance_valid(_water_wake):
+		_water_wake = CoolingChannel.bubble_emitter(18)
+		_water_wake.name = "Cooling Channel Wake"
+		add_child(_water_wake)
+		_water_wake.position = Vector3(0.0, 0.29, -1.33)
+		_water_wake.initial_velocity_min = 1.3
+		_water_wake.initial_velocity_max = 1.8
+	if is_instance_valid(_water_wake):
+		_water_wake.emitting = swimming
+	var in_water := depth > 0.05
+	if moving and absf(speed) > 5.0 and in_water != _was_in_water \
+			and absf(position.y - cooling_channel.surface) < 0.8:
+		_splash_waterline()
+	_was_in_water = in_water
+	var skimming := moving and _gliding and cooling_channel.above_basin(position)
+	var wading := moving and absf(speed) > 5.0 and depth > 0.05 and depth < 0.95
+	var spraying := skimming or wading
+	if spraying and not is_instance_valid(_surface_spray):
+		_surface_spray = CoolingChannel.spray_emitter(22)
+		_surface_spray.name = "Cooling Water Surface Spray"
+		_surface_spray.direction = Vector3(0.0, 1.0, -0.5).normalized()
+		add_child(_surface_spray)
+	if is_instance_valid(_surface_spray):
+		if spraying:
+			var level := cooling_channel.basin_start.y if skimming else cooling_channel.surface
+			_surface_spray.position = Vector3(0.0, (level - position.y) / scale.y, -0.42)
+		_surface_spray.emitting = spraying
+
+
+func _splash_waterline() -> void:
+	if not is_instance_valid(_water_splash):
+		_water_splash = CoolingChannel.spray_emitter(24)
+		_water_splash.name = "Cooling Channel Waterline Splash"
+		_water_splash.one_shot = true
+		_water_splash.explosiveness = 1.0
+		add_child(_water_splash)
+	_water_splash.position = Vector3(0.0, (cooling_channel.surface - position.y) / scale.y, 0.35)
+	_water_splash.restart()
+	_water_splash.emitting = true
+
+
 static func resolve_items(karts: Array) -> void:
 	for kart in karts:
 		if not kart._slipstream_requested:
@@ -650,7 +785,7 @@ static func resolve_drafting(karts: Array, dt: float) -> void:
 
 func _can_draft() -> bool:
 	return not finished and on_road and speed >= DRAFT_MIN_SPEED and item_stagger <= 0.0 \
-		and not _airborne() and not drifting and boost_time <= 0.0
+		and not _airborne() and not drifting and boost_time <= 0.0 and item_autopilot <= 0.0
 
 
 func _draft_gap(rival) -> float:
@@ -691,17 +826,32 @@ func _update_held_item() -> void:
 	if not item_name.is_empty() and not finished:
 		# Let the socket follow the arm while the prop stays upright with the driver.
 		_held_item.global_basis = _driver.global_basis.orthonormalized().scaled_local(scale)
-	_held_item.show_item("" if finished else item_name, item_charges, _shell, self if trail_item_count() > 0 else null)
+	_held_item.show_item("" if finished or item_autopilot > 0.0 else item_name, item_charges, _shell,
+		self if trail_item_count() > 0 else null)
 
 
-static func resolve_contacts(karts: Array, impact_callback: Callable = Callable()) -> void:
+static func resolve_contacts(karts: Array, impact_callback: Callable = Callable(),
+		previous := PackedVector3Array()) -> void:
 	for first in karts.size():
 		var a: Node3D = karts[first]
 		if a.finished:
 			continue
 		for second in range(first + 1, karts.size()):
 			var b: Node3D = karts[second]
-			if b.finished or a.position.distance_squared_to(b.position) > 10.24:
+			if b.finished:
+				continue
+			var a_bullet: bool = a.item_autopilot > 0.0 or a._bullet_moved
+			var b_bullet: bool = b.item_autopilot > 0.0 or b._bullet_moved
+			if a_bullet or b_bullet:
+				if a_bullet != b_bullet:
+					var from_a: Vector3 = previous[first] if first < previous.size() else a.position
+					var from_b: Vector3 = previous[second] if second < previous.size() else b.position
+					if a_bullet:
+						a._shove_with_bullet(b, from_a, from_b, impact_callback)
+					else:
+						b._shove_with_bullet(a, from_b, from_a, impact_callback)
+				continue
+			if a.position.distance_squared_to(b.position) > 10.24:
 				continue
 			if absf(a.position.y + a._contact_shell.origin.y * a.scale.y - b.position.y
 					- b._contact_shell.origin.y * b.scale.y) >= 0.32 * (a.scale.y + b.scale.y):
@@ -740,6 +890,28 @@ static func resolve_contacts(karts: Array, impact_callback: Callable = Callable(
 				b._magnetic_bump()
 			if impact_callback.is_valid() and closing >= 3.5:
 				impact_callback.call(a.global_position.lerp(b.global_position, 0.5), strength)
+
+
+func _shove_with_bullet(rival: Node3D, before: Vector3, rival_before: Vector3, feedback: Callable) -> void:
+	var id := rival.get_instance_id()
+	if _bullet_hits.has(id) or not before.is_finite() or not rival_before.is_finite():
+		return
+	var start := rival_before - before
+	var finish: Vector3 = rival.position - position
+	var nearest := Geometry3D.get_closest_point_to_segment(Vector3.ZERO, start, finish)
+	if absf(nearest.y) > 1.25 or nearest.length_squared() > BULLET_IMPACT_RADIUS * BULLET_IMPACT_RADIUS:
+		return
+	_bullet_hits[id] = true
+	var tangent: float = rival._route_heading(rival.progress)
+	var side := Vector3(cos(tangent), 0.0, -sin(tangent))
+	var lane: float = rival._route_offset(rival.position, rival.progress, tangent)
+	var direction := signf(nearest.dot(side))
+	if absf(nearest.dot(side)) < 0.10 or absf(lane + direction * 1.35) > rival._corridor_radius():
+		direction = -1.0 if lane > 0.0 else 1.0
+	rival.receive_item_hit(0.55, 0.72, true, true, true)
+	rival._contact_velocity = (rival._contact_velocity + side * direction * 10.0).limit_length(11.0)
+	if feedback.is_valid():
+		feedback.call(rival.global_position, 0.94)
 
 
 func _on_magnetic_bank() -> bool:
@@ -829,6 +1001,7 @@ func _progressive_steer(input: float, dt: float) -> float:
 func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: bool, reset_pressed: bool,
 		trick_pressed := false, wall_dt := 0.0) -> void:
 	item_requested = false
+	_bullet_moved = false
 	mushroom_used = false
 	if _length <= 0.0 or dt <= 0.0:
 		return
@@ -856,9 +1029,11 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	_soot_rehit_timer = maxf(0.0, _soot_rehit_timer - soot_dt)
 	item_stagger = maxf(0.0, item_stagger - dt)
 	apply_spinout_snapshot(item_stagger, spinout_duration if item_stagger > 0.0 else 0.0)
-	item_autopilot = maxf(0.0, item_autopilot - dt)
 	item_hop = maxf(0.0, item_hop - dt)
 	item_cooldown = maxf(0.0, item_cooldown - dt)
+	if item_autopilot > 0.0 and not finished:
+		_step_bullet_bill(dt, soot_dt)
+		return
 	if reset_pressed and not finished:
 		_recover()
 		_advance_clocks(dt)
@@ -884,11 +1059,6 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 		throttle = input.y
 		drift = false
 		item_pressed = false
-	if item_autopilot > 0.0 and not finished:
-		var line := _drive_bot(dt)
-		steer = line.x
-		throttle = line.y
-		drift = false
 	var spinning := _spinout_remaining > 0.0
 	var spin_control := smoothstep(SPIN_CONTROL_RETURN, 1.0, _spinout_phase()) if spinning else 1.0
 	if spinning:
@@ -922,11 +1092,17 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 		_drift_sign = signf(steer)
 	elif not drifting:
 		drift_charge = 0.0
+	var frost := 0.0
+	if weather_course == RaceWeather.OBSERVATORY and not _airborne():
+		var lateral := _route_offset(position, progress, _route_heading(progress)) / _corridor_radius()
+		frost = RaceWeather.tire_frost_at(progress, _length, lateral)
 
 	var speed_limit := _power_speed_limit()
 	var speed_modifier := 0.88 if _draft_drag_time > 0.0 else 1.0
 	if item_stagger > 0.0:
 		speed_modifier *= lerpf(0.61, 1.0, spin_control) if spinning else 0.61
+	if boost_time <= 0.0:
+		speed_modifier *= lerpf(1.0, 0.94, smoothstep(0.10, 1.5, water_depth()))
 	if lightning_time > 0.0 and item_stagger <= 0.0:
 		speed_modifier *= 0.78
 	speed_limit *= speed_modifier
@@ -944,10 +1120,11 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 		# A slide spends entry speed. Throttle can only drive the kart again once it grips.
 		speed = move_toward(speed, 0.0, dt * lerpf(2.8, 0.85, clampf(throttle, 0.0, 1.0)) / (handling.z * _chassis_stats.w))
 	elif speed < 0.0 or throttle < 0.0:
-		speed = move_toward(speed, 0.0 if throttle > -0.1 else -6.0, drive_dt * (31.0 if speed > 0.0 else 11.0))
+		var brake_force := lerpf(31.0, 24.5, frost) if speed > 0.0 else 11.0
+		speed = move_toward(speed, 0.0 if throttle > -0.1 else -6.0, drive_dt * brake_force)
 	elif throttle > 0.05 or boost_time > 0.0:
 		var boost_floor := 0.0
-		if boost_time > 0.0 and (not _bot or finished) and item_autopilot <= 0.0:
+		if boost_time > 0.0 and (not _bot or finished):
 			boost_floor = 1.0
 		var acceleration := 25.0 if boost_time > 0.0 else 13.0 * _chassis_stats.y
 		if launch_bog_time > 0.0 and boost_time <= 0.0:
@@ -960,7 +1137,7 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 		speed = move_toward(speed, 0.0, drive_dt * 7.0)
 
 	var turn_rate := lerpf(0.6, 1.85, clampf(absf(speed) / 12.0, 0.0, 1.0)) * (_chassis_stats.w if drifting else _chassis_stats.z)
-	var player_steering := not _bot and not finished and item_autopilot <= 0.0
+	var player_steering := not _bot and not finished
 	var turn_input := _progressive_steer(steer, dt) if player_steering else steer
 	var wheel_input := turn_input
 	if player_steering:
@@ -997,7 +1174,8 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 			var slip_turn := angle_difference(_travel_heading, slip_heading) * _drift_sign
 			_travel_heading = wrapf(_travel_heading + _drift_sign * clampf(slip_turn, dt * turn_rate * DRIFT_MIN_TURN, dt * traction), -PI, PI)
 	else:
-		_travel_heading = lerp_angle(_travel_heading, heading, 1.0 - exp(-dt * 22.0))
+		var grip := lerpf(22.0, 12.0, frost)
+		_travel_heading = lerp_angle(_travel_heading, heading, 1.0 - exp(-dt * grip))
 	var touched_rail := _move_in_corridor(dt)
 	if wall_impact >= RAIL_STOP_THRESHOLD and receive_obstacle_hit(RAIL_STOP_DURATION):
 		# Let players steer their own way off the rail. CPU drivers reorient
@@ -1009,10 +1187,33 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	if drifting:
 		_charge_corner(entry_progress, entry_heading)
 	elif release_charge >= MIN_DRIFT_CHARGE and not touched_rail:
-		boost_time = maxf(boost_time, 0.46 if release_charge < FULL_DRIFT_CHARGE else 1.0)
+		boost_time = maxf(boost_time, _drift_boost_duration(release_charge))
 	_update_airborne(dt, entry_progress, trick_pressed, steer)
 	rotation.y = heading
 	_animate(dt, wheel_input)
+
+
+func _step_bullet_bill(dt: float, wall_dt: float) -> void:
+	_bullet_moved = true
+	item_guard = maxf(item_guard, 0.18)
+	boost_time = maxf(0.0, boost_time - dt)
+	var before := progress
+	var tangent := _route_heading(before)
+	var remaining := _bullet_exit_progress - before
+	var release := smoothstep(0.0, BULLET_HANDOVER_DISTANCE, remaining)
+	var target_speed := lerpf(_normal_speed_limit(), BULLET_SPEED, release)
+	speed = move_toward(speed, target_speed, 85.0 * dt)
+	var next := minf(before + speed * dt, _bullet_exit_progress)
+	var lateral := move_toward(_route_offset(position, before, tangent), 0.0, 11.0 * dt)
+	lateral = clampf(lateral, -_corridor_radius(next), _corridor_radius(next))
+	_place_on_route(next, lateral)
+	var center := sample_route(next)
+	_follow_surface(dt, Vector4(center.x, center.y, center.z, fposmod(next, _length)), lateral * lateral)
+	_update_airborne(dt, before, false, 0.0)
+	var distance_left := maxf(0.0, _bullet_exit_progress - next)
+	var pace := dt / maxf(0.0001, wall_dt)
+	item_autopilot = 0.0 if finished else minf(BULLET_MAX_TIMER, distance_left / (target_speed * pace))
+	_animate(dt, 0.0)
 
 
 func _charge_corner(entry_progress: float, entry_heading: float) -> void:
@@ -1023,7 +1224,13 @@ func _charge_corner(entry_progress: float, entry_heading: float) -> void:
 	var corner_turn := _drift_sign * angle_difference(track_before, track_after)
 	var slide_turn := _drift_sign * angle_difference(entry_heading, _travel_heading)
 	if absf(angle_difference(_travel_heading, track_after)) <= 0.7:
-		drift_charge = minf(FULL_DRIFT_CHARGE, drift_charge + maxf(0.0, minf(corner_turn, slide_turn * 1.3)))
+		drift_charge = minf(MAX_DRIFT_CHARGE, drift_charge + maxf(0.0, minf(corner_turn, slide_turn * 1.3)))
+
+
+static func _drift_boost_duration(charge: float) -> float:
+	if charge >= MAX_DRIFT_CHARGE:
+		return 1.45
+	return 1.0 if charge >= FULL_DRIFT_CHARGE else 0.46
 
 
 func _drive_finished() -> Vector2:
@@ -1217,7 +1424,7 @@ func update_bot_catchup(gap: float, dt: float) -> void:
 
 
 func _bot_wants_trick(steer: float) -> bool:
-	if not _bot or finished:
+	if not _bot or finished or _bullet_moved:
 		return false
 	if battle_mode:
 		return _air_height > 0.85 and absf(steer) < 0.2
@@ -1266,6 +1473,26 @@ func _corridor_radius(distance := INF) -> float:
 		var ratio := inverse_lerp(_distances[index], _distances[index + 1], wrapped)
 		width = lerpf(_course_widths[index], _course_widths[(index + 1) % _route.size()], ratio)
 	return maxf(0.25, width - RAIL_MARKER_DEPTH - KART_RADIUS * scale.x)
+
+
+## Give the driver room to steer until their projected line approaches a rail.
+func assisted_steering(input: float) -> Vector2:
+	if finished or battle_mode or _airborne() or speed < 4.0:
+		return Vector2(input, 0.0)
+	var lookahead := clampf(speed * 0.31, 2.0, 8.0)
+	var direction := Vector3(sin(_travel_heading), 0.0, cos(_travel_heading))
+	var projected := position + direction * lookahead
+	var road := _track_projection(projected, progress + lookahead)
+	var tangent := _route_heading(road.w)
+	var side := Vector3(cos(tangent), 0.0, -sin(tangent))
+	var lateral := (projected - Vector3(road.x, road.y, road.z)).dot(side)
+	var edge := _corridor_radius(road.w)
+	var risk := smoothstep(0.54, 0.94, absf(lateral + input * minf(1.25, lookahead * 0.2)) / edge)
+	if risk <= 0.0:
+		return Vector2(input, 0.0)
+	var correction := clampf(angle_difference(heading, tangent - signf(lateral) * 0.57) * 1.95, -1.0, 1.0)
+	var cancel_slide := drifting and risk > 0.68 and _drift_sign * lateral > 0.0
+	return Vector2(lerpf(input, correction, risk), float(cancel_slide))
 
 
 func _bank_angle(distance: float) -> float:
@@ -1479,6 +1706,10 @@ func _device_distance(segment: int) -> float:
 	return (_distances[segment] + _distances[segment + 1]) * 0.5
 
 
+static func glide_height(fraction: float) -> float:
+	return sin(clampf(fraction, 0.0, 1.0) * PI) * 3.25
+
+
 func _update_airborne(dt: float, before: float, trick_pressed: bool, steer: float) -> void:
 	_trick_pose = maxf(0.0, _trick_pose - dt)
 	var was_airborne := _airborne()
@@ -1488,7 +1719,7 @@ func _update_airborne(dt: float, before: float, trick_pressed: bool, steer: floa
 		_glider_trick_buffer = GLIDER_TRICK_BUFFER
 	if _gliding:
 		var glide := clampf((progress - _glide_start) / _glide_span, 0.0, 1.0)
-		_air_height = sin(glide * PI) * 3.25
+		_air_height = glide_height(glide)
 		if glide >= 1.0:
 			_gliding = false
 			_air_height = 0.0
@@ -1512,12 +1743,12 @@ func _update_airborne(dt: float, before: float, trick_pressed: bool, steer: floa
 			if before >= trigger or progress < trigger or token <= _last_device:
 				continue
 			_last_device = token
+			if _lane_boosts.has(device.x):
+				var lane: Vector2 = _lane_boosts[device.x]
+				var offset := -_route_offset(position, trigger, _route_heading(trigger))
+				if absf(offset - lane.x) > lane.y:
+					break
 			if device.y == CourseDevice.BOOST:
-				if _lane_boosts.has(device.x):
-					var lane: Vector2 = _lane_boosts[device.x]
-					var offset := -_route_offset(position, trigger, _route_heading(trigger))
-					if absf(offset - lane.x) > lane.y:
-						break
 				apply_track_boost()
 			else:
 				drifting = false
@@ -1640,6 +1871,7 @@ func _build_body(color: Color) -> void:
 	_tires.clear()
 	_steering.clear()
 	_boost_flames.clear()
+	_magnet_lamps.clear()
 	_draft_streaks.clear()
 	_visual_age = 0.0
 	_visual_heading = heading
@@ -1667,12 +1899,15 @@ func _build_body(color: Color) -> void:
 	var lamp := _glow(Color("#b6efff"), 0.75)
 	var flame := _glow(Color("#239bff"), 1.3)
 	var core := _glow(Color("#ffcd6a"), 1.65)
+	var magnet := _glow(Color("#50f4dc"), 1.55)
 
 	_mount_bodywork(paint, pearl, shadow)
 	for side in [-1.0, 1.0]:
 		_build_exhaust(side, metal, graphite, flame, core)
-		_build_wheel(side, -0.81, rubber, metal, graphite, pearl)
-		_build_wheel(side, 0.82, rubber, metal, graphite, pearl)
+		_build_wheel(side, -0.81, rubber, metal, graphite, pearl, magnet)
+		_build_wheel(side, 0.82, rubber, metal, graphite, pearl, magnet)
+		var runner := _oval(_wheel_rig, Vector3(side * 0.38, 0.13, 0.0), Vector3(0.09, 0.065, 1.28), magnet)
+		_register_magnet_lamp(runner)
 
 	_build_driver(paint, pearl, cream, visor, graphite, lamp)
 	_build_custom_body(paint, pearl, graphite)
@@ -1745,7 +1980,8 @@ func _draw_draft(rival: Node3D) -> void:
 		streak.show()
 
 
-func _build_wheel(side: float, axle: float, rubber: Material, metal: Material, graphite: Material, accent: Material) -> void:
+func _build_wheel(side: float, axle: float, rubber: Material, metal: Material, graphite: Material,
+		accent: Material, magnet: Material) -> void:
 	var pivot := Node3D.new()
 	pivot.position = Vector3(side * 0.79, 0.326, axle)
 	_wheel_rig.add_child(pivot)
@@ -1762,6 +1998,10 @@ func _build_wheel(side: float, axle: float, rubber: Material, metal: Material, g
 	sidewall.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var rim_scale := 1.0 + _wheel_model * 0.08
 	_ring(wheel, Vector3(face_offset, 0.0, 0.0), 0.168 * rim_scale, 0.202 * rim_scale, metal).rotation.z = PI * 0.5
+	var coil := _ring(wheel, Vector3(face_offset + side * 0.031, 0.0, 0.0),
+		0.185 * rim_scale, 0.226 * rim_scale, magnet)
+	coil.rotation.z = PI * 0.5
+	_register_magnet_lamp(coil)
 	_oval(wheel, Vector3(face_offset, 0.0, 0.0), Vector3(0.016, 0.168, 0.168), graphite)
 	var spokes := 6 if _wheel_model == 0 else (5 if _wheel_model == 1 else 9)
 	var sweep := 0.21 if _wheel_model == 0 else (-0.03 if _wheel_model == 1 else 0.42)
@@ -1772,6 +2012,12 @@ func _build_wheel(side: float, axle: float, rubber: Material, metal: Material, g
 		_round_tube(wheel, Vector3(root.x, root.y * 0.036, root.z * 0.036),
 			Vector3(end.x, end.y * 0.178 * rim_scale, end.z * 0.178 * rim_scale), 0.021 if _wheel_model == 1 else 0.017, metal)
 	_oval(wheel, Vector3(face_offset + side * 0.027, 0.0, 0.0), Vector3(0.023, 0.066, 0.066), accent)
+
+
+func _register_magnet_lamp(part: MeshInstance3D) -> void:
+	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	part.hide()
+	_magnet_lamps.append(part)
 
 
 func _build_exhaust(side: float, metal: Material, graphite: Material, flame: Material, core: Material) -> void:
@@ -2066,7 +2312,29 @@ func _set_star_visual(active: bool) -> void:
 			part.material_override = _star_material
 
 
+func _sync_bullet_visual(dt: float) -> bool:
+	var active := item_autopilot > 0.0 and not finished
+	if not is_instance_valid(_shell):
+		return false
+	if active and not is_instance_valid(_pace_rocket):
+		_pace_rocket = PaceRocket.new(_chassis_color)
+		_pace_rocket.name = "PaceRocket"
+		add_child(_pace_rocket)
+	if is_instance_valid(_pace_rocket):
+		_pace_rocket.visible = active
+		if active:
+			var turn := angle_difference(heading, _route_heading(progress + 12.0))
+			_pace_rocket.animate(dt, clampf(-turn * 0.8, -0.38, 0.38))
+	_shell.visible = not active
+	_wheel_rig.visible = not active
+	if active:
+		_air_visual.update_glider(false, 1.0)
+	return active
+
+
 func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
+	if _sync_bullet_visual(dt if moving else 0.0):
+		return
 	_set_star_visual(star_time > 0.0 and not finished)
 	_visual_age += dt
 	var grounded := _wheels_grounded()
@@ -2133,6 +2401,7 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 	_wheel_rig.transform = _wheel_rig.transform.scaled(visual_scale)
 	_air_visual.transform = _shell.transform if _gliding else Transform3D.IDENTITY
 	_air_visual.update_glider(_gliding, dt)
+	_update_water_wake(moving)
 	var driver_roll := -_corner_load * 0.14 - _contact_hit.x * recoil * 0.38
 	_driver_steer_roll = lerpf(_driver_steer_roll, driver_roll, minf(dt * 10.0, 1.0))
 	_driver.rotation.x = float(pose[4]) * pose_strength - _longitudinal_load * 0.045 + 0.018 * sin(_visual_age * 4.0)
@@ -2149,6 +2418,9 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 			var wheel_speed := 11.0 if burnout and tire.get_parent().position.z < 0.0 else speed
 			tire.rotation.x = wrapf(tire.rotation.x + wheel_speed * dt / (0.326 * scale.x), -PI, PI)
 	var boosting := moving and boost_time > 0.0
+	var magnetism := moving and grounded and absf(bank) > deg_to_rad(4.0)
+	for lamp in _magnet_lamps:
+		lamp.visible = magnetism
 	for i in _boost_flames.size():
 		var flame := _boost_flames[i]
 		flame.visible = boosting
@@ -2157,7 +2429,9 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 			var width := 1.08 + flicker * 0.16
 			flame.scale = Vector3(width, width, 1.16 + flicker * 0.26)
 	var spark_tint := DRIFT_TINT
-	if drift_charge >= FULL_DRIFT_CHARGE:
+	if drift_charge >= MAX_DRIFT_CHARGE:
+		spark_tint = MAX_DRIFT_TINT
+	elif drift_charge >= FULL_DRIFT_CHARGE:
 		spark_tint = FULL_DRIFT_TINT
 	elif drift_charge >= MIN_DRIFT_CHARGE:
 		spark_tint = READY_DRIFT_TINT

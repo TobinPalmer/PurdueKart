@@ -16,7 +16,10 @@ const CampusStreetscape := preload("res://map/campus_streetscape.gd")
 const CourseFeatures := preload("res://map/course_features.gd")
 const CampusExtensions := preload("res://map/campus_extensions.gd")
 const CourseRoute := preload("res://map/course_route.gd")
+const TrackSpectacle := preload("res://race_day/track_spectacle.gd")
 const NewCourses := preload("res://map/new_courses.gd")
+const CoolingChannel := preload("res://map/cooling_channel.gd")
+const RaceWeather := preload("res://map/race_weather.gd")
 const GrassCover := preload("res://map/grass_cover.gd")
 const CampusTreeInventory := preload("res://map/campus_tree_inventory.gd")
 const InteriorRoutes := preload("res://map/interiors/interior_routes.gd")
@@ -66,10 +69,14 @@ var route_widths := PackedFloat32Array()
 var course_devices: Array[Vector2i] = []
 var flight := Vector2i.ZERO
 var pickup_fractions: Array = []
+var bullet_exits := PackedFloat64Array()
 var course_banks := PackedFloat32Array()
 var lane_boosts := {}
 var crossing_sample := 0
 var dynamic_sample := -1
+var survey_sample := -1
+var traffic_span := Vector2i(-1, -1)
+var arc_sample := -1
 var _course_data := {}
 var _catalog: CourseCatalog
 var _tree_rows: Array
@@ -89,6 +96,7 @@ var _road_lines: Array[PackedVector2Array] = []
 var _road_bounds: Array[Rect2] = []
 var _road_half_widths := PackedFloat64Array()
 var _race_shells: Dictionary[int, Array] = {}
+var cooling_channel: CoolingChannel.Region
 
 
 static func is_course_selectable(index: int) -> bool:
@@ -152,6 +160,7 @@ func build(index: int) -> void:
 	course_devices = _course_data.devices
 	flight = _course_data.flight
 	pickup_fractions = _course_data.pickup_fractions
+	bullet_exits = PackedFloat64Array(CourseCatalog.BULLET_EXITS[course_index])
 	course_banks = _course_data.banks
 	_road_sides = _course_data.sides
 	_verge_widths = _landscape_verge_widths()
@@ -159,9 +168,14 @@ func build(index: int) -> void:
 	for i in route.size():
 		_verge_centerline[i] = Vector2(route[i].x, route[i].z)
 	_trees = null
+	cooling_channel = CoolingChannel.region(_course_data, CourseRoute.WORLD_SCALE) \
+		if course_index == CoolingChannel.COURSE_INDEX else null
 	lane_boosts = _course_data.get("lane_boosts", {})
 	crossing_sample = _course_data.crossing
 	dynamic_sample = _course_data.get("dynamic_sample", -1)
+	survey_sample = _course_data.get("survey_sample", -1)
+	traffic_span = _course_data.get("traffic_span", Vector2i(-1, -1))
+	arc_sample = _course_data.get("arc_sample", -1)
 	_build_course_ground(course_index)
 	_build_track(course_index)
 	_build_course_structures(course_index)
@@ -273,6 +287,12 @@ func _rotate_race_route(first: int) -> void:
 		crossing_sample = posmod(crossing_sample - first, count)
 	if dynamic_sample >= 0:
 		dynamic_sample = posmod(dynamic_sample - first, count)
+	if survey_sample >= 0:
+		survey_sample = posmod(survey_sample - first, count)
+	if traffic_span.x >= 0:
+		traffic_span = Vector2i(posmod(traffic_span.x - first, count), posmod(traffic_span.y - first, count))
+	if arc_sample >= 0:
+		arc_sample = posmod(arc_sample - first, count)
 
 
 func _campus_point(east: float, north: float, elevation: float = 0.0) -> Vector3:
@@ -1232,6 +1252,8 @@ func _build_track(course_index: int) -> void:
 	_mesh_collision(camera_wall.commit(), "Course camera boundary", CAMERA_LAYER)
 	if course_index == CAMPUS_COURSE_COUNT:
 		_build_floodway_service_line()
+	elif course_index == RaceWeather.OBSERVATORY:
+		_build_ridge_frost()
 	_build_turn_markings(course_index)
 	_track_markings(course_index)
 
@@ -1255,6 +1277,47 @@ func _build_floodway_service_line() -> void:
 	_mesh_node(paint.commit(), _material("Floodway service gold", Color("#e6b85e"))).name = "Floodway service stripes"
 
 
+func _build_ridge_frost() -> void:
+	var asphalt_ice := _surface()
+	var distances := PackedFloat32Array([0.0])
+	for i in route.size():
+		var edge := route[(i + 1) % route.size()] - route[i]
+		distances.append(distances[-1] + Vector2(edge.x, edge.z).length())
+	for i in range(route.size() - 1):
+		var band := RaceWeather.ridge_frost_at(distances[i], distances[-1])
+		if band < 0.08:
+			continue
+		var from := route[i] + Vector3.UP * 0.033
+		var to := route[i + 1] + Vector3.UP * 0.033
+		var side_from := _road_side(i) * (route_widths[i] - 0.35)
+		var side_to := _road_side(i + 1) * (route_widths[i + 1] - 0.35)
+		for edge: float in [-1.0, 1.0]:
+			var noise := fposmod(i * 0.618 + edge * 0.285, 1.0)
+			if noise > 0.70 * band:
+				continue
+			var span := 0.36 + noise * 0.42
+			var outer := 0.89
+			var inner := 0.71 - noise * 0.09
+			var a := from + side_from * (outer * edge)
+			var b := from + side_from * ((inner + 0.10) * edge)
+			var c := to + side_to * (inner * edge)
+			var d := to + side_to * (outer * edge)
+			a = a.lerp(d, noise * 0.30)
+			b = b.lerp(c, noise * 0.30)
+			c = b.lerp(c, span)
+			d = a.lerp(d, span)
+			if edge > 0.0:
+				_track_quad(asphalt_ice, a, b, c, d)
+			else:
+				_track_quad(asphalt_ice, b, a, d, c)
+	var glaze := _material("Ridge frost", Color("#9caec0"))
+	glaze.roughness = 0.40
+	glaze.metallic = 0.18
+	var frost := _mesh_node(asphalt_ice.commit(), glaze)
+	frost.name = "Ridge roadside frost"
+	frost.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
 func _interior_floor_material(room: InteriorRoutes.Room) -> Material:
 	match room:
 		InteriorRoutes.Room.WALC:
@@ -1270,20 +1333,29 @@ func _build_course_structures(course: int) -> void:
 	var masonry := _surface_material("Course retaining masonry", Color("#9a745a") if course == 0
 		else Color("#a38f70"), Finish.BRICK if course == 0 else Finish.LIMESTONE)
 	if trench.x >= 0:
-		_build_underpass(trench, masonry)
+		_build_underpass(trench, masonry, course == CAMPUS_COURSE_COUNT + 1)
 	_build_embankments(course, masonry)
 	if flight.x >= 0:
 		_build_flight()
 	_build_course_pads()
+	var spectacle := TrackSpectacle.new()
+	spectacle.name = "Trackside Spectacle"
+	_content.add_child(spectacle)
+	spectacle.build(route, route_widths, course_banks, flight, course == 0, course == FEATURED_COURSE_START + 2)
 
 
-func _build_underpass(trench: Vector4i, masonry: Material) -> void:
+func _build_underpass(trench: Vector4i, masonry: Material, foundry := false) -> void:
 	var tunnel_edge := _surface()
+	var safety_band := _surface() if foundry else null
 	var roof_underside := _surface()
 	var roof_ground := _surface()
 	var steel := _material("Course works galvanized steel", Color("#465459"))
-	var amber := _material("Underpass fixture", Color("#ffd897"), 1.05)
-	var deep := _material("Underpass underside", Color("#4e4740"))
+	var fixture := _material("Foundry batten", Color("#fde0a7"), 0.62) if foundry \
+		else _material("Underpass fixture", Color("#ffd897"), 1.05)
+	var deep := _material("Foundry soffit", Color("#263235")) if foundry \
+		else _material("Underpass underside", Color("#4e4740"))
+	if foundry:
+		masonry = _surface_material("Foundry poured-concrete walls", Color("#818c84"), Finish.PAVING)
 	for i in range(trench.x, trench.w):
 		var a := route[i]
 		var b := route[i + 1]
@@ -1298,6 +1370,10 @@ func _build_underpass(trench: Vector4i, masonry: Material) -> void:
 				_quad(tunnel_edge, floor_b, floor_a, top_a, top_b)
 			else:
 				_quad(tunnel_edge, floor_a, floor_b, top_b, top_a)
+			if foundry:
+				var mark_a := top_a - _track_side(i) * sign_value * 0.03 - Vector3.UP * 0.24
+				var mark_b := top_b - _track_side(i + 1) * sign_value * 0.03 - Vector3.UP * 0.24
+				_quad(safety_band, mark_a, mark_b, mark_b + Vector3.UP * 0.12, mark_a + Vector3.UP * 0.12)
 		if i < trench.y or i >= trench.z:
 			continue
 		var roof_a := Vector3(a.x, -0.36, a.z)
@@ -1309,25 +1385,54 @@ func _build_underpass(trench: Vector4i, masonry: Material) -> void:
 			var forward := a.direction_to(b)
 			var middle := Vector3(a.x, -0.39, a.z).lerp(Vector3(b.x, -0.39, b.z), 0.5)
 			var direction := atan2(forward.x, forward.z)
-			_oriented_box(middle, Vector3(3.25, 0.09, 0.21), amber, direction)
+			_oriented_box(middle, Vector3(3.25, 0.09, 0.21), fixture, direction)
 			var light := OmniLight3D.new()
 			light.light_color = Color("#ffddb5")
-			light.light_energy = 2.6
-			light.omni_range = 13.5
+			light.light_energy = 0.85 if foundry else 2.6
+			light.omni_range = 8.0 if foundry else 13.5
+			if foundry:
+				light.light_volumetric_fog_energy = 0.0
 			_content.add_child(light)
 			light.position = middle - Vector3.UP * 0.32
 	_mesh_node(tunnel_edge.commit(), masonry).name = "Underpass retaining walls"
+	if foundry:
+		_mesh_node(safety_band.commit(), _material("Foundry safety yellow", Color("#edb84a"), 0.10)).name = "Foundry wall markings"
 	var ceiling := roof_underside.commit()
 	_mesh_node(ceiling, deep).name = "Underpass ceiling"
 	_mesh_collision(ceiling, "Underpass camera ceiling", CAMERA_LAYER)
-	_mesh_node(roof_ground.commit(), _surface_material("Underpass lawn above", Color("#3b6334"), Finish.TURF)).name = "Underpass ground cover"
+	var roof_finish := _surface_material("Foundry service deck", Color("#555f5d"), Finish.PAVING) if foundry \
+		else _surface_material("Underpass lawn above", Color("#3b6334"), Finish.TURF)
+	_mesh_node(roof_ground.commit(), roof_finish).name = "Underpass ground cover"
 	var portal := route[trench.y]
 	var portal_forward := route[trench.y].direction_to(route[trench.y + 1])
 	var portal_heading := atan2(portal_forward.x, portal_forward.z)
 	var lintel := Vector3(portal.x, -0.28, portal.z)
+	if foundry:
+		_build_foundry_portal(lintel, portal_heading, route_widths[trench.y])
+		return
 	_oriented_box(lintel, Vector3(route_widths[trench.y] * 2.0 + 0.8, 0.70, 0.38), steel, portal_heading)
 	_label(_course_data.tunnel_name,
 		lintel - portal_forward * 0.21, -portal_forward, 0.024)
+
+
+func _build_foundry_portal(lintel: Vector3, heading: float, half_width: float) -> void:
+	var forward := Vector3(sin(heading), 0.0, cos(heading))
+	var across := Vector3(forward.z, 0.0, -forward.x)
+	var frame := _material("Foundry portal frame", Color("#34454a"))
+	var enamel := _material("Foundry sign enamel", Color("#203438"))
+	var trim := _material("Foundry safety yellow", Color("#edb84a"), 0.10)
+	var edge := half_width + 0.25
+	_oriented_box(lintel, Vector3(edge * 2.0 + 0.65, 0.76, 0.55), frame, heading)
+	_oriented_box(lintel + Vector3.UP * 0.32, Vector3(edge * 2.0 + 0.69, 0.12, 0.70), trim, heading)
+	_oriented_box(lintel - forward * 0.30, Vector3(minf(edge * 1.75, 8.8), 0.46, 0.12), enamel, heading)
+	_label(_course_data.tunnel_name, lintel - forward * 0.37, -forward, 0.020)
+	for side: float in [-1.0, 1.0]:
+		var jamb := lintel + across * (edge * side) - forward * 0.10
+		_oriented_box(jamb - Vector3.UP * 1.06, Vector3(0.29, 2.45, 0.50), frame, heading)
+		for stripe in 3:
+			var slab := _oriented_box(jamb - forward * 0.28 - Vector3.UP * (0.70 + stripe * 0.27),
+				Vector3(0.27, 0.10, 0.05), trim, heading)
+			slab.rotate_object_local(Vector3.BACK, 0.32 * side)
 
 
 func _build_embankments(course: int, masonry: Material) -> void:
@@ -1432,6 +1537,8 @@ func _build_course_pads() -> void:
 			var lane: Vector2 = lane_boosts[segment]
 			center += outward * lane.x
 			half_width = lane.y
+			if device.y == CourseFeatures.Device.BOUNCE:
+				_build_jump_line_marker(segment, signf(lane.x))
 		var depth := minf(1.25, delta.length() * 0.40)
 		_quad(panel, center + outward * half_width - forward * depth,
 			center - outward * half_width - forward * depth,
@@ -1454,6 +1561,18 @@ func _build_course_pads() -> void:
 	var colors := [Color("#f7bd45"), Color("#fc826e"), Color("#56dce6"), Color("#bfa3fa")]
 	for index in markings.size():
 		_mesh_node(markings[index].commit(), _material(labels[index], colors[index], 0.80)).name = labels[index]
+
+
+func _build_jump_line_marker(segment: int, side: float) -> void:
+	var approach := _approach_frame(segment, 7.5)
+	var forward := -approach.basis.z
+	var verge := approach.origin + approach.basis.x * side * (route_widths[segment] + 0.40)
+	var facing := atan2(forward.x, forward.z)
+	var steel := _material("Jump line sign frame", Color("#293242"))
+	_oriented_box(verge + Vector3.UP * 0.72, Vector3(0.13, 1.44, 0.14), steel, facing)
+	var board := verge + Vector3.UP * 1.45
+	_oriented_box(board, Vector3(1.72, 0.53, 0.16), steel, facing)
+	_label("JUMP LINE", board - forward * 0.091, -forward, 0.013)
 
 
 func _build_turn_markings(course_index: int) -> void:

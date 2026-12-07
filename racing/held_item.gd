@@ -57,7 +57,8 @@ func _process(delta: float) -> void:
 			offset.y += sin(_pose_time * 8.0 - i * 0.8) * 0.064
 			prop.global_position = _trail_anchor.to_global(offset)
 			var yaw := sin(_pose_time * 5.0 - i * 0.7) * 0.15
-			prop.global_basis = _trail_anchor.global_basis.rotated(Vector3.UP, yaw).scaled_local(Vector3.ONE * 0.98)
+			var prop_scale := 0.88 if _model_count > 1 else 1.0
+			prop.global_basis = _trail_anchor.global_basis.rotated(Vector3.UP, yaw).scaled_local(Vector3.ONE * prop_scale)
 	elif is_instance_valid(_orbit_anchor) and STACK_CELLS.has(_item):
 		_orbit_angle = fposmod(_orbit_angle + delta * 2.7, TAU)
 		_orbit_spacing = lerpf(_orbit_spacing_from, TAU / _model_count, smoothstep(0.0, 0.24, _pose_time))

@@ -42,7 +42,9 @@ func run():
 		check(widths.size() == route.size(), "Each road sample needs a width")
 		check(distances[-1] > 1000.0, "New lap should be at least a kilometer")
 		check(minimum <= -5.79 and maximum > 4.5 and grade < 0.46, "Course should use distinct but drivable vertical profiles")
-		check(data.devices.size() == (8 if slot == 0 else 7) and data.bank_spans.size() >= 3, "Course should have varied racing features")
+		check(data.devices.size() == (7 if slot == 1 else 8) and data.bank_spans.size() >= 3, "Course should have varied racing features")
+		if slot == 2:
+			_check_jump_line(data)
 		for i in plan.size():
 			for j in range(i + 2, plan.size()):
 				if i == 0 and j == plan.size() - 1:
@@ -83,3 +85,26 @@ func run():
 		field.free()
 		scenery.free()
 	quit(int(failures > 0))
+
+
+func _check_jump_line(data: Dictionary) -> void:
+	var kart := Kart.new()
+	root.add_child(kart)
+	var segment := -1
+	for device: Vector2i in data.devices:
+		if device.y == Kart.CourseDevice.BOUNCE and data.lane_boosts.has(device.x):
+			segment = device.x
+			break
+	check(segment >= 0, "The ridge has an optional side ramp")
+	if segment >= 0:
+		var lane: Vector2 = data.lane_boosts[segment]
+		for use_ramp: bool in [false, true]:
+			kart.setup(data.route, 0, Color.WHITE, false)
+			kart.configure_course(data.widths, data.devices, data.flight.y, 40.0, PackedFloat32Array(), data.lane_boosts)
+			kart.progress = kart._device_distance(segment) - 1.2
+			kart._place_on_route(kart.progress, -lane.x if use_ramp else 0.0)
+			kart.speed = Kart.TOP_SPEED
+			for tick in 6:
+				kart.step(1.0 / 60.0, 1.0, 0.0, false, false, false)
+			check(kart._airborne() == use_ramp, "Only the marked ridge-side line triggers the optional ramp")
+	kart.free()

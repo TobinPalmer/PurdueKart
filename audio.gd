@@ -397,7 +397,7 @@ func drive(karts: Array, listeners: Array, loads: Array = []) -> void:
 		var listener := _listener_ids.find(i)
 		var placement := _spatial_mix(kart.position) if listener < 0 else Vector2(
 			_split_pan(listener),
-			-3.0 if listener_count > 1 else 0.0
+			_local_mix_gain()
 		)
 		voice.airflow.sample(kart, listener >= 0)
 		voice.motor = VehicleAudio.motor_voicing(kart.get_chassis())
@@ -407,7 +407,7 @@ func drive(karts: Array, listeners: Array, loads: Array = []) -> void:
 		var estimated_load := clampf((voice.speed - voice.last_speed) * 8.0 + voice.speed * 0.027, 0.0, 1.0)
 		voice.throttle = clampf(float(loads[i]), 0.0, 1.0) if i < loads.size() and loads[i] != null else estimated_load
 		voice.last_speed = voice.speed
-		var boosting: bool = kart.boost_time > 0.0
+		var boosting: bool = kart.boost_time > 0.0 or kart.item_autopilot > 0.0
 		var tires: Vector4 = kart.tire_feedback()
 		var tire_gate := 0.69 if voice.texture == &"tire" else 0.86
 		var shoulder_gate := 0.14 if voice.texture == &"gravel" else 0.28
@@ -494,7 +494,13 @@ func _vehicle_cue(voice: VehicleVoice, key: StringName) -> void:
 func _split_pan(listener: int) -> float:
 	if _listener_ids.size() <= 1:
 		return 0.0
+	if _listener_ids.size() == 4:
+		return -0.37 if listener % 2 == 0 else 0.37
 	return lerpf(-0.37, 0.37, float(listener) / float(_listener_ids.size() - 1))
+
+
+func _local_mix_gain() -> float:
+	return linear_to_db(1.0 / sqrt(maxi(1, _listener_ids.size())))
 
 
 func _spatial_mix(point: Vector3) -> Vector2:
@@ -590,7 +596,7 @@ func _play_item(stream: AudioStream, point: Vector3, local: bool, level: float) 
 	if not local and placement.y <= -34.0:
 		return
 	# Reserve distance attenuation for rivals and keep the local driver's cues audible.
-	var gain := -3.0 if _listener_ids.size() > 1 else 0.0
+	var gain := _local_mix_gain()
 	if not local:
 		gain = placement.y + 3.0
 	var variation := 0.97 + (_item_variant % 3) * 0.028

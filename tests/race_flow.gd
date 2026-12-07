@@ -259,12 +259,29 @@ func run():
 	check(Campus.prix_lineup(6, game.campus.titles.size()) == [6, 7, 5], "Indoor Cup starts on the selected course")
 	check(Campus.prix_lineup(4, game.campus.titles.size()) == [4, 3], "Regional Cup skips Wabash Floodway")
 	var last_course := game.ui._content.find_child("Course7", true, false) as Button
-	var play_mode := game.ui._content.find_child("PlayModeLabel", true, false) as Label
-	check(last_course != null and play_mode != null
-		and last_course.get_global_rect().end.y < play_mode.get_global_rect().position.y, "Course buttons fit above Play Mode")
+	var play_mode := game.ui._content.find_child("Players1", true, false) as Button
+	var launch := game.ui._content.find_child("Launch", true, false) as Button
+	check(last_course != null and play_mode != null and launch != null
+		and play_mode.get_global_rect().end.y < last_course.get_global_rect().position.y
+		and last_course.get_global_rect().end.y < launch.get_global_rect().position.y,
+		"Play mode, course selection and launch appear in setup order")
 	check(game.graphics_quality == 3, "Fresh graphics settings default to Ultra")
 	game.ui._show_graphics(false)
+	var pixel_preset := preload("res://presentation.gd").Quality.KYLE
+	game.ui._choose_graphics(pixel_preset)
+	var preview: SubViewport = game.cameras[0].get_viewport()
+	var output := preview.get_parent() as SubViewportContainer
+	var pixel_settings := ConfigFile.new()
+	check(game.graphics_quality == pixel_preset and game.ui._graphics_quality == pixel_preset
+		and pixel_settings.load(graphics_path) == OK and pixel_settings.get_value("graphics", "quality") == pixel_preset,
+		"Kyle's Computer Mode applies live and saves its preset ID")
+	check(output.stretch_shrink >= 2 and output.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST
+		and preview.scaling_3d_scale == 1.0 and preview.msaa_3d == Viewport.MSAA_DISABLED
+		and not game.presentation._sun.shadow_enabled and not game.race_world.environment.glow_enabled,
+		"Kyle's Computer Mode renders fewer pixels with nearest sampling and lighter lighting")
 	game.ui._choose_graphics(1)
+	check(output.stretch_shrink == 1 and output.texture_filter == CanvasItem.TEXTURE_FILTER_PARENT_NODE,
+		"Leaving Kyle's Computer Mode restores normal viewport output")
 	game.ui._choose_graphics(3)
 	check(game.graphics_quality == 3 and game.ui._graphics_quality == 3, "Ultra applies live from the graphics dialog")
 	game.ui._choose_graphics_feature("distance_haze", false)

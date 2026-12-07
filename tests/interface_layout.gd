@@ -25,9 +25,9 @@ func _run() -> void:
 	ui.show_menu(campus.titles)
 	campus.free()
 	ui.set_racer_selection(
-		PackedInt32Array([DriverRoster.PETE, 9]),
-		PackedInt32Array([KartCatalog.TEAM_KART, KartCatalog.TEAM_KART]),
-		PackedInt32Array([KartCatalog.TEAM_PAINT, KartCatalog.TEAM_PAINT]))
+		PackedInt32Array([DriverRoster.PETE, 9, 10, 11]),
+		PackedInt32Array([KartCatalog.TEAM_KART, KartCatalog.TEAM_KART, KartCatalog.TEAM_KART, KartCatalog.TEAM_KART]),
+		PackedInt32Array([KartCatalog.TEAM_PAINT, KartCatalog.TEAM_PAINT, KartCatalog.TEAM_PAINT, KartCatalog.TEAM_PAINT]))
 	for resolution in SIZES:
 		viewport.size = resolution
 		await process_frame
@@ -57,28 +57,31 @@ func _run() -> void:
 		_check_focus(viewport, ui._overlay, "secondary menu")
 		ui.hide_pause()
 
-	ui._choose_players(2)
+	ui.set_four_player_ready(true)
+	ui._choose_players(4)
 	ui._show_drivers(0)
 	await process_frame
 	var setup := ui._overlay.get_node("RacerSelect")
 	var first := setup.get_node("Player1") as Button
-	var second := setup.get_node("Player2") as Button
-	_check(first.get_node(first.focus_neighbor_left) == second
-		and second.get_node(second.focus_neighbor_right) == first, "racer tabs wrap in player order")
+	var fourth := setup.get_node("Player4") as Button
+	_check(first.get_node(first.focus_neighbor_left) == fourth
+		and fourth.get_node(fourth.focus_neighbor_right) == first, "racer tabs wrap in order for all four players")
 	_check_focus(viewport, ui._overlay, "racer setup")
 	ui.hide_pause()
 
 	var hud_sizes := SIZES.duplicate()
 	hud_sizes.reverse()
-	for players: int in [1, 2]:
+	for players: int in [1, 2, 4]:
 		ui.show_race(players)
 		await create_timer(0.4).timeout
 		for resolution in hud_sizes:
 			viewport.size = resolution
 			await process_frame
-			var cell_size := Vector2(resolution) / Vector2(1, players)
+			var columns := 2 if players == 4 else 1
+			var rows := players / columns
+			var cell_size := Vector2(resolution) / Vector2(columns, rows)
 			for player in players:
-				var cell := Rect2(Vector2(0, player) * cell_size, cell_size)
+				var cell := Rect2(Vector2(player % columns, player / columns) * cell_size, cell_size)
 				var fields := ui._hud[player]
 				for control: Control in [fields.place.get_parent(), fields.time.get_parent(), fields.item.panel,
 						fields.reserve.panel, fields.speed.get_parent(), ui._minimaps[player]]:

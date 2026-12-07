@@ -2,6 +2,7 @@ extends Node3D
 ## Trackside architecture batched by finish and primitive for split screen.
 
 const WATER := preload("res://map/floodway_water.gdshader")
+const CoolingChannel := preload("res://map/cooling_channel.gd")
 const FINISHES := {
 	"concrete": [Color("#b7aa95"), 0.0, 0.82],
 	"steel": [Color("#374b53"), 0.63, 0.46],
@@ -20,6 +21,7 @@ const FINISHES := {
 	"reed": [Color("#849054"), 0.0, 0.9],
 	"trunk": [Color("#685748"), 0.0, 0.91],
 	"conifer": [Color("#273f43"), 0.0, 0.9],
+	"frost": [Color("#c8dde6"), 0.0, 0.82],
 	"glass": [Color("#586989"), 0.49, 0.26],
 }
 
@@ -243,6 +245,8 @@ func _reed_bank(frame: Transform3D) -> void:
 
 func _foundry(data: Dictionary) -> void:
 	_arch(_sample(0, 0.25), "FOUNDRY SHIFT", "steel", "amber", 5.1)
+	_arch(data.underpass.x, "COOLING CHANNEL", "steel", "cyan", 4.55)
+	CoolingChannel.decorate(self, CoolingChannel.region(data), data)
 	_arch(_sample(4, 0.35), "CRANE CROSSING", "ochre", "amber", 6.4)
 	_crane(_sample(4, 0.35))
 	_arch(data.flight.y + 2, "CASTING YARD", "rust", "amber", 4.9)
@@ -387,6 +391,7 @@ func _observatory(data: Dictionary) -> void:
 	for i in 5:
 		var frame := _verge_frame(_sample(7, 0.16 + i * 0.17), -23.0)
 		_dish(frame, 5.7 - i * 0.25, -0.30 + i * 0.16)
+	var frost := Vector2i(_sample(4, 0.0), _sample(9, 0.92))
 	for i in range(8, _route.size() - 3, 3):
 		if i >= data.underpass.x - 3 and i <= data.underpass.w + 3:
 			continue
@@ -395,17 +400,19 @@ func _observatory(data: Dictionary) -> void:
 		if not _is_clear(frame.origin, 3.0):
 			continue
 		if i % 2 == 0:
-			_conifer(frame, _brush.randf_range(3.1, 6.3))
-			_conifer(frame.translated_local(Vector3(2.3 * side, 0, 2.1)), _brush.randf_range(2.9, 4.8))
+			var snow := i >= frost.x and i <= frost.y
+			_conifer(frame, _brush.randf_range(3.1, 6.3), snow)
+			_conifer(frame.translated_local(Vector3(2.3 * side, 0, 2.1)), _brush.randf_range(2.9, 4.8), snow)
 		else:
 			var scale := _brush.randf_range(1.5, 3.7)
 			_place(frame, "basalt", _rock, Vector3(0, scale * 0.32, 0),
 				Vector3(scale, scale * 0.88, scale * 1.4), Basis.from_euler(Vector3(0.19, 0.4 * i, 0.28)))
-	_ridge_terrain()
+	_ridge_terrain(frost)
+	_snowbanks(frost)
 	_far_ridges(data.ground_bounds, "basalt", "shale", 22.0)
 
 
-func _ridge_terrain() -> void:
+func _ridge_terrain(frost: Vector2i) -> void:
 	for i in range(9, _route.size() - 3, 4):
 		for side in [-1.0, 1.0]:
 			var shifted := i + int(side + 1.0)
@@ -424,7 +431,21 @@ func _ridge_terrain() -> void:
 				for offset: Vector3 in [Vector3(0, 0, -4.6), Vector3(side * 3.6, 0, 1.7), Vector3(0, 0, 6.5)]:
 					var tree := frame.translated_local(offset)
 					if _is_clear(tree.origin, 3.2):
-						_conifer(tree, _brush.randf_range(4.5, 9.6))
+						_conifer(tree, _brush.randf_range(4.5, 9.6), shifted >= frost.x and shifted <= frost.y)
+
+
+func _snowbanks(frost: Vector2i) -> void:
+	for i in range(frost.x, frost.y, 3):
+		var amount := 0.32 + 0.68 * sin(PI * inverse_lerp(frost.x, frost.y, i))
+		for side: float in [-1.0, 1.0]:
+			var spread := fposmod(i * 0.617 + side * 0.222, 1.0)
+			var frame := _verge_frame(i, side * (_widths[i] + 2.8 + spread * 2.9))
+			if not _is_clear(frame.origin, 1.4):
+				continue
+			_place(frame, "frost", _round, Vector3(0.0, 0.0, 0.0),
+				Vector3(2.0 + 4.6 * spread, 0.36 + amount * (0.22 + spread * 0.55), 4.0 + spread * 6.2))
+			_place(frame, "frost", _round, Vector3(side * 1.6, -0.06, 3.0),
+				Vector3(2.5 + 4.0 * amount, 0.27 + 0.28 * spread, 2.6 + 2.2 * spread))
 
 
 func _observatory_dome(frame: Transform3D, scale: float) -> void:
@@ -450,12 +471,16 @@ func _dish(frame: Transform3D, width: float, tilt: float) -> void:
 	_place(frame, "cyan", _round, Vector3(0, 5.79, 1.07), Vector3(0.28, 0.28, 0.28))
 
 
-func _conifer(frame: Transform3D, height: float) -> void:
+func _conifer(frame: Transform3D, height: float, frosted := false) -> void:
 	_place(frame, "trunk", _drum, Vector3(0, height * 0.31, 0), Vector3(0.32, height * 0.62, 0.32))
 	for tier in 3:
 		var radius := height * (0.42 - float(tier) * 0.10)
 		_place(frame, "conifer", _cone, Vector3(0, height * (0.50 + 0.14 * tier), 0),
 			Vector3(radius, height * 0.62, radius))
+		if frosted:
+			var cap_width := radius * 0.43
+			_place(frame, "frost", _cone, Vector3(0, height * (0.695 + 0.14 * tier), 0),
+				Vector3(cap_width, height * 0.239, cap_width))
 
 
 func _far_ridges(bounds: Rect2, low: String, high: String, mean_height: float) -> void:

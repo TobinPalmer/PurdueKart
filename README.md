@@ -1,6 +1,6 @@
 # Campus Circuit
 
-Campus Circuit is an arcade kart racer set around Purdue landmarks. Race three laps alone or with a second local player. LAN multiplayer lets two computers race together.
+Campus Circuit is an arcade kart racer set around Purdue landmarks. Race three laps solo or with up to four local drivers. LAN multiplayer lets two computers race together.
 
 ## Requirements
 
@@ -52,7 +52,7 @@ Use **Customize Racer** to choose a driver, chassis, and paint. The live preview
 
 Lightweight drivers accelerate and turn more readily in a tuned chassis. Heavyweight drivers favor top speed and move less when karts bump. **Team Kart** uses stock driving stats. Purdue Pete is a middleweight driver, and the **Boilermaker Xtra Special** favors a steady drift and slightly higher top speed. CPU drivers use the same garage stats for their own loadouts. In races, a trailing CPU can accelerate a little harder and use more of its available speed on open sections. The assist fades as the gap closes.
 
-The arrow keys also drive in Solo and LAN. To slide, turn while holding the drift button or while pressing accelerate and brake together. Steer into the drift to tighten the arc or countersteer to widen it. Holding a drift always curves your travel in the chosen direction, even under full countersteer; release it to drive straight. Release the drift before starting one in the opposite direction. Only clean cornering builds charge. Release drift when **Boost Ready** appears, or hold for **Full Charge** and a longer boost. Rail hits and spinouts can wipe the charge. Ordinary kart bumps let you keep steering and hold your drift.
+The arrow keys also drive in Solo and LAN. To slide, turn while holding the drift button or while pressing accelerate and brake together. Steer into the drift to tighten the arc or countersteer to widen it. Holding a drift always curves your travel in the chosen direction, even under full countersteer; release it to drive straight. Release the drift before starting one in the opposite direction. Only clean cornering builds charge. **Boost Ready**, **Full Charge**, and purple **Max Charge** mark the three boost durations. Rail hits and spinouts can wipe the charge. Ordinary kart bumps let you keep steering and hold your drift.
 
 Drive over track pads to boost, bounce, or deploy your glider. Tap Space (Shift for Player 2, RB / R1 on controller) as you take off or while airborne for a boost on a clean landing. On a glider ramp, a tap just before takeoff starts the trick animation and gives a speed burst as the glider opens. Shell-style projectiles and dropped markers send your kart into a spin while it coasts in its direction of travel. Steering and acceleration return as the kart settles. Other item hits slow you down. Service-vehicle collisions and hard head-on wall impacts can bring you to a stop. Follow another kart’s wake to fill the **Slipstream** meter and earn a passing boost. The wake is wider farther back, where it charges more slowly. Briefly weaving out of the wake drains the meter gradually.
 
@@ -60,15 +60,19 @@ Collect item boxes to hold up to two items. Tap **Use Item** to spend a charge. 
 
 The first-place item pool favors Coins, Bananas, and Green Shells, with a rarer Super Horn. Midfield drivers get more attacking items and boosts. Drivers at the back have the best odds for Bullet Bill, Golden Mushroom, and other catch-up items.
 
+**Bullet Bill** swaps the kart and driver for a rocket that follows the course and shoves rivals aside. It normally lasts eight seconds and can carry you through a bend or glider section for up to twelve seconds. It slows toward your kart's normal top speed as it hands control back.
+
 Golden Mushroom starts a seven-second window on first use. Press Use Item again for more boosts before it expires. Fire Flower and Boomerang Flower expire when their timer runs out or you spend the last charge. Super Star boosts and protects you while your kart cycles through rainbow colors.
 
 An incoming shell shows an item badge near the bottom of your view and a red ring around your minimap marker. Green and Red Shell alerts depend on distance and closing speed. A **Blue Shell** warns its target from lock-on through descent. The minimap shows active shells, Bananas, Bob-ombs, fireballs, boomerangs, Super Horn waves, and racers using Bullet Bill, Super Star, or Piranha Plant. Blue Shell and Bob-omb blasts appear at their impact positions. Use a **Super Horn** during the descent, or trigger a **Mushroom** just before impact. Active invincibility also protects you. **Blooper** obscures rivals ahead for up to eight seconds. A boost or successful trick clears it early. **Feather** is exclusive to Battle.
 
 The mix gives each chassis its own engine tone and places nearby karts and impacts in stereo. Listen for drift charge, boost strips, glider deployment, wrong-way alerts, and the item roulette. Fanfares and warnings briefly lower the music. The new effects are synthesized from original designs using the render scripts in `sound/`.
 
-Press **M** to toggle the soundtrack. Each course saves its best race time locally.
+Press **M** to toggle the soundtrack. Press **F3** to toggle the frame-rate counter. Each course saves its best race time locally.
 
 Open **Handling** from the main menu or pause screen to adjust steering speed, drift turn speed, and how much speed you retain in a slide. Each setting runs from 60% to 140% and saves on your device. Steering at the new 100% feels like the former 80%. In LAN play, the host applies each driver’s settings to their own kart.
+
+**Rail Assist** in the same menu adds a steering correction when your projected line approaches a rail. It is off by default and is inactive in Battle.
 
 **Choose Driver** opens the 18-racer roster. Split screen saves a separate choice for Player 2. A LAN guest chooses their driver on their own main menu before joining.
 
@@ -79,17 +83,17 @@ All courses run three laps. The courses and battle arena use a more compact scal
 | Course | Approx. lap | Highlights |
 | --- | ---: | --- |
 | Bell Tower Circuit | 961 m | WALC atrium, boiler loading yard, steam tunnel |
-| Union Run | 886 m | Stewart Center foyer, Purdue Memorial Union arcade, lantern garden |
+| Union Run | 886 m | Stewart Center foyer, Purdue Memorial Union arcade, utility shuttle |
 | Wabash Floodway | 985 m | Purdue River Lab, inside service boost, flood control gallery |
-| Foundry Shift | 1,125 m | Crane crossing, fabrication halls, casting tunnel |
-| Observatory Ridge | 1,043 m | Radio dishes, wooded ridge, glider run |
+| Foundry Shift | 1,125 m | Rain squall, submerged cooling channel, low glide across the quench basin |
+| Observatory Ridge | 1,043 m | Radar sweep, frost and flurries, optional side ramp |
 | Atrium Dash | 434 m | WALC reading atrium, rising east sweep, Bell Tower return |
 | Stewart Switchback | 251 m | Stewart Center gallery hairpin, Memorial Mall S-bends |
-| Union After Hours | 251 m | PMU’s stained-glass arcade at dusk, banked bend, Grant Street trick crest |
+| Union After Hours | 251 m | PMU’s stained-glass arcade at dusk, illuminated banks, fireworks |
 
-Cyan edge strips mark magnetic banks. A kart-to-kart bump on the bank gives both drivers a short boost. Narrow speed strips reward lining up on the correct side of the track. On Wabash Floodway, follow the gold-striped service lane inside the bend before the flood control gallery for an extra boost. Watch for marked service crossings where vehicles move across the driving line. On Indoor Cup courses, the green boost lane swaps sides every 3.5 race seconds. The HUD arrow predicts which side will be active when you reach the pad at your current speed. Drive over the lit chevrons to earn one boost per lap.
+Cyan edge strips and glowing wheel coils mark magnetic banks. A kart-to-kart bump on the bank gives both drivers a short boost. Narrow speed strips reward lining up on the correct side of the track. On Observatory Ridge, follow the **Jump Line** sign for an optional trick ramp. Watch for marked service crossings where vehicles move across the driving line. On Indoor Cup courses, the green boost lane swaps sides every 3.5 race seconds. The HUD arrow predicts which side will be active when you reach the pad at your current speed. Drive over the lit chevrons to earn one boost per lap.
 
-Track coins give a small speed kick and raise normal top speed by 0.12 m/s each, up to 5% with ten. The HUD shows your count. Hard hits and recovery cost up to three coins, while track pickups respawn after 24 seconds. Ground coins appear in pairs along alternating sides of the road. A Coin from an item box adds one coin. Time Trial also uses track coins. Battle keeps its own scoring. The widened courses use new records. Older times and ghosts stay in the save file.
+Track coins give a small speed kick and raise normal top speed by 0.12 m/s each, up to 5% with ten. Follow the airborne coin line on glider sections. The HUD shows your count. Hard hits and recovery cost up to three coins, while track pickups respawn after 24 seconds. Ground coins appear in pairs along alternating sides of the road. A Coin from an item box adds one coin. Time Trial also uses track coins. Battle keeps its own scoring. The widened courses use new records. Older times and ghosts stay in the save file.
 
 ### Campus interior projects
 
@@ -103,7 +107,9 @@ These three buildings are selected for full interior modeling. The first playabl
 
 ## Graphics
 
-Open **Graphics** from the main menu or pause screen. **Ultra** is the default on a fresh install and enables the supported lighting and image-quality options. **Performance** lowers 3D resolution and shadow quality. The panel has individual switches for lighting, atmospheric effects, photographic materials and sky, antialiasing, texture filtering, resolution, and geometry detail. Changes apply live and are saved on this device. Select a preset to restore its defaults.
+Open **Graphics** from the main menu or pause screen. **Ultra** is the default on a fresh desktop install and enables the supported lighting and image-quality options. **Performance** lowers 3D resolution and shadow quality. The panel has individual switches for lighting, atmospheric effects, photographic materials and sky, antialiasing, texture filtering, resolution, and geometry detail. Changes apply live and are saved on this device. Select a preset to restore its defaults.
+
+**Kyle's Computer Mode** is the lightest preset. It renders the race at up to 640 × 360 total across all views, then enlarges the pixels with nearest-neighbor sampling. The HUD and menus stay sharp. The preset uses simpler skies and materials and disables dynamic shadows, antialiasing, and expensive lighting effects.
 
 Forward+ supports ray-marched global illumination (SDFGI), screen-space reflections and indirect lighting, contact shading, and volumetric atmosphere. Godot 4.7.2 has no hardware ray-traced rendering mode. The graphics panel marks unavailable effects for the active renderer.
 
@@ -139,6 +145,8 @@ For split-screen play, choose two players. Both players can use the keyboard, or
 If Player 2 is already driving with one controller, connecting a second controller gives it to Player 1.
 Local split-screen runs at up to 60 FPS to reduce GPU load during longer sessions.
 
+Choose **4 Players** for a single race with four views. Players 1 and 2 use the keyboard, and Players 3 and 4 each need a controller. All four players can save a separate driver, chassis, and paint. Grand Prix and Battle support up to two local players.
+
 For a LAN race, run the same game version on both computers. Choose **Host** on one computer and **Join** on the other, then enter the host computer's local IP address. Both computers must be on the same network. The game uses UDP port **24680**. The host selects the course and simulates the race. The countdown begins once the guest has loaded the starting grid.
 
 Press **Escape** to leave the address dialog or cancel a pending connection.
@@ -148,6 +156,23 @@ Press **Escape** to leave the address dialog or cancel a pending connection.
 Each successful desktop build on the default branch updates the [latest development release](https://github.com/TobinPalmer/PurdueKart/releases/tag/desktop-latest) with both ZIPs. The release notes identify the commit used for the build.
 
 Push a commit that changes the project, then open **Actions → Build desktop packages** on GitHub. Download **Campus-Circuit-desktop-packages** from the run for Windows x86-64 and universal macOS ZIPs. Packages are kept for 14 days. The workflow skips documentation-only pushes and cancels an older build when you push again to the same branch. You can also run it manually from the Actions tab.
+
+## Web build
+
+[Play Campus Circuit in your browser](https://campus-circuit-two.vercel.app). The browser build starts on **Performance** for new players. The LAN menu is available for testing, and LAN races currently require the desktop build.
+
+To redeploy, install the Godot 4.7.2 Web export templates, export into an empty directory, and deploy only those files with the Vercel CLI.
+
+```sh
+mkdir -p build/web
+godot --headless --path . --editor --import --quit
+godot --headless --path . --export-release Web build/web/index.html
+cp web/vercel.json build/web/
+npx vercel link --cwd build/web --project campus-circuit --yes
+npx vercel deploy --cwd build/web --prod --yes
+```
+
+The Vercel configuration sets the cross-origin isolation headers required by the threaded Web export.
 
 ## Windows build
 

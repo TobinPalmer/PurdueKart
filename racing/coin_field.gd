@@ -16,6 +16,7 @@ var _available := PackedByteArray()
 var _instances := MultiMeshInstance3D.new()
 var _age := 0.0
 var _drawn_at := -1.0
+var _air_start := 0
 
 
 func _ready() -> void:
@@ -31,6 +32,7 @@ func clear() -> void:
 	_instances.multimesh = null
 	_age = 0.0
 	_drawn_at = -1.0
+	_air_start = 0
 	set_process(false)
 
 
@@ -53,6 +55,13 @@ func build(kart: Node3D) -> void:
 			_positions.append(center + offset + Vector3.UP * height)
 		group += 1
 		distance += GROUP_SPACING
+	_air_start = _positions.size()
+	for device: Vector2i in kart._course_devices:
+		if device.y == Kart.CourseDevice.GLIDER:
+			var start: float = kart._device_distance(device.x)
+			for fraction: float in [0.23, 0.38, 0.53, 0.68, 0.83]:
+				var at: float = start + kart._glide_span * fraction
+				_positions.append(kart.sample_route(at) + Vector3.UP * (FLOAT_HEIGHT + Kart.glide_height(fraction)))
 	if _positions.is_empty():
 		return
 	_cooldowns.resize(_positions.size())
@@ -110,7 +119,7 @@ func advance(dt: float, karts: Array, previous: PackedVector3Array) -> void:
 		var soonest := INF
 		for slot in karts.size():
 			var kart = karts[slot]
-			if kart.finished or kart._airborne():
+			if kart.finished or kart._airborne() != (index >= _air_start):
 				continue
 			var start := previous[slot] + Vector3.UP * FLOAT_HEIGHT
 			var finish: Vector3 = kart.global_position + Vector3.UP * FLOAT_HEIGHT
