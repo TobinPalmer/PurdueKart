@@ -7,20 +7,19 @@ const CourseFeatures := preload("res://map/course_features.gd")
 const CourseRoute := preload("res://map/course_route.gd")
 const FeaturedCourses := preload("res://map/interiors/featured_courses.gd")
 const InteriorRoutes := preload("res://map/interiors/interior_routes.gd")
-const NorthCourses := preload("res://map/north_campus_courses.gd")
 # Authored outdoor sections with room for six rows and a straight launch.
 const CAMPUS_START_SAMPLES := [70, 147]
 const CAMPUS_COURSE_COUNT := 2
-const RETIRED_COURSE := 2
-const NORTH_COURSE_START := 3
+# Retired IDs stay reserved so saved records and LAN course IDs keep their meaning.
+const RETIRED_COURSES := [2, 3, 4]
 # Lap fractions measured from the starting grid. Four handoffs per route, away
 # from ramps, service crossings, and the tightest part of corners.
 const BULLET_EXITS := [
 	[0.165, 0.415, 0.655, 0.900], # Bell Tower Circuit
 	[0.025, 0.270, 0.520, 0.780], # Union Run
 	[0.165, 0.415, 0.655, 0.900], # Retired ID fallback
-	[0.032, 0.324, 0.514, 0.958], # Wiley Hall Block Party
-	[0.024, 0.282, 0.530, 0.761], # Ross–Ade Stadium
+	[0.165, 0.415, 0.655, 0.900], # Retired ID fallback
+	[0.165, 0.415, 0.655, 0.900], # Retired ID fallback
 	[0.240, 0.490, 0.740, 0.990], # Atrium Dash
 	[0.155, 0.450, 0.700, 0.955], # Stewart Switchback
 	[0.210, 0.450, 0.685, 0.945], # Union After Hours
@@ -48,19 +47,18 @@ func _init(layout: Dictionary) -> void:
 
 static func titles() -> Array[String]:
 	var result: Array[String] = []
-	result.assign(["Bell Tower Circuit", "Union Run", "Retired Course"] + NorthCourses.TITLES + FeaturedCourses.TITLES)
+	result.assign(["Bell Tower Circuit", "Union Run", "Retired Course", "Retired Course", "Retired Course"]
+		+ FeaturedCourses.TITLES)
 	return result
 
 
 func course(index: int) -> Dictionary:
-	if index == RETIRED_COURSE:
+	if index in RETIRED_COURSES:
 		index = 0
 	if not _courses.has(index):
 		var data: Dictionary
 		if index >= FEATURED_COURSE_START:
 			data = FeaturedCourses.make(index - FEATURED_COURSE_START, _campus_base(0), _campus_base(1))
-		elif index >= NORTH_COURSE_START:
-			data = NorthCourses.make(index - NORTH_COURSE_START)
 		else:
 			data = _campus_base(index).duplicate()
 		_resolve_profile(index, data)
