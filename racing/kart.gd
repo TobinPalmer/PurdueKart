@@ -127,9 +127,12 @@ const TRICK_STYLE_SCALE := 0.125
 const MOTION_PIVOT := Vector3(0.0, 0.55, 0.0)
 const MIN_DRIFT_CHARGE := 0.42
 const FULL_DRIFT_CHARGE := 0.95
+## A long, clean slide keeps charging past orange into the pink third tier.
+const MAX_DRIFT_CHARGE := 1.6
 const DRIFT_TINT := Color("#f3e9d2")
 const READY_DRIFT_TINT := Color("#3d9bff")
 const FULL_DRIFT_TINT := Color("#ff9a2e")
+const ULTRA_DRIFT_TINT := Color("#ff5bd8")
 ## Visual-only drift entry: a short hop, a squash on touchdown, and the body yawed into the slide.
 const DRIFT_HOP_TIME := 0.16
 const DRIFT_HOP_HEIGHT := 0.27
@@ -229,6 +232,8 @@ var total_time := 0.0
 var heading := 0.0
 var drifting := false
 var drift_charge := 0.0
+## CPU drivers stop charging at the orange tier for now, so their drift payouts and pace stay as tuned.
+var bot_drift_cap := FULL_DRIFT_CHARGE
 var on_road := true
 var wall_impact := 0.0
 var slipstream_target := -1
@@ -1213,7 +1218,12 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 	if drifting:
 		_charge_corner(entry_progress, entry_heading)
 	elif release_charge >= MIN_DRIFT_CHARGE and not touched_rail:
-		boost_time = maxf(boost_time, 0.46 if release_charge < FULL_DRIFT_CHARGE else 1.0)
+		var payout := 0.46
+		if release_charge >= MAX_DRIFT_CHARGE:
+			payout = 1.45
+		elif release_charge >= FULL_DRIFT_CHARGE:
+			payout = 1.0
+		boost_time = maxf(boost_time, payout)
 	_update_airborne(dt, entry_progress, trick_pressed, steer)
 	rotation.y = heading
 	_animate(dt, wheel_input)
@@ -1250,7 +1260,8 @@ func _charge_corner(entry_progress: float, entry_heading: float) -> void:
 	var corner_turn := _drift_sign * angle_difference(track_before, track_after)
 	var slide_turn := _drift_sign * angle_difference(entry_heading, _travel_heading)
 	if absf(angle_difference(_travel_heading, track_after)) <= 0.7:
-		drift_charge = minf(FULL_DRIFT_CHARGE, drift_charge + maxf(0.0, minf(corner_turn, slide_turn * 1.3)))
+		var cap := bot_drift_cap if _bot else MAX_DRIFT_CHARGE
+		drift_charge = minf(cap, drift_charge + maxf(0.0, minf(corner_turn, slide_turn * 1.3)))
 
 
 func _drive_finished() -> Vector2:
@@ -2332,7 +2343,9 @@ func _drift_turn(dt: float, grounded: bool, spinning: bool) -> Basis:
 		_drift_side = 0.0
 	_drift_visual = active
 	var tier := 0
-	if active and drift_charge >= FULL_DRIFT_CHARGE:
+	if active and drift_charge >= MAX_DRIFT_CHARGE:
+		tier = 3
+	elif active and drift_charge >= FULL_DRIFT_CHARGE:
 		tier = 2
 	elif active and drift_charge >= MIN_DRIFT_CHARGE:
 		tier = 1
@@ -2585,11 +2598,7 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 		_wheel_rig.position += lift
 	var boosting := moving and boost_time > 0.0
 	_animate_boost(dt, boosting)
-	var spark_tint := DRIFT_TINT
-	if _drift_tier == 2:
-		spark_tint = FULL_DRIFT_TINT
-	elif _drift_tier == 1:
-		spark_tint = READY_DRIFT_TINT
+	var spark_tint := _tier_tint(_drift_tier)
 	var effects := Vector3(shoulder_side * _shoulder_load, wall_impact, _landing_load if landed else 0.0)
 	if _hit_touchdown:
 		effects.z = maxf(effects.z, 0.85)
@@ -2616,12 +2625,24 @@ func _animate_boost(dt: float, boosting: bool) -> void:
 	if boosting and boost_time > _flame_boost + 0.05:
 		var tint := Color.TRANSPARENT
 		if _release_window > 0.0:
-			tint = FULL_DRIFT_TINT if _release_tier >= 2 else READY_DRIFT_TINT
+			tint = _tier_tint(maxi(_release_tier, 1))
 			_release_window = 0.0
 		_flames.ignite(boost_time, tint)
 		_boost_punch = BOOST_PUNCH_TIME
 	_flame_boost = boost_time
 	_flames.drive(dt, boosting)
+
+
+# Drift sparks and mini-turbo flames: blue, orange, then pink as the charge climbs.
+static func _tier_tint(tier: int) -> Color:
+	match tier:
+		3:
+			return ULTRA_DRIFT_TINT
+		2:
+			return FULL_DRIFT_TINT
+		1:
+			return READY_DRIFT_TINT
+	return DRIFT_TINT
 
 
 # Shell-space exhaust tips: the bodywork's ExhaustTip markers, else the old jet

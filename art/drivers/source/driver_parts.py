@@ -331,11 +331,11 @@ def ribbon(frame, curve, widths, height=.006, bevel=.004, base=-.001, across=4, 
 # Eyes
 
 EYE_DEFAULTS = dict(
-    rx=.036, ry=.054, tilt=0.0, power=2.0, squash_low=1.0, squash_high=1.0, samples=32,
-    lid=(.0045, .009), lid_color="#24160f", lashes=(),
+    rx=.034, ry=.056, tilt=0.0, power=2.0, squash_low=1.0, squash_high=1.0, samples=32,
+    lid=(0.0, .009), lid_color="#24160f", lashes=(),
     sclera_color="#fbfbf7",
-    iris=(.026, .036, -.004, .0), iris_colors=("#1b4fbf", "#5fb2ff"),
-    pupil=(.012, .019, 0.0, .001), pupil_color="#090b12",
+    iris=(.0235, .049, -.004, .006), iris_colors=("#1b4fbf", "#5fb2ff"),
+    pupil=(.012, .0228, 0.0, .001), pupil_color="#090b12",
     highlights=((-.0105, .0135, .0072, .009), (.0085, -.0125, .0032, .0032)),
     highlight_color="#ffffff", bulge=.0028,
 )
@@ -379,7 +379,7 @@ def eye_layers(frame, spec, mirror=False):
         g, _ = pillow(frame, side(lid), height=.0010, bevel=.0012, base=-.0012, rings=3, cluster=1.4,
                       center=(0, 0), bulge=bulge)
         layers.append(("eye_lid", g, s["lid_color"], "satin", None))
-    g, _ = pillow(frame, side(sclera), height=.0019, bevel=.0004, base=.0016, rings=4, cluster=1.2,
+    g, _ = pillow(frame, side(sclera), height=.0019, bevel=.0004, base=.0016, rings=3, cluster=1.2,
                   center=(0, 0), bulge=bulge)
     layers.append(("eye_white", g, s["sclera_color"], "eye", None))
     iris_center = np.zeros(2)
@@ -389,7 +389,7 @@ def eye_layers(frame, spec, mirror=False):
         ic = np.array((icx, icy))
         iris_outline = clip_outline(ellipse_outline(irx, iry, S, center=ic), ic, sclera, .965)
         iris_center = ic * (sx, 1)
-        g, uv = pillow(frame, side(iris_outline), height=.0027, bevel=.0003, base=.0025, rings=4,
+        g, uv = pillow(frame, side(iris_outline), height=.0027, bevel=.0003, base=.0025, rings=3,
                        cluster=1.1, center=iris_center, bulge=bulge)
         top, bottom = rgb(s["iris_colors"][0]), rgb(s["iris_colors"][1])
         v = (uv[:, 1] - icy) / iry
@@ -420,7 +420,7 @@ def eye_layers(frame, spec, mirror=False):
 # Caps, hair shells and visors
 
 
-def shell(skull, rim, offset, samples=(-.06, 0.0, .08, .22, .4, .6, .8), K=24, pole_offset=None, az=None):
+def shell(skull, rim, offset, samples=(-.06, 0.0, .08, .22, .4, .6, .8), K=28, pole_offset=None, az=None):
     """Open cage hugging a skull above rim(az) (elevation); offset(az, s) metres off the skull.
 
     s runs from 0 at the rim to 1 at the crown; negative samples tuck a lip into the skull.
@@ -483,7 +483,7 @@ def cuff(center, direction, profile, K=12):
     return lathe(profile, K, turn=axis_to(direction)).moved(center)
 
 
-def fist(grip, toward, phi, side=1.0, size=(.05, .047, .056), thumb=True, behind=.012):
+def fist(grip, toward, phi, side=1.0, size=(.05, .054, .0645), thumb=True, behind=.012):
     """Gloved fist closed on the steering rim. Returns (cages, palm_center, matrix)."""
     tangent = rim_tangent(phi, side)
     radial = rim_radial(phi, side)
@@ -492,7 +492,7 @@ def fist(grip, toward, phi, side=1.0, size=(.05, .047, .056), thumb=True, behind
     x, y, z = M[:, 0], M[:, 1], M[:, 2]
     cages = [blob(center, size, n=3, turn=M, bumps=[((0, 0, 1), .06, .7), ((0, -1, 0), .05, .7)])]
     knuckles = center + z * size[2] * .42 + WHEEL_NORMAL * .012 - y * size[1] * .12
-    cages.append(blob(knuckles, (size[0] * .98, size[1] * .62, size[2] * .55), n=2, turn=M))
+    cages.append(blob(knuckles, (size[0] * .98, size[1] * .62, size[2] * .55), n=3, turn=M))
     if thumb:
         tip = center + y * size[1] * .78 - x * side * size[0] * .25 + z * size[2] * .1
         cages.append(blob(tip, (size[0] * .42, size[1] * .34, size[2] * .62), n=2,

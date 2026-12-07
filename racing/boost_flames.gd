@@ -87,8 +87,12 @@ func drive(dt: float, boosting: bool) -> void:
 	var tier := clampf((TIER_TIME - _age) / TIER_BLEND, 0.0, 1.0) if _tier_tint.a > 0.0 else 0.0
 	var outer := OUTER.lerp(_tier_tint, tier)
 	var tail := TAIL.lerp(_tier_tint.darkened(0.35), tier)
-	# A blue tier cools the white-hot heart too.
-	var cool := tier if _tier_tint.b > _tier_tint.r else 0.0
+	# A blue tier cools the white-hot heart to blue-white; a pink one bleaches it white.
+	var cool := 0.0
+	if _tier_tint.b > _tier_tint.r:
+		cool = tier
+	elif _tier_tint.b > 0.5:
+		cool = tier * 0.5
 	var mouth_color := outer.srgb_to_linear()
 	var flash := 1.0 + 1.3 * maxf(0.0, 1.0 - _age / IGNITE_TIME)
 	_batch.visible_instance_count = _tips.size() * (TONGUES + 1)
