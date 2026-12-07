@@ -2141,6 +2141,13 @@ func _store_rig_rest() -> void:
 	_carry_arm_pose = Vector3.ZERO
 
 
+## The carry arm lifts only once the prop is in the hand. A new item rolls through the HUD reel first, and the
+## prop catches up with the inventory after the step, so the shown prop gates the pose rather than item_name.
+func _prop_in_hand() -> bool:
+	return (not item_name.is_empty() and not finished and not item_trailed and is_instance_valid(_held_item)
+		and _held_item.get_parent() == _carry_socket and _held_item.visible)
+
+
 func _animate_driver_arms(held: bool, steer: float, dt: float) -> void:
 	var response := 1.0 - exp(-dt * 15.0)
 	var trick_reach := sin(PI * _trick_pose / TRICK_DURATION) if _trick_pose > 0.0 else 0.0
@@ -2653,7 +2660,7 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 	var finish_head := _finish_head()
 	_helmet.transform = Transform3D(_helmet_rest.basis * Basis.from_euler(Vector3(finish_head.x,
 		_head_turn + head_shake + finish_head.y, head_roll + finish_head.z)), _helmet_rest.origin + Vector3.UP * head_bob)
-	_animate_driver_arms(not item_name.is_empty() and not finished and not item_trailed, steer, dt)
+	_animate_driver_arms(_prop_in_hand(), steer, dt)
 	_animate_dizzy(dt)
 	_steering_wheel.rotation.y = lerpf(_steering_wheel.rotation.y, steer * -0.62, minf(dt * 12.0, 1.0))
 	for pivot in _steering:

@@ -3,6 +3,7 @@ extends SceneTree
 
 const DriverRoster := preload("res://racing/driver_roster.gd")
 const Kart := preload("res://racing/kart.gd")
+const RaceHud := preload("res://ui/race_hud.gd")
 const COURSE := [Vector3.ZERO, Vector3(0, 0, 50), Vector3(50, 0, 50), Vector3(50, 0, 0)]
 
 
@@ -37,6 +38,15 @@ func _run() -> void:
 		kart.store_item("Turbo")
 		kart.animate_stopped(1.0)
 		Kart.update_item_visuals([kart])
+		kart.animate_stopped(1.0)
+		var rolling_arm := socket.get_parent_node_3d().transform * idle
+		if rolling_arm.distance_to(idle_arm) > 0.02:
+			push_error("%s must keep the carry arm down while the item reel rolls" % driver_name)
+			failures += 1
+		if is_instance_valid(kart._held_item):
+			kart._held_item._process(RaceHud.ItemRing.SPIN_TIME)
+		Kart.update_item_visuals([kart])
+		kart.animate_stopped(1.0)
 		var carry_arm := socket.get_parent_node_3d().transform * idle
 		if (carry_arm.x - idle_arm.x < 0.24 or carry_arm.y - idle_arm.y < 0.15
 				or kart._held_item.get_parent() != socket):
