@@ -2,11 +2,14 @@ extends Node3D
 ## Batched trackside dressing for the open-air courses. Lamp posts with
 ## banners, benches, bins and visitors, hedges and railings, market tents,
 ## kiosks and flags, and tree clusters and turf mounds fill the verges and the
-## middle distance. Every part is one instance in a MultiMesh batch per kind
-## and spatial cell, so a lap of props costs a few dozen draw calls, adds no
-## physics bodies and keeps clear of the barriers, buildings and set pieces.
+## middle distance. Walls that face the road carry bracket banners and
+## festoons, narrow passages get lantern strings and bridges get flags. Every
+## part is one instance in a MultiMesh batch per kind and spatial cell, so a
+## lap of props costs a few dozen draw calls, adds no physics bodies and keeps
+## clear of the barriers, buildings and set pieces.
 
 const CourseRoute := preload("res://map/course_route.gd")
+const ContextArchitecture := preload("res://map/context_architecture.gd")
 const InteriorRoutes := preload("res://map/interiors/interior_routes.gd")
 const DRESSING_SHADER := preload("res://map/dressing.gdshader")
 const BANNER_SHADER := preload("res://map/dressing_banner.gdshader")
@@ -34,6 +37,17 @@ const CLAIM_CELL := 8.0
 const CLAIM_REACH := 5.0
 const RESERVATION_CELL := 32.0
 const RESERVATION_REACH := 8.0
+# Anything that reaches over the road corridor stays this far above the road
+# so the chase camera and karts pass beneath it, with extra headroom where
+# rolling grades launch karts into the air.
+const OVERHEAD := 3.7
+const GRADE_LIFT := 0.8
+# Wall survey step and reach beyond the barrier, and the gaps between facade props.
+const WALL_STEP := 2.0
+const WALL_REACH := 8.0
+const BRACKET_GAP := 7.0
+const SPAN_GAP := 6.0
+const LANTERNS := ["#f2a541", "#e0533c"]
 
 const SKIN := ["#f1c7a5", "#d9a07a", "#b97850", "#8d5a3b", "#5f3b26", "#e8b896"]
 const OUTFITS := [
@@ -63,6 +77,7 @@ var _campus
 var _course := 0
 var _style := {}
 var _route := PackedVector3Array()
+var _widths := PackedFloat32Array()
 var _verge := PackedFloat32Array()
 var _dist := PackedFloat32Array()
 var _lap := 1.0
@@ -74,6 +89,7 @@ var _crossing := -1.0
 var _rooms: Array[Rect2] = []
 var _reserved: Dictionary[Vector2i, Array] = {}
 var _claims: Dictionary[Vector2i, Array] = {}
+var _windings: Dictionary[int, float] = {}
 var _batches: Dictionary[Vector3i, Array] = {}
 var _bounds: Dictionary[Vector3i, AABB] = {}
 var _counts: Dictionary[Vector3i, int] = {}
@@ -96,6 +112,7 @@ func build(campus, course: int, plot: Rect2, reservations: Array[Rect2], blocked
 	_course = course
 	_style = STYLES[course]
 	_route = campus.route
+	_widths = campus.route_widths
 	_verge = campus._verge_widths
 	_dist = CourseRoute.distances(_route)
 	_lap = _dist[_dist.size() - 1]
@@ -123,6 +140,7 @@ func build(campus, course: int, plot: Rect2, reservations: Array[Rect2], blocked
 			_claim(_plan(_centre_point(stand.x + along, stand.y, stand.z)), 2.8)
 	_prepare(bark, leaves, turf)
 	_lamps()
+	_facades()
 	_amenities()
 	_fences()
 	_mid_ground()
@@ -276,6 +294,389 @@ func _far_ground() -> void:
 			_tree_cluster(s, side, rng, Vector2(30.0, 48.0), 2, 1.2)
 			if slot % 2 == (0 if side > 0.0 else 1):
 				_tree_cluster(s + SLOT * 0.5, side, rng, Vector2(52.0, 74.0), 2, 1.2)
+
+
+# --- Facades -----------------------------------------------------------------
+
+func _facades() -> void:
+	# Walls that face the road carry bracket banners with festoons strung
+	# between neighbours, narrow passages get lantern strings across the road
+	# and bridging floors get pennants and banners on their fascias.
+	census["facades"] = {"brackets": 0, "festoons": 0, "lantern strings": 0, "bridge fascias": 0}
+	census["facade sites"] = []
+	var walls: Array[Array] = [_wall_survey(1.0), _wall_survey(-1.0)]
+	var spans := _lantern_spans(walls)
+	for side_walls in walls:
+		_brackets(side_walls, spans)
+	_bridge_flags()
+
+
+func _wall_survey(side: float) -> Array:
+	# The nearest wall straight out from the centre line every WALL_STEP, or an
+	# empty dictionary.
+	var hits := []
+	for k in floori(_lap / WALL_STEP):
+		var s := (k + 0.5) * WALL_STEP
+		hits.append(_wall_hit(s, side) if _wall_ok(s) else {})
+	return hits
+
+
+func _lantern_spans(walls: Array[Array]) -> PackedFloat32Array:
+	# Lantern strings cross the road where walls close in on both sides.
+	var spans := PackedFloat32Array()
+	var last := -INF
+	var right_walls: Array = walls[0]
+	var left_walls: Array = walls[1]
+	for k in right_walls.size():
+		var right: Dictionary = right_walls[k]
+		var left: Dictionary = left_walls[k]
+		if right.is_empty() or left.is_empty() or float(right.s) - last < SPAN_GAP:
+			continue
+		if not _span_anchor(right) or not _span_anchor(left):
+			continue
+		var road: float = right.road
+		var hang := minf(road + 5.9, minf(float(right.eave), float(left.eave)) - 0.4)
+		# The lowest lantern hangs 0.8 below the anchors.
+		if hang - 0.8 < road + OVERHEAD + (GRADE_LIFT if right.graded else 0.0):
+			continue
+		_lantern_string(left, right, hang)
+		spans.append(right.s)
+		last = right.s
+	return spans
+
+
+func _span_anchor(hit: Dictionary) -> bool:
+	return float(hit.facing) >= 0.85 and float(hit.margin) >= 0.6 \
+		and float(hit.lateral) - float(hit.width) <= 2.6 and not _near_bridge(hit.point, 3.5)
+
+
+func _brackets(walls: Array, spans: PackedFloat32Array) -> void:
+	var fields: Array = _style.fields
+	var trims: Array = _style.trims
+	var previous := {}
+	var count := 0
+	var k := 0
+	while k < walls.size():
+		var site := _bracket_site(walls[k], spans)
+		if site.is_empty():
+			k += 1
+			continue
+		_bracket(site, Color(fields[count % fields.size()]), Color(trims[count % trims.size()]), count * 0.83)
+		if not previous.is_empty() and _festoon_ok(previous, site, spans):
+			_festoon(previous, site)
+		previous = site
+		count += 1
+		k += ceili(BRACKET_GAP / WALL_STEP)
+
+
+func _bracket_site(hit: Dictionary, spans: PackedFloat32Array) -> Dictionary:
+	if hit.is_empty() or float(hit.facing) < 0.85 or float(hit.margin) < 1.4:
+		return {}
+	var point: Vector2 = hit.point
+	var normal: Vector2 = hit.normal
+	var blade := point + normal * 0.6
+	if _near_span(hit.s, spans) or _near_bridge(point, 1.5) or _at_entrance(hit):
+		return {}
+	if _claimed(blade, 0.9) or _reserved_at(blade, 0.6) \
+			or _campus._trees.has_root_near(Vector3(blade.x, 0.0, blade.y), 3.5):
+		return {}
+	var road: float = hit.road
+	var top := minf(road + 6.4, float(hit.eave) - 0.5)
+	# Brackets that reach over the road corridor clear the camera. Others only
+	# clear the heads of passers-by.
+	var overhang := float(hit.lateral) - 1.2 < float(hit.width) + 0.4
+	var lowest := road + (OVERHEAD if overhang else 2.6) + (GRADE_LIFT if hit.graded else 0.0)
+	var drop := minf(1.9, top - 0.1 - lowest)
+	if drop < 1.2:
+		return {}
+	var site := hit.duplicate()
+	site.top = top
+	site.drop = drop
+	return site
+
+
+func _near_span(s: float, spans: PackedFloat32Array) -> bool:
+	for span in spans:
+		if absf(fposmod(s - span + _lap * 0.5, _lap) - _lap * 0.5) < 1.6:
+			return true
+	return false
+
+
+func _festoon_ok(a: Dictionary, b: Dictionary, spans: PackedFloat32Array) -> bool:
+	# Festoons join neighbours on one flat face with no lantern string between.
+	var normal: Vector2 = a.normal
+	var offset: Vector2 = Vector2(b.point) - Vector2(a.point)
+	if int(a.building) != int(b.building) or normal.dot(b.normal) < 0.97 or absf(offset.dot(normal)) > 0.3:
+		return false
+	if offset.length() < 4.0 or offset.length() > 9.5:
+		return false
+	for span in spans:
+		if span > float(a.s) and span < float(b.s):
+			return false
+	return true
+
+
+func _bridge_flags() -> void:
+	# Pennants line each fascia the route passes under, and banners hang on the
+	# fascia that faces the karts on the way in.
+	for building: int in ContextArchitecture.SOFFITS:
+		var outline: PackedVector2Array = _campus._building_outlines[building]
+		for i in _route.size() - 1:
+			var p := _plan(_route[i])
+			var q := _plan(_route[i + 1])
+			for k in outline.size():
+				var a := outline[k]
+				var c := outline[(k + 1) % outline.size()]
+				var crossing: Variant = Geometry2D.segment_intersects_segment(p, q, a, c)
+				if crossing != null:
+					_fascia(building, a, c, i, crossing)
+
+
+func _fascia(building: int, a: Vector2, c: Vector2, i: int, crossing: Vector2) -> void:
+	var soffit: float = ContextArchitecture.SOFFITS[building]
+	var eave: float = ContextArchitecture.EAVES.get(building, soffit)
+	var along := a.direction_to(c)
+	var normal := Vector2(along.y, -along.x) * _winding(building)
+	var p := _plan(_route[i])
+	var q := _plan(_route[i + 1])
+	var travel := p.direction_to(q)
+	var t := p.distance_to(crossing) / maxf(p.distance_to(q), 0.001)
+	var s := lerpf(_dist[i], _dist[i + 1], t)
+	if not _wall_ok(s):
+		return
+	# Positions along the fascia, measured from the crossing, that lie within
+	# a metre and a half of the barriers.
+	var slant := maxf(absf(along.cross(travel)), 0.3)
+	var reach := (lerpf(_widths[i], _widths[i + 1], t) + 1.5) / slant
+	var first := maxf(-a.distance_to(crossing), -reach)
+	var last := minf(c.distance_to(crossing), reach)
+	var fields: Array = _style.fields
+	var trims: Array = _style.trims
+	var iron: Color = Color(_style.iron)
+	var flat := Vector3(along.x, 0.0, along.y)
+	var outward := Vector3(normal.x, 0.0, normal.y)
+	var origin := Vector3(crossing.x, 0.0, crossing.y)
+	var length := minf(0.48, soffit - 0.1 - (_road_top(s) + OVERHEAD + (GRADE_LIFT if _graded(s) else 0.0)))
+	_prop()
+	census.facades["bridge fascias"] += 1
+	if length >= 0.25 and last - first > 1.0:
+		var line := origin + outward * 0.15 + Vector3.UP * (soffit - 0.1)
+		_wire(line + flat * first, line + flat * last, 0.02, iron)
+		var pennant := Basis(flat, Vector3.UP, flat.cross(Vector3.UP)) * Basis(Vector3.BACK, PI) \
+			* Basis.from_scale(Vector3(0.36, length, 0.03))
+		var count := floori((last - first) / 0.45)
+		for n in count:
+			_emit(Kind.ROOF, Transform3D(pennant, line + flat * lerpf(first, last, (n + 0.5) / count)),
+				Color(fields[n % fields.size()]), Color(float(Finish.PAINT), 0.0, 0.0, 0.0))
+	if normal.dot(travel) > -0.5 or eave - soffit < 2.0:
+		return
+	# Flat banners stand off the entry fascia above the soffit. Their low
+	# instance alpha calms the flutter so they hang against the wall.
+	var banner := Basis(outward, Vector3.UP, outward.cross(Vector3.UP))
+	var centre := soffit + 0.95
+	for n in 3:
+		var offset := (n - 1) * 2.4 / slant
+		if offset < -a.distance_to(crossing) + 0.7 or offset > c.distance_to(crossing) - 0.7:
+			continue
+		var frame := Transform3D(banner, origin + flat * offset + outward * 0.32)
+		_cloth(frame, Vector3(0, centre, 0), Vector2(1.1, 1.5), Color(fields[n % fields.size()], 0.3),
+			Color(trims[n % trims.size()]), n * 1.7)
+		_part(Kind.FINE_BOX, frame, Vector3(0, centre + 0.78, 0), Vector3(0.04, 0.04, 1.24), iron, Finish.METAL)
+		for z: float in [-0.56, 0.56]:
+			_part(Kind.FINE_BOX, frame, Vector3(-0.16, centre + 0.78, z), Vector3(0.32, 0.04, 0.04), iron, Finish.METAL)
+
+
+func _bracket(site: Dictionary, field: Color, trim: Color, phase: float) -> void:
+	# A wall plate and braced arm with a banner blade standing out from the wall.
+	var wall := _wall_frame(site)
+	var top: float = site.top
+	var drop: float = site.drop
+	var iron: Color = Color(_style.iron)
+	_prop()
+	census.facades.brackets += 1
+	census["facade sites"].append(Vector4(site.s, site.side, site.building, drop))
+	_claim(_plan(wall * Vector3(0, 0, -0.6)), 0.7)
+	_part(Kind.BOX, wall, Vector3(0, top - 0.12, -0.07), Vector3(0.16, 0.52, 0.1), iron, Finish.METAL)
+	_part(Kind.FINE_BOX, wall, Vector3(0, top, -0.58), Vector3(0.05, 0.05, 1.04), iron, Finish.METAL)
+	_part(Kind.FINE_BOX, wall, Vector3(0, top - 0.17, -0.32), Vector3(0.04, 0.04, 0.66), iron, Finish.METAL, 0.0,
+		Basis(Vector3.RIGHT, atan2(0.34, 0.56)))
+	_part(Kind.FINE_BALL, wall, Vector3(0, top, -1.12), Vector3(0.1, 0.1, 0.1), Color(_style.brass), Finish.METAL)
+	_cloth(wall, Vector3(0, top - 0.1 - drop * 0.5, -0.6), Vector2(0.86, drop), field, trim, phase)
+
+
+func _festoon(a: Dictionary, b: Dictionary) -> void:
+	# A sagging string of bulbs between two bracket tips.
+	const SAG := 0.45
+	var start := _wall_frame(a) * Vector3(0, float(a.top), -1.1)
+	var end := _wall_frame(b) * Vector3(0, float(b.top), -1.1)
+	_prop()
+	census.facades.festoons += 1
+	_catenary(start, end, SAG, Color(_style.iron), 6)
+	var bulbs := maxi(2, roundi(start.distance_to(end) / 0.6))
+	for n in range(1, bulbs):
+		var t := float(n) / bulbs
+		var at := start.lerp(end, t) + Vector3.DOWN * (4.0 * SAG * t * (1.0 - t) + 0.07)
+		_emit(Kind.FINE_BALL, Transform3D(Basis.from_scale(Vector3.ONE * 0.11), at), Color(_style.lamp),
+			Color(float(Finish.PAINT), 1.2, 0.0, 0.0))
+
+
+func _lantern_string(left: Dictionary, right: Dictionary, hang: float) -> void:
+	const SAG := 0.3
+	var iron: Color = Color(_style.iron)
+	var metal := Color(float(Finish.METAL), 0.0, 0.0, 0.0)
+	var from: Vector2 = left.point
+	var to: Vector2 = right.point
+	var a := Vector3(from.x, hang, from.y)
+	var b := Vector3(to.x, hang, to.y)
+	_prop()
+	census.facades["lantern strings"] += 1
+	for anchor: Dictionary in [left, right]:
+		_part(Kind.BOX, _wall_frame(anchor), Vector3(0, hang, -0.04), Vector3(0.22, 0.22, 0.08), iron, Finish.METAL)
+		_claim(anchor.point, 0.8)
+	_catenary(a, b, SAG, iron, 8)
+	var count := maxi(3, roundi(a.distance_to(b) / 1.1))
+	for n in count:
+		var t := (n + 0.5) / count
+		var wire := a.lerp(b, t) + Vector3.DOWN * (4.0 * SAG * t * (1.0 - t))
+		var color := Color(_style.lamp) if n % 3 == 0 else Color(LANTERNS[n % 3 - 1])
+		_emit(Kind.FINE_BOX, Transform3D(Basis.from_scale(Vector3(0.02, 0.09, 0.02)), wire + Vector3.DOWN * 0.045), iron,
+			metal)
+		_emit(Kind.FINE_BOX, Transform3D(Basis.from_scale(Vector3(0.15, 0.05, 0.15)), wire + Vector3.DOWN * 0.1), iron,
+			metal)
+		# Lanterns cast no shadows, which would dot the road with dark blobs.
+		_emit(Kind.FINE_BALL, Transform3D(Basis.from_scale(Vector3(0.3, 0.38, 0.3)), wire + Vector3.DOWN * 0.3), color,
+			Color(float(Finish.PAINT), 1.3, 0.0, 0.0))
+
+
+func _catenary(a: Vector3, b: Vector3, sag: float, color: Color, segments: int) -> void:
+	var previous := a
+	for n in range(1, segments + 1):
+		var t := float(n) / segments
+		var point := a.lerp(b, t) + Vector3.DOWN * (4.0 * sag * t * (1.0 - t))
+		_wire(previous, point, 0.025, color)
+		previous = point
+
+
+func _wire(a: Vector3, b: Vector3, thickness: float, color: Color) -> void:
+	var axis := b - a
+	var length := axis.length()
+	if length < 0.01:
+		return
+	axis /= length
+	var side := axis.cross(Vector3.UP)
+	side = side.normalized() if side.length_squared() > 0.0001 else Vector3.RIGHT
+	_emit(Kind.FINE_BOX, Transform3D(Basis(side * thickness, axis.cross(side) * thickness, axis * length), (a + b) * 0.5),
+		color, Color(float(Finish.METAL), 0.0, 0.0, 0.0))
+
+
+func _wall_hit(s: float, side: float) -> Dictionary:
+	# The first building wall crossed straight out from the centre line within
+	# WALL_REACH of the barrier, or an empty dictionary. Bridging floors are
+	# dressed separately.
+	var at := _locate(s)
+	var i := int(at.x)
+	var j := (i + 1) % _route.size()
+	var centre := _route[i].lerp(_route[j], at.y)
+	var out3 := _flat(_route[j] - _route[i]).cross(Vector3.UP) * side
+	var origin := Vector2(centre.x, centre.z)
+	var out := Vector2(out3.x, out3.z)
+	var width := lerpf(_widths[i], _widths[j], at.y)
+	var tip := origin + out * (width + WALL_REACH)
+	var cell: float = _campus.CONTEXT_CELL
+	var seen := {}
+	var nearest := INF
+	var best := {}
+	var probes := ceili((width + WALL_REACH) / 6.0)
+	for n in probes + 1:
+		var probe := origin.lerp(tip, float(n) / probes)
+		var cell_key := Vector2i(floori(probe.x / cell), floori(probe.y / cell))
+		for building: int in _campus._building_cells.get(cell_key, PackedInt32Array()):
+			if seen.has(building) or ContextArchitecture.SOFFITS.has(building):
+				continue
+			seen[building] = true
+			var outline: PackedVector2Array = _campus._building_outlines[building]
+			for k in outline.size():
+				var a := outline[k]
+				var c := outline[(k + 1) % outline.size()]
+				var crossing: Variant = Geometry2D.segment_intersects_segment(origin, tip, a, c)
+				if crossing == null or origin.distance_to(crossing) >= nearest:
+					continue
+				nearest = origin.distance_to(crossing)
+				var along := a.direction_to(c)
+				var normal := Vector2(along.y, -along.x) * _winding(building)
+				best = {
+					"s": s, "side": side, "building": building, "point": crossing, "normal": normal,
+					"lateral": nearest, "width": width, "facing": normal.dot(-out),
+					"margin": minf(a.distance_to(crossing), c.distance_to(crossing)),
+				}
+	# Walls inside the corridor belong to buildings the route passes through.
+	if best.is_empty() or nearest < width - 0.6:
+		return {}
+	var layout: Array = _campus._layout["buildings"][best.building]
+	best.eave = float(ContextArchitecture.EAVES.get(best.building, layout[0]))
+	best.road = _road_top(s)
+	best.graded = _graded(s)
+	return best
+
+
+func _wall_frame(site: Dictionary) -> Transform3D:
+	# Origin on the wall at ground level with -Z pointing out of the wall.
+	var point: Vector2 = site.point
+	var normal: Vector2 = site.normal
+	return Transform3D(Basis.looking_at(Vector3(normal.x, 0.0, normal.y)), Vector3(point.x, 0.0, point.y))
+
+
+func _wall_ok(s: float) -> bool:
+	var i := int(_locate(s).x)
+	if _flight.x >= 0 and i >= _flight.x - 1 and i <= _flight.y + 1:
+		return false
+	if _trench.w > _trench.x and i >= _trench.x - 1 and i <= _trench.w + 1:
+		return false
+	return not _near_crossing(s)
+
+
+func _winding(building: int) -> float:
+	if not _windings.has(building):
+		_windings[building] = -1.0 if Geometry2D.is_polygon_clockwise(_campus._building_outlines[building]) else 1.0
+	return _windings[building]
+
+
+func _at_entrance(hit: Dictionary) -> bool:
+	var outline: PackedVector2Array = _campus._building_outlines[hit.building]
+	var point: Vector2 = hit.point
+	for door: Vector3 in ContextArchitecture.ENTRANCES.get(hit.building, []):
+		if point.distance_to((outline[int(door.x)] + outline[int(door.y)]) * 0.5) < door.z:
+			return true
+	return false
+
+
+func _near_bridge(point: Vector2, margin: float) -> bool:
+	for building: int in ContextArchitecture.SOFFITS:
+		if not _campus._building_bounds[building].grow(margin).has_point(point):
+			continue
+		var outline: PackedVector2Array = _campus._building_outlines[building]
+		if Geometry2D.is_point_in_polygon(point, outline):
+			return true
+		for k in outline.size():
+			var nearest := Geometry2D.get_closest_point_to_segment(point, outline[k], outline[(k + 1) % outline.size()])
+			if point.distance_to(nearest) < margin:
+				return true
+	return false
+
+
+func _road_top(s: float) -> float:
+	# The highest centre line point within six metres.
+	var top := -INF
+	for shift: float in [-6.0, 0.0, 6.0]:
+		top = maxf(top, _centre_point(s + shift, 1.0, 0.0).y)
+	return top
+
+
+func _graded(s: float) -> bool:
+	for shift: float in [-6.0, 0.0, 6.0]:
+		if _in_grade(int(_locate(s + shift).x)):
+			return true
+	return false
 
 
 # --- Props -------------------------------------------------------------------
@@ -847,19 +1248,31 @@ func _free(at: Vector3, radius: float, tree_margin := 0.9, paving := false) -> b
 	var plan := _plan(at)
 	if not _plot.grow(-radius).has_point(plan):
 		return false
-	for item: Vector3 in _claims.get(Vector2i(floori(plan.x / CLAIM_CELL), floori(plan.y / CLAIM_CELL)), []):
-		var gap := item.z + radius
-		if plan.distance_squared_to(Vector2(item.x, item.y)) < gap * gap:
-			return false
-	for room in _rooms:
-		if room.grow(radius).has_point(plan):
-			return false
-	for area: Rect2 in _reserved.get(Vector2i(floori(plan.x / RESERVATION_CELL), floori(plan.y / RESERVATION_CELL)), []):
-		if area.grow(radius).has_point(plan):
-			return false
+	if _claimed(plan, radius) or _reserved_at(plan, radius):
+		return false
 	if not _campus._landscape_clear(at, radius) or not _campus._context_clear(plan, radius, not paving):
 		return false
 	return not _campus._trees.has_root_near(at, radius + tree_margin)
+
+
+## True when a circle of `radius` overlaps a claimed prop.
+func _claimed(plan: Vector2, radius: float) -> bool:
+	for item: Vector3 in _claims.get(Vector2i(floori(plan.x / CLAIM_CELL), floori(plan.y / CLAIM_CELL)), []):
+		var gap := item.z + radius
+		if plan.distance_squared_to(Vector2(item.x, item.y)) < gap * gap:
+			return true
+	return false
+
+
+## True when a circle of `radius` overlaps an indoor room or a set piece.
+func _reserved_at(plan: Vector2, radius: float) -> bool:
+	for room in _rooms:
+		if room.grow(radius).has_point(plan):
+			return true
+	for area: Rect2 in _reserved.get(Vector2i(floori(plan.x / RESERVATION_CELL), floori(plan.y / RESERVATION_CELL)), []):
+		if area.grow(radius).has_point(plan):
+			return true
+	return false
 
 
 func _claim(plan: Vector2, radius: float) -> void:

@@ -57,6 +57,12 @@ func run() -> void:
 		game._update_start_lights()
 		check(game.campus.start_light_stage == 1, "The countdown lights the first red column")
 		check_start_lights(game.campus)
+		check_dressing_clearance(game.campus, game.campus.titles[course])
+		if course == 0:
+			var facades: Dictionary = game.campus.dressing.census.get("facades", {})
+			check(facades.get("brackets", 0) >= 8 and facades.get("festoons", 0) >= 1
+				and facades.get("lantern strings", 0) >= 1 and facades.get("bridge fascias", 0) >= 1,
+				"Bell Tower Circuit dresses its facades and skywalk: %s" % facades)
 		await process_frame
 	game.start_battle(0, 1)
 	check_course(game, game.battle.arena.route, game.battle.arena.route_widths, game.battle.arena.course_devices)
@@ -132,6 +138,118 @@ func check_start_lights(campus: Node3D) -> void:
 			wanted.append("green" if stage == 4 else ("red" if column < stage else "dark"))
 		check(shown == wanted and campus.start_light_stage == stage, "Start light stage %d shows %s" % [stage, wanted])
 	campus.set_start_lights(0)
+
+
+func check_dressing_clearance(campus: Node3D, course_name: String) -> void:
+	# Trackside dressing has no collision. Whatever reaches inside the camera
+	# boundary has to hang clear of the chase camera above the road.
+	var dressing: Node3D = campus.dressing
+	if dressing == null:
+		return
+	var route: PackedVector3Array = campus.route
+	var widths: PackedFloat32Array = campus.route_widths
+	var clearance := 3.6 * CourseRoute.WORLD_SCALE
+	var cells := corridor_cells(route, widths)
+	var space := campus.get_world_3d().direct_space_state
+	var lowest := INF
+	var where := ""
+	var overhead := 0
+	for batch in dressing.get_children():
+		if not batch is MultiMeshInstance3D:
+			continue
+		var multimesh: MultiMesh = batch.multimesh
+		var bounds := multimesh.mesh.get_aabb()
+		# Read the buffer itself: headless servers answer instance queries with identities.
+		var data := multimesh.buffer
+		var stride := 12 + (4 if multimesh.use_colors else 0) + (4 if multimesh.use_custom_data else 0)
+		for n in mini(multimesh.instance_count, data.size() / stride):
+			var base := n * stride
+			var xform: Transform3D = batch.global_transform * Transform3D(Vector3(data[base], data[base + 4], data[base + 8]),
+				Vector3(data[base + 1], data[base + 5], data[base + 9]), Vector3(data[base + 2], data[base + 6], data[base + 10]),
+				Vector3(data[base + 3], data[base + 7], data[base + 11]))
+			var segments := corridor_segments(cells, route, widths, xform * bounds)
+			if segments.is_empty():
+				continue
+			var steps := Vector3i(
+				clampi(ceili((xform.basis.x * bounds.size.x).length() / 0.5), 1, 16),
+				clampi(ceili((xform.basis.y * bounds.size.y).length() / 0.5), 1, 16),
+				clampi(ceili((xform.basis.z * bounds.size.z).length() / 0.5), 1, 16))
+			var inside := false
+			for x in steps.x + 1:
+				for y in steps.y + 1:
+					for z in steps.z + 1:
+						var unit := Vector3(float(x) / steps.x, float(y) / steps.y, float(z) / steps.z)
+						var point := xform * (bounds.position + bounds.size * unit)
+						var road := corridor_road(route, widths, segments, point)
+						if is_nan(road) or point.y < road - 1.0:
+							continue
+						inside = true
+						if point.y - road > clearance + 1.5:
+							continue
+						# Measure from the asphalt under the point, which follows banks.
+						var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(point, point + Vector3.DOWN * 6.0, 1))
+						if hit.has("position") and absf(hit.position.y - road) < 1.5:
+							road = hit.position.y
+						if point.y - road < lowest:
+							lowest = point.y - road
+							where = "%s near %s" % [batch.name, point.snapped(Vector3.ONE * 0.1)]
+			if inside:
+				overhead += 1
+	check(lowest >= clearance, "Trackside dressing on %s clears the chase camera over the road (%d parts reach in, lowest %.2f m %s)"
+		% [course_name, overhead, lowest, where])
+
+
+func corridor_cells(route: PackedVector3Array, widths: PackedFloat32Array) -> Dictionary:
+	# Route segment indices filed by the 8 m plan cells their road corridor touches.
+	var cells := {}
+	for i in route.size():
+		var j := (i + 1) % route.size()
+		var box := Rect2(Vector2(route[i].x, route[i].z), Vector2.ZERO).expand(Vector2(route[j].x, route[j].z)) \
+			.grow(maxf(widths[i], widths[j]) + 1.0)
+		for x in range(floori(box.position.x / 8.0), floori(box.end.x / 8.0) + 1):
+			for y in range(floori(box.position.y / 8.0), floori(box.end.y / 8.0) + 1):
+				var key := Vector2i(x, y)
+				if not cells.has(key):
+					cells[key] = []
+				cells[key].append(i)
+	return cells
+
+
+func corridor_segments(cells: Dictionary, route: PackedVector3Array, widths: PackedFloat32Array, box: AABB) -> Array[int]:
+	# Segments whose corridor may reach the plan footprint of a box.
+	var found: Array[int] = []
+	var rect := Rect2(box.position.x, box.position.z, box.size.x, box.size.z)
+	var centre := rect.get_center()
+	var radius := rect.size.length() * 0.5
+	for x in range(floori(rect.position.x / 8.0), floori(rect.end.x / 8.0) + 1):
+		for y in range(floori(rect.position.y / 8.0), floori(rect.end.y / 8.0) + 1):
+			for i: int in cells.get(Vector2i(x, y), []):
+				if found.has(i):
+					continue
+				var j := (i + 1) % route.size()
+				var near := Geometry2D.get_closest_point_to_segment(centre, Vector2(route[i].x, route[i].z),
+					Vector2(route[j].x, route[j].z))
+				if centre.distance_to(near) - radius < maxf(widths[i], widths[j]):
+					found.append(i)
+	return found
+
+
+func corridor_road(route: PackedVector3Array, widths: PackedFloat32Array, segments: Array[int], point: Vector3) -> float:
+	# Centre line height beside a point inside the road corridor, or NAN outside it.
+	var plan := Vector2(point.x, point.z)
+	var best := INF
+	var road := NAN
+	for i in segments:
+		var j := (i + 1) % route.size()
+		var a := Vector2(route[i].x, route[i].z)
+		var b := Vector2(route[j].x, route[j].z)
+		var near := Geometry2D.get_closest_point_to_segment(plan, a, b)
+		var t := a.distance_to(near) / maxf(a.distance_to(b), 0.001)
+		var lateral := plan.distance_to(near)
+		if lateral < lerpf(widths[i], widths[j], t) and lateral < best:
+			best = lateral
+			road = lerpf(route[i].y, route[j].y, t)
+	return road
 
 
 func lamp_finish(lamp: MeshInstance3D) -> String:
