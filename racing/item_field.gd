@@ -89,6 +89,9 @@ const SPIN_SHADER := preload("res://racing/item_spin.gdshader")
 ## Ribbons trace at most this many points of a projectile's recent path.
 const RIBBON_POINTS := 32
 const TRAIL_SHADER := preload("res://racing/item_trail.gdshader")
+## A lightning bolt's ribbons, and how long a strike lasts.
+const BOLT_SHADER := preload("res://racing/item_bolt.gdshader")
+const BOLT_TIME := 0.35
 const IMPACT_TINTS := [
 	Color("#ffac63"), Color("#82db9f"), Color("#ff8575"), Color("#85bdff"),
 	Color("#ffdc72"), Color("#ffd27d"), Color("#8af3e2"), Color("#c5a8ff"),
@@ -553,6 +556,8 @@ func _shatter(visual: EffectVisual) -> void:
 	set_process(true)
 
 
+## A bolt strikes from high above: a jagged ribbon with three forks, white-hot inside a broad yellow glow, under a
+## flash of warm light over the road around the kart. It crackles and is gone within BOLT_TIME.
 func show_lightning(point: Vector3) -> void:
 	if not _valid_point(point) or not is_inside_tree():
 		return
@@ -563,45 +568,79 @@ func show_lightning(point: Vector3) -> void:
 	var strike := Node3D.new()
 	_lightning.add_child(strike)
 	strike.global_position = point
-	var core := _signal_material(Color("#fff9de"))
-	var edge := _signal_material(Color("#82a9ff85"))
-	edge.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	var segment := CylinderMesh.new()
-	segment.height = 1.0
-	segment.radial_segments = 5
-	segment.rings = 0
-	var base := Vector3.UP * 0.45
-	var seed := fposmod(point.x * 2.9 + point.z * 1.7, TAU)
-	for i in range(1, 9):
-		var height := float(i) * 1.4
-		var angle := seed + i * 2.4
-		var tip := Vector3(cos(angle) * (0.48 + i * 0.08), height, sin(angle) * (0.48 + i * 0.08))
-		_bolt_segment(strike, segment, core, base, tip, 0.095)
-		_bolt_segment(strike, segment, edge, base, tip, 0.14)
-		if i == 3 or i == 6:
-			var fork := base + Vector3(cos(angle), -0.85, sin(angle)) * 1.6
-			_bolt_segment(strike, segment, core, tip, fork, 0.055)
-		base = tip
+	var twist := fposmod(point.x * 2.9 + point.z * 1.7, TAU)
+	# The path climbs in ever longer steps to about 31 m, so even a distant strike comes from off the screen.
+	var path := PackedVector3Array([Vector3.UP * 0.45])
+	for i in range(1, 13):
+		var angle := twist + i * 2.4
+		var swing := 0.48 + i * 0.1
+		path.append(Vector3(cos(angle) * swing, i * 1.4 + i * i * 0.1, sin(angle) * swing))
+	var mesh := ImmediateMesh.new()
+	_bolt_strip(mesh, _jag(path, twist, 0.2), 1.0, 1.0, 1.0)
+	for i: int in [3, 6, 9]:
+		var angle := twist + i * 2.4
+		var out := Vector3(cos(angle), 0.0, sin(angle))
+		var reach := 0.7 + i * 0.1
+		var fork := PackedVector3Array([path[i], path[i] + (out * 0.8 + Vector3.DOWN * 0.5) * reach,
+			path[i] + (out * 1.7 + Vector3.DOWN * 1.5) * reach])
+		_bolt_strip(mesh, _jag(fork, twist + i, 0.12), 0.5, 0.15, 0.85)
+	var bolt := MeshInstance3D.new()
+	bolt.name = "Bolt"
+	bolt.mesh = mesh
+	var material := ShaderMaterial.new()
+	material.shader = BOLT_SHADER
+	bolt.material_override = material
+	bolt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# The ribbons widen out from their paths to face the camera.
+	bolt.extra_cull_margin = 1.0
+	strike.add_child(bolt)
 	var glow := OmniLight3D.new()
 	glow.position.y = 1.7
-	glow.light_color = Color("#a6c3ff")
-	glow.light_energy = 2.0
-	glow.omni_range = 6.0
+	glow.light_color = Color("#fff0c2")
+	glow.light_energy = 8.0
+	glow.omni_range = 12.0
 	strike.add_child(glow)
 	var flash := strike.create_tween().set_pause_mode(Tween.TWEEN_PAUSE_STOP)
-	flash.tween_property(glow, "light_energy", 0.0, 0.22)
-	flash.parallel().tween_property(core, "albedo_color", Color("#808db8"), 0.17)
-	flash.parallel().tween_property(edge, "albedo_color", Color("#334c8200"), 0.17)
+	flash.tween_property(glow, "light_energy", 0.0, BOLT_TIME)
+	# A new ShaderMaterial has no shader_parameter/ properties to tween until one is set, so step it directly.
+	flash.parallel().tween_method(func(life: float) -> void: material.set_shader_parameter("life", life),
+			1.0, 0.0, BOLT_TIME)
 	flash.tween_callback(strike.queue_free)
-	show_impact(point, Kind.LEADER_SEEKER)
+	# The plain burst's gold and white shards match the bolt.
+	show_impact(point)
 
 
-static func _bolt_segment(parent: Node3D, mesh: CylinderMesh, material: Material,
-		from: Vector3, to: Vector3, radius: float) -> void:
-	var part := _part(parent, (from + to) * 0.5, mesh, material)
-	var along := (to - from).normalized()
-	var across := along.cross(Vector3.FORWARD).normalized()
-	part.basis = Basis(across * radius, to - from + along * radius, across.cross(along) * radius)
+## Breaks each step of a bolt's path into three with small kinks, the same ones for the same twist.
+static func _jag(path: PackedVector3Array, twist: float, kink: float) -> PackedVector3Array:
+	var points := PackedVector3Array()
+	for i in path.size() - 1:
+		points.append(path[i])
+		# Longer steps kink further, so the bolt looks as jagged high up as it does near the kart.
+		var reach := kink * path[i].distance_to(path[i + 1]) / 1.4
+		for k in range(1, 3):
+			var phase := twist * 3.7 + i * 2.3 + k * 1.9
+			points.append(path[i].lerp(path[i + 1], k / 3.0)
+				+ Vector3(sin(phase), cos(phase * 1.3) * 0.4, cos(phase)) * reach)
+	points.append(path[path.size() - 1])
+	return points
+
+
+## One ribbon of a bolt for item_bolt.gdshader, `size` metres wide at its root narrowing to `tip` at its end. The
+## path's own corners, every third point after _jag, stay put as the bolt crackles and only the kinks between them
+## jump, so forks stay joined to the bolt and the bolt to the kart.
+static func _bolt_strip(mesh: ImmediateMesh, points: PackedVector3Array, size: float, tip: float,
+		shine: float) -> void:
+	var count := points.size()
+	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	for i in count:
+		var along := (points[mini(i + 1, count - 1)] - points[maxi(i - 1, 0)]).normalized()
+		var u := float(i) / float(count - 1)
+		for edge in 2:
+			mesh.surface_set_color(Color(lerpf(size, tip, u), shine, 0.0 if i % 3 == 0 else 1.0))
+			mesh.surface_set_normal(along)
+			mesh.surface_set_uv(Vector2(u, float(edge)))
+			mesh.surface_add_vertex(points[i])
+	mesh.surface_end()
 
 
 func clear_hazards(at: Vector3, radius: float, sweep_id: int) -> void:

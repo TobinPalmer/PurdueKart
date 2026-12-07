@@ -17,9 +17,11 @@ const BOX_BEVEL := 0.07
 const BEVEL_STEPS := 3
 ## Height of a box's centre above the road.
 const BOX_HEIGHT := 1.0
-const SPIN_RATE := 1.2
+## The spin (about 92 degrees a second) and the bob are big enough to read from the chase camera. At the bottom of
+## the bob the box's lowest edge still clears the road by about 0.2 m.
+const SPIN_RATE := 1.6
 const TILT := 0.349066
-const BOB_HEIGHT := 0.08
+const BOB_HEIGHT := 0.15
 const BOB_RATE := 2.0
 const ROW_GAP := 1.75
 ## Karts collect items within this share of the road's half-width (kart.gd _follow_surface).
@@ -34,7 +36,8 @@ const MAX_STEP := 8.0
 const POP_TIME := 0.1
 const REGROW_DELAY := 1.5
 const REGROW_TIME := 0.35
-const SHARDS := 10
+## Many small shards, so a break reads as glitter rather than paper.
+const SHARDS := 18
 const SHARD_LIFETIME := 0.65
 const SHARD_GRAVITY := 14.0
 const MAX_BURSTS := 12
@@ -278,7 +281,7 @@ func _burst(center: Vector3, velocity: Vector3) -> void:
 		_shard_velocity[i] = out * _rng.randf_range(3.0, 6.0) + carry
 		_shard_axis[i] = Vector3(_rng.randf_range(-1.0, 1.0), 1.0, _rng.randf_range(-1.0, 1.0)).normalized()
 		_shard_spin[i] = _rng.randf_range(8.0, 16.0) * (1.0 if k % 2 == 0 else -1.0)
-		_shard_size[i] = _rng.randf_range(0.8, 1.35)
+		_shard_size[i] = _rng.randf_range(0.48, 0.81)
 		_shard_life[i] = SHARD_LIFETIME * _rng.randf_range(0.8, 1.2)
 		if _shard_age[i] < 0.0:
 			_live_shards += 1
