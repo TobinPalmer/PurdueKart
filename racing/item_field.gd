@@ -72,6 +72,22 @@ const TRAP_BASE := 0.335
 const TRAP_SETTLE_TIME := 0.12
 ## A bomb glows red for this long before it blows.
 const BLAST_WARNING := 0.3
+## A fireball bounces along in hops this long and this high above its resting height, which puts it on the road.
+## Only the ball hops. Its shot, shadow and hits stay where they were.
+const FIREBALL_HOP_TIME := 0.35
+const FIREBALL_HOP_HEIGHT := 0.7
+const FIREBALL_REST := 0.3
+## Flame puffs trail a fireball this far apart. Each one follows the ball's hops as late as the shot takes to
+## cover its distance.
+const FLAME_PUFFS := 6
+const FLAME_SPACING := 0.24
+const FLAME_SHADER := preload("res://racing/item_flame.gdshader")
+## A thrown disc turns this many times a second inside its spin blur.
+const DISC_SPIN := 12.0
+const SPIN_SHADER := preload("res://racing/item_spin.gdshader")
+## Ribbons trace at most this many points of a projectile's recent path.
+const RIBBON_POINTS := 32
+const TRAIL_SHADER := preload("res://racing/item_trail.gdshader")
 const IMPACT_TINTS := [
 	Color("#ffac63"), Color("#82db9f"), Color("#ff8575"), Color("#85bdff"),
 	Color("#ffdc72"), Color("#ffd27d"), Color("#8af3e2"), Color("#c5a8ff"),
@@ -139,6 +155,14 @@ class EffectVisual extends Node3D:
 	var footprint: Node3D
 	var trim: Node3D
 	var shadow: VisualInstance3D
+	var shadow_size := Vector3.ONE
+	var flame: Node3D
+	var light: OmniLight3D
+	var ribbon: MeshInstance3D
+	var ribbon_anchor: Vector3
+	var ribbon_time: float
+	var ribbon_points := PackedVector3Array()
+	var ribbon_ages := PackedFloat32Array()
 	var target_position: Vector3
 	var target_yaw: float
 	var target_age: float
@@ -175,6 +199,9 @@ var _lightning: Node3D
 var _explosions: Node3D
 var _last_presentation_rows := PackedVector4Array()
 var _retired_visuals: Array[int] = []
+static var _effect_materials: Dictionary[StringName, Material] = {}
+static var _puff_quad: QuadMesh
+static var _blur_plane: PlaneMesh
 
 
 func _init(presentation_only: bool = false) -> void:
@@ -512,7 +539,7 @@ func _shatter(visual: EffectVisual) -> void:
 		_shatters.pop_front()
 	var shatter := ImpactFlash.new()
 	var fireball := visual.kind == Kind.STRAIGHT
-	shatter.point = point + Vector3.UP * (0.44 if fireball else 0.4)
+	shatter.point = point + Vector3.UP * (visual.body.position.y if fireball else 0.4)
 	shatter.tint = Color("#ffb45a") if fireball else Color("#dcd6cc")
 	# A fireball only puffs out.
 	shatter.shards = [] if fireball else SHARD_TINTS[visual.kind]
@@ -1141,6 +1168,8 @@ func _sync_visuals(rows: PackedVector4Array) -> void:
 			visual.global_position = visual.target_position
 			visual.rotation.y = visual.target_yaw
 			visual.age = visual.target_age
+			if visual.ribbon != null:
+				_reset_ribbon(visual)
 		visual.warning_active = warning_active
 		if visual.warning != null:
 			visual.warning.visible = warning_active
@@ -1158,6 +1187,8 @@ func _process(delta: float) -> void:
 		visual.rotation.y = lerp_angle(visual.rotation.y, visual.target_yaw, blend)
 		visual.age = move_toward(visual.age, visual.target_age, delta * 1.4)
 		_animate_visual(visual)
+		if visual.ribbon != null:
+			_trace_ribbon(visual, delta)
 	_update_impacts(delta)
 	if _visuals.is_empty() and _impacts.is_empty() and _shatters.is_empty():
 		set_process(false)
@@ -1176,9 +1207,24 @@ func _animate_visual(visual: EffectVisual) -> void:
 			fleck.scale = Vector3.ONE * (0.85 + blink * 0.15)
 	match visual.kind:
 		Kind.STRAIGHT:
+			var hop := _fireball_hop(age)
+			body.position.y = FIREBALL_REST + hop
 			body.rotation.z = age * TAU * 2.4
 			var flicker := sin(age * TAU * 8.0) * 0.13
 			body.scale = Vector3(1.0 - flicker * 0.6, 1.0 - flicker * 0.6, 1.0 + flicker)
+			visual.light.position.y = body.position.y
+			visual.light.light_energy = 1.5 + 0.25 * sin(age * TAU * 11.0) + 0.15 * sin(age * TAU * 17.0)
+			# The shadow stays on the road and shrinks as the ball rises.
+			var spread := lerpf(1.0, 0.7, hop / FIREBALL_HOP_HEIGHT)
+			visual.shadow.scale = visual.shadow_size * Vector3(spread, 1.0, spread)
+			# The trail opens out behind the hand.
+			var stretch := smoothstep(0.0, 0.12, age)
+			for i in visual.flame.get_child_count():
+				var puff := visual.flame.get_child(i) as Node3D
+				var behind := (float(i) + 0.6) * FLAME_SPACING
+				var earlier := maxf(age - behind / SHOT_SPEEDS[Kind.STRAIGHT], 0.0)
+				puff.position = Vector3(sin(age * 31.0 + float(i) * 1.7) * 0.03 * float(i + 1),
+					FIREBALL_REST + _fireball_hop(earlier), -0.1 - behind * stretch)
 		Kind.RICOCHET:
 			body.rotation.y = age * TAU * 7.0
 			body.position.y = sin(age * TAU * 5.0) * 0.055
@@ -1230,9 +1276,68 @@ func _animate_visual(visual: EffectVisual) -> void:
 			var echo := lerpf(0.24, 1.0, age / LIFETIMES[Kind.RADIUS_SWEEP])
 			visual.accent.scale = Vector3(echo, 0.6, echo)
 		Kind.RETURN_DISC:
-			body.rotation.y = age * TAU * 5.0
-			body.rotation.x = 0.26 + sin(age * TAU * 3.0) * 0.10
-			body.rotation.z = sin(age * TAU * 3.0) * 0.24
+			# The disc turns in its own tilted plane. The blur keeps the tilt but not the turn, so it never strobes.
+			var spin := age * TAU * DISC_SPIN
+			var wobble := sin(age * TAU * 3.0)
+			body.basis = Basis.from_euler(Vector3(0.26 + wobble * 0.10, 0.0, wobble * 0.24)) * Basis(Vector3.UP, spin)
+			visual.accent.rotation.y = -spin
+
+
+## The height of a fireball's hop above its resting height. It leaves the hand at the top of a hop.
+static func _fireball_hop(age: float) -> float:
+	var along := fposmod(age / FIREBALL_HOP_TIME + 0.5, 1.0)
+	return FIREBALL_HOP_HEIGHT * 4.0 * along * (1.0 - along)
+
+
+## Adds the projectile's position this frame to its ribbon and drops the points that have aged out.
+func _trace_ribbon(visual: EffectVisual, delta: float) -> void:
+	if not visual.body.visible:
+		_reset_ribbon(visual)
+		return
+	var points := visual.ribbon_points
+	var ages := visual.ribbon_ages
+	for i in ages.size():
+		ages[i] += delta
+	var head := visual.global_transform * visual.ribbon_anchor
+	if points.is_empty() or points[0].distance_squared_to(head) > 0.0004:
+		points.insert(0, head)
+		ages.insert(0, 0.0)
+	else:
+		points[0] = head
+		ages[0] = 0.0
+	# One point past the end lets the faded tail slide out instead of popping.
+	var count := mini(points.size(), RIBBON_POINTS)
+	while count > 2 and ages[count - 2] >= visual.ribbon_time:
+		count -= 1
+	points.resize(count)
+	ages.resize(count)
+	visual.ribbon_points = points
+	visual.ribbon_ages = ages
+	var mesh := visual.ribbon.mesh as ImmediateMesh
+	mesh.clear_surfaces()
+	if count < 2:
+		return
+	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	var along := Vector3.ZERO
+	for i in count:
+		# Each point faces along the step it came from. A disc doubles back on itself where it turns for
+		# home, so the direction keeps its sense there and the ribbon folds over instead of twisting.
+		var step: Vector3 = points[i - 1] - points[i] if i > 0 else points[0] - points[1]
+		if step.length_squared() > 0.000001:
+			var facing := step.normalized()
+			along = -facing if facing.dot(along) < 0.0 else facing
+		var fade := minf(ages[i] / visual.ribbon_time, 1.0)
+		for edge in 2:
+			mesh.surface_set_normal(along)
+			mesh.surface_set_uv(Vector2(fade, float(edge)))
+			mesh.surface_add_vertex(points[i])
+	mesh.surface_end()
+
+
+static func _reset_ribbon(visual: EffectVisual) -> void:
+	visual.ribbon_points = PackedVector3Array()
+	visual.ribbon_ages = PackedFloat32Array()
+	(visual.ribbon.mesh as ImmediateMesh).clear_surfaces()
 
 
 ## Hits and break-ups share the sprite and shard batches. Only a hit throws spark streaks.
@@ -1379,10 +1484,11 @@ func _build_visual(kind: int) -> EffectVisual:
 	match kind:
 		Kind.STRAIGHT:
 			# The ball spins about its own center, so it never rolls through the road.
-			body.position.y = 0.44
+			body.position.y = FIREBALL_REST + FIREBALL_HOP_HEIGHT
 			ItemModel.mount(body, ItemModel.Role.RAPID_FIRE, Vector3.ZERO, 1.05, true)
-			_add_wake(visual, Color("#ff9951"), 0.44)
+			_add_flame(visual)
 			visual.shadow = ItemModel.mount_ground_shadow(visual, 0.5, 0.45)
+			visual.shadow_size = visual.shadow.scale
 		Kind.RICOCHET:
 			ItemModel.mount(body, ItemModel.Role.RICOCHET, Vector3(0, 0.39, 0), 1.12)
 			_add_wake(visual, Color("#a8dd94"), 0.30)
@@ -1393,6 +1499,9 @@ func _build_visual(kind: int) -> EffectVisual:
 			visual.shadow = ItemModel.mount_ground_shadow(visual, 0.9, 0.85)
 		Kind.LEADER_SEEKER:
 			ItemModel.mount(body, ItemModel.Role.LEADER_SEEKER, Vector3(0, 0.55, 0), 1.38)
+			_add_ribbon(visual, Vector3(0, 0.55, 0), 0.22, _effect_material(&"leader_ribbon", TRAIL_SHADER, {
+				&"color": Color("#2f6dff"), &"core": Color("#e6f0ff"), &"width": 1.1, &"energy": 1.2,
+				&"opacity": 0.85, &"glow": 0.7}))
 			var red := _signal_material(Color("#ff594a"))
 			var warning := Node3D.new()
 			warning.name = "Warning"
@@ -1434,8 +1543,74 @@ func _build_visual(kind: int) -> EffectVisual:
 				_box(visual.trim, Vector3(side * 0.94, 0.15, 0), Vector3(0.12, 0.16, 0.17), turquoise)
 		Kind.RETURN_DISC:
 			ItemModel.mount(body, ItemModel.Role.RETURN_THROW, Vector3(0, 0.60, 0), 1.05, true)
+			if _blur_plane == null:
+				_blur_plane = PlaneMesh.new()
+			# The blur reaches the white tips of the arms.
+			visual.accent = _part(body, Vector3(0, 0.60, 0), _blur_plane, _effect_material(&"disc_blur", SPIN_SHADER, {}))
+			visual.accent.scale = Vector3.ONE * 0.56
+			(visual.accent as MeshInstance3D).layers = ItemModel.PROP_LAYER
+			_add_ribbon(visual, Vector3(0, 0.60, 0), 0.12, _effect_material(&"disc_ribbon", TRAIL_SHADER, {
+				&"color": Color("#d6e6ff"), &"core": Color.WHITE, &"width": 0.75, &"opacity": 0.6, &"glow": 0.5,
+				&"streaks": true}))
 			visual.shadow = ItemModel.mount_ground_shadow(visual, 0.75, 0.38)
 	return visual
+
+
+## Flame puffs trail the fireball, cooling from a white-hot head to a red tail, and its fire lights the road.
+static func _add_flame(visual: EffectVisual) -> void:
+	var flame := Node3D.new()
+	flame.name = "Flame"
+	visual.add_child(flame)
+	visual.flame = flame
+	if _puff_quad == null:
+		_puff_quad = QuadMesh.new()
+	for i in FLAME_PUFFS:
+		var cooling := float(i) / float(FLAME_PUFFS - 1)
+		var material := _effect_material(StringName("flame_%d" % i), FLAME_SHADER, {
+			&"heat": lerpf(1.0, 0.4, cooling), &"phase": fposmod(float(i) * 0.37, 1.0)})
+		var puff := _part(flame, Vector3(0, FIREBALL_REST + FIREBALL_HOP_HEIGHT, -(float(i) + 0.6) * FLAME_SPACING),
+			_puff_quad, material)
+		puff.scale = Vector3.ONE * lerpf(0.9, 0.42, cooling)
+		puff.extra_cull_margin = 1.0
+		puff.layers = ItemModel.PROP_LAYER
+	var light := OmniLight3D.new()
+	light.name = "Glow"
+	light.light_color = Color("#ff7a2a")
+	light.light_energy = 1.5
+	light.omni_range = 3.0
+	light.light_bake_mode = Light3D.BAKE_DISABLED
+	light.distance_fade_enabled = true
+	light.distance_fade_begin = 40.0
+	light.distance_fade_length = 10.0
+	visual.add_child(light)
+	visual.light = light
+
+
+## A camera-facing ribbon through the last `time` seconds of the projectile's path, drawn in world space.
+static func _add_ribbon(visual: EffectVisual, anchor: Vector3, time: float, material: Material) -> void:
+	var ribbon := MeshInstance3D.new()
+	ribbon.name = "Ribbon"
+	ribbon.top_level = true
+	ribbon.mesh = ImmediateMesh.new()
+	ribbon.material_override = material
+	ribbon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ribbon.extra_cull_margin = 1.0
+	ribbon.layers = ItemModel.PROP_LAYER
+	visual.add_child(ribbon)
+	visual.ribbon = ribbon
+	visual.ribbon_anchor = anchor
+	visual.ribbon_time = time
+
+
+## Effect materials are shared by every projectile of a kind. Keys name their shader and settings.
+static func _effect_material(key: StringName, shader: Shader, parameters: Dictionary) -> Material:
+	if not _effect_materials.has(key):
+		var material := ShaderMaterial.new()
+		material.shader = shader
+		for parameter: StringName in parameters:
+			material.set_shader_parameter(parameter, parameters[parameter])
+		_effect_materials[key] = material
+	return _effect_materials[key]
 
 
 static func _add_wake(visual: EffectVisual, tint: Color, height: float) -> void:
