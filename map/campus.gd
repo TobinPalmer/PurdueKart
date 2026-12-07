@@ -16,8 +16,7 @@ const CampusStreetscape := preload("res://map/campus_streetscape.gd")
 const CourseFeatures := preload("res://map/course_features.gd")
 const CampusExtensions := preload("res://map/campus_extensions.gd")
 const CourseRoute := preload("res://map/course_route.gd")
-const NorthCourses := preload("res://map/north_campus_courses.gd")
-const FestivalScenery := preload("res://map/north_campus_scenery.gd")
+const FestivalScenery := preload("res://map/festival_scenery.gd")
 const GrassCover := preload("res://map/grass_cover.gd")
 const CampusTreeInventory := preload("res://map/campus_tree_inventory.gd")
 const InteriorRoutes := preload("res://map/interiors/interior_routes.gd")
@@ -27,12 +26,7 @@ const UnionInterior := preload("res://map/interiors/union_interior.gd")
 const CourseCatalog := preload("res://map/course_catalog.gd")
 const CAMPUS_COURSE_COUNT := CourseCatalog.CAMPUS_COURSE_COUNT
 const FEATURED_COURSE_START := CourseCatalog.FEATURED_COURSE_START
-const NORTH_COURSE_START := CourseCatalog.NORTH_COURSE_START
 const FEATURED_ACCENTS := [Color("#e7bc81"), Color("#a7b8d8"), Color("#78c5bf")]
-const NORTH_COURSE_COLORS := [
-	[Color("#efac65"), Color("#854c36"), Color("#464b51")],
-	[Color("#edbd63"), Color("#605645"), Color("#404650")],
-]
 const FOLIAGE_SHADER := preload("res://map/foliage_cards.gdshader")
 const STEAM_GANTRY := Vector2(56, 0)
 const FOUNTAIN_GARDEN := Vector2(48, -16.5)
@@ -95,18 +89,17 @@ var _race_shells: Dictionary[int, Array] = {}
 
 
 static func is_course_selectable(index: int) -> bool:
-	return index >= 0 and index < CourseCatalog.BULLET_EXITS.size() and index != CourseCatalog.RETIRED_COURSE
+	return index >= 0 and index < CourseCatalog.BULLET_EXITS.size() and index not in CourseCatalog.RETIRED_COURSES
 
 
 static func prix_lineup(index: int, count: int) -> Array:
+	if not is_course_selectable(index):
+		return []
 	var first := 0
 	var end := CAMPUS_COURSE_COUNT
 	if index >= FEATURED_COURSE_START:
 		first = FEATURED_COURSE_START
 		end = count
-	elif index >= NORTH_COURSE_START:
-		first = NORTH_COURSE_START
-		end = FEATURED_COURSE_START
 	var size := mini(count, end) - first
 	var lineup := []
 	for offset in size:
@@ -114,10 +107,6 @@ static func prix_lineup(index: int, count: int) -> Array:
 		if is_course_selectable(course):
 			lineup.append(course)
 	return lineup
-
-
-static func _is_north(course: int) -> bool:
-	return course >= NORTH_COURSE_START and course < FEATURED_COURSE_START
 
 
 func course_previews() -> Array:
@@ -146,7 +135,7 @@ func build(index: int) -> void:
 	_materials.clear()
 	_seed.seed = 1869
 	var course_index := posmod(index, titles.size())
-	if course_index == CourseCatalog.RETIRED_COURSE:
+	if course_index in CourseCatalog.RETIRED_COURSES:
 		course_index = 0
 	_course_index = course_index
 	_update_race_shells(course_index)
@@ -168,13 +157,10 @@ func build(index: int) -> void:
 	crossing_sample = _course_data.crossing
 	dynamic_sample = _course_data.get("dynamic_sample", -1)
 	var reservations: Array[Rect2] = []
-	if _is_north(course_index):
-		reservations = NorthCourses.decorate(course_index - NORTH_COURSE_START, _course_data, _content)
-	else:
-		if course_index < CAMPUS_COURSE_COUNT:
-			_build_campus_event(course_index, reservations)
-		_build_race_day_interludes(course_index, reservations)
-		_build_straightaway_exhibits(course_index, reservations)
+	if course_index < CAMPUS_COURSE_COUNT:
+		_build_campus_event(course_index, reservations)
+	_build_race_day_interludes(course_index, reservations)
+	_build_straightaway_exhibits(course_index, reservations)
 	_build_course_ground(reservations)
 	_build_track(course_index)
 	_build_course_structures(course_index)
@@ -1338,12 +1324,7 @@ func _build_track(course_index: int) -> void:
 	var cap_color := Color("#a88756") if union else Color("#ac976e")
 	var barrier_color := Color("#2c6c70") if union else Color("#867557")
 	var asphalt_color := Color("#42444c") if union else Color("#404952")
-	if _is_north(course_index):
-		var shades: Array = NORTH_COURSE_COLORS[course_index - NORTH_COURSE_START]
-		kerb_color = shades[0]
-		barrier_color = shades[1]
-		asphalt_color = shades[2]
-	elif course_index >= FEATURED_COURSE_START:
+	if course_index >= FEATURED_COURSE_START:
 		kerb_color = FEATURED_ACCENTS[course_index - FEATURED_COURSE_START]
 	_mesh_node(asphalt, _surface_material("Dressed race asphalt", asphalt_color, Finish.ASPHALT))
 	if not interior_decks.is_empty():
@@ -1458,8 +1439,6 @@ func _build_underpass(trench: Vector4i, masonry: Material) -> void:
 
 func _build_embankments(course: int, masonry: Material) -> void:
 	var foundation := _surface()
-	var viaduct := _surface()
-	var viaduct_spans: Array = _course_data.get("viaduct_spans", [])
 	var earthworks := _surface()
 	var bank_foot := _surface()
 	for i in route.size():
@@ -1468,15 +1447,7 @@ func _build_embankments(course: int, masonry: Material) -> void:
 		var b := route[next]
 		if maxf(a.y, b.y) <= 0.12 or _flight_gap(i):
 			continue
-		var raised_deck := _segment_in_spans(i, viaduct_spans)
-		var landscaped := not raised_deck and _segment_in_spans(i, _course_data.rolling_grades)
-		if raised_deck:
-			var underside_a := a - Vector3.UP * 0.46
-			var underside_b := b - Vector3.UP * 0.46
-			_quad(viaduct, underside_a + _road_side(i) * route_widths[i],
-				underside_b + _road_side(next) * route_widths[next],
-				underside_b - _road_side(next) * route_widths[next],
-				underside_a - _road_side(i) * route_widths[i])
+		var landscaped := _segment_in_spans(i, _course_data.rolling_grades)
 		for side: float in [-1.0, 1.0]:
 			var outward_a := _road_side(i) * side
 			var outward_b := _road_side(next) * side
@@ -1493,16 +1464,10 @@ func _build_embankments(course: int, masonry: Material) -> void:
 				_course_bank_quad(earthworks, top_a, top_b, ledge_a, ledge_b, side)
 				_course_bank_quad(bank_foot, ledge_a, ledge_b, foot_a, foot_b, side)
 				continue
-			var surface := viaduct if raised_deck else foundation
-			if raised_deck:
-				bottom_a = top_a - Vector3.UP * 0.48
-				bottom_b = top_b - Vector3.UP * 0.48
 			if side > 0.0:
-				_quad(surface, bottom_b, bottom_a, top_a, top_b)
+				_quad(foundation, bottom_b, bottom_a, top_a, top_b)
 			else:
-				_quad(surface, bottom_a, bottom_b, top_b, top_a)
-	if not viaduct_spans.is_empty():
-		_mesh_node(viaduct.commit(), _material("Elevated deck steel", Color("#494f55"))).name = "Viaduct deck"
+				_quad(foundation, bottom_a, bottom_b, top_b, top_a)
 	_mesh_node(foundation.commit(), masonry).name = "Raised deck foundations"
 	var bank_color := Color("#486139") if course == 0 else Color("#546843")
 	_mesh_node(earthworks.commit(), _surface_material("Crest bank grass", bank_color, Finish.TURF)).name = "Crest embankments"
@@ -1633,9 +1598,7 @@ func _build_turn_markings(course_index: int) -> void:
 						break
 		previous = span
 	var color := Color("#f0d494") if course_index == 0 else Color("#98ded9")
-	if _is_north(course_index):
-		color = NORTH_COURSE_COLORS[course_index - NORTH_COURSE_START][0]
-	elif course_index >= FEATURED_COURSE_START:
+	if course_index >= FEATURED_COURSE_START:
 		color = FEATURED_ACCENTS[course_index - FEATURED_COURSE_START]
 	var marks := _mesh_node(surface.commit(), _surface_material("Turn approach paint", color, Finish.TRACK_PAINT, false, false, false))
 	marks.name = "Turn approach markings"
@@ -1766,7 +1729,7 @@ func _track_markings(course_index: int) -> void:
 	for edge: float in [-1.0, 1.0]:
 		_oriented_box(start + sign_height + Vector3.UP * edge * 0.44, Vector3(11.10, 0.07, 0.59), metal, heading)
 	var face := start + sign_height - forward * 0.29
-	var featured := course_index >= NORTH_COURSE_START
+	var featured := course_index >= CAMPUS_COURSE_COUNT
 	var title := titles[course_index].to_upper() if featured else "CAMPUS CIRCUIT"
 	_label(title, face + Vector3.UP * 0.035, -forward, 0.019 if featured else 0.025)
 	for sign_value: float in [-1.0, 1.0]:
