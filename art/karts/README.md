@@ -37,6 +37,17 @@ flips over.
 top of the rim, a paint hub disc 45 mm in radius and a chrome boss. Every kart shares the wheel's
 meshes and its grip material, and the wheel takes three draw calls.
 
+In Pennant Survival, `racing/kart.gd` flies one pennant for each shield a driver has left. They
+fly from a 1.18 m whip mast in the pearl trim at (−0.17, 0.62, −0.72) in shell space, behind the
+seat on the side away from the item hand. The pennants stream back and outboard so the chase
+camera sees their faces, droop when the kart is slow and flutter faster with speed. Each is the
+garage paint with a hoist band in dark graphite (#232838) or cream (#fff3da), whichever stands out
+more from the paint, so every team and garage paint flies two tones at least 3.7:1 apart. A lost
+shield's pennant tears off and blows away, and a knocked-out kart's last pennant flies on after
+the kart hides. The mast and pennants take two draw calls and cast no shadows, and karts with the
+same paint share pennant meshes. Other battle modes and races fly none. Battles are local only,
+so nothing goes over LAN.
+
 The `KartPaint`, `KartAccent` and `KartShade` surfaces are repainted in `_mount_bodywork` with the
 garage paint, its pearl trim and its shadow tone; the colours in the files are previews. The paint
 is lacquered: metallic 0.3 and roughness 0.35 under a full clear coat of roughness 0.05, with a

@@ -662,6 +662,8 @@ func _start_event(index: int, human_count: int) -> void:
 		last_buttons.append([false, false])
 	if not in_battle and not _time_trial:
 		_paint_starting_grid()
+	if in_battle:
+		_show_battle_pennants()
 	if _time_trial:
 		_prepare_trial_ghost()
 	if not in_battle:
@@ -1444,6 +1446,13 @@ func _apply_item_hit(owner: int, target: int, duration: float, speed_scale: floa
 			kart.finished = true
 			kart.speed = 0.0
 			kart.hide()
+		_show_battle_pennants()
+
+## Pennant Survival flies each driver's remaining shields as pennants on their kart. Other battles fly none.
+func _show_battle_pennants() -> void:
+	for entry in battle.rules.get_standings():
+		if entry.driver_id < karts.size():
+			karts[entry.driver_id].set_pennants(entry.shields)
 
 func _on_item_detonated(kind: int, owner: int, point: Vector3, effect_id := 0) -> void:
 	_race_cue(Session.RaceCue.ITEM_DETONATED, owner, point, "", kind, effect_id)
