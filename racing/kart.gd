@@ -347,14 +347,14 @@ var _steering: Array[Node3D] = []
 var _boost_flames: Array[MeshInstance3D] = []
 var _skids: Node3D
 var _draft_streaks: Array[MeshInstance3D] = []
-var _body_model := 0
 var _wheel_model := 0
 var _chassis := KartCatalog.TEAM_KART
 var _chassis_color := Color.WHITE
 var _chassis_stats := Vector4.ONE
 
 
-func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_model := 0, wheel_model := 0,
+## [param _body_model] is accepted for older callers and ignored; body variants come from the chassis.
+func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, _body_model := 0, wheel_model := 0,
 		driver_model := -1, chassis := KartCatalog.TEAM_KART) -> void:
 	_route = route.duplicate()
 	if _route.size() > 2 and _route[0].distance_to(_route[-1]) < 0.01:
@@ -386,7 +386,6 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_m
 	_driver_model = driver_model if driver_model >= 0 and driver_model < DriverRoster.TOTAL else posmod(grid, DriverRoster.BUILTIN_COUNT)
 	_chassis = chassis if KartCatalog.valid_chassis(chassis) else KartCatalog.TEAM_KART
 	_chassis_stats = KartCatalog.stats_for(_chassis, _driver_model)
-	_body_model = clampi(body_model, 0, 2)
 	_wheel_model = clampi(wheel_model, 0, 2)
 	_bot_lane = _preferred_bot_lane()
 	_start_lane = _bot_lane
@@ -1915,7 +1914,6 @@ func _build_body(color: Color) -> void:
 		_build_wheel(side, 0.82, rubber, metal, graphite, pearl)
 
 	_build_driver(paint, pearl, cream, visor, graphite, lamp)
-	_build_custom_body(paint, pearl, graphite)
 	for i in 8:
 		var streak := _oval(_shell, Vector3.ZERO, Vector3(0.027, 0.024, 0.31), flame if i % 3 != 0 else core)
 		streak.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1941,26 +1939,6 @@ func _mount_bodywork(paint: Material, trim: Material, shade: Material) -> void:
 				part.set_surface_override_material(surface, trim)
 			elif material_name.begins_with("KartShade"):
 				part.set_surface_override_material(surface, shade)
-
-
-func _build_custom_body(paint: Material, trim: Material, graphite: Material) -> void:
-	match _body_model:
-		1:
-			_panel(_shell, Vector3(0.0, 0.34, 0.0), [
-				Vector4(1.16, 0.57, 0.032, 0.025), Vector4(1.29, 0.61, 0.030, 0.015),
-				Vector4(1.42, 0.55, 0.023, 0.0), Vector4(1.48, 0.39, 0.010, -0.015),
-			], trim, 0.48)
-			for side: float in [-1.0, 1.0]:
-				_oval(_shell, Vector3(side * 0.55, 0.48, 0.85), Vector3(0.09, 0.068, 0.26), paint)
-		2:
-			for side: float in [-1.0, 1.0]:
-				_round_tube(_shell, Vector3(side * 0.38, 0.61, -0.90), Vector3(side * 0.53, 1.04, -1.15),
-					0.035, graphite)
-				_oval(_shell, Vector3(side * 0.76, 1.07, -1.18), Vector3(0.035, 0.088, 0.23), paint)
-			_panel(_shell, Vector3(0.0, 1.07, -1.17), [
-				Vector4(-0.22, 0.69, 0.019, -0.02), Vector4(-0.10, 0.75, 0.036, 0.01),
-				Vector4(0.14, 0.75, 0.027, 0.03), Vector4(0.24, 0.69, 0.012, 0.01),
-			], trim, 0.54)
 
 
 func _draw_draft(rival: Node3D) -> void:
