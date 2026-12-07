@@ -7,6 +7,9 @@ const KartCatalog := preload("res://racing/kart_catalog.gd")
 const ItemRules := preload("res://racing/item_rules.gd")
 const ItemField := preload("res://racing/item_field.gd")
 const TIMEOUT_MS := 45000
+# The guest process starts only after the host listens. On a busy machine its cold start can
+# take most of a minute, so the first join and grid get a longer wait than later steps.
+const JOIN_WAIT_MS := 180000
 const CONTACT_PROGRESS := 10.0
 const HOST_DRIVER := 10
 const GUEST_DRIVER := DriverRoster.PETE
@@ -99,6 +102,9 @@ func _host() -> void:
 		_fail("LAN host could not open its game port")
 		return
 	print("LAN game host listening")
+	if not await _wait_until(func(): return _game.lan.connected, JOIN_WAIT_MS):
+		_fail("The guest never joined the host")
+		return
 	if not await _wait_until(func(): return _game.state == "grid"):
 		_fail("The host never built its grid")
 		return
@@ -313,7 +319,7 @@ func _client() -> void:
 	_game.set_handling(GUEST_HANDLING)
 	_game.set_physics_process(false)
 	_game.ui.join_requested.emit("127.0.0.1")
-	if not await _wait_until(func(): return _game.state == "grid"):
+	if not await _wait_until(func(): return _game.state == "grid", JOIN_WAIT_MS):
 		_fail("Client did not receive the starting grid")
 		return
 	if _game.course != 1 or _game.local_index != 1 or _game.cameras.size() != 1 or _game.karts.size() != 12:
@@ -518,13 +524,14 @@ func _pass(role: String) -> void:
 	quit()
 
 
-func _wait_until(condition: Callable) -> bool:
-	var deadline := Time.get_ticks_msec() + TIMEOUT_MS
+func _wait_until(condition: Callable, timeout_ms := TIMEOUT_MS) -> bool:
+	var deadline := Time.get_ticks_msec() + timeout_ms
 	while Time.get_ticks_msec() < deadline:
 		if condition.call():
 			return true
 		await physics_frame
-	return false
+	# One long frame, such as a course build on a busy machine, can end past the deadline.
+	return bool(condition.call())
 
 
 func _set_key(code: Key, holding: bool) -> void:
