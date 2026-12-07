@@ -1958,7 +1958,7 @@ func show_grand_prix_spectator(screen: int, driver_name: String, finish_time: fl
 		_end_finish_flourish(fields, 0.0)
 	var view: Dictionary = fields.spectator
 	view.driver.text = driver_name
-	view.finish.text = "YOUR FINISH  ·  %.2f s" % finish_time
+	view.finish.text = "YOUR FINISH  ·  " + format_race_time(finish_time)
 	view.hint.text = controls_hint
 	view.advance.text = advance_label
 	view.advance.visible = not advance_label.is_empty()
@@ -1967,27 +1967,57 @@ func show_grand_prix_spectator(screen: int, driver_name: String, finish_time: fl
 		_minimaps[screen].queue_redraw()
 
 
+## The glass card a finished Grand Prix driver watches the rest of the round from, in
+## the results board's style: the driver being followed, your finish, the controls,
+## and buttons to switch drivers or move on. Split views get a smaller card.
 func _build_grand_prix_spectator(screen: int, origin: Vector2, tint: Color) -> Dictionary:
-	var panel := _box(_content, Rect2(origin, Vector2(438, 110)), PANEL, Color(tint, 0.52))
+	var k := 0.8 if _hud[screen].get("split", false) else 1.0
+	var panel := Panel.new()
 	panel.name = "GrandPrixSpectator"
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.position = origin
+	panel.size = (Vector2(436, 108) * k).round()
+	var glass := ResultsBoard.Styles.plate(ResultsBoard.GLASS, ResultsBoard.GLASS_RIM, ResultsBoard.GLASS_BASE, 10)
+	glass.skew = Vector2(SPECTATOR_SLANT, 0.0)
+	glass.shadow_size = 1
+	_install_style(panel, "panel", glass)
+	_content.add_child(panel)
 	_anchor_race(panel, screen, Vector2.ZERO)
 	_layout_race(_safe_viewport())
-	_rect(panel, Rect2(0, 14, 3, 42), tint)
-	_text(panel, "SPECTATING", Rect2(14, 9, 180, 18), 12, tint, _label_font)
-	var driver := _text(panel, "", Rect2(14, 27, 320, 33), 25, PAPER, _heading_font)
+	var accent := Panel.new()
+	accent.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	accent.position = (Vector2(16, 16) * k).round()
+	accent.size = (Vector2(5, 76) * k).round()
+	var bar := ResultsBoard.Styles.plate(tint, tint.lightened(0.45), tint.darkened(0.5), 3)
+	bar.skew = Vector2(SPECTATOR_SLANT, 0.0)
+	_install_style(accent, "panel", bar)
+	panel.add_child(accent)
+	_results_label(panel, "SPECTATING", _spectator_rect(30, 9, 200, 18, k), roundi(13 * k), tint.lightened(0.2))
+	var driver := _results_label(panel, "", _spectator_rect(30, 25, 290, 36, k), roundi(25 * k), Color.WHITE)
 	driver.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	var finish := _text(panel, "", Rect2(14, 63, 235, 18), 12, MUTED, _label_font)
-	var hint := _text(panel, "", Rect2(14, 81, 251, 23), 12, MUTED, _label_font)
+	var finish := _results_label(panel, "", _spectator_rect(28, 61, 236, 20, k), roundi(15 * k), ResultsBoard.GOLD, true)
+	var hint := _text(panel, "", _spectator_rect(26, 81, 236, 20, k), roundi(12 * k), Color(1, 1, 1, 0.62), _label_font)
 	hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	var prev := _button(panel, "‹", Rect2(345, 20, 35, 35), spectator_cycle_requested.emit.bind(screen, -1))
-	var next := _button(panel, "›", Rect2(389, 20, 35, 35), spectator_cycle_requested.emit.bind(screen, 1))
+	var prev := _glass_button(panel, "‹", _spectator_rect(334, 14, 40, 38, k), spectator_cycle_requested.emit.bind(screen, -1),
+		false, roundi(26 * k))
+	var next := _glass_button(panel, "›", _spectator_rect(382, 14, 40, 38, k), spectator_cycle_requested.emit.bind(screen, 1),
+		false, roundi(26 * k))
 	prev.tooltip_text = "Previous driver"
 	next.tooltip_text = "Next driver"
-	var advance := _button(panel, "", Rect2(274, 66, 150, 33), championship_advance_requested.emit, true)
-	advance.add_theme_font_size_override("font_size", 15)
+	var advance := _glass_button(panel, "", _spectator_rect(262, 62, 160, 34, k), championship_advance_requested.emit,
+		true, roundi(15 * k))
 	for button: Button in [prev, next, advance]:
 		button.focus_mode = Control.FOCUS_NONE
+	panel.modulate.a = 0.0
+	panel.create_tween().tween_property(panel, "modulate:a", 1.0, 0.3)
 	return {"driver": driver, "finish": finish, "hint": hint, "advance": advance}
+
+
+const SPECTATOR_SLANT := 0.1
+
+
+func _spectator_rect(x: float, y: float, width: float, height: float, k: float) -> Rect2:
+	return Rect2((Vector2(x, y) * k).round(), (Vector2(width, height) * k).round())
 
 
 func show_championship_results(entries: Array[Dictionary], round_number: int, round_count: int,
@@ -2428,7 +2458,12 @@ func _results_buttons(specs: Array) -> void:
 
 ## A slanted results button: gold for the main action, dark glass for the rest.
 func _results_button(value: String, bounds: Rect2, action: Callable, primary := false) -> Button:
-	var node := _button(_content, value, bounds, action)
+	return _glass_button(_content, value, bounds, action, primary)
+
+
+func _glass_button(parent: Control, value: String, bounds: Rect2, action: Callable, primary := false,
+		pixels := 20) -> Button:
+	var node := _button(parent, value, bounds, action)
 	var fill := ResultsBoard.HIGHLIGHT if primary else ResultsBoard.GLASS
 	var rim := ResultsBoard.HIGHLIGHT_RIM if primary else ResultsBoard.GLASS_RIM
 	var base := ResultsBoard.HIGHLIGHT_BASE if primary else ResultsBoard.GLASS_BASE
@@ -2444,7 +2479,7 @@ func _results_button(value: String, bounds: Rect2, action: Callable, primary := 
 	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]:
 		node.add_theme_color_override(state, ink)
 	node.add_theme_font_override("font", _retro_display_font if _retro else _display_font)
-	node.add_theme_font_size_override("font_size", 20)
+	node.add_theme_font_size_override("font_size", pixels)
 	return node
 
 
