@@ -1781,7 +1781,23 @@ func _lap_feedback(screen: int, old_lap: int, kart) -> void:
 ## A local driver (race slot `_slot`, shown on view `screen`) just crossed the line.
 ## This runs once, at the start of their FINISH_HOLD: the HUD slams FINISH! and the
 ## place numeral moves to centre while the kart drives on under autopilot, then the
-## results follow. The MK-style finish camera hooks in here, for example
-## presentation.finish_view(cameras[screen], race_place(_slot)).
+## results follow. The MK-style finish camera and the driver's reaction start here,
+## in _act_finish().
 func _start_finish_view(screen: int, _slot: int) -> void:
 	ui.announce(screen, Interface.Announcement.FINISH)
+	_act_finish(screen, _slot)
+
+
+## The view swings round to the front of the kart and the driver acts out their place.
+## A time trial cheers a new personal best and waves otherwise. Battles act nothing out.
+func _act_finish(screen: int, slot: int) -> void:
+	if battle.rules.get_mode() >= 0 or screen >= cameras.size() or slot >= karts.size():
+		return
+	presentation.finish_view(cameras[screen])
+	var place := race_place(slot)
+	if _time_trial:
+		# The record still holds the previous best until the results save this run.
+		var stored: Variant = records.get_value(_trial_record_section(), _record_key(), INF)
+		var best := float(stored) if (stored is float or stored is int) and is_finite(stored) and stored > 0 else INF
+		place = 1 if float(finish_times.get(slot, INF)) < best else 4
+	karts[slot].play_finish_reaction(place, karts.size())
