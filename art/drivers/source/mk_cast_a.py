@@ -35,7 +35,8 @@ from driver_parts import (  # noqa: E402
     SkullMap, PlaneFrame, above_rim, drop_faces, ellipse_outline, seat_blob, shade, shell, skull_blob)
 from author_drivers import (  # noqa: E402
     GRIN, HEAD_C, SMILE, arc_points, arm_pivot, badge, band, body, closed_tube, face, finish_head, freckles,
-    head_base, limbs, lobes, mirrored_add, rim_piping, rounded_polygon, row_at, BUILDS, wrap_angle)
+    gloved_arms, head_base, limbs, lobes, mirrored_add, rim_piping, rounded_polygon, row_at, seated_legs, BUILDS,
+    wrap_angle)
 
 OUT = SOURCE.parent / "cast"
 
@@ -186,6 +187,12 @@ def derive_build(base, *, y=1.0, rx=1.0, rz=1.0, **changes):
 BUILDS.setdefault("cast_tall", derive_build(
     "middle", y=1.1, rx=.88, rz=.9, shoulder=(.148, .408, -.01), elbow=(.262, .245, .19),
     arm=(.068, .064, .058, .051), head=(1.42, (0.0, .84, .03)), jaw=(.24, .05)))
+
+# Wide and heavy: a broad barrel chest, shoulders set out wide for pads, thick arms and
+# the head set low between the pads.
+BUILDS.setdefault("cast_wide", derive_build(
+    "heavy", rx=1.12, rz=1.06, shoulder=(.232, .405, -.012), elbow=(.335, .24, .175),
+    arm=(.1, .094, .082, .07), hand=(.104, .098, .112), jaw=(.12, .12), head=(1.45, (0.0, .758, .028))))
 
 
 # ---------------------------------------------------------------------------
@@ -538,11 +545,213 @@ def major():
 
 
 # ---------------------------------------------------------------------------
+# Tank (cast/tank.glb), driver 10, heavyweight (wide): a football lineman. A retro tan
+# leather helmet that hoods the head: a dark padded brow roll framing the face, ear flaps
+# down to the jaw with padded ear discs, three raised ribs over the crown with white
+# football laces stitched along the middle one, and a leather chin strap; a broad fair
+# face with blond brows, eye black and a huge grin; a black jersey over enormous shoulder
+# pads with a big old-gold 77 (white edged) on the chest and the back, gold stripes over
+# the pads, a gold collar and sleeve hems, bare forearms with white wrist tape and gold
+# gloves.
+
+TANK_SKIN = "#f1bf9b"
+TANK_SKIN_LIGHT = "#f8d3b5"
+TANK_BLUSH = "#ec8a72"
+TANK_BROW = "#9a6a2c"
+TANK_EYE_BLACK = "#1c1c22"
+TANK_LEATHER = "#c48a4b"
+TANK_LEATHER_LIGHT = "#e2ae70"
+TANK_LEATHER_LOW = "#a8723c"
+TANK_RIB = "#a8693a"
+TANK_PAD = "#74401f"
+TANK_PAD_LOW = "#4e2a14"
+TANK_SEAM = "#2e170c"
+TANK_LACE = "#f7f3ea"
+TANK_JERSEY = "#2a2d37"
+TANK_JERSEY_LOW = "#17181e"
+TANK_GOLD = "#f0b93d"
+TANK_WHITE = "#f4f5f8"
+TANK_PANTS = "#e0b452"
+TANK_PANTS_LOW = "#b48a34"
+TANK_SHOE = "#1d1e24"
+
+TANK_EYE = dict(rx=.032, ry=.05, tilt=-.04, power=2.1, lid=(0.0, .012), lashes=((.45, .0045, .2),),
+                iris=(.022, .044, -.002, .005), iris_colors=("#173a6b", "#3f7cc4"),
+                pupil=(.011, .021, 0.0, .001), samples=24)
+
+# Helmet columns packed down the flaps' front edges (the temples) and round their backs.
+_TANK_SIDE = np.array((.16, .32, .44, .52, .58, .64, .7, .76, .82, .88, .94, 1.0, 1.08, 1.22, 1.42, 1.62, 1.82, 1.95,
+                       2.05, 2.15, 2.27, 2.45, 2.7, 2.95))
+TANK_HELMET_AZ = np.concatenate((-_TANK_SIDE[::-1], [0.0], _TANK_SIDE, [pi]))
+
+
+def tank_helmet_rim(a):
+    """Leather helmet edge: straight across the forehead above the brows, down each
+    temple in front of the ear to the jaw, then level round the ear flaps and the nape."""
+    w = wrap_angle(a)
+    return float(.46 - 1.06 * kit.smoothstep(.48, 1.02, w))
+
+
+def rim_path(surface_map, rim, az0, az1, lift, samples=24, dense=240):
+    """Points (and normals) evenly spaced along a rim line between two azimuths, so a
+    roll following it keeps its spacing down steep edges."""
+    az = np.linspace(az0, az1, dense)
+    P, N = surface_map.points(az, np.array([rim(a) for a in az]), lift)
+    s = np.concatenate(([0.0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))))
+    t = np.linspace(0.0, s[-1], samples)
+    P = np.column_stack([np.interp(t, s, P[:, k]) for k in range(3)])
+    N = kit.norm(np.column_stack([np.interp(t, s, N[:, k]) for k in range(3)]))
+    return P, N
+
+
+def bar(p, q, half, pad=0.0, radius=.002):
+    """Convex rounded stroke from p to q, `half` wide each side, grown by pad all round."""
+    p, q = np.asarray(p, float), np.asarray(q, float)
+    d = (q - p) / np.linalg.norm(q - p)
+    n = np.array((-d[1], d[0])) * (half + pad)
+    p, q = p - d * pad, q + d * pad
+    return rounded_polygon([p - n, q - n, q + n, p + n], radius + pad * .5, per_corner=3)
+
+
+def jersey_seven(cx, cy, h, stroke, pad=0.0):
+    """A blocky jersey 7 as two convex strokes (top bar and leg) for badge layers; pad
+    grows them for an edge layer underneath."""
+    w = h * .64
+    top_y = cy + h / 2 - stroke / 2
+    return [bar((cx - w / 2, top_y), (cx + w / 2, top_y), stroke / 2, pad),
+            bar((cx + w / 2 - stroke * .55, top_y), (cx - w * .16, cy - h / 2 + stroke * .55), stroke * .55, pad)]
+
+
+def jersey_77(h, stroke, gap, pad):
+    """Edge and fill strokes of a centred 77."""
+    w = h * .64
+    edge, fill = [], []
+    for cx in (-(w + gap) / 2, (w + gap) / 2):
+        edge += jersey_seven(cx, 0.0, h, stroke, pad)
+        fill += jersey_seven(cx, 0.0, h, stroke)
+    return edge, fill
+
+
+def tank():
+    ch = Character("tank", "Tank")
+    build = "cast_wide"
+    b = BUILDS[build]
+    C = HEAD_C
+    skull = head_base(ch, TANK_SKIN, TANK_BLUSH, build, light=TANK_SKIN_LIGHT, radii=(.214, .2, .205))
+    face(ch, skull, eye=TANK_EYE, el=0.0, skin=TANK_SKIN, brow_color=TANK_BROW,
+         brow=((-.03, .055), (-.008, .064), (.017, .066), (.042, .058)), brow_widths=(.015, .02, .018, .011),
+         nose=(.03, .024, .016), nose_el=-.17, smile=GRIN, mouth_el=-.44, smile_scale=(1.12, 1.12))
+    # Eye black on the cheekbones, tipped down to the outside.
+    mirrored_add(ch, "Head", skull_blob(skull, .31, -.295, (.031, .0105, .006), spin=-.12, sink=.55), TANK_EYE_BLACK,
+                 "matte", 1, "eye_black")
+
+    # Leather helmet: a thick padded hood over the crown, temples, ears and nape.
+    rim = tank_helmet_rim
+
+    def helmet_offset(a, s):
+        return -.006 if s < 0 else .026 + .012 * kit.smoothstep(0, .35, s)
+
+    leather = shade(TANK_LEATHER, vertical=(.36, .62, TANK_LEATHER_LOW, TANK_LEATHER),
+                    spots=[((0.0, .76, .12), .11, TANK_LEATHER_LIGHT, .4)])
+    helmet_geo = ch.add("Head", shell(skull, rim, helmet_offset, samples=(-.05, 0.0, .07, .18, .32, .48, .64, .8),
+                                      az=TANK_HELMET_AZ), leather, "gloss", 1, "helmet")
+    drop_faces(ch, "skull", above_rim(C, rim, .08))
+    helmet = SkullMap(helmet_geo, C)
+    shell_surface = kit.Surface(helmet_geo)
+
+    # A dark padded roll framing the face, from jaw to jaw over the brow.
+    pad = shade(TANK_PAD, vertical=(.4, .7, TANK_PAD_LOW, TANK_PAD))
+    P, N = rim_path(skull, lambda a: rim(a) + .03, -1.16, 1.16, .03, samples=26)
+    f = np.clip(np.minimum(np.arange(26), np.arange(26)[::-1]) / 3.0, .35, 1.0)
+    ch.add("Head", kit.tube(P, np.column_stack((.015 * f, .02 * f)), K=6, normals=N, dome=1), pad, "satin", 1,
+           "brow_roll")
+
+    # Three raised ribs from under the brow roll over the crown to the nape.
+    t = np.linspace(.6, pi + .48, 18)
+    for k, half, thick in ((0.0, .03, .011), (.4, .019, .008), (-.4, .019, .008)):
+        P, _ = arc_points(helmet, [np.array((k, sin(v), cos(v))) for v in t])
+        band(ch, "Head", shell_surface, P, half, thick, TANK_RIB, finish="satin", samples=18, K=8, taper=(.04, .08),
+             name="helmet_rib")
+
+    # White football laces along the middle rib: a seam and six cross stitches.
+    t = np.linspace(1.0, 1.95, 12)
+    P, N = arc_points(helmet, [np.array((0.0, sin(v), cos(v))) for v in t], .0205)
+    ch.add("Head", kit.tube(P, np.tile((.0026, .0042), (len(P), 1)), K=6, normals=N, dome=1), TANK_LACE, "satin", 0,
+           "lace")
+    for v in np.linspace(1.08, 1.87, 6):
+        p, n = arc_points(helmet, [np.array((0.0, sin(v), cos(v)))], .0225)
+        p, n = p[0], n[0]
+        x = np.array((1.0, 0.0, 0.0))
+        stitch = np.array([p - x * .026 - n * .006, p - x * .013 - n * .0015, p, p + x * .013 - n * .0015,
+                           p + x * .026 - n * .006])
+        ch.add("Head", kit.tube(stitch, np.tile((.0042, .0042), (5, 1)), K=6, dome=1), TANK_LACE, "satin", 0, "lace")
+
+    # Padded ear discs with a dark ear hole on the flaps, and a leather chin strap from
+    # flap to flap under the chin.
+    for side in (1.0, -1.0):
+        p, n = helmet.point(side * 1.5, -.25)
+        ch.add("Head", seat_blob(p, n, (.042, .046, .014), sink=.3, n=2), pad, "satin", 1, "ear_disc")
+        ch.add("Head", seat_blob(p + n * .013, n, (.013, .013, .004), sink=.3, n=1), TANK_SEAM, "matte", 1,
+               "ear_hole")
+    az = np.linspace(-1.12, 1.12, 15)
+    el = -.58 - .3 * np.cos(az / 1.12 * pi / 2) ** .8
+    P, N = skull.points(az, el, .005)
+    ch.add("Head", kit.tube(P, np.tile((.0045, .012), (len(P), 1)), K=6, normals=N), TANK_SEAM, "satin", 1,
+           "chin_strap")
+
+    # Black jersey with a gold collar and a white-edged gold 77 on the chest and back.
+    jersey = shade(TANK_JERSEY, vertical=(.02, .38, TANK_JERSEY_LOW, TANK_JERSEY))
+    torso = body(ch, build, [jersey])
+    neck_ring(ch, build, TANK_GOLD, drop=.022, thick=(.017, .011), finish="satin", rise=.03, name="collar")
+    for point, direction, h, stroke in (((0.0, .3, .3), (0.0, .12, 1.0), .085, .019),
+                                        ((0.0, .29, -.3), (0.0, .1, -1.0), .115, .024)):
+        frame = PlaneFrame(torso, np.array(point), np.array(direction))
+        edge, fill = jersey_77(h, stroke, h * .12, .0045)
+        badge(ch, frame, [(o, TANK_WHITE, .003, "satin") for o in edge]
+              + [(f, TANK_GOLD, .0048, "satin") for f in fill], name="number")
+
+    # Enormous shoulder pads under the jersey, on the arm pivots, a gold stripe over each.
+    S = np.asarray(b["shoulder"], float)
+    PAD = (.138, .07, .146)
+    for side in (1.0, -1.0):
+        turn = kit.Rz(-.32 * side)
+        center = S * (side, 1.0, 1.0) + (side * .02, .074, 0.0)
+        pad = kit.blob((0.0, 0.0, 0.0), PAD, n=2, turn=turn, exps=(2.4, 2.0, 2.4)).moved(center)
+        pad_geo = ch.add(arm_pivot(side), pad, jersey, "matte", 1, "shoulder_pad")
+        pts = [center + turn @ np.array((0.0, PAD[1] * np.sqrt(max(0.0, 1 - (z / PAD[2]) ** 2)), z))
+               for z in np.linspace(-.125, .125, 7)]
+        band(ch, arm_pivot(side), kit.Surface(pad_geo), pts, .013, .003, TANK_GOLD, finish="satin", samples=12, K=8,
+             name="pad_stripe")
+
+    # Gold football pants and black cleats; jersey sleeves to mid upper arm, bare
+    # forearms, white wrist tape and gold gloves.
+    pants = shade(TANK_PANTS, vertical=(0.0, .12, TANK_PANTS_LOW, TANK_PANTS))
+    seated_legs(ch, pants, TANK_SHOE, sole=TANK_WHITE, **b["legs"])
+    tape = [(.064, 0.0), (.069, .006), (.069, .04), (.064, .046)]
+    _grip, wrist, _M, direction = gloved_arms(
+        ch, sleeve=[jersey, TANK_SKIN], glove=TANK_GOLD, shoulder=b["shoulder"], elbow=b["elbow"], size=b["hand"],
+        radii=b["arm"], cuff_profile=tape, cuff_at=.05, cuff_color=TANK_WHITE, sleeve_tags=lambda i, j: 0 if i < 1 else 1,
+        sleeve_finish=["matte", "skin"])
+    E = np.asarray(b["elbow"], float)
+    mid = S + (E - S) * .5 + np.array((.012, 0.0, -.01))
+    P = kit.catmull([S, mid, E, wrist - direction * .006], 5)
+    _T, N, B = kit.frames(P)
+    R = kit.resample(b["arm"], 5)
+    t = 2 * pi * np.arange(12) / 12
+    radial = np.cos(t)[:, None] * N[1] + np.sin(t)[:, None] * B[1]
+    ch.mirror_add(arm_pivot, closed_tube(P[1] + radial * R[1] * .98, (.0065, .011), K=6, normals=radial), TANK_GOLD,
+                  "satin", 1, "sleeve_hem")
+    finish_head(ch, build, TANK_SKIN)
+    return ch
+
+
+# ---------------------------------------------------------------------------
 
 # slug: builder. Builders are added as each character lands.
 DRIVERS = {
     "nova": nova,
     "major": major,
+    "tank": tank,
 }
 
 
