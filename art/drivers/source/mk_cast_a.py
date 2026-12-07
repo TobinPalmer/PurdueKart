@@ -19,7 +19,7 @@ body and limb helpers are imported from there unchanged. Output:
 art/drivers/cast/<slug>.glb (import each with art/drivers/driver_import.gd).
 """
 import sys
-from math import pi, sin, cos
+from math import pi, sin, cos, tan
 from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parent
@@ -30,12 +30,12 @@ import bpy  # noqa: E402
 import numpy as np  # noqa: E402
 
 import driver_kit as kit  # noqa: E402
-from driver_kit import Character  # noqa: E402
+from driver_kit import Character, UP  # noqa: E402
 from driver_parts import (  # noqa: E402
-    SkullMap, PlaneFrame, above_rim, drop_faces, ellipse_outline, seat_blob, shade, shell)
+    SkullMap, PlaneFrame, above_rim, drop_faces, ellipse_outline, seat_blob, shade, shell, skull_blob)
 from author_drivers import (  # noqa: E402
-    HEAD_C, SMILE, arc_points, badge, band, body, closed_tube, face, finish_head, freckles, head_base, limbs,
-    lobes, rim_piping, rounded_polygon, row_at, BUILDS, wrap_angle)
+    GRIN, HEAD_C, SMILE, arc_points, arm_pivot, badge, band, body, closed_tube, face, finish_head, freckles,
+    head_base, limbs, lobes, mirrored_add, rim_piping, rounded_polygon, row_at, BUILDS, wrap_angle)
 
 OUT = SOURCE.parent / "cast"
 
@@ -128,6 +128,64 @@ def part_geo(ch, name, pivot=None):
         if p.name == name and (pivot is None or p.pivot == pivot):
             return p.geo
     raise KeyError(name)
+
+
+class Sheet:
+    """Parametric sheet f(u, v) -> point answering surface_plate()'s points() query.
+
+    Normals come from finite differences, turned toward `up`, so a plate built on it grows
+    upward from the sheet (a peak laid out from a crown's base).
+    """
+
+    def __init__(self, f, up):
+        self.f = f
+        self.up = np.asarray(up, float)
+
+    def points(self, U, V, lift=0.0):
+        U = np.atleast_1d(np.asarray(U, float))
+        V = np.broadcast_to(np.asarray(V, float), U.shape)
+        e = 1e-4
+        P = np.array([self.f(u, v) for u, v in zip(U, V)])
+        du = np.array([self.f(u + e, v) - self.f(u - e, v) for u, v in zip(U, V)])
+        dv = np.array([self.f(u, v + e) - self.f(u, v - e) for u, v in zip(U, V)])
+        N = kit.norm(np.cross(du, dv))
+        N = np.where((N @ self.up)[:, None] < 0, -N, N)
+        lift = np.broadcast_to(np.asarray(lift, float), U.shape)
+        return P + N * lift[:, None], N
+
+
+def fluted(points, radii, K=16, flutes=8, depth=.09, twist=.5):
+    """Closed tube along a path whose section ripples into `flutes` grooves that twist
+    along it (feather plumes, fringes); radii per ring, the tip closes to a point."""
+    radii = np.asarray(radii, float)
+    P = kit.catmull(np.asarray(points, float), len(radii))
+    T, N, B = kit.frames(P)
+    rings = [kit.ring(P[i], N[i], B[i], r, r, K, radial=lambda t, i=i: 1 + depth * np.cos(flutes * t + twist * i))
+             for i, r in enumerate(radii)]
+    return kit.loft(rings, True, True, start_pole=P[0] - T[0] * radii[0] * .5,
+                    end_pole=P[-1] + T[-1] * max(radii[-1] * 2, .004))
+
+
+# ---------------------------------------------------------------------------
+# Builds for this cast, derived from the shared ones and registered in BUILDS (in memory,
+# for this run) so body(), limbs(), collar(), neck_ring() and finish_head() read them
+# like the campus builds.
+
+
+def derive_build(base, *, y=1.0, rx=1.0, rz=1.0, **changes):
+    """A build from a shared one: torso rows stretched by y about the seat and widened by
+    rx, rz (the neck follows the top row); any other key is replaced."""
+    b = dict(BUILDS[base])
+    b["rows"] = [(r[0] * y if r[0] > 0 else r[0], r[1] * rx, r[2] * rz, r[3]) for r in b["rows"]]
+    b["neck"] = b["rows"][-1][0]
+    b.update(changes)
+    return b
+
+
+# Tall and lean: a longer, narrower torso, high square shoulders and a long face.
+BUILDS.setdefault("cast_tall", derive_build(
+    "middle", y=1.1, rx=.88, rz=.9, shoulder=(.148, .408, -.01), elbow=(.262, .245, .19),
+    arm=(.068, .064, .058, .051), head=(1.42, (0.0, .84, .03)), jaw=(.24, .05)))
 
 
 # ---------------------------------------------------------------------------
@@ -285,10 +343,206 @@ def nova():
 
 
 # ---------------------------------------------------------------------------
+# Major (cast/major.glb), driver 9, middleweight (tall, lean): a marching-band drum major.
+# A tall navy shako with a gold base band and top cord, a glossy black peak, a gold
+# sunburst plate with a music note and a white feather plume in a gold pompom; a long
+# face with a proud grin and short black hair; a navy coat with four bars of gold
+# frogging, a gold standing collar, gold fringed epaulettes, a gold braid chevron on the
+# back and big white gauntlet gloves.
+
+MAJOR_SKIN = "#7f4c30"
+MAJOR_SKIN_LIGHT = "#9a6343"
+MAJOR_BLUSH = "#b2513f"
+MAJOR_HAIR = "#1c1411"
+MAJOR_HAIR_LIGHT = "#43322a"
+MAJOR_BROW = "#140c09"
+MAJOR_NAVY = "#22337a"
+MAJOR_NAVY_LOW = "#151f53"
+MAJOR_GOLD = "#f0b93d"
+MAJOR_GOLD_LOW = "#c58c26"
+MAJOR_WHITE = "#f7f8fb"
+MAJOR_WHITE_LOW = "#d3dae6"
+MAJOR_BLACK = "#15171e"
+
+MAJOR_EYE = dict(rx=.031, ry=.054, tilt=.04, power=2.1, lid=(0.0, .0105), lashes=((.5, .0045, .2),),
+                 iris=(.0215, .045, -.002, .005), iris_colors=("#22110a", "#7a4a26"),
+                 pupil=(.011, .021, 0.0, .001), samples=24)
+
+# Shako crown profile (radius, height) about local +Y: a lip tucked into the head, the
+# gold base band, a slight flare to the top and a rounded top edge.
+MAJOR_SHAKO = ((.17, -.018), (.186, -.008), (.19, .004), (.191, .034), (.193, .07), (.196, .108),
+               (.199, .14), (.2, .151), (.195, .159), (.171, .1625), (.09, .1655))
+MAJOR_SHAKO_BAND = 3  # crown bands from the bottom in gold
+MAJOR_SHAKO_SZ = 1.04
+MAJOR_SHAKO_TILT = -.05
+MAJOR_SHAKO_BASE = (0.0, .642, .046)
+
+# Hair columns packed round the sideburns and over the ears, the only stretch of the
+# hairline seen against skin.
+_MAJOR_SIDE = np.array((.3, .6, .85, 1.0, 1.08, 1.14, 1.2, 1.26, 1.32, 1.4, 1.48, 1.58, 1.7, 1.9, 2.2, 2.5,
+                        2.8))
+MAJOR_HAIR_AZ = np.concatenate((-_MAJOR_SIDE[::-1], [0.0], _MAJOR_SIDE, [pi]))
+
+
+def major_hair_rim(a):
+    """Short, neat hair under the shako: hidden under the peak at the front, a sideburn
+    down in front of each ear, the hairline clear above the ear, then down round the back
+    to a tidy nape."""
+    w = wrap_angle(a)
+    base = .5 - .38 * kit.smoothstep(.4, 1.1, w) - .42 * kit.smoothstep(1.6, pi, w)
+    sideburn = -.24 * np.exp(-((w - 1.2) / .07) ** 2)
+    over_ear = .1 * np.exp(-((w - 1.47) / .12) ** 2)
+    return float(base + sideburn + over_ear)
+
+
+def shako(navy, gold, K=32):
+    """Drum major's shako: a tall crown flaring a little to the top, a gold base band and
+    top cord, and a glossy peak at the front only (no all-round brim, so it never reads as
+    a top hat). Built around local +Y, tipped back by MAJOR_SHAKO_TILT and moved to
+    MAJOR_SHAKO_BASE. Returns (parts, at, up): parts [(geo, colours, finish, levels,
+    name)], at(p) maps a local point into head space and up is the crown's axis.
+    """
+    M = kit.Rx(MAJOR_SHAKO_TILT)
+    base = np.asarray(MAJOR_SHAKO_BASE, float)
+    up = M @ UP
+    sz = MAJOR_SHAKO_SZ
+
+    def at(p):
+        return M @ np.asarray(p, float) + base
+
+    def place(geo):
+        return geo.turned(M).moved(base)
+
+    prof = MAJOR_SHAKO
+    hs, rs = [p[1] for p in prof], [p[0] for p in prof]
+    tags = [1 if i < MAJOR_SHAKO_BAND else 0 for i in range(len(prof) - 1)]
+    crown = place(kit.lathe(prof, K, sz=sz, tags=tags))
+    color = shade(navy, vertical=(base[1], base[1] + .16, MAJOR_NAVY_LOW, navy))
+    parts = [(crown, [color, gold], ["satin", "metal"], 1, "shako")]
+
+    # Gold cord round the top, sunk a little into the crown wall.
+    h = .147
+    r = float(np.interp(h, hs, rs)) + .002
+    t = 2 * pi * np.arange(40) / 40
+    loop = np.column_stack((r * np.cos(t), np.full(len(t), h), r * sz * np.sin(t)))
+    radial = kit.norm(np.column_stack((np.cos(t), np.zeros(len(t)), sz * np.sin(t))))
+    parts.append((place(closed_tube(loop, (.0062, .0068), K=8, normals=radial)), gold, "metal", 0, "shako_cord"))
+
+    # Peak: out from the base of the crown at the front, drooping toward its rounded edge.
+    r0 = float(np.interp(.004, hs, rs))
+    droop = tan(.36)
+
+    def peak_at(a, s):
+        rr = r0 + s
+        return at((rr * sin(a), .002 - max(s, 0.0) * droop, rr * cos(a) * sz))
+
+    def span(a):
+        return -.014, max(.006, .062 * np.sqrt(max(0.0, 1 - (a / 1.22) ** 2)))
+
+    peak = surface_plate(Sheet(peak_at, up), np.linspace(-1.22, 1.22, 15), span, 0.0, .009, rows=4)
+    parts.append((peak, MAJOR_BLACK, "gloss", 1, "shako_peak"))
+    return parts, at, up
+
+
+def major():
+    ch = Character("major", "Major")
+    build = "cast_tall"
+    C = HEAD_C
+    skull = head_base(ch, MAJOR_SKIN, MAJOR_BLUSH, build, light=MAJOR_SKIN_LIGHT, radii=(.198, .22, .2))
+    face(ch, skull, eye=MAJOR_EYE, el=0.0, skin=MAJOR_SKIN, brow_color=MAJOR_BROW,
+         brow=((-.03, .059), (-.008, .07), (.017, .074), (.042, .066)), brow_widths=(.012, .017, .015, .008),
+         nose=(.028, .024, .017), nose_el=-.17, smile=GRIN, mouth_el=-.41, smile_scale=(1.06, 1.0))
+    mirrored_add(ch, "Head", skull_blob(skull, 1.42, -.06, (.034, .05, .022), sink=.45, lift=.004), MAJOR_SKIN,
+                 "skin", 1, "ear")
+
+    # Short black hair, mostly under the shako.
+    rim = major_hair_rim
+    hair = shade(MAJOR_HAIR, spots=[((0.0, .55, -.2), .1, MAJOR_HAIR_LIGHT, .4)])
+    ch.add("Head", shell(skull, rim, lambda a, s: -.005 if s < 0 else .008 + .004 * kit.smoothstep(0, .3, s),
+                         samples=(-.04, 0.0, .14, .3, .46, .62, .8), az=MAJOR_HAIR_AZ), hair, "satin", 1, "hair")
+    drop_faces(ch, "skull", above_rim(C, rim, .12))
+
+    # Shako; the hair and skull hidden in the crown go, then the crown's base cap.
+    parts, at, up = shako(MAJOR_NAVY, MAJOR_GOLD)
+    for geo, colors, finish, levels, name in parts:
+        smooth = ch.add("Head", geo, colors, finish, levels, name)
+        if name == "shako":
+            crown = kit.Surface(smooth)
+    ch.cull(("hair", "skull"), crown, margin=.002)
+    base = np.asarray(MAJOR_SHAKO_BASE, float)
+    drop_faces(ch, "shako", lambda V: (V - base) @ up < -.012)
+
+    # Front plate: a gold sunburst round a navy disc with a gold music note.
+    forward = kit.Rx(MAJOR_SHAKO_TILT) @ np.array((0.0, 0.0, 1.0))
+    frame = PlaneFrame(crown, at((0.0, .085, .21)), forward, up=up)
+    badge(ch, frame, [(star_outline(.05, .037, points=12, per_edge=2), MAJOR_GOLD, .003, "metal"),
+                      (ellipse_outline(.03, .03, 28), MAJOR_NAVY, .0045, "satin"),
+                      (ellipse_outline(.0085, .006, 18, center=(-.005, -.011), tilt=.45), MAJOR_GOLD, .0058,
+                       "metal"),
+                      (rounded_polygon([(.0012, -.011), (.0046, -.011), (.0046, .019), (.0012, .019)], .0012),
+                       MAJOR_GOLD, .006, "metal"),
+                      (ellipse_outline(.0068, .0028, 14, center=(.0085, .0125), tilt=-.8), MAJOR_GOLD, .0062,
+                       "metal")], pivot="Head", name="shako_plate")
+
+    # Tall white feather plume rising from a gold pompom at the top front, swept back a
+    # little. Six straight feather grooves, four ring vertices each so they survive as
+    # grooves (a two-vertex ripple smooths away); dense rings stand in for subdivision.
+    plume = shade(MAJOR_WHITE, vertical=(.84, 1.0, MAJOR_WHITE_LOW, MAJOR_WHITE))
+    shape = np.array((.012, .021, .029, .035, .04, .043, .045, .045, .042, .036, .027, .015, .005))
+    radii = np.interp(np.linspace(0, 1, 24), np.linspace(0, 1, len(shape)), shape)
+    ch.add("Head", fluted([at((0.0, .176, .07)), at((0.0, .23, .066)), at((0.0, .282, .05)),
+                           at((0.0, .322, .026)), at((0.0, .348, .002))],
+                          radii, K=24, flutes=6, depth=.12, twist=.05), plume, "satin", 0, "plume")
+    ch.add("Head", kit.blob(at((0.0, .174, .07)), (.025, .02, .025), n=2), MAJOR_GOLD, "metal", 1, "pompom")
+
+    # Navy coat: four bars of gold frogging with knotted ends and a button in the middle.
+    coat_shade = shade(MAJOR_NAVY, vertical=(.02, .36, MAJOR_NAVY_LOW, MAJOR_NAVY))
+    coat = body(ch, build, [coat_shade])
+    rows = BUILDS[build]["rows"]
+    for y, w in ((.355, .082), (.31, .08), (.265, .077), (.22, .072)):
+        rx, rz, cz = row_at(rows, y)
+        pts = [(x, y, cz + rz * np.sqrt(max(0.0, 1 - (x / rx) ** 2)) + .02) for x in np.linspace(-w, w, 5)]
+        band(ch, "Body", coat, pts, .0075, .0045, MAJOR_GOLD, finish="satin", samples=14, K=8, taper=(0.0, 0.0),
+             name="frogging")
+        for x in (-w, w):
+            p, n = coat.seat(np.array((x, y, cz + rz)), np.array((x / rx * .7, 0.0, 1.0)))
+            ch.add("Body", seat_blob(p, n, (.014, .014, .008), sink=.3, n=1), MAJOR_GOLD, "satin", 1, "frog_knot")
+        p, n = coat.seat(np.array((0.0, y, cz + rz)), np.array((0.0, 0.0, 1.0)))
+        ch.add("Body", seat_blob(p, n, (.012, .012, .009), sink=.2, n=1), MAJOR_GOLD, "metal", 1, "button")
+    # Gold braid chevron on the back for the chase camera.
+    pts = []
+    for x, y in ((-.105, .42), (-.052, .35), (0.0, .295), (.052, .35), (.105, .42)):
+        rx, rz, cz = row_at(rows, y)
+        pts.append((x, y, cz - rz * np.sqrt(max(0.0, 1 - (x / rx) ** 2)) - .02))
+    band(ch, "Body", coat, pts, .01, .0045, MAJOR_GOLD, finish="satin", samples=16, K=8, name="back_braid")
+    neck_ring(ch, build, MAJOR_GOLD, drop=.022, thick=(.026, .012), finish="satin", rise=.014, name="collar")
+
+    # Gold epaulettes over the shoulders with a fringe all round, on the arm pivots.
+    S = np.asarray(BUILDS[build]["shoulder"], float)
+    for side in (1.0, -1.0):
+        turn = kit.Rz(-.32 * side)
+        center = S * (side, 1.0, 1.0) + (side * -.006, .062, 0.0)
+        ch.add(arm_pivot(side), kit.blob((0.0, 0.0, 0.0), (.062, .02, .066), n=2, turn=turn,
+                                         exps=(2.6, 2.0, 2.6)).moved(center), MAJOR_GOLD, "metal", 1, "epaulette")
+        fringe = kit.lathe([(.05, .004), (.058, -.006), (.066, -.032), (.06, -.038)], K=24, turn=turn,
+                           radial=lambda t: 1 + .1 * np.cos(12 * t)).moved(center)
+        ch.add(arm_pivot(side), fringe, shade(MAJOR_GOLD, vertical=(.4, .47, MAJOR_GOLD_LOW, MAJOR_GOLD)), "satin",
+               1, "fringe")
+
+    # White gauntlets flaring toward the elbow (gloved_arms grows cuff radii by 1.1).
+    gauntlet = [(.064, 0.0), (.07, .007), (.066, .018), (.054, .05), (.046, .072)]
+    limbs(ch, build, sleeve=coat_shade, glove=MAJOR_WHITE, pants=MAJOR_NAVY_LOW, shoe=MAJOR_BLACK,
+          cuff_color=MAJOR_WHITE, cuff_profile=gauntlet, cuff_at=.075)
+    finish_head(ch, build, MAJOR_SKIN)
+    return ch
+
+
+# ---------------------------------------------------------------------------
 
 # slug: builder. Builders are added as each character lands.
 DRIVERS = {
     "nova": nova,
+    "major": major,
 }
 
 
