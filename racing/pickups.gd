@@ -2,7 +2,7 @@ extends Node3D
 ## Rows of floating item boxes mark the item stations on each lap.
 ## The boxes are presentation only: kart.gd still grants an item when a kart crosses a station's progress line.
 ## This node shatters and regrows the boxes it sees karts drive through, so a LAN client matches the host from
-## snapshot positions alone.
+## snapshot positions alone. Every break goes through set_box_state(), so box state can later come from a snapshot.
 
 const ItemFinish := preload("res://racing/item_finish.gd")
 const ItemModel := preload("res://racing/item_model.gd")
@@ -131,6 +131,23 @@ func set_karts(list: Array) -> void:
 	_last_positions.clear()
 
 
+## Breaks or restores one box. broken_age < 0 makes the box whole; otherwise it broke that many seconds ago.
+## A box that breaks fresh (younger than the pop) shatters into shards along velocity.
+func set_box_state(station: int, box: int, broken_age: float, velocity := Vector3.ZERO) -> void:
+	if station < 0 or station >= _rows.size() or box < 0 or box >= _row_count[station]:
+		return
+	var index := _row_first[station] + box
+	if broken_age < 0.0:
+		_broken_at[index] = -1.0
+		_flashes[index].hide()
+		return
+	var whole := _broken_at[index] < 0.0
+	_broken_at[index] = _time - broken_age
+	if whole and broken_age < POP_TIME:
+		_flashes[index].show()
+		_burst(_box_center[index], velocity)
+
+
 func _process(dt: float) -> void:
 	_time += dt
 	if not is_visible_in_tree():
@@ -200,15 +217,10 @@ func _check_crossing(before: Vector3, now: Vector3, velocity: Vector3) -> void:
 		# Only karts that collect an item break a box.
 		if hit.y < -1.0 or hit.y > CONTACT_HEIGHT or absf(hit.x) > ROAD_HALF_WIDTH * GRANT_SHARE:
 			continue
-		for index in range(_row_first[station], _row_first[station] + _row_count[station]):
+		for box in _row_count[station]:
+			var index := _row_first[station] + box
 			if _broken_at[index] < 0.0 and absf(hit.x - _box_lateral[index]) < CONTACT_RADIUS:
-				_shatter(index, velocity)
-
-
-func _shatter(index: int, velocity: Vector3) -> void:
-	_broken_at[index] = _time
-	_flashes[index].show()
-	_burst(_box_center[index], velocity)
+				set_box_state(station, box, 0.0, velocity)
 
 
 func _animate_box(index: int) -> void:
