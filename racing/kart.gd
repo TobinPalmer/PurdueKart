@@ -166,10 +166,11 @@ const HIT_LAND_TIME := 0.26
 const HIT_LAND_SQUASH := 0.16
 ## A spin-out hit turns the kart flat through whole turns, most of them early, over a small hop:
 ## spin time (s), turns, hop (m) and hop time (s). A banana spins longest and hops highest, a
-## fireball spins the kart out a little quicker.
+## fireball spins the kart out a little quicker, and a lightning strike turns it once as it shrinks.
 const HIT_SPINS := {
 	ItemRules.KIND.TRAP: Vector4(0.9, 2.0, 0.30, 0.40),
 	ItemRules.KIND.STRAIGHT: Vector4(0.8, 2.0, 0.20, 0.33),
+	ItemRules.Field.LIGHTNING_HIT: Vector4(0.6, 1.0, 0.20, 0.33),
 }
 ## Stars circle the driver's head for DIZZY_TIME from a landing, or from halfway through a spin.
 const SPIN_DIZZY_AT := 0.5
@@ -343,6 +344,7 @@ var _flame_boost := 0.0
 var _release_tier := 0
 var _release_window := 0.0
 var _boost_punch := 0.0
+## The item kind whose hit reaction is playing (a lightning strike is -3), or -1 for none.
 var _hit_kind := -1
 var _hit_age := 0.0
 var _hit_shell := 0
@@ -765,8 +767,9 @@ func play_finish_reaction(place: int, field: int) -> void:
 
 
 ## Plays the visual reaction to an item hit. Every peer calls this from the impact cue.
-## Shells and blasts launch the kart into a tumble away from [param point]; a banana or
-## fireball spins it out over a small hop. Physics, stun timing and snapshots are unchanged.
+## Shells and blasts launch the kart into a tumble away from [param point]; a banana,
+## fireball or lightning strike spins it out over a small hop. Physics, stun timing and
+## snapshots are unchanged.
 func play_hit_reaction(kind: int, point := Vector3.INF) -> void:
 	var launch := ItemRules.causes_launch(kind)
 	if finished or not is_instance_valid(_shell) or not (launch or HIT_SPINS.has(kind)):
@@ -2490,7 +2493,7 @@ func _drift_turn(dt: float, grounded: bool, spinning: bool) -> Basis:
 # Ages the hit reaction. It owns the shell until it ends and any spin it claimed settles.
 func _advance_hit_reaction(dt: float, spinning: bool) -> bool:
 	_hit_touchdown = false
-	if _hit_kind < 0:
+	if _hit_kind == -1:
 		return false
 	if not is_instance_valid(_shell) or _shell.get_instance_id() != _hit_shell:
 		_clear_hit_reaction()
@@ -2518,7 +2521,8 @@ func _hit_pose() -> Array:
 	if _hit_launch == Vector4.ZERO:
 		var u := _hit_age / _hit_spin.x
 		var lean := sin(PI * u)
-		var hop := sin(PI * minf(_hit_age / _hit_spin.w, 1.0)) * _hit_spin.z / scale.y
+		# The hop clears the same height on a kart that a strike has shrunk.
+		var hop := sin(PI * minf(_hit_age / _hit_spin.w, 1.0)) * _hit_spin.z / (scale.y * _lightning_scale)
 		return [0.05 * lean, _hit_side * TAU * _hit_spin.y * sin(u * PI * 0.5), -_hit_side * 0.12 * lean,
 			hop, -0.12 * lean, _hit_side * 0.2 * lean]
 	var air := _hit_launch.x
@@ -2543,7 +2547,7 @@ func _hit_road_load() -> float:
 
 # The landing squash: down hard as the kart lands, then a small stretch on the rebound.
 func _hit_squash() -> float:
-	if _hit_kind < 0 or _hit_launch == Vector4.ZERO or _hit_age < _hit_launch.x:
+	if _hit_kind == -1 or _hit_launch == Vector4.ZERO or _hit_age < _hit_launch.x:
 		return 0.0
 	var v := (_hit_age - _hit_launch.x) / HIT_LAND_TIME
 	if v >= 1.0:
@@ -2553,7 +2557,7 @@ func _hit_squash() -> float:
 
 # How far a hit throws the driver's arms up, easing in and back out.
 func _hit_flail() -> float:
-	if _hit_kind < 0:
+	if _hit_kind == -1:
 		return 0.0
 	var end := _hit_launch.x + HIT_LAND_TIME * 0.5 if _hit_launch != Vector4.ZERO else _hit_spin.x * 0.85
 	return smoothstep(0.0, 0.08, _hit_age) * (1.0 - smoothstep(end - 0.22, end, _hit_age))

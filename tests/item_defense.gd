@@ -230,6 +230,8 @@ func _check_lightning(game: Node) -> void:
 		and attacker.lightning_time == 0.0, "Only vulnerable rivals shrink")
 	_check(game.item_field.get_node("LightningStrikes").get_child_count() > 0, "A successful hit renders a lightning bolt")
 	victim.animate_remote(0.2)
+	_check(victim._hit_kind == Field.LIGHTNING_HIT and absf(float(victim._hit_pose()[1])) > 1.0,
+		"A strike spins the kart out as it shrinks")
 	_check(is_equal_approx(victim._shell.scale.x, Kart.LIGHTNING_SCALE)
 		and is_equal_approx(victim._wheel_rig.scale.x, Kart.LIGHTNING_SCALE), "Chassis and wheels shrink together")
 	game.audio.music_scene(&"race")
