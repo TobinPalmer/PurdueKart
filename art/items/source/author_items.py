@@ -1,0 +1,1215 @@
+"""Author the Campus Circuit item props as smooth, vertex-coloured GLB meshes.
+
+Every prop is original geometry built here from lathes, swept tubes, inflated
+outlines and conforming decals. Each prop exports as a single mesh with one
+colour attribute and no material, so the game draws it in one call with the
+shared item finish (racing/item_finish.gdshader). Vertex alpha encodes the
+finish: 1.0 gloss, 0.9 lit gloss, 0.8 satin, 0.6 matte, 0.4 metal and 0.2 glow.
+The designs carry no faces or character features.
+
+Geometry is written in Godot space (x right, y up, +z is the face that looks at
+the player) and converted to Blender's z-up space on export.
+
+Run from the project root with Blender 5.x:
+  blender --background --factory-startup --python art/items/source/author_items.py -- [--only=a,b]
+"""
+import math
+import os
+import sys
+
+import bpy
+from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
+from mathutils.geometry import delaunay_2d_cdt
+
+OUT_DIR = os.path.join("art", "items")
+
+GLOSS, LIT, SATIN, MATTE, METAL, GLOW = 1.0, 0.9, 0.8, 0.6, 0.4, 0.2
+
+
+# ---------------------------------------------------------------- colour
+
+
+def _linear(channel):
+    return channel / 12.92 if channel <= 0.04045 else ((channel + 0.055) / 1.055) ** 2.4
+
+
+def paint(code, finish=GLOSS):
+    code = code.lstrip("#")
+    r, g, b = (int(code[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+    return (_linear(r), _linear(g), _linear(b), finish)
+
+
+def blend(a, b, t):
+    t = max(0.0, min(1.0, t))
+    return (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3])
+
+
+def smooth(edge0, edge1, x):
+    t = max(0.0, min(1.0, (x - edge0) / (edge1 - edge0)))
+    return t * t * (3.0 - 2.0 * t)
+
+
+# ---------------------------------------------------------------- mesh
+
+
+class Mesh:
+    """Polygons with per-corner colours. Faces wind counter-clockwise seen from outside."""
+
+    def __init__(self):
+        self.verts = []
+        self.aux = []
+        self.faces = []
+        self.keys = []
+        self.colors = []
+
+    def vert(self, p, aux=0.0):
+        self.verts.append((float(p[0]), float(p[1]), float(p[2])))
+        self.aux.append(aux)
+        return len(self.verts) - 1
+
+    def face(self, idx, key=None):
+        clean = []
+        for i in idx:
+            if i not in clean:
+                clean.append(i)
+        if len(clean) < 3:
+            return
+        self.faces.append(tuple(clean))
+        self.keys.append(key)
+        self.colors.append(None)
+
+    def painted(self, spec):
+        if spec is None:
+            return self
+        for n, (f, key) in enumerate(zip(self.faces, self.keys)):
+            if callable(spec):
+                self.colors[n] = tuple(spec(Vector(self.verts[i]), key, self.aux[i]) for i in f)
+            else:
+                self.colors[n] = tuple(spec for _ in f)
+        return self
+
+    def extend(self, *others):
+        for other in others:
+            offset = len(self.verts)
+            self.verts.extend(other.verts)
+            self.aux.extend(other.aux)
+            self.faces.extend(tuple(i + offset for i in f) for f in other.faces)
+            self.keys.extend(other.keys)
+            self.colors.extend(other.colors)
+        return self
+
+    def transformed(self, matrix):
+        out = Mesh()
+        out.verts = [tuple(matrix @ Vector(v)) for v in self.verts]
+        out.aux = list(self.aux)
+        out.keys = list(self.keys)
+        if matrix.to_3x3().determinant() < 0.0:
+            out.faces = [tuple(reversed(f)) for f in self.faces]
+            out.colors = [tuple(reversed(c)) if c else c for c in self.colors]
+        else:
+            out.faces = list(self.faces)
+            out.colors = list(self.colors)
+        return out
+
+    def bvh(self):
+        return BVHTree.FromPolygons([Vector(v) for v in self.verts], [list(f) for f in self.faces])
+
+    def triangles(self):
+        return sum(len(f) - 2 for f in self.faces)
+
+
+def T(x=0.0, y=0.0, z=0.0):
+    return Matrix.Translation((x, y, z))
+
+
+def S(x, y=None, z=None):
+    y = x if y is None else y
+    z = x if z is None else z
+    return Matrix.Diagonal((x, y, z, 1.0))
+
+
+def R(axis, degrees):
+    return Matrix.Rotation(math.radians(degrees), 4, axis)
+
+
+def aim(direction, up=(0.0, 1.0, 0.0)):
+    """Rotation taking +Y to direction."""
+    return Vector(up).rotation_difference(Vector(direction).normalized()).to_matrix().to_4x4()
+
+
+# ---------------------------------------------------------------- primitives
+
+
+def lathe(profile, spec=None, segments=32, phase=0.0):
+    """Revolve (r, y) points around +Y. Walk the profile with the outside on the right.
+
+    Azimuth 0 faces +Z. Face keys are (profile segment, azimuth index).
+    """
+    m = Mesh()
+    rings = []
+    for r, y in profile:
+        if r <= 1e-6:
+            rings.append([m.vert((0.0, y, 0.0))] * segments)
+            continue
+        ring = []
+        for j in range(segments):
+            a = phase + math.tau * j / segments
+            ring.append(m.vert((r * math.sin(a), y, r * math.cos(a))))
+        rings.append(ring)
+    for i in range(len(rings) - 1):
+        for j in range(segments):
+            k = (j + 1) % segments
+            m.face((rings[i][j], rings[i][k], rings[i + 1][k], rings[i + 1][j]), (i, j))
+    return m.painted(spec)
+
+
+def superdome(radius, base, height, steps=14, pr=0.8, py=0.85, skip_first=True):
+    """Profile from the equator (r=radius, y=base) to the top pole."""
+    points = []
+    for i in range(steps + 1):
+        if skip_first and i == 0:
+            continue
+        t = 0.5 * math.pi * i / steps
+        c = max(0.0, math.cos(t))
+        s = max(0.0, math.sin(t))
+        r = 0.0 if i == steps else radius * c ** pr
+        points.append((r, base + height * s ** py))
+    return points
+
+
+def ellipsoid(center, radii, spec=None, segments=24, rings=12, rotation=None):
+    profile = [(math.sin(math.pi * i / rings), -math.cos(math.pi * i / rings)) for i in range(rings + 1)]
+    profile[0] = (0.0, -1.0)
+    profile[-1] = (0.0, 1.0)
+    m = lathe(profile, None, segments)
+    matrix = T(*center) @ (rotation if rotation is not None else Matrix.Identity(4)) @ S(*radii)
+    return m.transformed(matrix).painted(spec)
+
+
+def catmull(ctrl, per=6, closed=False):
+    pts = [Vector(p) for p in ctrl]
+    n = len(pts)
+    out = []
+    segs = n if closed else n - 1
+    for i in range(segs):
+        p1, p2 = pts[i], pts[(i + 1) % n]
+        p0 = pts[(i - 1) % n] if (closed or i > 0) else p1 * 2.0 - p2
+        p3 = pts[(i + 2) % n] if (closed or i + 2 < n) else p2 * 2.0 - p1
+        for k in range(per):
+            t = k / per
+            t2, t3 = t * t, t * t * t
+            out.append(0.5 * ((2.0 * p1) + (p2 - p0) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
+                              + (3.0 * p1 - p0 - 3.0 * p2 + p3) * t3))
+    if not closed:
+        out.append(pts[-1])
+    return [tuple(p) for p in out]
+
+
+def tube(points, radii, spec=None, sides=12, closed=False, up=(0.0, 1.0, 0.0), cap0=1.0, cap1=1.0,
+         section=(1.0, 1.0), ridges=None, cap_rings=4):
+    """Sweep a circle along points. radii is a list or a function of u in [0, 1].
+
+    cap0/cap1: None leaves the end open, 0 is a flat disc, 1 a hemisphere and
+    larger values stretch the cap into a point. Face keys are (u, side index);
+    vertex aux is u.
+    """
+    pts = [Vector(p) for p in points]
+    n = len(pts)
+    lengths = [0.0]
+    for i in range(1, n):
+        lengths.append(lengths[-1] + (pts[i] - pts[i - 1]).length)
+    total = lengths[-1] if lengths[-1] > 0.0 else 1.0
+    us = [length / total for length in lengths]
+    rad = [radii(u) for u in us] if callable(radii) else list(radii)
+    tangents = []
+    for i in range(n):
+        if closed:
+            t = pts[(i + 1) % n] - pts[(i - 1) % n]
+        elif i == 0:
+            t = pts[1] - pts[0]
+        elif i == n - 1:
+            t = pts[-1] - pts[-2]
+        else:
+            t = pts[i + 1] - pts[i - 1]
+        tangents.append(t.normalized())
+    normal = Vector(up) - tangents[0] * Vector(up).dot(tangents[0])
+    if normal.length < 1e-6:
+        normal = tangents[0].orthogonal()
+    normals = [normal.normalized()]
+    for i in range(1, n):
+        q = tangents[i - 1].rotation_difference(tangents[i])
+        nv = q @ normals[-1]
+        nv = (nv - tangents[i] * nv.dot(tangents[i])).normalized()
+        normals.append(nv)
+    rings = []  # (center, radius, N, B, u)
+    if not closed and cap0 is not None:
+        for k in range(cap_rings, 0, -1):
+            a = 0.5 * math.pi * k / cap_rings
+            rings.append((pts[0] - tangents[0] * (cap0 * rad[0] * math.sin(a)), rad[0] * math.cos(a) if k < cap_rings else 0.0,
+                          normals[0], tangents[0].cross(normals[0]), 0.0))
+            if cap0 == 0.0:
+                rings[-1] = (pts[0], 0.0, normals[0], tangents[0].cross(normals[0]), 0.0)
+                break
+    for i in range(n):
+        rings.append((pts[i], rad[i], normals[i], tangents[i].cross(normals[i]), us[i]))
+    if not closed and cap1 is not None:
+        for k in range(1, cap_rings + 1):
+            a = 0.5 * math.pi * k / cap_rings
+            if cap1 == 0.0:
+                rings.append((pts[-1], 0.0, normals[-1], tangents[-1].cross(normals[-1]), 1.0))
+                break
+            rings.append((pts[-1] + tangents[-1] * (cap1 * rad[-1] * math.sin(a)), rad[-1] * math.cos(a) if k < cap_rings else 0.0,
+                          normals[-1], tangents[-1].cross(normals[-1]), 1.0))
+    m = Mesh()
+    idx = []
+    for center, radius, nv, bv, u in rings:
+        if radius <= 1e-7:
+            idx.append(([m.vert(center, u)] * sides, u))
+            continue
+        ring = []
+        for k in range(sides):
+            th = math.tau * k / sides
+            rr = radius
+            if ridges:
+                rr *= 1.0 + ridges[1] * math.cos(ridges[0] * th)
+            off = nv * (math.cos(th) * rr * section[0]) + bv * (math.sin(th) * rr * section[1])
+            ring.append(m.vert(center + off, u))
+        idx.append((ring, u))
+    count = len(idx)
+    for i in range(count if closed else count - 1):
+        a, ua = idx[i]
+        b, ub = idx[(i + 1) % count]
+        for k in range(sides):
+            k2 = (k + 1) % sides
+            m.face((a[k], a[k2], b[k2], b[k]), (0.5 * (ua + ub), k))
+    return m.painted(spec)
+
+
+def torus(center, major, minor, spec=None, rotation=None, segments=32, sides=12):
+    """Ring around +Z (facing +Z) unless rotated."""
+    pts = [(major * math.cos(math.tau * i / segments), major * math.sin(math.tau * i / segments), 0.0)
+           for i in range(segments)]
+    m = tube(pts, [minor] * segments, None, sides=sides, closed=True, up=(0.0, 0.0, 1.0))
+    matrix = T(*center) @ (rotation if rotation is not None else Matrix.Identity(4))
+    return m.transformed(matrix).painted(spec)
+
+
+# ---------------------------------------------------------------- 2D outlines
+
+
+def signed_area(poly):
+    return 0.5 * sum(poly[i][0] * poly[(i + 1) % len(poly)][1] - poly[(i + 1) % len(poly)][0] * poly[i][1]
+                     for i in range(len(poly)))
+
+
+def ccw(poly):
+    poly = [tuple(p[:2]) for p in poly]
+    return poly if signed_area(poly) > 0.0 else list(reversed(poly))
+
+
+def resample(poly, spacing):
+    out = []
+    n = len(poly)
+    for i in range(n):
+        a = Vector(poly[i])
+        b = Vector(poly[(i + 1) % n])
+        steps = max(1, int(math.ceil((b - a).length / spacing)))
+        for j in range(steps):
+            out.append(a.lerp(b, j / steps))
+    return out
+
+
+def inside(p, poly):
+    x, y = p[0], p[1]
+    hit = False
+    n = len(poly)
+    for i in range(n):
+        x1, y1 = poly[i][0], poly[i][1]
+        x2, y2 = poly[(i + 1) % n][0], poly[(i + 1) % n][1]
+        if (y1 > y) != (y2 > y):
+            if x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
+                hit = not hit
+    return hit
+
+
+def edge_distance(p, poly):
+    best = 1e9
+    px, py = p[0], p[1]
+    n = len(poly)
+    for i in range(n):
+        ax, ay = poly[i][0], poly[i][1]
+        bx, by = poly[(i + 1) % n][0], poly[(i + 1) % n][1]
+        dx, dy = bx - ax, by - ay
+        ll = dx * dx + dy * dy
+        t = 0.0 if ll <= 0.0 else max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / ll))
+        ex, ey = ax + dx * t - px, ay + dy * t - py
+        best = min(best, ex * ex + ey * ey)
+    return math.sqrt(best)
+
+
+def rounded_polygon(points, radii, steps=4):
+    n = len(points)
+    out = []
+    for i in range(n):
+        p0, p1, p2 = Vector(points[i - 1]), Vector(points[i]), Vector(points[(i + 1) % n])
+        r = radii[i] if isinstance(radii, (list, tuple)) else radii
+        d1, d2 = p0 - p1, p2 - p1
+        if r <= 0.0 or d1.length < 1e-9 or d2.length < 1e-9:
+            out.append(p1)
+            continue
+        l1, l2 = d1.length, d2.length
+        d1.normalize()
+        d2.normalize()
+        ang = math.acos(max(-1.0, min(1.0, d1.dot(d2))))
+        if ang < 1e-3 or ang > math.pi - 1e-2:
+            out.append(p1)
+            continue
+        t = min(r / math.tan(ang * 0.5), l1 * 0.45, l2 * 0.45)
+        r_eff = t * math.tan(ang * 0.5)
+        a, b = p1 + d1 * t, p1 + d2 * t
+        center = p1 + (d1 + d2).normalized() * (r_eff / math.sin(ang * 0.5))
+        a0 = math.atan2(a.y - center.y, a.x - center.x)
+        a1 = math.atan2(b.y - center.y, b.x - center.x)
+        da = a1 - a0
+        while da > math.pi:
+            da -= math.tau
+        while da < -math.pi:
+            da += math.tau
+        for k in range(steps + 1):
+            aa = a0 + da * k / steps
+            out.append(center + Vector((math.cos(aa), math.sin(aa))) * r_eff)
+    return [(p.x, p.y) for p in out]
+
+
+class _Grid:
+    def __init__(self, cell):
+        self.cell = cell
+        self.cells = {}
+
+    def _key(self, p):
+        return int(math.floor(p[0] / self.cell)), int(math.floor(p[1] / self.cell))
+
+    def near(self, p, radius):
+        kx, ky = self._key(p)
+        reach = int(math.ceil(radius / self.cell))
+        for i in range(kx - reach, kx + reach + 1):
+            for j in range(ky - reach, ky + reach + 1):
+                for q in self.cells.get((i, j), ()):
+                    if (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2 < radius * radius:
+                        return True
+        return False
+
+    def add(self, p):
+        self.cells.setdefault(self._key(p), []).append(p)
+
+
+def fill2d(outline, spacing, rows=()):
+    """Triangulate a closed outline with boundary samples, offset rows and a hex grid.
+
+    Returns (points, triangles, distances, boundary_count). Triangles are CCW.
+    """
+    poly = ccw(outline)
+    boundary = resample(poly, spacing * 0.6)
+    pts = [Vector((p.x, p.y)) for p in boundary]
+    grid = _Grid(spacing)
+    for p in pts:
+        grid.add(p)
+    count = len(pts)
+    normals = []
+    for i in range(count):
+        a, b = pts[i - 1], pts[(i + 1) % count]
+        t = (b - a)
+        if t.length < 1e-9:
+            normals.append(Vector((0.0, 0.0)))
+            continue
+        t.normalize()
+        normals.append(Vector((-t.y, t.x)))
+    for depth in rows:
+        for i in range(count):
+            q = pts[i] + normals[i] * depth
+            if not inside(q, poly):
+                continue
+            d = edge_distance(q, poly)
+            if d < depth * 0.75 or grid.near(q, spacing * 0.42):
+                continue
+            pts.append(q)
+            grid.add(q)
+    xs = [p[0] for p in poly]
+    ys = [p[1] for p in poly]
+    row_h = spacing * math.sqrt(3.0) * 0.5
+    floor_d = (max(rows) * 1.05) if rows else spacing * 0.45
+    y = min(ys) + row_h * 0.5
+    line = 0
+    while y < max(ys):
+        x = min(xs) + (spacing * 0.5 if line % 2 else 0.0)
+        while x < max(xs):
+            q = Vector((x, y))
+            if inside(q, poly) and edge_distance(q, poly) > max(floor_d, spacing * 0.45) and not grid.near(q, spacing * 0.55):
+                pts.append(q)
+                grid.add(q)
+            x += spacing
+        y += row_h
+        line += 1
+    edges = [(i, (i + 1) % count) for i in range(count)]
+    out = delaunay_2d_cdt(pts, edges, [], 1, 1e-7)
+    vout, fout, orig = out[0], out[2], out[3]
+    dist = []
+    for i, p in enumerate(vout):
+        is_boundary = any(o < count for o in orig[i])
+        dist.append(0.0 if is_boundary else edge_distance(p, poly))
+    tris = []
+    for f in fout:
+        f = list(f)
+        a, b, c = (vout[i] for i in f[:3])
+        if (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) < 0.0:
+            f.reverse()
+        tris.append(f)
+    return vout, tris, dist
+
+
+def inflate(outline, thick, roll, spec=None, spacing=0.035, back=1.0, base=0.0, dome=0.0, warp=None):
+    """Pillow solid from a closed 2D outline. Front faces +Z; vertex aux is the
+    normalised distance from the edge (0 at the rim, 1 at the deepest point)."""
+    rows = [roll * f for f in (0.06, 0.22, 0.45, 0.75)]
+    pts, tris, dist = fill2d(outline, spacing, rows)
+    used = sorted({i for f in tris for i in f})
+    dmax = max(dist[i] for i in used) or 1.0
+
+    def height(d):
+        x = min(d / roll, 1.0)
+        h = base + (thick - base) * math.sqrt(max(0.0, 1.0 - (1.0 - x) ** 2))
+        return h + dome * (d / dmax) ** 1.5
+
+    m = Mesh()
+    front, rear = {}, {}
+    for i in used:
+        p = pts[i]
+        h = height(dist[i])
+        a = dist[i] / dmax
+        position = (p.x, p.y, h)
+        front[i] = m.vert(warp(*position) if warp else position, a)
+        if back is None:
+            continue
+        if dist[i] == 0.0 and base == 0.0:
+            rear[i] = front[i]
+        else:
+            position = (p.x, p.y, -h * back)
+            rear[i] = m.vert(warp(*position) if warp else position, a)
+    for f in tris:
+        m.face([front[i] for i in f], "front")
+        if back is not None:
+            m.face([rear[i] for i in reversed(f)], "back")
+    return m.painted(spec)
+
+
+# ---------------------------------------------------------------- decals
+
+
+def frame_for(normal, up=(0.0, 1.0, 0.0)):
+    n = Vector(normal).normalized()
+    u = Vector(up)
+    if abs(n.dot(u.normalized())) > 0.97:
+        u = Vector((0.0, 0.0, -1.0)) if n.y > 0.0 else Vector((0.0, 0.0, 1.0))
+    x = u.cross(n).normalized()
+    y = n.cross(x).normalized()
+    return n, x, y
+
+
+def disc2d(width, height, rings=3, segments=20):
+    pts = [(0.0, 0.0)]
+    aux = [0.0]
+    faces = []
+    for k in range(1, rings + 1):
+        f = k / rings
+        for j in range(segments):
+            a = math.tau * j / segments
+            pts.append((math.cos(a) * width * 0.5 * f, math.sin(a) * height * 0.5 * f))
+            aux.append(f)
+    for j in range(segments):
+        faces.append((0, 1 + j, 1 + (j + 1) % segments))
+    for k in range(1, rings):
+        o0, o1 = 1 + (k - 1) * segments, 1 + k * segments
+        for j in range(segments):
+            j2 = (j + 1) % segments
+            faces.append((o0 + j, o1 + j, o1 + j2, o0 + j2))
+    return pts, faces, aux
+
+
+def decal(target, center, normal, spec, size=(0.1, 0.1), outline=None, spin=0.0, offset=(0.0, 0.0),
+          lift=0.004, rings=3, segments=20, up=(0.0, 1.0, 0.0), spacing=0.02, tree=None):
+    """Conform a flat shape to target, projected along -normal through center."""
+    n, x, y = frame_for(normal, up)
+    if spin:
+        q = Matrix.Rotation(spin, 3, n)
+        x, y = q @ x, q @ y
+    if outline is None:
+        pts, faces, aux = disc2d(size[0], size[1], rings, segments)
+    else:
+        vout, faces, dist = fill2d(outline, spacing)
+        dmax = max(dist) or 1.0
+        pts = [(p.x, p.y) for p in vout]
+        aux = [1.0 - d / dmax for d in dist]
+    tree = tree or target.bvh()
+    origin = Vector(center) + x * offset[0] + y * offset[1]
+    m = Mesh()
+    remap = {}
+    used = sorted({i for f in faces for i in f})
+    for i in used:
+        u, v = pts[i]
+        start = origin + x * u + y * v + n * 2.0
+        loc, nor, _, _ = tree.ray_cast(start, -n, 4.0)
+        if loc is None:
+            loc, nor, _, _ = tree.find_nearest(start - n * 2.0)
+        if nor.dot(n) < 0.0:
+            nor = -nor
+        remap[i] = m.vert(loc + nor * lift, aux[i])
+    for f in faces:
+        m.face([remap[i] for i in f], "decal")
+    return m.painted(spec)
+
+
+def surface_point(target, origin, direction, tree=None):
+    tree = tree or target.bvh()
+    d = Vector(direction).normalized()
+    loc, nor, _, _ = tree.ray_cast(Vector(origin) + d * 3.0, -d, 6.0)
+    if loc is None:
+        loc, nor, _, _ = tree.find_nearest(Vector(origin) + d * 0.5)
+    return loc, nor
+
+
+# ---------------------------------------------------------------- props
+
+
+def scallop(mesh, lobes, amount, start):
+    """Notch the rim of a +Y lathe into rounded petals beyond radius start."""
+    for i, (x, y, z) in enumerate(mesh.verts):
+        r = math.hypot(x, z)
+        if r <= start:
+            continue
+        petal = (0.5 + 0.5 * math.cos(lobes * math.atan2(x, z))) ** 0.35
+        k = 1.0 - amount * smooth(start, start + 0.08, r) * (1.0 - petal)
+        mesh.verts[i] = (x * k, y, z * k)
+    return mesh
+
+
+def mushroom(golden=False):
+    if golden:
+        cap, spot = paint("#ffc21f", METAL), paint("#fff6dc", LIT)
+        under, stem = paint("#e09a1c", METAL), paint("#ffd864", METAL)
+    else:
+        cap, spot = paint("#e61d27", GLOSS), paint("#fdfcf7", GLOSS)
+        under, stem = paint("#ecd6ab", SATIN), paint("#fcf0d8", SATIN)
+    drop = -0.07
+    stem_profile = [(0.0, -0.42), (0.14, -0.42), (0.20, -0.412), (0.24, -0.392), (0.265, -0.355), (0.279, -0.305),
+                    (0.284, -0.245), (0.280, -0.18), (0.269, -0.115), (0.253, -0.055), (0.233, 0.0), (0.205, 0.06),
+                    (0.0, 0.09)]
+    stem_mesh = lathe([(r, y + drop) for r, y in stem_profile], stem, 32)
+    profile = [(0.17, -0.004), (0.24, -0.02), (0.31, -0.038), (0.37, -0.052), (0.42, -0.062), (0.455, -0.065),
+               (0.479, -0.057), (0.495, -0.041), (0.504, -0.018), (0.507, 0.006)]
+    under_segments = 5
+    profile += superdome(0.507, 0.006, 0.63, steps=16, pr=0.70, py=0.92)
+    cap_mesh = lathe([(r, y + drop) for r, y in profile],
+                     lambda p, key, a: under if key[0] < under_segments else cap, 40)
+    tree = cap_mesh.bvh()
+    m = Mesh().extend(stem_mesh, cap_mesh)
+    for az, el, size in ((0.0, 30.0, 0.42), (76.0, 20.0, 0.34), (-76.0, 20.0, 0.34), (180.0, 26.0, 0.36),
+                         (0.0, 90.0, 0.22)):
+        a, e = math.radians(az), math.radians(el)
+        direction = Vector((math.cos(e) * math.sin(a), math.sin(e), math.cos(e) * math.cos(a)))
+        loc, nor = surface_point(cap_mesh, (0.0, 0.06 + drop, 0.0), direction, tree)
+        m.extend(decal(cap_mesh, loc, direction, spot, (size, size), rings=3, segments=26, tree=tree))
+    return m
+
+
+def _plate_outlines(gap, rh, rout, fillet):
+    def meet(p, d, q, e):
+        den = d.x * e.y - d.y * e.x
+        t = ((q.x - p.x) * e.y - (q.y - p.y) * e.x) / den
+        return p + d * t
+
+    hexv = [Vector((rh * math.cos(math.radians(30 + 60 * k)), rh * math.sin(math.radians(30 + 60 * k))))
+            for k in range(6)]
+    inradius = rh * math.cos(math.radians(30))
+    s = (inradius - gap * 0.5) / inradius
+    plates = [rounded_polygon([(v.x * s, v.y * s) for v in hexv], fillet * 1.3)]
+    for k in range(6):
+        a0, a1 = math.radians(30 + 60 * k), math.radians(90 + 60 * k)
+        d0, d1 = Vector((math.cos(a0), math.sin(a0))), Vector((math.cos(a1), math.sin(a1)))
+        p0 = Vector((-d0.y, d0.x)) * (gap * 0.5)
+        p1 = -Vector((-d1.y, d1.x)) * (gap * 0.5)
+        am = (a0 + a1) * 0.5
+        pe = hexv[k] + Vector((math.cos(am), math.sin(am))) * (gap * 0.5)
+        de = hexv[(k + 1) % 6] - hexv[k]
+        c0, c1 = meet(p0, d0, pe, de), meet(p1, d1, pe, de)
+        reach = math.sqrt(rout ** 2 - (gap * 0.5) ** 2)
+        o0, o1 = p0 + d0 * reach, p1 + d1 * reach
+        g0, g1 = math.atan2(o0.y, o0.x), math.atan2(o1.y, o1.x)
+        while g1 < g0:
+            g1 += math.tau
+        arc = [Vector((rout * math.cos(g1 + (g0 - g1) * i / 8), rout * math.sin(g1 + (g0 - g1) * i / 8)))
+               for i in range(9)]
+        poly = [c0, c1] + arc
+        radii = [fillet, fillet, fillet] + [0.0] * 7 + [fillet]
+        plates.append(rounded_polygon([(p.x, p.y) for p in poly], radii))
+    return plates
+
+
+SHELL_PAINTS = {
+    "green": ("#0c6428", "#22b04a", "#7be68b"),
+    "red": ("#860b12", "#e1252b", "#ff9283"),
+    "blue": ("#0b2b8a", "#2a5fe8", "#95b7ff"),
+}
+SHELL_CENTER = (0.0, -0.14, 0.0)
+SHELL_A, SHELL_B, SHELL_RIM = 0.455, 0.47, math.radians(80.0)
+
+
+def shell_surface(rho, phi, h=0.0, tall=1.0):
+    th = rho * SHELL_RIM
+    st, ct = math.sin(th), math.cos(th)
+    dx, dz = math.cos(phi), -math.sin(phi)
+    b = SHELL_B * tall
+    d = Vector((SHELL_CENTER[0] + SHELL_A * st * dx, SHELL_CENTER[1] + b * ct, SHELL_CENTER[2] + SHELL_A * st * dz))
+    n = Vector((st * dx / SHELL_A, ct / b, st * dz / SHELL_A)).normalized()
+    return d + n * h, n
+
+
+def shell(kind, tall=1.0):
+    """A tall dome of seven raised plates over a white rim band and a cream belly."""
+    base_hex, plate_hex, light_hex = SHELL_PAINTS[kind]
+    groove = paint(base_hex, GLOSS)
+    plate_edge = paint(plate_hex, GLOSS)
+    plate_mid = blend(paint(plate_hex, GLOSS), paint(light_hex, GLOSS), 0.45)
+    cream = paint("#f4e2ab", SATIN)
+    rim = paint("#fbfbf4", GLOSS)
+    steps = 16
+    dome_profile = []
+    for i in range(steps + 1):
+        th = math.radians(100.0) * (1.0 - i / steps)
+        dome_profile.append((SHELL_A * math.sin(th) if i < steps else 0.0,
+                             SHELL_CENTER[1] + SHELL_B * tall * math.cos(th)))
+    m = lathe(dome_profile, groove, 40)
+    under = [(0.0, -0.30), (0.20, -0.297), (0.32, -0.288), (0.39, -0.276), (0.435, -0.262), (0.47, -0.243),
+             (0.492, -0.218), (0.503, -0.19), (0.505, -0.162), (0.497, -0.137), (0.48, -0.118), (0.458, -0.106),
+             (0.44, -0.10)]
+    m.extend(lathe(under, lambda p, key, a: cream if key[0] < 3 else rim, 40))
+
+    def warp(x, y, h):
+        return shell_surface(math.hypot(x, y), math.atan2(y, x), h, tall)[0]
+
+    def plate_paint(p, key, a):
+        return blend(plate_edge, plate_mid, smooth(0.0, 0.85, a))
+
+    for outline in _plate_outlines(0.075, 0.40, 1.10, 0.06):
+        m.extend(inflate(outline, 0.03, 0.11, plate_paint, spacing=0.085, back=None, base=-0.010, warp=warp))
+    return m
+
+
+def shell_spikes(tall=1.0):
+    white = paint("#fbfbf4", GLOSS)
+    spike = lathe([(0.0, -0.04), (0.078, -0.04), (0.077, 0.0), (0.068, 0.045), (0.052, 0.09), (0.034, 0.128),
+                   (0.017, 0.158), (0.006, 0.171), (0.0, 0.175)], white, 14)
+    m = Mesh()
+    spots = [(0.0, 0.0, 1.2)] + [(0.70, math.radians(60.0 * k), 0.95) for k in range(6)]
+    for rho, phi, scale in spots:
+        p, n = shell_surface(rho, phi, 0.026, tall)
+        m.extend(spike.transformed(T(*p) @ aim(n) @ S(scale)))
+    return m
+
+
+def shell_wing():
+    """Right wing, root at the origin, four feathers fanning out along +X in the XY plane."""
+    white = paint("#fbfbf8", GLOSS)
+    tip = paint("#b7cdfb", GLOSS)
+
+    def feather(length, width):
+        pts = []
+        for i in range(24):
+            a = math.tau * i / 24
+            x = 0.5 * length * (1.0 - math.cos(a))
+            taper = 0.75 + 0.25 * math.cos(a)
+            pts.append((x, 0.5 * width * math.sin(a) * taper))
+        return pts
+
+    m = Mesh()
+    for length, width, angle, lift in ((0.46, 0.13, 58.0, 0.04), (0.40, 0.12, 36.0, 0.02), (0.33, 0.11, 15.0, 0.0),
+                                       (0.25, 0.10, -5.0, -0.015)):
+        f = inflate(feather(length, width), 0.02, 0.035,
+                    lambda p, key, a, size=length: blend(white, tip, smooth(0.6, 1.0, p.x / size)),
+                    spacing=0.03, back=1.0)
+        m.extend(f.transformed(T(0.02, lift, 0.0) @ R('Z', angle)))
+    m.extend(ellipsoid((0.02, 0.02, 0.0), (0.08, 0.07, 0.05), white, 16, 8))
+    return m
+
+
+def blue_shell():
+    m = shell("blue", 1.15)
+    m.extend(shell_spikes(1.15))
+    return m
+
+
+def banana():
+    """An empty peel: the stalk end standing up and three flaps splayed on the ground."""
+    yellow = paint("#ffd52e", GLOSS)
+    warm = paint("#efaa1a", GLOSS)
+    inner = paint("#fff2c6", SATIN)
+    brown = paint("#5a3514", SATIN)
+    stalk = paint("#94712f", SATIN)
+    sides = 14
+    neck = catmull([(0.0, -0.03, 0.0), (0.0, 0.10, 0.0), (0.022, 0.23, 0.0), (0.065, 0.33, 0.0)], 5)
+    m = tube(neck, lambda u: 0.112 - 0.056 * u ** 1.2, lambda p, key, u: blend(yellow, warm, smooth(0.55, 1.0, u)),
+             sides=sides, cap0=1.0, cap1=0.0, ridges=(5, 0.06), up=(0.0, 0.0, 1.0))
+    end = Vector(neck[-1])
+    direction = (end - Vector(neck[-2])).normalized()
+    stem_pts = [end - direction * 0.01, end + direction * 0.06, end + direction * 0.105]
+    m.extend(tube(stem_pts, [0.046, 0.037, 0.034], lambda p, key, u: brown if u > 0.75 else stalk, sides=10,
+                  cap0=None, cap1=0.3, up=(0.0, 0.0, 1.0)))
+
+    def rad(u):
+        return 0.095 + 0.05 * math.sin(math.pi * min(u * 1.2, 1.0)) - 0.075 * smooth(0.7, 1.0, u)
+
+    def petal_paint(p, key, u):
+        if u > 0.94:
+            return brown
+        outside = math.cos(math.tau * key[1] / sides) > -0.2
+        return blend(warm, yellow, smooth(0.0, 0.35, u)) if outside else inner
+
+    up = Vector((0.0, 1.0, 0.0))
+    for k in range(3):
+        a = math.radians(40.0 + 120.0 * k)
+        out = Vector((math.sin(a), 0.0, math.cos(a)))
+        ctrl = [out * 0.04 - up * 0.03, out * 0.14 + up * 0.04, out * 0.25 - up * 0.05, out * 0.34 - up * 0.19,
+                out * 0.40 - up * 0.265]
+        m.extend(tube(catmull(ctrl, 5), rad, petal_paint, sides=sides, cap0=1.0, cap1=1.2, section=(0.3, 1.0),
+                      up=(0.0, 1.0, 0.0)))
+    return m
+
+
+def bob_omb():
+    body_c = paint("#1d1e28", GLOSS)
+    metal = paint("#b6bac6", METAL)
+    fuse_c = paint("#e9d6a6", SATIN)
+    spark = paint("#ffd84a", GLOW)
+    key_c = paint("#f2b22e", METAL)
+    m = ellipsoid((0.0, 0.0, 0.0), (0.34, 0.34, 0.34), body_c, 32, 16)
+    m.extend(lathe([(0.0, 0.29), (0.095, 0.29), (0.10, 0.315), (0.096, 0.36), (0.088, 0.385), (0.07, 0.395),
+                    (0.0, 0.398)], metal, 20))
+    fuse = catmull([(0.0, 0.39, 0.0), (0.012, 0.45, -0.01), (0.05, 0.50, -0.02), (0.09, 0.52, -0.02)], 4)
+    m.extend(tube(fuse, [0.022] * len(fuse), fuse_c, sides=8, cap0=None, cap1=0.6))
+    m.extend(ellipsoid((0.10, 0.525, -0.02), (0.035, 0.035, 0.035), spark, 10, 6))
+    m.extend(tube([(0.0, 0.02, -0.31), (0.0, 0.02, -0.43)], [0.026, 0.026], key_c, sides=10, cap0=None, cap1=0.0))
+    for side in (-1.0, 1.0):
+        m.extend(torus((side * 0.085, 0.02, -0.45), 0.068, 0.026, key_c, R('Y', 90.0), 20, 10))
+    return m
+
+
+def bullet_bill():
+    black = paint("#1c1d25", GLOSS)
+    band = paint("#868a95", METAL)
+    rear = paint("#2b2c34", METAL)
+    profile = [(0.0, -0.50), (0.22, -0.50), (0.29, -0.49), (0.325, -0.47), (0.335, -0.44), (0.33, -0.40),
+               (0.338, -0.39), (0.345, -0.36), (0.345, -0.31), (0.338, -0.285), (0.326, -0.275),
+               (0.322, -0.20), (0.322, -0.05), (0.318, 0.06)]
+    profile += [(0.318 * math.cos(t) ** 0.8, 0.06 + 0.42 * math.sin(t) ** 0.95)
+                for t in (math.radians(d) for d in (12, 24, 36, 48, 58, 68, 76, 83, 90))]
+    profile[-1] = (0.0, profile[-1][1])
+
+    def body_paint(p, key, a):
+        i = key[0]
+        if i < 5:
+            return rear
+        if i < 11:
+            return band
+        return black
+
+    return lathe(profile, body_paint, 36).transformed(R('X', 90.0))
+
+
+def blooper():
+    """A cream squid: pointed mantle, two fins and eight curled arms with accent tips."""
+    cream = paint("#f8f6ee", GLOSS)
+    shade = paint("#e4e0d4", GLOSS)
+    accent = paint("#8f7cf2", GLOSS)
+    m = lathe([(0.0, -0.08), (0.15, -0.08), (0.205, -0.055), (0.238, 0.0), (0.25, 0.065), (0.245, 0.14),
+               (0.225, 0.215), (0.19, 0.29), (0.148, 0.355), (0.10, 0.415), (0.05, 0.46), (0.0, 0.48)], cream, 32)
+    fin_outline = rounded_polygon([(0.0, -0.10), (0.21, 0.03), (0.02, 0.17)], [0.02, 0.05, 0.03])
+    for side in (-1.0, 1.0):
+        fin = inflate(fin_outline, 0.018, 0.03, lambda p, key, a: blend(accent, cream, smooth(0.0, 0.8, a)),
+                      spacing=0.03, back=1.0)
+        if side < 0:
+            fin = fin.transformed(S(-1.0, 1.0, 1.0))
+        m.extend(fin.transformed(T(side * 0.16, 0.29, 0.0) @ R('Y', side * 12.0)))
+    m.extend(torus((0.0, -0.09, 0.0), 0.17, 0.05, shade, R('X', 90.0), 28, 10))
+    for k in range(8):
+        a = math.radians(22.5 + 45.0 * k)
+        out = Vector((math.sin(a), 0.0, math.cos(a)))
+        reach = 1.0 if k % 2 == 0 else 0.8
+        ctrl = [Vector((0.0, -0.10, 0.0)) + out * 0.10, Vector((0.0, -0.24 * reach, 0.0)) + out * 0.13,
+                Vector((0.0, -0.36 * reach, 0.0)) + out * 0.13, Vector((0.0, -0.44 * reach, 0.0)) + out * 0.19,
+                Vector((0.0, -0.41 * reach, 0.0)) + out * 0.26]
+        m.extend(tube(catmull(ctrl, 4), lambda u: 0.042 * (1.0 - u) + 0.016,
+                      lambda p, key, u: blend(cream, accent, smooth(0.6, 0.95, u)), sides=10, cap0=None, cap1=1.0))
+    return m
+
+
+def lightning():
+    edge = paint("#ffcf1f", GLOW)
+    core = paint("#fffbe0", GLOW)
+    outline = [(-0.04, 0.52), (0.31, 0.52), (0.10, 0.10), (0.30, 0.10), (-0.21, -0.52), (-0.03, -0.03),
+               (-0.24, -0.03)]
+    outline = rounded_polygon(outline, [0.03, 0.03, 0.015, 0.03, 0.02, 0.015, 0.03])
+    return inflate(outline, 0.07, 0.065, lambda p, key, a: blend(edge, core, smooth(0.0, 0.6, a)),
+                   spacing=0.045, back=1.0, dome=0.01)
+
+
+def star():
+    edge = paint("#ffbd16", LIT)
+    core = paint("#ffe34d", LIT)
+    pts = []
+    for k in range(10):
+        a = math.radians(90.0 + 36.0 * k)
+        r = 0.50 if k % 2 == 0 else 0.225
+        pts.append((r * math.cos(a), r * math.sin(a)))
+    outline = rounded_polygon(pts, [0.075 if k % 2 == 0 else 0.05 for k in range(10)], steps=5)
+    return inflate(outline, 0.20, 0.24, lambda p, key, a: blend(edge, core, smooth(0.0, 0.6, a)), spacing=0.035,
+                   back=1.0, dome=0.03)
+
+
+def flower_head(outer, ring, center, back):
+    profile = [(0.0, -0.10), (0.18, -0.108), (0.28, -0.092), (0.345, -0.055), (0.37, -0.01), (0.362, 0.03),
+               (0.33, 0.062), (0.27, 0.088), (0.20, 0.102), (0.12, 0.110), (0.0, 0.113)]
+
+    def head_paint(p, key, a):
+        r = math.hypot(p.x, p.z)
+        if p.y < -0.02:
+            return back
+        if r < 0.155:
+            return center
+        if r < 0.255:
+            return ring
+        return outer
+
+    return scallop(lathe(profile, head_paint, 64), 8, 0.13, 0.25)
+
+
+def leaf(length, width, green, vein=None):
+    pts = []
+    for i in range(20):
+        a = math.tau * i / 20
+        x = 0.5 * length * (1.0 - math.cos(a))
+        pts.append((x, 0.5 * width * math.sin(a) * (1.0 - 0.35 * (x / length))))
+    return inflate(pts, 0.02, 0.03, green, spacing=0.03, back=0.6)
+
+
+def _flower(outer, ring, center, back):
+    green = paint("#2fae47", GLOSS)
+    m = flower_head(outer, ring, center, back).transformed(T(0.0, 0.15, 0.0) @ R('X', 90.0))
+    stem_pts = catmull([(0.0, 0.05, -0.04), (0.0, -0.15, -0.02), (0.0, -0.44, 0.0)], 4)
+    m.extend(tube(stem_pts, [0.045] * len(stem_pts), green, sides=10, cap0=None, cap1=0.5))
+    for side in (-1.0, 1.0):
+        lf = leaf(0.26, 0.13, green)
+        if side < 0:
+            lf = lf.transformed(S(-1.0, 1.0, 1.0))
+        m.extend(lf.transformed(T(side * 0.02, -0.25, 0.0) @ R('Z', side * 28.0) @ R('Y', side * -20.0)))
+    return m
+
+
+def fire_flower():
+    return _flower(paint("#ff4512", GLOSS), paint("#ffc419", GLOSS), paint("#fff4dc", GLOSS),
+                   paint("#e8361a", GLOSS))
+
+
+def boomerang_flower():
+    return _flower(paint("#2a6cf0", GLOSS), paint("#fbfbf8", GLOSS), paint("#a9d7ff", GLOSS),
+                   paint("#2457cc", GLOSS))
+
+
+def boomerang():
+    blue = paint("#2b72f2", GLOSS)
+    white = paint("#fbfbf8", GLOSS)
+    ctrl = [(-0.44, 0.0, -0.22), (-0.22, 0.0, -0.02), (0.0, 0.0, 0.15), (0.22, 0.0, -0.02), (0.44, 0.0, -0.22)]
+    pts = catmull(ctrl, 6)
+
+    def rad(u):
+        return 0.10 - 0.018 * abs(u - 0.5) * 2.0
+
+    return tube(pts, rad, lambda p, key, u: white if (u < 0.12 or u > 0.88) else blue, sides=16, cap0=1.0,
+                cap1=1.0, section=(0.42, 1.0), up=(0.0, 1.0, 0.0))
+
+
+def piranha_plant():
+    """An original snapping planter: a spined trap head on a potted stem."""
+    pot = paint("#c96a3d", SATIN)
+    band = paint("#f2e4c6", SATIN)
+    soil = paint("#3b2716", MATTE)
+    green = paint("#3cb14c", GLOSS)
+    inner_c = paint("#ec4a5c", GLOSS)
+    deep = paint("#b0233b", SATIN)
+    lip_c = paint("#c9ef8c", GLOSS)
+    spine_c = paint("#e6f8b5", GLOSS)
+    profile = [(0.0, -0.44), (0.19, -0.44), (0.215, -0.43), (0.235, -0.39), (0.255, -0.30), (0.272, -0.215),
+               (0.30, -0.205), (0.322, -0.19), (0.33, -0.16), (0.326, -0.125), (0.31, -0.11), (0.285, -0.106),
+               (0.27, -0.112), (0.262, -0.13), (0.0, -0.13)]
+
+    def pot_paint(p, key, a):
+        i = key[0]
+        if i >= 13:
+            return soil
+        if 5 <= i:
+            return band
+        return pot
+
+    m = lathe(profile, pot_paint, 32)
+    stem_pts = catmull([(0.0, -0.13, 0.0), (0.0, -0.02, 0.02), (0.0, 0.10, -0.02)], 4)
+    m.extend(tube(stem_pts, [0.05] * len(stem_pts), green, sides=10, cap0=None, cap1=None))
+    for side, yaw in ((-1.0, 35.0), (1.0, -35.0)):
+        lf = leaf(0.27, 0.15, green)
+        if side < 0:
+            lf = lf.transformed(S(-1.0, 1.0, 1.0))
+        m.extend(lf.transformed(T(side * 0.03, -0.12, 0.02) @ R('Y', yaw) @ R('Z', side * 10.0) @ R('X', -70.0)))
+
+    lobe_profile = [(0.0, 0.10), (0.10, 0.093), (0.17, 0.072), (0.22, 0.042), (0.25, 0.012), (0.262, -0.004),
+                    (0.272, -0.006), (0.282, 0.008), (0.288, 0.04), (0.27, 0.09), (0.225, 0.14), (0.15, 0.175),
+                    (0.07, 0.19), (0.0, 0.194)]
+
+    def lobe_paint(p, key, a):
+        i = key[0]
+        if i < 2:
+            return deep
+        if i < 5:
+            return inner_c
+        if i < 7:
+            return lip_c
+        return green
+
+    spine = lathe([(0.0, 0.0), (0.016, 0.0), (0.011, 0.035), (0.005, 0.07), (0.0, 0.08)], spine_c, 8)
+    hinge = Vector((0.0, 0.0, -0.24))
+    head = Mesh()
+    for upper, open_deg in ((True, 24.0), (False, 16.0)):
+        lobe = lathe(lobe_profile, lobe_paint, 36)
+        for k in range(9):
+            a = math.radians(-120.0 + 30.0 * k)
+            base = Vector((0.276 * math.sin(a), 0.0, 0.276 * math.cos(a)))
+            lobe.extend(spine.transformed(T(*base) @ aim((math.sin(a) * 0.55, -1.0, math.cos(a) * 0.55))))
+        lobe = lobe.transformed(S(1.0, 0.8, 1.0))
+        if not upper:
+            lobe = lobe.transformed(S(1.0, -1.0, 1.0))
+        angle = -open_deg if upper else open_deg
+        head.extend(lobe.transformed(T(*hinge) @ R('X', angle) @ T(*(-hinge))))
+    m.extend(head.transformed(T(0.0, 0.25, 0.04)))
+    return m
+
+
+def super_horn():
+    gold = paint("#f5b625", METAL)
+    gold_light = paint("#ffe07a", METAL)
+    gold_in = paint("#c9851a", METAL)
+    red = paint("#d8232c", GLOSS)
+    dark = paint("#2a2b33", SATIN)
+    bell = [(0.0, -0.06), (0.085, -0.06), (0.085, 0.05), (0.115, 0.13), (0.175, 0.21), (0.26, 0.29), (0.35, 0.345),
+            (0.385, 0.36), (0.395, 0.375), (0.383, 0.39), (0.345, 0.388), (0.26, 0.35), (0.17, 0.28),
+            (0.11, 0.19), (0.075, 0.11), (0.0, 0.09)]
+
+    def bell_paint(p, key, a):
+        i = key[0]
+        if i in (6, 7, 8):
+            return gold_light
+        if i >= 9:
+            return gold_in
+        return gold
+
+    m = lathe(bell, bell_paint, 36).transformed(T(0.0, 0.0, 0.02) @ R('X', 90.0))
+    body = [(0.0, -0.40), (0.10, -0.40), (0.14, -0.39), (0.163, -0.37), (0.17, -0.33), (0.17, -0.12),
+            (0.165, -0.09), (0.15, -0.07), (0.0, -0.06)]
+    m.extend(lathe(body, lambda p, key, a: red, 28).transformed(R('X', 90.0)))
+    m.extend(torus((0.0, 0.0, -0.06), 0.15, 0.025, gold_light, None, 28, 8))
+    m.extend(torus((0.0, 0.0, -0.36), 0.165, 0.022, gold_light, None, 28, 8))
+    m.extend(tube([(0.0, -0.14, -0.22), (0.0, -0.36, -0.26)], [0.045, 0.05], dark, sides=10, cap0=None, cap1=0.6))
+    return m
+
+
+def crazy_eight():
+    gold = paint("#ffc42a", METAL)
+    m = torus((0.0, 0.12, 0.0), 0.10, 0.046, gold, None, 28, 12)
+    m.extend(torus((0.0, -0.11, 0.0), 0.12, 0.05, gold, None, 28, 12))
+    return m
+
+
+def coin():
+    gold = paint("#ffc22c", METAL)
+    rim = paint("#ffd75a", METAL)
+    slot = paint("#d48a12", METAL)
+    profile = [(0.0, -0.040), (0.27, -0.040), (0.29, -0.050), (0.315, -0.058), (0.34, -0.055), (0.36, -0.040),
+               (0.368, -0.015), (0.368, 0.015), (0.36, 0.040), (0.34, 0.055), (0.315, 0.058), (0.29, 0.050),
+               (0.27, 0.040), (0.0, 0.040)]
+    body = lathe(profile, lambda p, key, a: gold if key[0] in (0, 12) else rim, 40).transformed(R('X', 90.0))
+    tree = body.bvh()
+    m = Mesh().extend(body)
+    slot_shape = rounded_polygon([(-0.045, -0.14), (0.045, -0.14), (0.045, 0.14), (-0.045, 0.14)], 0.04)
+    for sign in (1.0, -1.0):
+        n = Vector((0.0, 0.0, sign))
+        m.extend(decal(body, (0.0, 0.0, 0.0), n, slot, outline=slot_shape, spacing=0.03, tree=tree))
+    return m
+
+
+def boo():
+    """An original sheet ghost: round crown, scalloped hem and stubby arms. No face."""
+    white = paint("#f7f8ff", GLOSS)
+    under = paint("#d9def5", GLOSS)
+    profile = [(0.0, -0.22), (0.18, -0.235), (0.29, -0.275), (0.315, -0.30), (0.335, -0.27), (0.345, -0.18),
+               (0.35, -0.06), (0.338, 0.06), (0.30, 0.17), (0.232, 0.26), (0.13, 0.322), (0.0, 0.342)]
+    m = lathe(profile, lambda p, key, a: under if key[0] < 3 else white, 40)
+    for i, (x, y, z) in enumerate(m.verts):
+        if y < -0.16:
+            hem = smooth(-0.16, -0.27, y) * (0.5 + 0.5 * math.cos(5.0 * math.atan2(x, z)))
+            m.verts[i] = (x, y - 0.06 * hem, z)
+    for side in (-1.0, 1.0):
+        # Stubby arms reach forward so no view reads them as a face.
+        m.extend(ellipsoid((side * 0.29, -0.07, 0.16), (0.075, 0.065, 0.17), white, 16, 8,
+                           R('Y', side * 25.0) @ R('X', 12.0)))
+    return m
+
+
+def feather():
+    vane_c = paint("#ffd43c", GLOSS)
+    base_c = paint("#ff6e1a", GLOSS)
+    quill_c = paint("#fdf3dc", SATIN)
+    pts = []
+    for i in range(28):
+        a = math.tau * i / 28
+        y = 0.42 * math.cos(a)
+        w = 0.15 * math.sin(a) * (0.55 + 0.45 * math.cos(a * 0.5) ** 2)
+        pts.append((w, y))
+
+    def bend(x, y, h):
+        return (x + 0.10 * (y / 0.42) ** 2, y, h - 0.06 * (y / 0.42) ** 2)
+
+    vane = inflate(pts, 0.03, 0.05, lambda p, key, a: blend(base_c, vane_c, smooth(-0.30, 0.0, p.y)),
+                   spacing=0.03, back=0.6, warp=bend)
+    m = Mesh().extend(vane)
+    quill = [bend(0.0, y, 0.025) for y in (-0.50, -0.40, -0.25, -0.05, 0.15, 0.32)]
+    m.extend(tube(quill, lambda u: 0.022 * (1.0 - u) + 0.006, quill_c, sides=8, cap0=0.5, cap1=0.5))
+    return m.transformed(R('Z', -30.0))
+
+
+def grip():
+    rubber = paint("#24252c", MATTE)
+    hub = paint("#5b8ea0", METAL)
+    cap = paint("#fff0c5", SATIN)
+    profile = [(0.0, -0.10), (0.22, -0.13), (0.30, -0.14), (0.37, -0.13), (0.40, -0.09), (0.405, 0.0),
+               (0.40, 0.09), (0.37, 0.13), (0.30, 0.14), (0.22, 0.13), (0.0, 0.10)]
+
+    def tire_paint(p, key, a):
+        r = math.hypot(p.x, p.z)
+        return hub if r < 0.215 else rubber
+
+    m = lathe(profile, tire_paint, 32).transformed(R('X', 90.0))
+    m.extend(ellipsoid((0.0, 0.0, 0.11), (0.08, 0.08, 0.04), cap, 14, 7))
+    return m
+
+
+def slipstream():
+    glow = paint("#79c8f0", GLOW)
+    m = Mesh()
+    for offset in (-0.22, 0.0, 0.22):
+        pts = catmull([(-0.42, offset - 0.08, 0.0), (-0.1, offset - 0.03, 0.04), (0.2, offset + 0.05, 0.02),
+                       (0.40, offset + 0.10, 0.0)], 4)
+        m.extend(tube(pts, lambda u: 0.012 + 0.04 * math.sin(math.pi * u) ** 0.6, glow, sides=8, cap0=1.0, cap1=1.0))
+    return m
+
+
+def fireball():
+    core = paint("#fff1a0", GLOW)
+    mid = paint("#ffae2a", GLOW)
+    outer = paint("#ff4d14", GLOW)
+    profile = [(0.0, -0.46), (0.05, -0.40), (0.11, -0.30), (0.17, -0.18), (0.22, -0.06), (0.25, 0.05),
+               (0.255, 0.12), (0.24, 0.19), (0.20, 0.25), (0.14, 0.29), (0.07, 0.31), (0.0, 0.315)]
+
+    def fire_paint(p, key, a):
+        return blend(outer, blend(mid, core, smooth(0.10, 0.30, p.y)), smooth(-0.40, 0.05, p.y))
+
+    m = lathe(profile, fire_paint, 24)
+    for k in range(3):
+        a = math.radians(120.0 * k)
+        out = Vector((math.sin(a), 0.0, math.cos(a)))
+        pts = [Vector((0.0, -0.05, 0.0)) + out * 0.17, Vector((0.0, -0.22, 0.0)) + out * 0.17,
+               Vector((0.0, -0.38, 0.0)) + out * 0.10]
+        m.extend(tube(pts, lambda u: 0.07 * (1.0 - u) + 0.01, lambda p, key, u: blend(mid, outer, u), sides=8,
+                      cap0=None, cap1=1.4))
+    return m.transformed(R('X', 90.0))
+
+
+# ---------------------------------------------------------------- export
+
+PROPS = {
+    "mushroom": lambda: mushroom(False),
+    "mushroom_golden": lambda: mushroom(True),
+    "shell_green": lambda: shell("green"),
+    "shell_red": lambda: shell("red"),
+    "shell_blue": blue_shell,
+    "shell_blue_wing": shell_wing,
+    "banana": banana,
+    "bob_omb": bob_omb,
+    "bullet_bill": bullet_bill,
+    "blooper": blooper,
+    "lightning": lightning,
+    "star": star,
+    "fire_flower": fire_flower,
+    "boomerang_flower": boomerang_flower,
+    "boomerang": boomerang,
+    "piranha_plant": piranha_plant,
+    "super_horn": super_horn,
+    "crazy_eight": crazy_eight,
+    "coin": coin,
+    "boo": boo,
+    "feather": feather,
+    "grip": grip,
+    "slipstream": slipstream,
+    "fireball": fireball,
+}
+
+
+def export(mesh, slug):
+    for n, colors in enumerate(mesh.colors):
+        if colors is None:
+            raise RuntimeError("%s: face %d has no paint" % (slug, n))
+    data = bpy.data.meshes.new(slug)
+    data.from_pydata([(x, -z, y) for (x, y, z) in mesh.verts], [], [list(f) for f in mesh.faces])
+    data.update()
+    if len(data.polygons) != len(mesh.faces) or len(data.loops) != sum(len(f) for f in mesh.faces):
+        raise RuntimeError("%s: Blender rejected faces" % slug)
+    attribute = data.color_attributes.new(name="Color", type='FLOAT_COLOR', domain='CORNER')
+    attribute.data.foreach_set("color", [c for face in mesh.colors for corner in face for c in corner])
+    data.color_attributes.active_color = attribute
+    data.color_attributes.render_color_index = data.color_attributes.active_color_index
+    data.polygons.foreach_set("use_smooth", [True] * len(data.polygons))
+    data.update()
+    obj = bpy.data.objects.new(slug, data)
+    bpy.context.scene.collection.objects.link(obj)
+    for other in bpy.context.scene.objects:
+        other.select_set(other == obj)
+    bpy.context.view_layer.objects.active = obj
+    path = os.path.join(OUT_DIR, slug + ".glb")
+    bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', use_selection=True, export_vertex_color='ACTIVE',
+                              export_materials='NONE', export_texcoords=False, export_normals=True,
+                              export_cameras=False, export_lights=False, export_animations=False, export_yup=True,
+                              export_apply=False, export_extras=False)
+    bpy.data.objects.remove(obj)
+    bpy.data.meshes.remove(data)
+    print("ITEM %-18s %6d tris %6d verts %7d bytes" % (slug, mesh.triangles(), len(mesh.verts), os.path.getsize(path)))
+
+
+def main():
+    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    only = None
+    for arg in argv:
+        if arg.startswith("--only="):
+            only = set(arg.split("=", 1)[1].split(","))
+    os.makedirs(OUT_DIR, exist_ok=True)
+    for slug, build in PROPS.items():
+        if only and slug not in only:
+            continue
+        export(build(), slug)
+
+
+main()
