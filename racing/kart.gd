@@ -135,8 +135,8 @@ const FULL_DRIFT_CHARGE := 0.95
 const MAX_DRIFT_CHARGE := 1.6
 const DRIFT_TINT := Color("#f3e9d2")
 const READY_DRIFT_TINT := Color("#3d9bff")
-const FULL_DRIFT_TINT := Color("#ff9a2e")
-const ULTRA_DRIFT_TINT := Color("#ff5bd8")
+const FULL_DRIFT_TINT := Color("#ff7a1f")
+const ULTRA_DRIFT_TINT := Color("#ff3fc8")
 ## Visual-only drift entry: a short hop, a squash on touchdown, and the body yawed into the slide.
 const DRIFT_HOP_TIME := 0.16
 const DRIFT_HOP_HEIGHT := 0.27
