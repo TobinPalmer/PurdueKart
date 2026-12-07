@@ -44,6 +44,8 @@ const GO_COLORS := [Color("#f6ff6e"), Color("#1fbf3a")]
 const FINISH_COLORS := [Color("#ffffff"), Color("#ffbe12")]
 const WHITE_COLORS := [Color("#ffffff"), Color("#ffffff")]
 const FINAL_LAP_PLATE := [Color("#e8322b"), Color("#ff9a1f")]
+## Yellow-to-amber lettering on the FINAL LAP plate, inside a white rim and a dark outline.
+const FINAL_LAP_TEXT := [Color("#fff27a"), Color("#ffb000")]
 ## Icons the item roulette cycles through before it lands on the real item.
 const REEL_ROLES := [
 	ItemCatalog.Role.BOOST, ItemCatalog.Role.TRAP, ItemCatalog.Role.RICOCHET, ItemCatalog.Role.SEEKER,
@@ -488,8 +490,9 @@ class ItemRing extends HudWidget:
 	static func _interior_texture() -> GradientTexture2D:
 		if _interior == null:
 			var gradient := Gradient.new()
-			gradient.offsets = PackedFloat32Array([0.0, 0.6, 1.0])
-			gradient.colors = PackedColorArray([Color("#3a3f48eb"), Color("#1d2028ee"), Color("#0d0f14f2")])
+			# A mid-grey centre keeps dark icons (tire, bomb, squid) readable inside the rim.
+			gradient.offsets = PackedFloat32Array([0.0, 0.55, 1.0])
+			gradient.colors = PackedColorArray([Color("#4a505ceb"), Color("#2e333dee"), Color("#1a1d24f2")])
 			_interior = GradientTexture2D.new()
 			_interior.gradient = gradient
 			_interior.fill = GradientTexture2D.FILL_RADIAL
@@ -694,6 +697,10 @@ class CoinLapStrip extends HudWidget:
 	const LAP_GROW := 0.08
 	const LAP_SETTLE := 0.25
 	const LAP_FLASH := 0.3
+	## Reaching the final lap pops the digit through a white flash, then a brief red tint.
+	const FINAL_PULSE := 1.0
+	const FINAL_FLASH := 0.22
+	const FINAL_TINT := Color("#ff4b3a")
 	const CLOTH := Color("#1d2030")
 	const FLASH := Color("#fff27a")
 	const LOSS := Color("#ff5a5a")
@@ -724,6 +731,9 @@ class CoinLapStrip extends HudWidget:
 	var _icon_center := Vector2.ZERO
 	var _first_x := 0.0
 	var _first_width := 0.0
+	## Coins and laps sit on two adjacent plates: the first ends here, the second starts at _plate_x.
+	var _first_end := 0.0
+	var _plate_x := 0.0
 	var _mark_x := 0.0
 	var _second_x := 0.0
 	var _second_width := 0.0
@@ -774,8 +784,12 @@ class CoinLapStrip extends HudWidget:
 		_first_x = x
 		_first_width = _width_of("00", _pixels)
 		x += _first_width
+		_first_end = x
+		_plate_x = x
 		if _has_second():
-			x += roundf(h * 0.38)
+			_first_end = x + pad
+			_plate_x = _first_end + roundf(h * 0.12)
+			x = _plate_x + roundf(h * 0.1)
 			_mark_x = x
 			x += roundf(h * 0.66) + roundf(h * 0.1)
 			_second_x = x
@@ -858,6 +872,9 @@ class CoinLapStrip extends HudWidget:
 		_lap_pulse = 0.0
 		set_process(true)
 
+	func _final_lap() -> bool:
+		return battle_mode < 0 and _lap_total > 1 and _lap_value >= _lap_total
+
 	func set_battle(points: int, shields: int) -> void:
 		var first := shields if battle_mode == 0 else points
 		if first != _coin_value:
@@ -881,7 +898,7 @@ class CoinLapStrip extends HudWidget:
 		_coin_spin = Ink.advance(_coin_spin, delta, COIN_SPIN)
 		_coin_pop = Ink.advance(_coin_pop, delta, COIN_POP)
 		_coin_loss = Ink.advance(_coin_loss, delta, LOSS_TIME)
-		_lap_pulse = Ink.advance(_lap_pulse, delta, LAP_GROW + LAP_SETTLE)
+		_lap_pulse = Ink.advance(_lap_pulse, delta, FINAL_PULSE if _final_lap() else LAP_GROW + LAP_SETTLE)
 		queue_redraw()
 		set_process(_coin_spin >= 0.0 or _coin_pop >= 0.0 or _coin_loss >= 0.0 or _lap_pulse >= 0.0)
 
@@ -891,11 +908,11 @@ class CoinLapStrip extends HudWidget:
 			return
 		var shift := reveal_shift()
 		draw_set_transform(shift)
-		var box := Rect2(Vector2.ZERO, size)
-		if retro:
-			Ink.pixel_plate(self, box, PLATE, 2.0)
+		if _has_second():
+			_draw_plate(Rect2(0.0, 0.0, _first_end, size.y))
+			_draw_plate(Rect2(_plate_x, 0.0, size.x - _plate_x, size.y))
 		else:
-			draw_style_box(_style, box)
+			_draw_plate(Rect2(Vector2.ZERO, size))
 		if battle_mode < 0:
 			_draw_coin()
 		elif battle_mode == 0:
@@ -922,18 +939,39 @@ class CoinLapStrip extends HudWidget:
 			_draw_star()
 		var grow := 1.0
 		var tint := Color.WHITE
+		var flash := 0.0
 		if _lap_pulse >= 0.0:
 			if _lap_pulse < LAP_GROW:
 				grow = lerpf(1.0, 1.45, _lap_pulse / LAP_GROW)
 			else:
 				grow = lerpf(1.45, 1.0, Ink.ease_back((_lap_pulse - LAP_GROW) / LAP_SETTLE))
-			tint = FLASH.lerp(Color.WHITE, clampf(_lap_pulse / LAP_FLASH, 0.0, 1.0))
+			if _final_lap():
+				flash = 1.0 - clampf(_lap_pulse / FINAL_FLASH, 0.0, 1.0)
+				var red := smoothstep(0.06, 0.16, _lap_pulse) * (1.0 - smoothstep(0.55, FINAL_PULSE, _lap_pulse))
+				tint = Color.WHITE.lerp(FINAL_TINT, red)
+			else:
+				tint = FLASH.lerp(Color.WHITE, clampf(_lap_pulse / LAP_FLASH, 0.0, 1.0))
 		var second_width := _width_of(_second, _pixels)
+		if flash > 0.0:
+			var glow := Vector2(_second_x + second_width * 0.5, _height * 0.5)
+			for ring in 3:
+				var reach := _height * (0.36 + 0.16 * ring) * grow
+				if retro:
+					draw_rect(Rect2((glow - Vector2.ONE * reach).round(), (Vector2.ONE * reach * 2.0).round()),
+						Color(1.0, 1.0, 1.0, 0.3 * flash))
+				else:
+					draw_circle(glow, reach, Color(1.0, 1.0, 1.0, 0.3 * flash), true, -1.0, true)
 		if battle_mode < 0:
 			var small_x := _second_x + second_width + 1.0
 			_number(display, _second_small, Vector2(small_x, baseline), 0.0, _small_pixels, Color.WHITE, 1.0, shift)
 		_number(display, _second, Vector2(_second_x, baseline), second_width, _pixels, tint, grow, shift)
 		draw_set_transform(Vector2.ZERO)
+
+	func _draw_plate(box: Rect2) -> void:
+		if retro:
+			Ink.pixel_plate(self, box, PLATE, 2.0)
+		else:
+			draw_style_box(_style, box)
 
 	func _number(display: Font, text: String, at: Vector2, width: float, pixels: int, fill: Color, grow: float,
 			shift: Vector2) -> void:
@@ -1162,12 +1200,25 @@ class RaceBanner extends HudWidget:
 	const COUNT_EXIT := 0.15
 	const GO_TIME := 0.7
 	const GO_FADE := 0.45
+	## GO! slams up to full size first, then keeps zooming out while it fades.
+	const GO_POP := 0.1
+	const GO_START := 0.55
+	const GO_PEAK := 1.3
 	const LAP_IN := 0.28
 	const LAP_HOLD := 1.2
 	const LAP_OUT := 0.22
-	const FINISH_IN := 0.22
+	const FINISH_IN := 0.3
+	## FINISH! drops from this scale and lands with a short squash and shake.
+	const FINISH_FROM := 2.4
+	const FINISH_IMPACT := 0.2
 	const FINISH_HOLD := 1.3
 	const FINISH_FADE := 0.2
+	## Confetti thrown out of FINISH! as it lands.
+	const CONFETTI := 56
+	const CONFETTI_LIFE := 1.5
+	const CONFETTI_DRAG := 2.4
+	const CONFETTI_COLORS := [Color("#ff3b4e"), Color("#ffd23f"), Color("#36d17a"), Color("#3aa8ff"),
+		Color("#ffffff"), Color("#ff8a1f"), Color("#b46bff")]
 	const NOTE_TIME := 1.6
 	const CLEAR_TIME := 0.15
 	const STREAKS := [0.18, 0.34, 0.5, 0.66, 0.82]
@@ -1240,7 +1291,8 @@ class RaceBanner extends HudWidget:
 			Kind.COUNT:
 				_pixels = 170 if compact else 340
 			Kind.GO:
-				_pixels = 125 if compact else 250
+				# Wider than a digit at 300 px and zooming to 390 px, so GO! out-sizes the count.
+				_pixels = 150 if compact else 300
 			Kind.FINAL_LAP:
 				_pixels = 46 if compact else 72
 			Kind.FINISH:
@@ -1289,6 +1341,8 @@ class RaceBanner extends HudWidget:
 				pair = COUNT_COLORS.get(text, FINISH_COLORS)
 			Kind.GO:
 				pair = GO_COLORS
+			Kind.FINAL_LAP:
+				pair = FINAL_LAP_TEXT
 			Kind.FINISH:
 				pair = FINISH_COLORS
 		Ink.set_gradient(_gradient, pair[0], pair[1], 4 if retro else 0)
@@ -1385,7 +1439,9 @@ class RaceBanner extends HudWidget:
 
 	func _draw_go(display: Font, exit: float) -> void:
 		var u := _time / GO_TIME
-		var grow := lerpf(0.6, 1.3, Ink.ease_out(u))
+		var grow := lerpf(GO_START, 1.0, Ink.ease_back(_time / GO_POP))
+		if _time >= GO_POP:
+			grow = lerpf(1.0, GO_PEAK, Ink.ease_out((_time - GO_POP) / (GO_TIME - GO_POP)))
 		var alpha := (1.0 - smoothstep(GO_TIME - GO_FADE, GO_TIME, _time)) * exit
 		var center := size * Vector2(0.5, 0.4)
 		var k := _pixels / 250.0
@@ -1453,23 +1509,72 @@ class RaceBanner extends HudWidget:
 		_outline[4] = _plate[0]
 		draw_polyline(_outline, OUTLINE, 3.0, smooth)
 		var k := _pixels / 72.0
-		_draw_text(display, center, Vector2(stretch, 1.0), 0.0, 1.0, Color.WHITE, 0.0, 3.5 * k, 3.0 * k)
+		_draw_text(display, center, Vector2(stretch, 1.0), 0.0, 1.0, KEY_FILL, 2.5 * k, 5.0 * k, 3.5 * k)
 
 	func _draw_finish(display: Font) -> void:
 		var t := _time
 		var grow := 1.0
 		var angle := 0.0
 		var alpha := 1.0
-		if t < FINISH_IN:
-			var u := Ink.ease_back(t / FINISH_IN)
-			grow = lerpf(2.0, 1.0, u)
-			angle = lerpf(deg_to_rad(-6.0), 0.0, u)
-			alpha = minf(1.0, t / 0.06)
-		elif t >= FINISH_IN + FINISH_HOLD:
-			alpha = 1.0 - (t - FINISH_IN - FINISH_HOLD) / FINISH_FADE
+		var center := size * Vector2(0.5, 0.3)
 		var k := _pixels / 150.0
-		_draw_text(display, size * Vector2(0.5, 0.3), Vector2.ONE * grow, angle, alpha, KEY_FILL,
+		if t < FINISH_IN:
+			# Accelerate down onto the screen so the drop stays big long enough to read.
+			var u := t / FINISH_IN
+			grow = lerpf(FINISH_FROM, 1.0, u * u)
+			angle = lerpf(deg_to_rad(-8.0), 0.0, u * u)
+			alpha = minf(1.0, t / 0.08)
+		else:
+			var landed := t - FINISH_IN
+			if landed < FINISH_IMPACT:
+				var v := landed / FINISH_IMPACT
+				grow = 1.0 - 0.09 * sin(v * TAU) * (1.0 - v)
+				center += Vector2(sin(landed * 97.0), cos(landed * 83.0)) * 6.0 * k * (1.0 - v)
+			if t >= FINISH_IN + FINISH_HOLD:
+				alpha = 1.0 - (t - FINISH_IN - FINISH_HOLD) / FINISH_FADE
+			_draw_landing(size * Vector2(0.5, 0.3), landed, k)
+		_draw_text(display, center, Vector2.ONE * grow, angle, alpha, KEY_FILL,
 			6.0 * k, 9.0 * k, 5.0 * k)
+
+	## The ring and confetti thrown out when FINISH! lands. Every piece follows a fixed path
+	## from its index, so nothing is stored or allocated while it plays.
+	func _draw_landing(center: Vector2, landed: float, k: float) -> void:
+		var smooth := not retro
+		if landed < 0.3:
+			var v := landed / 0.3
+			var reach := _width * lerpf(0.35, 0.8, Ink.ease_out(v))
+			draw_set_transform(center, 0.0, Vector2(1.0, 0.42))
+			draw_arc(Vector2.ZERO, reach, 0.0, TAU, 48, Color(1.0, 1.0, 1.0, 0.7 * (1.0 - v)),
+				maxf(2.0, 10.0 * k * (1.0 - v)), smooth)
+		if landed >= CONFETTI_LIFE:
+			draw_set_transform_matrix(Transform2D.IDENTITY)
+			return
+		var fade := 1.0 - smoothstep(CONFETTI_LIFE - 0.4, CONFETTI_LIFE, landed)
+		var travel := (1.0 - exp(-CONFETTI_DRAG * landed)) / CONFETTI_DRAG
+		for index in CONFETTI:
+			var a := fposmod(sin(index * 12.9898) * 43758.5453, 1.0)
+			var b := fposmod(sin(index * 78.233 + 1.7) * 24634.6345, 1.0)
+			var c := fposmod(sin(index * 37.719 + 4.1) * 15731.743, 1.0)
+			# Mostly up and out from the word, a few falling short below it.
+			var heading := -PI * 0.5 + (a - 0.5) * PI * 1.7
+			var speed := lerpf(420.0, 1150.0, b) * k
+			var start := center + Vector2((c - 0.5) * _width * 0.8, (a - 0.5) * _pixels * 0.4)
+			var point := start + Vector2.from_angle(heading) * speed * travel
+			point += Vector2(sin(landed * (5.0 + 4.0 * c) + index) * 9.0 * k, 190.0 * k * landed * landed)
+			var flip := cos(landed * (9.0 + 9.0 * b) + index)
+			flip = signf(flip) * maxf(absf(flip), 0.18)
+			var piece := Vector2(lerpf(12.0, 18.0, c), lerpf(6.0, 9.5, a)) * maxf(k, 0.6)
+			var color: Color = CONFETTI_COLORS[index % CONFETTI_COLORS.size()]
+			color.a = fade
+			if retro:
+				# Pixel confetti stays square to the grid and flips by narrowing.
+				var block := Vector2(piece.x if absf(flip) > 0.5 else 2.0, piece.y).round()
+				draw_set_transform_matrix(Transform2D.IDENTITY)
+				draw_rect(Rect2((point - block * 0.5).round(), block), color)
+				continue
+			draw_set_transform(point, index * 0.7 + landed * (4.0 + 6.0 * a), Vector2(flip, 1.0))
+			draw_rect(Rect2(piece * -0.5, piece), color)
+		draw_set_transform_matrix(Transform2D.IDENTITY)
 
 	func _draw_plain(display: Font, center: Vector2, alpha: float, grow: float) -> void:
 		if alpha <= 0.0:
