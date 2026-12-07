@@ -518,12 +518,117 @@ def build_limewire(kart, f):
     axles(kart, f)
 
 
+def build_silver_arrow(kart, f):
+    """Silver Arrow: a streamliner from the golden age of road racing. A long rounded bonnet
+    with a chrome hinge, leather straps and side louvres ends in an oval slatted grille
+    between teardrop lamp pods; cockpit flanks carry race roundels and side headers, and a
+    headrest fairing flows back into a boat tail over the megaphones."""
+    floor_tub(kart, f)
+    bonnet = kit.Loft([
+        st(.00, .30, .28, .655, et=.70, eb=.55, belt=.42),
+        st(.25, .34, .28, .680, et=.70, eb=.55, belt=.42),
+        st(.55, .34, .285, .668, et=.70, eb=.55, belt=.42),
+        st(.85, .31, .29, .628, et=.70, eb=.55, belt=.42),
+        st(1.15, .26, .295, .560, et=.70, eb=.55, belt=.42),
+        st(1.42, .20, .30, .485, et=.70, eb=.55, belt=.42),
+    ])
+    kart.loft("Bonnet", bonnet, f.paint, rings=12, k=6, caps=("round", "round"),
+              cap_size=(.03, .02), cap_rings=3)
+
+    def across(s, inset=.03):
+        hw = bonnet.values(s)["hw"] - inset
+        return -hw, hw
+
+    kart.stripe("Bonnet hinge", bonnet, .03, 1.40, lambda s: (-.009, .009), f.chrome, rings=12,
+                columns=1, lift=.004)
+    for s in (.62, .94):
+        kart.stripe("Bonnet strap", bonnet, s, s + .045, across, f.dark, rings=1, columns=10,
+                    lift=.004)
+    for s in (.25, .31, .37, .43, .49):
+        kart.pair(kart.stripe, "Bonnet louvre", bonnet, s, s + .026, lambda s: (.475, .58),
+                  f.dark, rings=1, columns=2, side="side", lift=.003)
+
+    # Oval grille: a chrome collar round the bonnet's mouth, a dark grille and chrome slats.
+    kart.loft("Grille collar", [
+        st(1.40, .207, .293, .492, et=.70, eb=.55, belt=.42),
+        st(1.46, .212, .290, .495, et=.70, eb=.55, belt=.42),
+    ], f.chrome, rings=1, k=6, caps=("none", "round"), cap_size=(None, .012), cap_rings=2)
+    kart.loft("Grille", [
+        st(1.466, .178, .312, .472, et=.70, eb=.55, belt=.42),
+        st(1.476, .178, .312, .472, et=.70, eb=.55, belt=.42),
+    ], f.dark, rings=1, k=5, caps=("none", "flat"))
+    for x, y0, y1 in ((0.0, .318, .466), (.06, .322, .462), (.12, .338, .446)):
+        for side in ((1.0,) if x == 0.0 else (-1.0, 1.0)):
+            kart.tube("Grille slat", [(side * x, y0, 1.482), (side * x, y1, 1.482)], .0065,
+                      f.chrome, sides=6, caps=("round", "round"), cap_rings=2, smooth_path=False)
+    pod = kart.lathe("Lamp pod", [(0.0, 1.00), (.030, 1.03), (.052, 1.09), (.064, 1.17),
+                                  (.067, 1.25), (.064, 1.295), (.060, 1.31)], f.paint,
+                     (.31, .45, 0.0), "z", 16)
+    kart.mirror(pod)
+    for side in (-1.0, 1.0):
+        round_lamp(kart, "Headlamp", (side * .31, .45, 1.31), (0.0, 0.0, 1.0), .048, f,
+                   depth=.04)
+
+    flank = kit.Loft([
+        st(-.66, .075, .30, .575, x=.39, et=.55, eb=.40, belt=.45),
+        st(-.52, .10, .28, .605, x=.39, et=.55, eb=.40, belt=.45),
+        st(-.20, .10, .27, .615, x=.395, et=.55, eb=.40, belt=.45),
+        st(.05, .095, .275, .625, x=.38, et=.55, eb=.40, belt=.45),
+        st(.14, .085, .28, .630, x=.36, et=.55, eb=.40, belt=.45),
+    ])
+    kart.pair(kart.loft, "Cockpit flank", flank, f.paint, rings=8, k=4, caps=("dome", "round"),
+              cap_size=(.05, .03), cap_rings=3)
+    kart.pair(kart.stripe, "Coaming", flank, -.60, .10, lambda s: (-.085, -.01), f.shade,
+              rings=8, columns=2, lift=.004)
+
+    def roundel(zc, yc, r):
+        def edges(s):
+            h = max(r * r - (s - zc) ** 2, 0.0) ** .5
+            return yc - h, yc + h
+        return edges
+
+    # Race roundels: a shadow-toned ring round a pearl disc, pressed onto each flank.
+    kart.pair(kart.stripe, "Roundel ring", flank, -.17 - .082, -.17 + .082,
+              roundel(-.17, .45, .084), f.shade, rings=12, columns=2, side="side", lift=.003)
+    kart.pair(kart.stripe, "Roundel", flank, -.17 - .057, -.17 + .057, roundel(-.17, .45, .058),
+              f.accent, rings=10, columns=2, side="side", lift=.0055)
+    header = kart.tube("Exhaust header", [(.44, .44, -.60), (.40, .43, -.72), (.30, .41, -.80),
+                                          (.24, .403, -.84), (.23, .402, -.875)], .028, f.chrome,
+                       sides=8, steps=3, caps=("round", "none"), cap_rings=2)
+    kart.mirror(header)
+
+    bucket_seat(kart, f)
+
+    tail = kit.Loft([
+        st(-1.22, .17, .52, .640, et=.60, eb=.45, belt=.30),
+        st(-1.05, .27, .52, .675, et=.60, eb=.45, belt=.30),
+        st(-.86, .33, .52, .690, et=.60, eb=.45, belt=.30),
+        st(-.68, .35, .52, .680, et=.60, eb=.45, belt=.30),
+    ])
+    kart.loft("Boat tail", tail, f.paint, rings=6, k=6, caps=("dome", "round"),
+              cap_size=(.10, .03), cap_rings=3)
+    kart.loft("Headrest fairing", [
+        st(-1.15, .045, .62, .675, et=.6, eb=.6),
+        st(-.95, .085, .62, .740, et=.6, eb=.6),
+        st(-.78, .10, .62, .790, et=.6, eb=.6),
+        st(-.70, .10, .62, .795, et=.6, eb=.6),
+    ], f.paint, rings=6, k=4, caps=("dome", "round"), cap_size=(.06, .03), cap_rings=3)
+    kart.lathe("Fuel filler", [(0.0, .668), (.034, .670), (.037, .692), (.030, .700), (0.0, .702)],
+               f.chrome, (.21, 0.0, -.90), "y", 12)
+    round_lamp(kart, "Tail lamp", (0.0, .582, -1.318), (0.0, 0.0, -1.0), .036, f, lens=f.tail,
+               housing=f.chrome, depth=.06, segments=12)
+    megaphones(kart, f, flare=.10)
+    valance(kart, f, top=.48)
+    axles(kart, f)
+
+
 BUILDERS = {
     "gold-rush": (build_gold_rush, "GoldRush", "#e9aa2e", "#f0d8aa"),
     "riptide": (build_riptide, "Riptide", "#26bfc8", "#e0f4f1"),
     "redline": (build_redline, "Redline", "#db454e", "#f3d9ce"),
     "afterglow": (build_afterglow, "Afterglow", "#8366d5", "#e1d5fb"),
     "limewire": (build_limewire, "Limewire", "#83bf58", "#e4edc4"),
+    "silver-arrow": (build_silver_arrow, "SilverArrow", "#c8ccd0", "#f1ece4"),
 }
 
 
