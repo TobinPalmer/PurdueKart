@@ -2556,6 +2556,8 @@ const RESULTS_STAGGER := 0.04
 const RESULTS_ACTIONS_DELAY := 0.75
 const RESULTS_AHEAD := Color("#4cb4ff")
 const RESULTS_BEHIND := Color("#ff5a5a")
+## The opacity of a time that is not final yet, such as a projected time or "--:--.---".
+const RESULTS_MUTED_ALPHA := 0.7
 ## Whether two local players share the board, so their rows carry P1 and P2 chips.
 var _results_split := false
 ## The menu kit's guide bar along the bottom of the results.
@@ -2587,11 +2589,11 @@ func show_trial_split(delta: float) -> void:
 
 
 func show_trial_results(rows: Array) -> void:
-	_show_results(rows, "TIME TRIAL  ·  %dcc" % _race_cc, _results_course(), "Race Again", true)
+	_show_results(rows, "Time Trial · %dcc" % _race_cc, _results_course(), "Race Again", true)
 
 
 func show_battle_results(rows: Array, title: String) -> void:
-	_show_results(rows, title.to_upper(), BattleArena.TITLE.to_upper(), "Restart")
+	_show_results(rows, title, BattleArena.TITLE.to_upper(), "Restart")
 
 func show_grand_prix_clock(player: int, remaining: int) -> void:
 	if player < 0 or player >= _hud.size():
@@ -2710,9 +2712,9 @@ func show_championship_results(entries: Array[Dictionary], round_number: int, ro
 	var final := next_course.is_empty()
 	_results_split = entries.filter(func(entry: Dictionary) -> bool: return entry.get("local", false)).size() > 1
 	var handoff := _open_results_page()
-	var tag := "FINAL STANDINGS" if final else "RACE %d OF %d" % [round_number, round_count]
-	if not final and not _results_course().is_empty():
-		tag += "  ·  " + _results_course()
+	var tag := "Final Standings" if final else "Race %d/%d" % [round_number, round_count]
+	if not final and not _results_course_name().is_empty():
+		tag += " · " + _results_course_name()
 	_results_header(ResultsBoard.HeaderPlate.Kind.CUP, tag, cup_title if not cup_title.is_empty() else "GRAND PRIX")
 	var count := entries.size()
 	var step := _results_step(count)
@@ -2786,7 +2788,7 @@ func show_championship_results(entries: Array[Dictionary], round_number: int, ro
 		_results_actions("New GP", championship_restart_requested.emit, "Restart", _restart)
 	else:
 		_results_actions("Next Race", championship_advance_requested.emit, "Restart", _restart,
-			"Next  ·  " + next_course)
+			"Next: " + next_course)
 	if not final:
 		# Menu would drop the cup and nothing asks first, so a stray Esc or B does nothing
 		# until the final standings. The pause menu in the next race still quits.
@@ -2839,8 +2841,14 @@ func _results_entries(rows: Array) -> Array[Dictionary]:
 	return entries
 
 
+## The course's name as the menus show it, such as "Bell Tower Circuit", or "" without one.
+func _results_course_name() -> String:
+	return str(_titles[_track]) if _track >= 0 and _track < _titles.size() else ""
+
+
+## The course's name in capitals, for the board's header plate.
 func _results_course() -> String:
-	return str(_titles[_track]).to_upper() if _track >= 0 and _track < _titles.size() else ""
+	return _results_course_name().to_upper()
 
 
 ## Open the results page over the race, which keeps running behind it. Instead of a
@@ -2938,7 +2946,7 @@ func _results_header(kind: ResultsBoard.HeaderPlate.Kind, tag: String, title: St
 	plate.size = Vector2(576, 56)
 	_content.add_child(plate)
 	plate.kind = kind
-	var caption := _results_label(_content, tag, Rect2(684, 10, 528, 28), 16, ResultsBoard.GOLD)
+	var caption := _results_label(_content, tag, Rect2(684, 10, 528, 28), 20, ResultsBoard.GOLD)
 	caption.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	# The title stays a direct child of the page so checks can find it.
 	var heading := _results_label(_content, title, Rect2(684, 40, 500, 56), 30, Color.WHITE)
@@ -3001,12 +3009,13 @@ func _results_row(entry: Dictionary, top: float, height: float) -> Dictionary:
 	if not detail.is_empty():
 		var tone := str(entry.get("tone", ""))
 		var shade := RESULTS_AHEAD if tone == "ahead" else (RESULTS_BEHIND if tone == "behind" else Color(ink, 0.72))
-		_results_label(line, detail, Rect2(), 14, shade, true)
+		_results_label(line, detail, Rect2(), 18, shade, true)
 	var value := _results_label(line, str(entry.get("value", "")), Rect2(), 21, ink, true)
 	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	value.custom_minimum_size.x = 118.0
 	if entry.get("muted", false):
-		value.modulate.a = 0.55
+		# A driver still on track has a projected time or "--:--.---", dimmed but readable.
+		value.modulate.a = RESULTS_MUTED_ALPHA
 	return {"plate": plate, "value": value, "tag": pill}
 
 
@@ -3054,7 +3063,7 @@ func _results_places(locals: Array[Dictionary], handoff: Array[Dictionary], spli
 			Rect2(80, top, 480, 40 if compact else 54), 30 if compact else 44, Color.WHITE, true)
 		time.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		if entry.get("muted", false):
-			time.modulate.a = 0.6
+			time.modulate.a = RESULTS_MUTED_ALPHA
 		_results_fade_in(time, 0.45)
 		var note := HBoxContainer.new()
 		note.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -3065,7 +3074,7 @@ func _results_places(locals: Array[Dictionary], handoff: Array[Dictionary], spli
 		_content.add_child(note)
 		var detail := str(entry.get("detail", ""))
 		if not detail.is_empty():
-			_results_label(note, detail, Rect2(), 16, Color(1, 1, 1, 0.8), true)
+			_results_label(note, detail, Rect2(), 18, Color(1, 1, 1, 0.8), true)
 		_results_fade_in(note, 0.55)
 
 
@@ -3115,7 +3124,7 @@ func _results_champion(entry: Dictionary, tie_note: String) -> void:
 	winner.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	var fading: Array[CanvasItem] = [caption, winner]
 	if not tie_note.is_empty():
-		var note := _results_label(_content, tie_note, Rect2(60, 438, 520, 56), 15, Color(1, 1, 1, 0.85))
+		var note := _results_label(_content, tie_note, Rect2(60, 438, 520, 56), 18, Color(1, 1, 1, 0.85))
 		note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		fading.append(note)
