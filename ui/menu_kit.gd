@@ -882,6 +882,8 @@ class BottomBar extends Control:
 	signal back_pressed
 	signal accept_pressed
 	signal extra_pressed
+	## Widest an action label may draw before it would be squeezed.
+	const LABEL_ROOM := 320.0
 	var title := "":
 		set(value):
 			if title != value:
@@ -1003,6 +1005,14 @@ class BottomBar extends Control:
 	func _font(weight: int, italic := false) -> Font:
 		return Pen.pixel_font() if retro else Pen.font(weight, italic)
 
+	## The font and size for an action label. In Retro Arcade the pixel font draws only at
+	## RETRO_PIXELS, where its letters keep their gaps; a label with numbers, or one too long for its
+	## plate at that size, uses heavy Nunito at the standard size instead.
+	func _label_style(text: String, pixels: int) -> Array:
+		if retro and Pen.pixel_reads(text) and Pen.text_width(Pen.pixel_font(), text, RETRO_PIXELS) <= LABEL_ROOM:
+			return [Pen.pixel_font(), RETRO_PIXELS]
+		return [Pen.font(900), pixels]
+
 	func _draw() -> void:
 		var band := Rect2(Vector2.ZERO, size)
 		var row := Rect2(0.0, 0.0, size.x, BAR_HEIGHT)
@@ -1012,9 +1022,6 @@ class BottomBar extends Control:
 		else:
 			draw_rect(band, BAR)
 			draw_rect(Rect2(0.0, 0.0, size.x, 2.0), Color(1.0, 1.0, 1.0, 0.16))
-		var label_font := _font(900)
-		var back_pixels := RETRO_PIXELS if retro else 21
-		var accept_pixels := RETRO_PIXELS if retro else 23
 		var plate_top := 6.0
 		var plate_height := BAR_HEIGHT - 12.0
 		var mid := plate_top + plate_height * 0.5
@@ -1025,7 +1032,8 @@ class BottomBar extends Control:
 		var left_end := inset_left
 		if back_enabled:
 			var glyph := "B" if uses_pad else "Esc"
-			var width := 18.0 + 30.0 + Pen.text_width(label_font, back_label, back_pixels) + 10.0 + _glyph_width(glyph) + 22.0
+			var style := _label_style(back_label, 21)
+			var width := 18.0 + 30.0 + Pen.text_width(style[0], back_label, style[1]) + 10.0 + _glyph_width(glyph) + 22.0
 			left_end = inset_left + width
 			_left = Rect2(0.0, plate_top - 4.0, left_end + slant, plate_height + 8.0)
 			_plate(PackedVector2Array([Vector2(-4.0, plate_top), Vector2(left_end + slant, plate_top),
@@ -1033,7 +1041,7 @@ class BottomBar extends Control:
 			var x := inset_left + 18.0
 			_arrow(Vector2(x, mid), 11.0)
 			x += 30.0
-			x += Pen.label(self, label_font, back_label, Rect2(x, plate_top, 320.0, plate_height), back_pixels, YELLOW,
+			x += Pen.label(self, style[0], back_label, Rect2(x, plate_top, LABEL_ROOM, plate_height), style[1], YELLOW,
 				0.0, 0.0)
 			_glyph(Vector2(x + 10.0, mid), glyph)
 		var actions: Array[Array] = []
@@ -1045,7 +1053,8 @@ class BottomBar extends Control:
 		if not actions.is_empty():
 			var width := 18.0
 			for action in actions:
-				width += _glyph_width(action[0]) + 10.0 + Pen.text_width(label_font, action[1], accept_pixels) + 22.0
+				var style := _label_style(action[1], 23)
+				width += _glyph_width(action[0]) + 10.0 + Pen.text_width(style[0], action[1], style[1]) + 22.0
 			right_start = size.x - inset_right - width
 			_plate(PackedVector2Array([Vector2(right_start, plate_top), Vector2(size.x + 4.0, plate_top),
 				Vector2(size.x + 4.0, plate_top + plate_height), Vector2(right_start - slant, plate_top + plate_height)]))
@@ -1055,7 +1064,8 @@ class BottomBar extends Control:
 				var start := x
 				_glyph(Vector2(x, mid), action[0])
 				x += _glyph_width(action[0]) + 10.0
-				x += Pen.label(self, label_font, action[1], Rect2(x, plate_top, 320.0, plate_height), accept_pixels,
+				var style := _label_style(action[1], 23)
+				x += Pen.label(self, style[0], action[1], Rect2(x, plate_top, LABEL_ROOM, plate_height), style[1],
 					YELLOW, 0.0, 0.0)
 				x += 22.0
 				# The first action's hit area takes in the slanted edge; the last runs off the bar.
