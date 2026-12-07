@@ -198,8 +198,8 @@ static var _unit_sphere: SphereMesh
 static var _star_material: ShaderMaterial
 # Tori by inner and outer radius, and the steering-wheel parts every kart shares.
 static var _ring_meshes: Dictionary[Vector2, TorusMesh] = {}
-static var _wheel_grip_mesh: ArrayMesh
 static var _wheel_trim_mesh: ArrayMesh
+static var _wheel_badge_mesh: CylinderMesh
 static var _wheel_grip_material: StandardMaterial3D
 # Pennant cloth by paint, with the mast and the cloth material every kart shares.
 static var _pennant_meshes: Dictionary[Color, ArrayMesh] = {}
@@ -2020,7 +2020,7 @@ func _build_body(color: Color) -> void:
 		_build_wheel(side, -0.81, metal, graphite, pearl)
 		_build_wheel(side, 0.82, metal, graphite, pearl)
 
-	_build_driver(paint, pearl, cream, visor, graphite, lamp, metal)
+	_build_driver(paint, pearl, cream, visor, graphite, lamp)
 	var wake := SlipstreamWake.new()
 	_shell.add_child(wake)
 	_draft_streaks.append(wake)
@@ -2125,42 +2125,50 @@ func _build_exhaust(side: float, _metal: Material, _graphite: Material, flame: M
 	jet.hide()
 	_boost_flames.append(jet)
 
-func _build_driver(paint: Material, accent: Material, cream: Material, visor: Material, suit: Material, lamp: Material, chrome: Material) -> void:
+func _build_driver(paint: Material, accent: Material, cream: Material, visor: Material, suit: Material, lamp: Material) -> void:
 	_driver_materials.assign([paint, accent, cream, visor, suit, lamp])
 	_steering_wheel = Node3D.new()
 	_steering_wheel.position = Vector3(0.0, 0.738, 0.271)
 	_steering_wheel.rotation.x = PI * 0.31
 	_shell.add_child(_steering_wheel)
-	_build_steering_wheel(paint, chrome)
+	_build_steering_wheel(paint, cream)
 	_mount_driver()
 
 
-## A dark grip rim with a cross spoke, a paint hub disc and two paint wraps, and a chrome boss.
-## The wheel lies in its local xz plane; the driver faces -y and -z is the top of the rim.
-func _build_steering_wheel(paint: Material, chrome: Material) -> void:
-	const RIM_INNER := 0.124
-	const RIM_OUTER := 0.158
-	# Wraps sit either side of the top of the rim, clear of the hands.
-	const WRAP_ANGLE := 0.70
-	if _wheel_grip_mesh == null:
+## A dark grip rim on three tapered paint spokes at 3, 6 and 9 o'clock, a paint hub disc with a cream
+## badge, and a paint wrap marking 12 o'clock. The wheel lies in its local xz plane; the driver faces -y
+## and -z is the top of the rim. The drivers' hands close around a RIM_TUBE grip centred RIM out.
+func _build_steering_wheel(paint: Material, cream: Material) -> void:
+	const RIM := 0.141
+	const RIM_TUBE := 0.022
+	const HUB := 0.05
+	const HUB_DEPTH := 0.02
+	# Spokes are 0.018 thick at the hub's edge and 0.012 where they reach the grip.
+	const SPOKE_HUB := 0.018
+	const SPOKE_RIM := 0.012
+	# The spokes meet this far behind the wheel's plane, so they leave the hub from behind its face.
+	const SPOKE_SET_BACK := 0.0155
+	if _wheel_trim_mesh == null:
 		_wheel_grip_material = _material(Color("#3a3f4f"), 0.0, 0.55)
-		_wheel_grip_mesh = _merge_meshes([
-			[_torus(RIM_INNER, RIM_OUTER), Transform3D.IDENTITY],
-			[_cylinder(0.014, RIM_INNER + RIM_OUTER, 12, false), Transform3D(Basis(Vector3.BACK, PI * 0.5), Vector3.ZERO)],
-		])
-		var wrap := _cylinder(0.0205, 0.032, 16, true)
-		var trim: Array = [[_cylinder(0.045, 0.022, 24, true), Transform3D.IDENTITY]]
-		for side in [-1.0, 1.0]:
-			var angle: float = side * WRAP_ANGLE
-			var around := Vector3(sin(angle), 0.0, -cos(angle)) * (RIM_INNER + RIM_OUTER) * 0.5
-			var along := Vector3(cos(angle), 0.0, sin(angle))
-			trim.append([wrap, Transform3D(Basis(Quaternion(Vector3.UP, along)), around)])
+		# One spoke runs from the middle of the hub to the middle of the grip tube.
+		var taper := (SPOKE_HUB - SPOKE_RIM) / (RIM - RIM_TUBE - HUB)
+		var spoke := _cylinder(SPOKE_RIM - RIM_TUBE * taper, Vector2(RIM, SPOKE_SET_BACK).length(), 12, false)
+		spoke.bottom_radius = SPOKE_HUB + HUB * taper
+		var trim: Array = [[_cylinder(HUB, HUB_DEPTH, 32, true), Transform3D.IDENTITY]]
+		for angle: float in [PI * 0.5, PI, PI * 1.5]:
+			var out := Vector3(sin(angle), 0.0, -cos(angle))
+			var along := (out * RIM + Vector3.DOWN * SPOKE_SET_BACK).normalized()
+			var middle := out * RIM * 0.5 + Vector3.UP * SPOKE_SET_BACK * 0.5
+			trim.append([spoke, Transform3D(Basis(Quaternion(Vector3.UP, along)), middle)])
+		trim.append([_cylinder(0.0255, 0.036, 16, true), Transform3D(Basis(Vector3.BACK, PI * 0.5), Vector3.FORWARD * RIM)])
 		_wheel_trim_mesh = _merge_meshes(trim)
-	_mesh(_steering_wheel, _wheel_grip_mesh, Vector3.ZERO, _wheel_grip_material)
+		_wheel_badge_mesh = _cylinder(0.03, 0.008, 32, true)
+	_mesh(_steering_wheel, _torus(RIM - RIM_TUBE, RIM + RIM_TUBE), Vector3.ZERO, _wheel_grip_material)
 	var trim_part := _mesh(_steering_wheel, _wheel_trim_mesh, Vector3.ZERO, paint)
 	trim_part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var boss := _oval(_steering_wheel, Vector3.ZERO, Vector3(0.022, 0.016, 0.022), chrome)
-	boss.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# The badge stands 0.004 proud of the hub's face on the driver's side.
+	var badge := _mesh(_steering_wheel, _wheel_badge_mesh, Vector3.DOWN * HUB_DEPTH * 0.5, cream)
+	badge.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 ## Flies count pennants, 0 to PENNANTS. A lost pennant tears off and blows away, and the last takes the mast down.
