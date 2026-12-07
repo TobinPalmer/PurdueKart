@@ -41,15 +41,6 @@ def arm_pivot(side):
     return "CarryArm" if side > 0 else "WheelArm"
 
 
-def mirror_band(right_half):
-    """Closed outline from control points on the viewer's right half (x >= 0), top to bottom."""
-    right = np.asarray(right_half, float)
-    left = right[::-1] * (-1.0, 1.0)
-    pts = np.vstack((right, left[1:-1] if np.isclose(right[0, 0], 0) and np.isclose(right[-1, 0], 0)
-                     else left))
-    return pts
-
-
 def seat_on(surface, point, direction, lift=0.0):
     p, n = surface.seat(np.asarray(point, float), np.asarray(direction, float))
     return p + n * lift, n
@@ -67,15 +58,17 @@ def strap_path(surface, points, lift=.003, samples=12):
 
 
 def gloved_arms(ch, *, sleeve, glove, shoulder=CARRY_SHOULDER, elbow=(.25, .13, .19), phi=1.01,
-                size=(.052, .048, .057), radii=(.062, .058, .052, .045), cuff_profile=None,
+                size=(.052, .055, .0655), radii=(.062, .058, .052, .045), cuff_profile=None,
                 cuff_color=None, bare=False, cuff_at=.024, sleeve_finish=None, glove_finish="satin",
-                stripe=None):
+                stripe=None, sleeve_tags=None, cuff_scale=1.1):
     """Both arms reaching the wheel; authored on the driver's left, mirrored to the right.
 
     The arm pivots move to `shoulder` (and its mirror) so the kart's arm poses turn the
     arm about the visual shoulder. The fist stays on the rim, so CarrySocket keeps its
     contract position. stripe=(colour, half width) runs a flat stripe down the outside of
-    each sleeve. Returns (grip, palm centre, fist frame, wrist, direction).
+    each sleeve. sleeve_tags(band, segment) picks a sleeve colour per cage face (checks,
+    stripes) when `sleeve` is a list. cuff_scale grows the cuff radii so the cuff reads
+    as a chunky glove gauntlet. Returns (grip, palm centre, fist frame, wrist, direction).
     """
     S = np.asarray(shoulder, float)
     ch.pivots["CarryArm"] = S.copy()
@@ -86,7 +79,10 @@ def gloved_arms(ch, *, sleeve, glove, shoulder=CARRY_SHOULDER, elbow=(.25, .13, 
     direction = norm(palm - E)
     wrist = palm - direction * (size[2] * 1.0)
     mid = S + (E - S) * .5 + np.array((.012, .0, -.01))
-    arm = limb([S, mid, E, wrist - direction * .006], radii, samples=6, K=8)
+    if sleeve_tags is None:
+        arm = limb([S, mid, E, wrist - direction * .006], radii, samples=5, K=8, dome=1)
+    else:
+        arm = tagged_limb([S, mid, E, wrist - direction * .006], radii, 5, 8, sleeve_tags)
     sleeve_geo, _ = ch.mirror_add(arm_pivot, arm, sleeve, sleeve_finish or ("matte" if not bare else "satin"),
                                   1, "sleeve")
     if stripe is not None:
@@ -96,13 +92,14 @@ def gloved_arms(ch, *, sleeve, glove, shoulder=CARRY_SHOULDER, elbow=(.25, .13, 
         out = np.array((1.0, .6, -.2))
         O = norm(out - (T @ out)[:, None] * T)
         guide = centre + O * kit.resample(radii, 16)[:, None]
-        path, normals = strap_path(kit.Surface(sleeve_geo), guide[1:-1], lift=.0024, samples=14)
+        path, normals = strap_path(kit.Surface(sleeve_geo), guide[1:-1], lift=.0012, samples=14)
         radii_s = np.column_stack((np.full(len(path), .0024), np.full(len(path), half_width)))
         ch.mirror_add(arm_pivot, kit.tube(path, radii_s, K=6, normals=normals), color, "matte", 0,
                       "sleeve_stripe")
     if cuff_profile is None:
         cuff_profile = [(.042, 0.0), (.053, .006), (.058, .018), (.054, .030), (.043, .036)]
     if cuff_profile:
+        cuff_profile = [(r * cuff_scale, d) for r, d in cuff_profile]
         ring_cage = cuff(wrist - direction * cuff_at, direction, cuff_profile, K=8)
         ch.mirror_add(arm_pivot, ring_cage, cuff_color or glove, "satin", 1, "cuff")
     for k, cage in enumerate(cages):
@@ -114,28 +111,18 @@ def gloved_arms(ch, *, sleeve, glove, shoulder=CARRY_SHOULDER, elbow=(.25, .13, 
 # Shared heads, caps and bodies
 
 
+def tagged_limb(points, radii, samples, K, tags):
+    """limb() whose cage faces take tags(band, segment), for checked or striped sleeves."""
+    P = kit.catmull(points, samples)
+    R = kit.resample(radii, samples)
+    _T, N, B = kit.frames(P)
+    rings = [kit.ring(P[i], N[i], B[i], R[i], R[i], K) for i in range(len(P))]
+    return kit.loft(rings, True, True, tags)
+
+
 def mirrored_add(ch, pivot, cage, colors, finish="satin", levels=1, name="part"):
     """Add a cage authored on the driver's left (+X) and its mirror, both on one pivot."""
     return ch.mirror_add(lambda side: pivot, cage, colors, finish, levels, name)
-
-
-TORSO_PARTS = ("torso", "strap", "button", "trim", "sash", "brooch", "brooch_gem", "collar", "belt",
-               "shell", "vest", "tie")
-
-
-def chibi(ch, *, head, lift, body=(1.0, 1.0, 1.0), seat=-.07, body_lift=0.0):
-    """Push a character authored at the shared rig size to its chibi kart-racer proportion.
-
-    The head (Head and Eyes pivots) grows by `head` about the Head pivot and rises by `lift`,
-    so it reads above the kart seat back from the chase camera; the Head node itself stays
-    at the rig's (0, .545, .055) because the kart animates it from there. The torso and the
-    clothing seated on it grow by `body` (x, y, z) about the seat and rise by `body_lift`,
-    which raises the shoulders and neck. Arms, hands and legs keep their authored reach to
-    the wheel and pedals.
-    """
-    ch.scale_pivots(head, lift=(0.0, lift, 0.0))
-    ch.scale_parts(body, about=(0.0, seat, 0.0), lift=(0.0, body_lift, 0.0), pivots=("Body",),
-                   names=TORSO_PARTS)
 
 
 def lobes(ch, skull, specs, color, finish="matte", name="lobe", n=2):
@@ -151,71 +138,37 @@ def lobes(ch, skull, specs, color, finish="matte", name="lobe", n=2):
             mirrored_add(ch, "Head", cage, color, finish, 1, name)
 
 
-def brows(ch, skull, az, el, curve, widths, color, height=.009, bevel=.008):
-    """Raised brow ribbons above both eyes; curve is authored for the driver's left eye."""
+def brows(ch, skull, az, el, curve, widths, color, height=.009, bevel=.008, tube=False):
+    """Raised brows above both eyes; curve is authored for the driver's left eye.
+
+    tube=True makes each brow one smooth tube tapering with `widths` (full widths along
+    the curve) instead of a flat ribbon.
+    """
     for side in (1.0, -1.0):
         frame = skull.anchor(side * az, el)
+        if tube:
+            uv = kit.catmull(np.asarray(curve, float) * (side, 1.0), 10)
+            W = kit.resample(np.asarray(widths, float), len(uv)) * .5
+            P, N = frame(uv, height * .3)
+            R = np.column_stack((height * .6 * np.sqrt(W / W.max()), W))
+            ch.add("Head", kit.tube(P, R, K=6, normals=N, dome=1), color, "matte", 0, "brow")
+            continue
         geo, _ = ribbon(frame, np.asarray(curve, float) * (side, 1.0), widths, height=height,
                         bevel=bevel, base=-.001, across=4, samples=10)
         ch.add_final("Head", geo, color, "matte", "brow")
 
 
-def soft_cap(ch, skull, C, rim, color, badge, *, crown=.05, puff=.04, brim=.10, brim_az=1.3,
-                badge_radius=.056):
-    """Soft cap shell with a front puff, a curved brim and a plain round badge."""
-    def cap_offset(a, s):
-        if s < 0:
-            return -.006
-        front = max(cos(a), 0.0) ** 2
-        return .006 + crown * kit.smoothstep(0, .45, s) + .016 * s + puff * front * sin(pi * min(s, 1) * .9)
-
-    cap_geo = ch.add("Head", shell(skull, rim, cap_offset, K=20), color, "satin", 1, "cap")
-    cap_surface = kit.Surface(cap_geo)
-    peak = visor(skull, rim, brim_az,
-                 lambda a: brim * max(cos(min(abs(a) / brim_az, 1) * pi / 2), 0) ** .65,
-                 lambda a: .024 - .006 * (abs(a) / brim_az) ** 2, tilt=.14, lift=.004, inset=.04,
-                 M=11, K=8)
-    ch.add("Head", peak, color, "satin", 1, "brim")
-    if badge:
-        d = kit.norm(np.array((0.0, .74, .67)))
-        frame = PlaneFrame(cap_surface, C + d * .3, d)
-        geo, _ = pillow(frame, ellipse_outline(badge_radius, badge_radius, 36), height=.0022,
-                        bevel=.0025, base=-.0012, rings=3, cluster=1.4, center=(0, 0))
-        ch.add_final("Head", geo, badge, "satin", "badge")
-    drop_faces(ch, "skull", above_rim(C, rim, .12))
-    return cap_surface
-
-
-def overalls_body(ch, rows, shirt, overalls, button, *, bib_rows=(4, 5), straps=True):
-    """Seated torso: shirt above, overalls below with a front bib, straps and buttons."""
-    def tag(i, j):
-        if i <= 3:
-            return 1
-        return 1 if i in bib_rows and j in (3, 4) else 0
-
-    body_geo = ch.add("Body", torso(rows, 16, tags=tag), [shirt, overalls], ["matte", "matte"], 1,
-                      "torso")
-    body = kit.Surface(body_geo)
-    if straps:
-        for side in (1.0, -1.0):
-            path, normals = strap_path(body, [(side * .062, .25, .2), (side * .072, .30, .12),
-                                              (side * .085, .335, 0.0), (side * .08, .30, -.1),
-                                              (side * .062, .2, -.17)], lift=.0055, samples=11)
-            strap = kit.tube(path, np.tile((.0045, .019), (len(path), 1)), K=8, normals=normals)
-            ch.add("Body", strap, overalls, "matte", 0, "strap")
-            p, n = seat_on(body, (side * .062, .25, .3), (0, 0, 1), .004)
-            ch.add("Body", blob(p, (.019, .019, .011), n=1, turn=frame_matrix((1, 0, 0), n)), button,
-                   "gloss", 1, "button")
-    return body
-
-
 def seated_legs(ch, color, shoe, *, hip=.085, knee=(.10, .10, .25), foot=(.095, .03, .40),
                 radii=(.062, .056, .048), shoe_radii=(.052, .042, .075), hip_y=0.0, sole=None,
-                shoe_finish="gloss", samples=5, K=8):
-    """Thighs from the seat to the pedals and a shoe on each foot (sole: colour of tag 1)."""
+                shoe_finish="gloss", samples=3, K=5):
+    """Thighs from the seat to the pedals and a shoe on each foot (sole: colour of tag 1).
+
+    The thighs sit inside the kart tub, so they stay light (K 5, 3 samples per span, one
+    dome ring where they meet the seat and the shoe).
+    """
     for side in (1.0, -1.0):
         leg = limb([(side * hip, hip_y, .02), (side * knee[0], knee[1], knee[2]),
-                    (side * foot[0], foot[1], foot[2])], radii, samples=samples, K=K)
+                    (side * foot[0], foot[1], foot[2])], radii, samples=samples, K=K, dome=1)
         ch.add("Body", leg, color, "matte", 1, "leg")
         centre = np.array((side * foot[0], foot[1] - .03, foot[2] + .05))
         if sole is None:
@@ -231,17 +184,34 @@ def seated_legs(ch, color, shoe, *, hip=.085, knee=(.10, .10, .25), foot=(.095, 
 # ---------------------------------------------------------------------------
 # Shared accessories for the original cast
 
-SEAT_LIFT = .065  # every character sits this much higher in its GLB so the torso clears the seat
-
-
-def place_head(ch, C, scale, center):
+def place_head(ch, C, scale, center, neck=None, neck_bottom=None, neck_radius=.042):
     """Grow the Head/Eyes parts about the authored skull centre C and move it to `center`.
 
     Heads are authored at a common skull size (radius ~.2) so the decal defaults fit, then
-    pushed to their chibi size; the Head node stays at the rig's neck position.
+    pushed to their chibi size; the Head node stays at the rig's neck position. neck (a
+    skin colour) adds a neck tube on the Head pivot from inside the skull down to
+    neck_bottom = (y, z) inside the collar, so no view sees daylight under the head;
+    neck_radius is in authored head units and grows with the head.
     """
     C = np.asarray(C, float)
-    ch.scale_parts(scale, about=C, lift=np.asarray(center, float) - C, pivots=("Head", "Eyes"))
+    center = np.asarray(center, float)
+    ch.scale_parts(scale, about=C, lift=center - C, pivots=("Head", "Eyes"))
+    if neck is not None:
+        R, r = .2 * scale, neck_radius * scale
+        y0, z0 = neck_bottom
+        top = center + np.array((0.0, -.45 * R, -.1 * R))
+        P = np.array([(0.0, y0 + (top[1] - y0) * t, z0 + (top[2] - z0) * t) for t in (0.0, .35, .7, 1.0)])
+        ch.add("Head", kit.tube(P, np.tile((r, r), (4, 1)), K=12, dome=1), neck, "satin", 0, "neck")
+
+
+def stretch_torso(ch, dy, top, base=-.005, keep=("leg", "shoe")):
+    """Stretch every Body part (but the legs) upward so the torso top at `top` rises by dy.
+
+    Raises the chest, collar and neck wear with a head that moved up, keeping the seat.
+    """
+    names = {p.name for p in ch.parts if p.pivot == "Body"} - set(keep)
+    k = (top + dy - base) / (top - base)
+    ch.scale_parts((1.0, k, 1.0), about=(0.0, base, 0.0), pivots=("Body",), names=names)
 
 
 def jaw(cage, C, taper=.12, depth=.35, radius=.2, chin=0.0):
@@ -264,11 +234,25 @@ def jaw(cage, C, taper=.12, depth=.35, radius=.2, chin=0.0):
 
 
 def band(ch, pivot, surface, points, half_width, thickness, color, finish="matte", samples=16,
-         lift=None, name="band", K=8):
-    """Flat strap lying on a surface through control points (straps, seams, waistbands)."""
-    lift = thickness * .9 if lift is None else lift
-    path, normals = strap_path(surface, points, lift=lift, samples=samples)
-    radii = np.column_stack((np.full(len(path), thickness), np.full(len(path), half_width)))
+         lift=None, name="band", K=8, taper=(.1, .1)):
+    """Flat strap lying on a surface through control points (straps, seams, waistbands).
+
+    The band sinks half its thickness into the surface (lift defaults to .5 x thickness)
+    so it hugs curves, and taper=(start, end) narrows that fraction of each end to a
+    point (0 leaves the end square, e.g. where it tucks under a collar). End paths
+    about .02 m short of a silhouette so nothing overshoots the outline.
+    """
+    lift = thickness * .5 if lift is None else lift
+    path, normals = strap_path(surface, points, lift=0.0, samples=samples)
+    s = np.linspace(0, 1, len(path))
+    f = np.ones(len(path))
+    if taper[0] > 0:
+        f = np.minimum(f, np.clip(s / taper[0], 0, 1) ** .6)
+    if taper[1] > 0:
+        f = np.minimum(f, np.clip((1 - s) / taper[1], 0, 1) ** .6)
+    f = np.maximum(f, .12)
+    path = path + normals * (lift * f)[:, None]
+    radii = np.column_stack((thickness * f, half_width * f))
     return ch.add(pivot, kit.tube(path, radii, K=K, normals=normals), color, finish, 0, name)
 
 
@@ -282,12 +266,12 @@ def neck_loop(y, rx, rz, cz=0.0, start=.35, rise=0.0, samples=14):
     return np.column_stack((np.sin(az) * rx, y + rise * back, np.cos(az) * rz + cz))
 
 
-def freckles(ch, skull, specs, color, radius=.0042):
+def freckles(ch, skull, specs, color, radius=.0055):
     """Tiny raised dots [(az, el)] on the driver's left cheek, mirrored to the right."""
     for az, el in specs:
         for side in (1.0, -1.0):
             frame = skull.anchor(side * az, el)
-            geo, _ = pillow(frame, ellipse_outline(radius, radius * .85, 10), height=.0011,
+            geo, _ = pillow(frame, ellipse_outline(radius, radius * .85, 8), height=.0011,
                             bevel=.0016, base=-.0008, rings=2, cluster=1.2, center=(0.0, 0.0))
             ch.add_final("Head", geo, color, "matte", "freckle")
 
@@ -305,7 +289,7 @@ def squash(geo, origin, d, sx, sy):
 
 
 def goggles(ch, surface_map, az, el, *, rim, lens, strap, radius=.05, depth=.024, tilt=.25,
-            strap_el=None, rim_finish="metal", strap_width=.012, name="goggle", shape=(1.0, 1.0)):
+            strap_el=None, rim_finish="metal", strap_width=.012, name="goggle", shape=(1.0, 1.0), K=8):
     """Pair of round goggles resting on a cap or hair surface, with a strap behind.
 
     lens: (top colour, bottom colour). strap_el(az) gives the strap's elevation on the
@@ -319,7 +303,7 @@ def goggles(ch, surface_map, az, el, *, rim, lens, strap, radius=.05, depth=.024
         p, n = surface_map.point(side * az, el)
         d = norm(n + UP * tilt)
         frame = cuff(p - d * .01, d, [(radius * .8, 0.0), (radius, .006), (radius * 1.03, depth * .6),
-                                      (radius * .8, depth * 1.02)], K=10)
+                                      (radius * .8, depth * 1.02)], K=K)
         c = p + d * (depth * .62)
         glass = seat_blob(c, d, (radius * .8, radius * .8, radius * .32), sink=.5, n=2)
         if (sx, sy) != (1.0, 1.0):
@@ -342,16 +326,16 @@ def goggles(ch, surface_map, az, el, *, rim, lens, strap, radius=.05, depth=.024
     ch.add("Head", bridge, rim, rim_finish, 0, f"{name}_rim")
     if strap is not None:
         start = az + radius * sx / max(surface_map.radius(az, el), .05) * 1.05
-        angles = np.linspace(start, 2 * pi - start, 15)
+        angles = np.linspace(start, 2 * pi - start, 13)
         els = np.array([strap_el(a) if strap_el else el for a in angles])
         P, N = surface_map.points(angles, els, .0035)
         radii = np.column_stack((np.full(len(P), .0035), np.full(len(P), strap_width)))
-        ch.add("Head", kit.tube(kit.catmull(P, 22), kit.resample(radii, 22), K=6,
-                                normals=kit.catmull(N, 22)), strap, "matte", 0, f"{name}_strap")
+        ch.add("Head", kit.tube(kit.catmull(P, 15), kit.resample(radii, 15), K=6,
+                                normals=kit.catmull(N, 15)), strap, "matte", 0, f"{name}_strap")
     return centres
 
 
-def closed_tube(points, radii, K=8, normals=None):
+def closed_tube(points, radii, K=12, normals=None):
     """Seamless tube around a closed loop of points; radii (M, 2) along the normal/binormal."""
     P = np.asarray(points, float)
     M = len(P)
@@ -366,7 +350,7 @@ def closed_tube(points, radii, K=8, normals=None):
     return kit.Geo(V, F)
 
 
-def rim_piping(skull, rim, lift, radii, samples=40, K=8):
+def rim_piping(skull, rim, lift, radii, samples=64, K=8):
     """Closed roll following a shell's rim line (fleece edges, piping), as a cage."""
     az = 2 * pi * np.arange(samples) / samples
     P, N = skull.points(az, [rim(a) for a in az], lift)
@@ -374,11 +358,13 @@ def rim_piping(skull, rim, lift, radii, samples=40, K=8):
 
 
 def lock(ch, surface_map, path, *, width, thickness=.011, curl=.015, color, finish="satin",
-         name="hair", mirror=False, samples=9, sink=.6):
-    """Tapered, pointed hair lock lying on a surface along [(az, el), ...] root to tip.
+         name="hair", mirror=False, samples=9, sink=.6, tip=.06, power=1.7):
+    """Tapered hair lock lying on a surface along [(az, el), ...] root to tip.
 
     The root starts sunk into the surface (it grows from the scalp or from under a cap)
-    and curl lifts the tip off it. mirror adds the lock on the other side.
+    and curl lifts the tip off it. mirror adds the lock on the other side. tip is the
+    width left at the tip (a fraction of `width`) and power how late the taper starts,
+    so chunky locks stay wide and round instead of ending in shards.
     """
     path = np.asarray(path, float)
     for side in ((1.0, -1.0) if mirror else (1.0,)):
@@ -389,30 +375,22 @@ def lock(ch, surface_map, path, *, width, thickness=.011, curl=.015, color, fini
         P = kit.catmull(P, samples)
         N = norm(kit.resample(N, samples))
         s = np.linspace(0, 1, samples)
-        R = np.column_stack((thickness * (1 - .65 * s), width * np.maximum(1 - s ** 1.7, .06)))
+        R = np.column_stack((thickness * (1 - .65 * s), width * np.maximum(1 - s ** power, tip)))
         geo = kit.tube(P, R, K=6, normals=N, dome=1)
         ch.add("Head", geo, color, finish, 0, name)
-
 
 
 MOUTH = "#5a1521"
 TONGUE = "#ee6e82"
 
 
-def spots_on(ch, surface, centre, specs, color, *, height=.0036, bevel=.0055, samples=32):
-    """Round raised spots seated on a dome (helmets, caps, shells)."""
-    for az, el, radius in specs:
-        d = kit.norm(np.array((sin(az) * cos(el), sin(el), cos(az) * cos(el))))
-        frame = PlaneFrame(surface, centre + d * .45, d)
-        geo, _ = pillow(frame, ellipse_outline(radius, radius, samples), height=height, bevel=bevel,
-                        base=-.0015, rings=3, cluster=2.4, center=(0.0, 0.0))
-        ch.add_final("Head", geo, color, "satin", "spot")
-
-
 def mouth(ch, skull, el, outline, tongue=None, *, color=MOUTH, tongue_color=TONGUE, az=0.0,
-          teeth=None, teeth_color="#fbfbf7"):
-    """Open mouth decal (dark interior) with an optional raised tongue and upper teeth."""
-    frame = skull.anchor(az, el)
+          teeth=None, teeth_color="#fbfbf7", frame=None):
+    """Open mouth decal (dark interior) with an optional raised tongue and upper teeth.
+
+    frame overrides the skull anchor (a mouth set into a beard, for instance).
+    """
+    frame = skull.anchor(az, el) if frame is None else frame
     geo, _ = pillow(frame, outline, height=.0012, bevel=.0016, base=-.0012, rings=3, cluster=1.4,
                     center=(0.0, 0.0))
     ch.add_final("Head", geo, color, "satin", "mouth")
@@ -1002,6 +980,149 @@ def jun():
                 cuff_color=JUN_HOODIE)
     place_head(ch, C, 1.36, (0.0, .76, .03))
     return ch
+
+
+# ---------------------------------------------------------------------------
+# Shared builds for the rest of the cast. Heads are authored at the common skull size
+# around HEAD_C and pushed to their chibi size by place_head; bodies come in three
+# weight classes whose torso rows, shoulders and reach match the heroes (light = Ellis,
+# middle = Mara and Jun) plus a broad heavy build about 1.25x Mara's shoulder width.
+
+HEAD_C = np.array((0.0, .53, .05))
+SKULL_BUMPS = [((0, -.55, 1), .05, .45), ((.75, -.5, .55), .05, .4), ((-.75, -.5, .55), .05, .4),
+               ((0, .25, -1), .03, .6)]
+
+BUILDS = {
+    "light": dict(
+        rows=[(-.005, .1, .088, -.03), (.032, .155, .136, -.022), (.0956, .176, .152, -.01),
+              (.1697, .18, .156, 0.0), (.2491, .172, .148, -.004), (.3179, .155, .13, -.012),
+              (.3762, .127, .106, -.018), (.4185, .087, .077, -.01), (.445, .06, .055, 0.0)],
+        shoulder=(.135, .35, -.012), elbow=(.255, .2, .2), arm=(.072, .068, .061, .054),
+        hand=(.08, .085, .099), head=(1.45, (0.0, .751, .035)), neck=.445, jaw=(.16, .08),
+        legs=dict(hip=.075, knee=(.09, .11, .21), foot=(.085, .03, .34), radii=(.06, .052, .044),
+                  shoe_radii=(.05, .045, .075), hip_y=.035)),
+    "middle": dict(
+        rows=[(-.005, .11, .095, -.035), (.03, .17, .145, -.025), (.10, .195, .165, -.01), (.18, .2, .17, 0.0),
+              (.26, .19, .16, -.005), (.33, .17, .14, -.015), (.39, .14, .115, -.02), (.435, .095, .085, -.012),
+              (.465, .065, .06, 0.0)],
+        shoulder=(.165, .37, -.01), elbow=(.275, .225, .19), arm=(.076, .071, .064, .056),
+        hand=(.078, .082, .095), head=(1.45, (0.0, .78, .03)), neck=.465, jaw=(.22, .14),
+        legs=dict(hip=.08, knee=(.095, .115, .22), foot=(.09, .03, .35), radii=(.066, .057, .048),
+                  shoe_radii=(.052, .046, .08), hip_y=.035)),
+    "heavy": dict(
+        rows=[(-.005, .13, .11, -.04), (.03, .205, .17, -.03), (.10, .238, .195, -.012), (.18, .25, .202, 0.0),
+              (.26, .246, .195, -.006), (.335, .228, .176, -.016), (.40, .19, .146, -.022),
+              (.452, .128, .104, -.014), (.49, .078, .072, 0.0)],
+        shoulder=(.205, .395, -.012), elbow=(.31, .235, .175), arm=(.09, .084, .074, .064),
+        hand=(.086, .09, .104), head=(1.45, (0.0, .80, .025)), neck=.49, jaw=(.22, .14),
+        legs=dict(hip=.09, knee=(.105, .12, .22), foot=(.1, .03, .35), radii=(.075, .065, .055),
+                  shoe_radii=(.058, .05, .085), hip_y=.04)),
+}
+
+
+def row_at(rows, y):
+    """Interpolated (rx, rz, cz) of a torso at height y."""
+    ys = [r[0] for r in rows]
+    return tuple(float(np.interp(y, ys, [r[k] for r in rows])) for k in (1, 2, 3))
+
+
+def head_base(ch, skin, blush, build="middle", *, light=None, taper=None, chin=None, radii=(.21, .2, .2),
+              blush_y=.49, blush_amount=.5):
+    """Skin skull with soft blush (and an optional light patch); returns its SkullMap.
+
+    The jaw follows the build: light faces keep round cheeks, middle and heavy taper more.
+    """
+    jt, jc = BUILDS[build]["jaw"]
+    spots = [((.1, blush_y, .225), .055, blush, blush_amount), ((-.1, blush_y, .225), .055, blush, blush_amount)]
+    if light is not None:
+        spots.append(((0.0, .6, .24), .08, light, .3))
+    cage = jaw(blob(HEAD_C, radii, n=5, bumps=SKULL_BUMPS), HEAD_C, taper=jt if taper is None else taper,
+               chin=jc if chin is None else chin)
+    return SkullMap(ch.add("Head", cage, shade(skin, spots=spots), "satin", 1, "skull"), HEAD_C)
+
+
+GRIN = ([(-.05, .013), (-.025, .006), (0.0, .005), (.025, .006), (.05, .013), (.041, -.009), (.022, -.027),
+         (0.0, -.034), (-.022, -.027), (-.041, -.009)],
+        [(-.038, .008), (0.0, .006), (.038, .008), (.032, -.004), (0.0, -.006), (-.032, -.004)],
+        (.021, .012, 0.0, -.022))
+SMILE = ([(-.048, .012), (-.024, .006), (0.0, .005), (.024, .006), (.048, .012), (.038, -.012), (.02, -.03),
+          (0.0, -.036), (-.02, -.03), (-.038, -.012)],
+         [(-.034, .007), (0.0, .005), (.034, .007), (.029, -.003), (0.0, -.005), (-.029, -.003)],
+         (.022, .013, 0.0, -.024))
+SMIRK = ([(-.046, .008), (-.022, .004), (0.0, .004), (.026, .008), (.054, .021), (.045, -.004), (.024, -.024),
+          (0.0, -.03), (-.022, -.024), (-.04, -.008)],
+         [(-.034, .005), (0.0, .004), (.04, .01), (.034, -.003), (0.0, -.006), (-.028, -.004)],
+         (.019, .011, .004, -.019))
+
+
+def smile_mouth(ch, skull, el, preset, scale=(1.0, 1.0), frame=None, teeth=True):
+    """Open smiling mouth from a preset (outline, upper teeth, tongue ellipse)."""
+    outline, upper, (trx, try_, tcx, tcy) = preset
+    sx, sy = scale
+    shape = closed_spline(np.asarray(outline) * (sx, sy), 44)
+    tongue = ellipse_outline(trx * sx, try_ * sy, 20, center=(tcx * sx, tcy * sy))
+    mouth(ch, skull, el, shape, tongue, teeth=closed_spline(np.asarray(upper) * (sx, sy), 24) if teeth else None,
+          frame=frame)
+
+
+def face(ch, skull, *, eye, el, skin, brow_color, brow=None, brow_widths=(.011, .015, .013, .007),
+         nose=(.026, .02, .0135), nose_el=-.15, nose_tint=None, smile=GRIN, mouth_el=-.37, smile_scale=(1, 1)):
+    """Eyes, brows, a button nose and an open smile on a skull."""
+    add_eyes(ch, skull, .25, el, eye)
+    brow = brow or ((-.028, .061), (-.006, .07), (.018, .072), (.04, .064))
+    brows(ch, skull, .25, el, brow, brow_widths, brow_color, height=.0075, bevel=.007)
+    p, n = skull.point(0.0, nose_el)
+    tint = nose_tint or skin
+    ch.add("Head", skull_blob(skull, 0.0, nose_el, nose, sink=.42, n=2),
+           shade(skin, spots=[(p + n * .03, .025, tint, .4)]), "satin", 1, "nose")
+    smile_mouth(ch, skull, mouth_el, smile, smile_scale)
+
+
+def ears(ch, skull, color, az=1.42, el=-.1, radii=(.034, .048, .022)):
+    lobes(ch, skull, [(az, el, radii, 0.0, .45)], color, finish="satin", name="ear")
+
+
+def body(ch, build, colors, finishes="matte", tags=None, rows=None):
+    """Seated torso cage for a build; returns its Surface."""
+    rows = rows or BUILDS[build]["rows"]
+    geo = ch.add("Body", torso(rows, 12, tags=tags), colors, finishes, 1, "torso")
+    return kit.Surface(geo)
+
+
+def limbs(ch, build, *, sleeve, glove, pants, shoe, sole=None, cuff_color=None, cuff_profile=None, cuff_at=.04,
+          hand=None, stripe=None, sleeve_tags=None, glove_finish="satin", shoe_finish="gloss"):
+    """Seated legs and both arms on the wheel for a build."""
+    b = BUILDS[build]
+    seated_legs(ch, pants, shoe, sole=sole, shoe_finish=shoe_finish, **b["legs"])
+    return gloved_arms(ch, sleeve=sleeve, glove=glove, shoulder=b["shoulder"], elbow=b["elbow"],
+                       size=hand or b["hand"], radii=b["arm"], cuff_profile=cuff_profile, cuff_at=cuff_at,
+                       cuff_color=cuff_color, stripe=stripe, sleeve_tags=sleeve_tags, glove_finish=glove_finish)
+
+
+def finish_head(ch, build, skin, scale=None, center=None):
+    """Push the head to the build's chibi size and add the skin neck down into the collar."""
+    s, c = BUILDS[build]["head"]
+    place_head(ch, HEAD_C, scale or s, center or c, neck=skin, neck_bottom=(BUILDS[build]["neck"] - .04, 0.0))
+
+
+def collar(ch, build, color, *, drop=.035, thick=(.03, .042), start=.62, rise=.03, name="collar", levels=1):
+    """Soft rolled collar round the neck opening of a build."""
+    b = BUILDS[build]
+    y = b["neck"] - drop
+    rx, rz, cz = row_at(b["rows"], y)
+    loop = kit.catmull(neck_loop(y, rx + .012, rz + .01, cz, start=start, rise=rise), 12)
+    radii = np.column_stack((np.full(len(loop), thick[0]), np.full(len(loop), thick[1])))
+    ch.add("Body", kit.tube(loop, radii, K=6), color, "matte", levels, name)
+
+
+def patch(ch, surface, point, direction, outline, color, finish="satin", height=.003, pivot="Body", name="patch",
+          up=UP, spin=0.0):
+    """Raised flat patch (badges, pockets, prints) seated on a surface."""
+    frame = PlaneFrame(surface, np.asarray(point, float), np.asarray(direction, float), up=up, spin=spin)
+    geo, _ = pillow(frame, outline, height=height, bevel=min(height, .003), base=-.001, rings=2, cluster=1.2,
+                    center=tuple(np.asarray(outline).mean(0)))
+    ch.add_final(pivot, geo, color, finish, name)
+    return frame
 
 
 # ---------------------------------------------------------------------------
