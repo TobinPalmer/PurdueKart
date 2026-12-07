@@ -175,6 +175,7 @@ func _run() -> void:
 	await _check_grand_prix_results_escape(viewport, ui)
 	await _check_split_results_divider(viewport, ui)
 	await _check_results_record_once(viewport, ui)
+	await _check_trial_best(ui)
 	_check_item_use_settles_reel(ui)
 	await _check_results_text_floors(viewport, ui)
 	await _check_item_slot(viewport, ui)
@@ -596,6 +597,8 @@ func _check_results_bar(viewport: SubViewport, ui: CanvasLayer) -> void:
 	var bar := ui._content.get_node_or_null("ResultsBar") as MenuKit.BottomBar
 	_check(bar != null and bar.accept_label == "Race Again" and bar.back_label == "Menu" and bar.extra_label.is_empty(),
 		"results show the guide bar with Race Again and Menu")
+	var shown: float = Interface.RESULTS_ACTIONS_DELAY + Interface.RESULTS_ACTIONS_FADE
+	_check(shown <= 0.8 + 0.001, "the results guide bar is fully shown by 0.8 s, not %.2f s" % shown)
 	if bar == null:
 		return
 	_key_press(viewport, KEY_ENTER)
@@ -717,6 +720,27 @@ func _check_record_tags(ui: CanvasLayer, expected: int, name: String) -> void:
 		_check(label.get_theme_font_size("font_size") >= 16 and pill.size.y >= 24.0,
 			"%s letter RECORD at 16 px or more on a 24 px pill" % name)
 		_check(pill.get_parent().get_parent() is ResultsBoard.RowPlate, "%s tag RECORD on the driver's row" % name)
+
+
+## A Time Trial without a record captions its big time "Finish Time" and shows the best to
+## beat as a "Best" label and the time, set apart by the row's gap rather than by spaces.
+func _check_trial_best(ui: CanvasLayer) -> void:
+	ui.show_trial_results([{"name": "TIME", "value": "2:10.645", "local": true},
+		{"name": "PERSONAL BEST", "value": "2:09.000"}])
+	await process_frame
+	await process_frame
+	var caption := false
+	var best: Label
+	for label: Label in ui._content.find_children("*", "Label", true, false):
+		caption = caption or label.text == "Finish Time"
+		if label.text == "Best":
+			best = label
+	_check(caption, "Time Trial results caption the big time \"Finish Time\"")
+	var time: Label
+	if best != null and best.get_index() + 1 < best.get_parent().get_child_count():
+		time = best.get_parent().get_child(best.get_index() + 1) as Label
+	_check(time != null and time.text == "2:09.000" and time.position.x - best.get_rect().end.x >= 8.0,
+		"Time Trial results show \"Best\" and the time to beat as two labels with a gap")
 
 
 ## Using an item settles the HUD roulette on it, even when the use spends no charge, as a

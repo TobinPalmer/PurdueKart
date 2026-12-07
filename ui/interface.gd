@@ -2698,8 +2698,10 @@ const RESULTS_ROW_HEIGHT := 34.0
 ## How far rows slide in from the right, and the delay between one row and the next.
 const RESULTS_SLIDE := 60.0
 const RESULTS_STAGGER := 0.04
-## The guide bar shows, and starts taking presses, once the board has played in.
-const RESULTS_ACTIONS_DELAY := 0.75
+## The guide bar shows, and starts taking presses, once the board has played in: it starts
+## fading in at 0.55 s and is fully shown by 0.8 s.
+const RESULTS_ACTIONS_DELAY := 0.55
+const RESULTS_ACTIONS_FADE := 0.25
 const RESULTS_AHEAD := Color("#4cb4ff")
 const RESULTS_BEHIND := Color("#ff5a5a")
 ## The opacity of a time that is not final yet, such as a projected time or "--:--.---".
@@ -3237,20 +3239,22 @@ func _results_trial_time(entries: Array[Dictionary]) -> void:
 	if entries.is_empty():
 		return
 	var finish := entries[0]
-	var caption := _results_label(_content, "FINISH TIME", Rect2(80, 214, 480, 30), 18, ResultsBoard.GOLD)
+	var caption := _results_label(_content, "Finish Time", Rect2(80, 214, 480, 30), 18, ResultsBoard.GOLD)
 	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var time := _results_label(_content, str(finish.get("value", "")), Rect2(40, 246, 560, 96), 72, Color.WHITE, true)
 	time.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var note := HBoxContainer.new()
 	note.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	note.alignment = BoxContainer.ALIGNMENT_CENTER
+	note.add_theme_constant_override("separation", 12)
 	note.position = Vector2(80, 348)
 	note.size = Vector2(480, 32)
 	_content.add_child(note)
 	if str(finish.get("tag", "")).is_empty():
 		for entry in entries:
 			if str(entry.get("name", "")) == "PERSONAL BEST":
-				_results_label(note, "BEST  " + str(entry.get("value", "")), Rect2(), 20, Color(1, 1, 1, 0.8), true)
+				_results_label(note, "Best", Rect2(), 20, Color(1, 1, 1, 0.8))
+				_results_label(note, str(entry.get("value", "")), Rect2(), 20, Color(1, 1, 1, 0.8), true)
 				break
 	for index in 3:
 		_results_fade_in([caption, time, note][index], 0.3 + 0.1 * index)
@@ -3322,7 +3326,7 @@ func _results_actions(accept_label: String, accept: Callable, extra_label := "",
 	reveal.tween_callback(func() -> void:
 		bar.handles_input = true
 		bar.mouse_filter = Control.MOUSE_FILTER_STOP)
-	reveal.tween_property(bar, "modulate:a", 1.0, 0.25)
+	reveal.tween_property(bar, "modulate:a", 1.0, RESULTS_ACTIONS_FADE)
 
 
 ## Runs a guide bar action, unless the results have gone or a dialog is open over them.
