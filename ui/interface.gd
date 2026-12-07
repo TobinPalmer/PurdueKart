@@ -148,7 +148,11 @@ class RaceEffects extends Control:
 	const COLORS = [Color("#f7d57e"), Color("#fcf2d8"), Color("#7df3e5"), Color("#fc946e")]
 	const SOOT_SHADER := preload("res://ui/soot_cloud.gdshader")
 	const SOOT_IMPACT_TIME := 0.15
-	const SOOT_FADE_TIME := 0.62
+	## Seconds of soot left when the ink starts to thin. The overlay follows the kart's soot timer, so
+	## boosting (which drains the soot faster) also fades it faster.
+	const SOOT_FADE_TIME := 5.0
+	## Fastest the drips run, in fractions of their full length per second.
+	const SOOT_DRIP_RATE := 0.6
 	## Seconds a lightning strike whites out the view.
 	const FLASH_TIME := 0.12
 	var obscured := 0.0
@@ -159,6 +163,9 @@ class RaceEffects extends Control:
 	var _soot_material: ShaderMaterial
 	var _soot_coverage := 0.0
 	var _soot_opacity := 0.0
+	## Soot seconds at the latest hit, and how far the drips have run (0 to 1).
+	var _soot_peak := 0.0
+	var _soot_drip := 0.0
 
 	func celebrate() -> void:
 		_burst = 0.0
@@ -177,6 +184,12 @@ class RaceEffects extends Control:
 		if is_equal_approx(obscured, value):
 			return
 		var new_hit := obscured <= 0.0 and value > 0.0
+		if new_hit:
+			_soot_peak = value
+			_soot_drip = 0.0
+		elif value > obscured + 0.25:
+			# Fresh ink on top of old: the drips hold until the new soot has drained as far.
+			_soot_peak = maxf(_soot_peak, value)
 		obscured = maxf(0.0, value)
 		if obscured > 0.0 and _soot == null:
 			_soot_material = ShaderMaterial.new()
@@ -199,17 +212,22 @@ class RaceEffects extends Control:
 			_burst += delta
 			if _burst > 2.6:
 				_burst = -1.0
-		var soot_target := smoothstep(0.0, SOOT_FADE_TIME, obscured)
+		var soot_target := clampf(obscured / SOOT_FADE_TIME, 0.0, 1.0)
+		var drip_target := _soot_drip
 		if _soot != null:
 			if obscured > 0.0:
 				_soot_coverage = move_toward(_soot_coverage, 1.0, delta / SOOT_IMPACT_TIME)
-			_soot_opacity = move_toward(_soot_opacity, soot_target, delta * 7.0)
+				drip_target = maxf(_soot_drip, minf(1.0, (1.0 - obscured / maxf(_soot_peak, 0.001)) * 1.5))
+			_soot_opacity = move_toward(_soot_opacity, soot_target, delta * 3.0)
+			_soot_drip = move_toward(_soot_drip, drip_target, delta * SOOT_DRIP_RATE)
 			_soot_material.set_shader_parameter("coverage", _soot_coverage)
 			_soot_material.set_shader_parameter("opacity", _soot_opacity)
+			_soot_material.set_shader_parameter("drip", _soot_drip)
 			_soot.visible = _soot_coverage > 0.0 and _soot_opacity > 0.0
 		queue_redraw()
 		set_process(_burst >= 0.0 or _lap_flash > 0.0 or _flash > 0.0
-			or _soot_opacity != soot_target or (obscured > 0.0 and _soot_coverage < 1.0))
+			or _soot_opacity != soot_target or _soot_drip != drip_target
+			or (obscured > 0.0 and _soot_coverage < 1.0))
 
 	func _draw() -> void:
 		if _flash > 0.0:
