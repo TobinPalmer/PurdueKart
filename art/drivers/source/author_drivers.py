@@ -161,11 +161,11 @@ def brows(ch, skull, az, el, curve, widths, color, height=.009, bevel=.008, tube
             W = kit.resample(np.asarray(widths, float), len(uv)) * .5
             P, N = frame(uv, height * .3)
             R = np.column_stack((height * .6 * np.sqrt(W / W.max()), W))
-            ch.add("Head", kit.tube(P, R, K=6, normals=N, dome=1), color, "matte", 0, "brow")
+            ch.add("Head", kit.tube(P, R, K=6, normals=N, dome=1), color, "satin", 0, "brow")
             continue
         geo, _ = ribbon(frame, np.asarray(curve, float) * (side, 1.0), widths, height=height,
                         bevel=bevel, base=-.001, across=4, samples=10)
-        ch.add_final("Head", geo, color, "matte", "brow")
+        ch.add_final("Head", geo, color, "satin", "brow")
 
 
 def seated_legs(ch, color, shoe, *, hip=.085, knee=(.10, .10, .25), foot=(.095, .03, .40),
@@ -223,7 +223,7 @@ def place_head(ch, C, scale, center, neck=None, neck_bottom=None, neck_radius=.0
         P = np.array([(0.0, y0 + (top[1] - y0) * t, z0 + (top[2] - z0) * t) for t, _ in NECK_PROFILE])
         _T, N, B = kit.frames(P)
         rings = [kit.ring(P[i], N[i], B[i], r * f, r * f, 16) for i, (_, f) in enumerate(NECK_PROFILE)]
-        ch.add("Body", kit.loft(rings, False, False), neck, "satin", 1, "neck")
+        ch.add("Body", kit.loft(rings, False, False), neck, "skin", 1, "neck")
         ch.pivots["Head"] = P[-1].copy()
 
 
@@ -297,7 +297,7 @@ def freckles(ch, skull, specs, color, radius=.0055):
             frame = skull.anchor(side * az, el)
             geo, _ = pillow(frame, ellipse_outline(radius, radius * .85, 8), height=.0011,
                             bevel=.0016, base=-.0008, rings=1, cluster=1.0, center=(0.0, 0.0))
-            ch.add_final("Head", geo, color, "matte", "freckle")
+            ch.add_final("Head", geo, color, "skin", "freckle")
 
 
 def squash(geo, origin, d, sx, sy):
@@ -533,7 +533,7 @@ def ellis():
     skull_cage = jaw(blob(C, (.212, .2, .2), n=5, bumps=[((0, -.55, 1), .05, .45), ((.75, -.5, .55), .05, .4),
                                                          ((-.75, -.5, .55), .05, .4), ((0, .25, -1), .03, .6)]),
                      C, taper=.16, chin=.08)
-    skull = SkullMap(ch.add("Head", skull_cage, skin, "satin", 1, "skull"), C)
+    skull = SkullMap(ch.add("Head", skull_cage, skin, "skin", 1, "skull"), C)
 
     # Face: big warm eyes, short brows, a button nose, an open grin and freckles.
     add_eyes(ch, skull, .25, .03, ELLIS_EYE)
@@ -541,7 +541,7 @@ def ellis():
           (.012, .016, .014, .007), ELLIS_BROW, height=.0075, tube=True)
     p, n = skull.point(0.0, -.15)
     nose = skull_blob(skull, 0.0, -.15, (.026, .02, .0145), sink=.42, n=2)
-    ch.add("Head", nose, shade(ELLIS_SKIN, spots=[(p + n * .03, .025, ELLIS_BLUSH, .4)]), "satin", 1, "nose")
+    ch.add("Head", nose, shade(ELLIS_SKIN, spots=[(p + n * .03, .025, ELLIS_BLUSH, .4)]), "skin", 1, "nose")
     grin = closed_spline([(-.05, .013), (-.025, .006), (0.0, .005), (.025, .006), (.05, .013),
                           (.041, -.009), (.022, -.027), (0.0, -.034), (-.022, -.027), (-.041, -.009)], 44)
     upper = closed_spline([(-.038, .008), (0.0, .006), (.038, .008), (.032, -.004), (0.0, -.006),
@@ -686,7 +686,7 @@ def mara():
     skull_cage = jaw(blob(C, (.21, .2, .2), n=5, bumps=[((0, -.55, 1), .05, .45), ((.75, -.5, .55), .05, .4),
                                                         ((-.75, -.5, .55), .05, .4), ((0, .25, -1), .03, .6)]),
                      C, taper=.22, chin=.14)
-    skull = SkullMap(ch.add("Head", skull_cage, skin, "satin", 1, "skull"), C)
+    skull = SkullMap(ch.add("Head", skull_cage, skin, "skin", 1, "skull"), C)
 
     # Face: confident eyes with a flick of lashes, strong brows, a broad nose and a
     # lopsided grin.
@@ -695,7 +695,7 @@ def mara():
           (.014, .019, .017, .01), MARA_BROW, height=.008, bevel=.007)
     p, n = skull.point(0.0, -.15)
     nose = skull_blob(skull, 0.0, -.15, (.03, .019, .0135), sink=.42, n=2)
-    ch.add("Head", nose, shade(MARA_SKIN, spots=[(p + n * .03, .025, MARA_SKIN_LIGHT, .45)]), "satin", 1,
+    ch.add("Head", nose, shade(MARA_SKIN, spots=[(p + n * .03, .025, MARA_SKIN_LIGHT, .45)]), "skin", 1,
            "nose")
     grin = closed_spline([(-.046, .008), (-.022, .004), (0.0, .004), (.026, .008), (.054, .021),
                           (.045, -.004), (.024, -.024), (0.0, -.03), (-.022, -.024), (-.04, -.008)], 44)
@@ -778,7 +778,8 @@ def mara():
 
     seated_legs(ch, MARA_PANTS, MARA_SHOE, sole=MARA_AQUA, hip=.08, knee=(.095, .115, .22),
                 foot=(.09, .03, .35), radii=(.066, .057, .048), shoe_radii=(.052, .046, .08), hip_y=.035)
-    gloved_arms(ch, sleeve=jacket, glove=MARA_SKIN, shoulder=(.165, .37, -.01), elbow=(.275, .225, .19),
+    gloved_arms(ch, sleeve=jacket, glove=MARA_SKIN, glove_finish="skin", shoulder=(.165, .37, -.01),
+                elbow=(.275, .225, .19),
                 size=(.086, .078, .092), radii=(.076, .071, .064, .056),
                 cuff_profile=[(.058, 0.0), (.064, .008), (.065, .03), (.058, .038)], cuff_at=.04,
                 cuff_color=MARA_AQUA, stripe=(MARA_AQUA, .011))
@@ -841,7 +842,7 @@ def jun():
     skull_cage = jaw(blob(C, (.21, .2, .2), n=5, bumps=[((0, -.55, 1), .05, .45), ((.75, -.5, .55), .05, .4),
                                                         ((-.75, -.5, .55), .05, .4), ((0, .25, -1), .03, .6)]),
                      C, taper=.22, chin=.14)
-    skull = SkullMap(ch.add("Head", skull_cage, skin, "satin", 1, "skull"), C)
+    skull = SkullMap(ch.add("Head", skull_cage, skin, "skin", 1, "skull"), C)
 
     # Face: bright eyes, soft brows, a button nose, a big open smile and a band-aid.
     add_eyes(ch, skull, .25, -.015, JUN_EYE)
@@ -849,7 +850,7 @@ def jun():
           (.01, .014, .012, .007), JUN_BROW, height=.007, bevel=.0065)
     p, n = skull.point(0.0, -.19)
     nose = skull_blob(skull, 0.0, -.19, (.024, .019, .0125), sink=.42, n=2)
-    ch.add("Head", nose, shade(JUN_SKIN, spots=[(p + n * .03, .025, JUN_BLUSH, .35)]), "satin", 1, "nose")
+    ch.add("Head", nose, shade(JUN_SKIN, spots=[(p + n * .03, .025, JUN_BLUSH, .35)]), "skin", 1, "nose")
     smile = closed_spline([(-.048, .012), (-.024, .006), (0.0, .005), (.024, .006), (.048, .012),
                            (.038, -.012), (.02, -.03), (0.0, -.036), (-.02, -.03), (-.038, -.012)], 44)
     upper = closed_spline([(-.034, .007), (0.0, .005), (.034, .007), (.029, -.003), (0.0, -.005),
@@ -1005,7 +1006,8 @@ def jun():
                 radii=(.066, .057, .048), shoe_radii=(.053, .046, .08), hip_y=.035)
     # Lift the coat, hood and cords with the head so only a short neck shows.
     stretch_torso(ch, .03, .465)
-    gloved_arms(ch, sleeve=coat, glove=JUN_SKIN, shoulder=(.165, .39, -.01), elbow=(.275, .225, .19),
+    gloved_arms(ch, sleeve=coat, glove=JUN_SKIN, glove_finish="skin", shoulder=(.165, .39, -.01),
+                elbow=(.275, .225, .19),
                 size=(.085, .078, .092), radii=(.076, .072, .066, .06),
                 cuff_profile=[(.064, 0.0), (.071, .009), (.072, .034), (.06, .046)], cuff_at=.044,
                 cuff_color=JUN_HOODIE)
@@ -1069,7 +1071,7 @@ def head_base(ch, skin, blush, build="middle", *, light=None, taper=None, chin=N
         spots.append(((0.0, .6, .24), .08, light, .3))
     cage = jaw(blob(HEAD_C, radii, n=5, bumps=SKULL_BUMPS), HEAD_C, taper=jt if taper is None else taper,
                chin=jc if chin is None else chin)
-    return SkullMap(ch.add("Head", cage, shade(skin, spots=spots), "satin", 1, "skull"), HEAD_C)
+    return SkullMap(ch.add("Head", cage, shade(skin, spots=spots), "skin", 1, "skull"), HEAD_C)
 
 
 GRIN = ([(-.05, .013), (-.025, .006), (0.0, .005), (.025, .006), (.05, .013), (.041, -.009), (.022, -.027),
@@ -1105,12 +1107,12 @@ def face(ch, skull, *, eye, el, skin, brow_color, brow=None, brow_widths=(.011, 
     p, n = skull.point(0.0, nose_el)
     tint = nose_tint or skin
     ch.add("Head", skull_blob(skull, 0.0, nose_el, nose, sink=.42, n=2),
-           shade(skin, spots=[(p + n * .03, .025, tint, .4)]), "satin", 1, "nose")
+           shade(skin, spots=[(p + n * .03, .025, tint, .4)]), "skin", 1, "nose")
     smile_mouth(ch, skull, mouth_el, smile, smile_scale)
 
 
 def ears(ch, skull, color, az=1.42, el=-.1, radii=(.034, .048, .022)):
-    lobes(ch, skull, [(az, el, radii, 0.0, .45)], color, finish="satin", name="ear")
+    lobes(ch, skull, [(az, el, radii, 0.0, .45)], color, finish="skin", name="ear")
 
 
 def body(ch, build, colors, finishes="matte", tags=None, rows=None):
@@ -1527,7 +1529,7 @@ def dev():
     radio_waves(ch, frame, DEV_CARDIGAN_LOW, scale=1.35, dot=DEV_TIP, height=.0048, name="patch_waves")
 
     limbs(ch, "middle", sleeve=cardigan, glove=DEV_SKIN, pants=DEV_PANTS, shoe=DEV_SHOE, sole=DEV_ACCENT,
-          cuff_color=DEV_CARDIGAN_LOW)
+          cuff_color=DEV_CARDIGAN_LOW, glove_finish="skin")
     finish_head(ch, "middle", DEV_SKIN)
     return ch
 
@@ -1661,7 +1663,7 @@ def rowan():
          nose=(.03, .023, .016), smile=SMILE, mouth_el=-.40)
     # Ears stand out of the hair, which runs low over them (rowan_hair_rim).
     mirrored_add(ch, "Head", skull_blob(skull, 1.42, -.1, (.034, .048, .022), sink=.45, lift=.013), ROWAN_SKIN,
-                 "satin", 1, "ear")
+                 "skin", 1, "ear")
 
     # Russet hair under the hat running into a full, rounded beard and a mustache.
     rim = rowan_hair_rim
