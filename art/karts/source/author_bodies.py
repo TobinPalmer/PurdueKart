@@ -312,10 +312,121 @@ def build_redline(kart, f):
     axles(kart, f)
 
 
+def build_afterglow(kart, f):
+    """Afterglow: a low wedge GT. A tapering nose rides over a pearl splitter, lamp strips
+    trail back along its shoulders, sculpted sidepods carry dark intakes, twin haunches frame a
+    louvred engine deck and a wing on swan-neck struts sits over a full-width light blade."""
+    floor_tub(kart, f)
+    nose = kit.Loft([
+        st(.00, .40, .28, .660, et=.40, eb=.30, belt=.38),
+        st(.20, .43, .28, .680, et=.40, eb=.30, belt=.38),
+        st(.42, .45, .28, .670, et=.42, eb=.30, belt=.38),
+        st(.70, .46, .28, .615, et=.44, eb=.30, belt=.38),
+        st(.98, .46, .27, .550, et=.46, eb=.30, belt=.38),
+        st(1.18, .47, .26, .500, et=.48, eb=.30, belt=.38),
+        st(1.32, .50, .255, .460, et=.50, eb=.30, belt=.38),
+        st(1.46, .46, .255, .425, et=.54, eb=.30, belt=.38),
+    ])
+    kart.loft("Nose", nose, f.paint, rings=12, k=6, caps=("round", "dome"),
+              cap_size=(.03, .05), cap_rings=3)
+
+    def shoulder(s, lo=.035, hi=.056):
+        v = nose.values(s)
+        belt = v["y0"] + (v["y1"] - v["y0"]) * v["belt"]
+        return belt + lo, belt + hi
+
+    # A pearl line runs back from each lamp strip along the shoulder, like a light trail.
+    kart.pair(kart.stripe, "Light trail", nose, .44, 1.25, lambda s: shoulder(s, .03, .062),
+              f.accent, rings=12, columns=1, side="side", lift=.003)
+    kart.pair(kart.stripe, "Nose skirt", nose, .04, 1.42, lambda s: (.282, .338), f.shade,
+              rings=10, columns=2, side="side", lift=.003)
+    kart.pair(kart.stripe, "Lamp strip", nose, 1.25, 1.45, lambda s: shoulder(s, .02, .062),
+              f.lamp, rings=6, columns=1, side="side", lift=.004)
+    kart.pair(kart.stripe, "Nose duct", nose, .66, .92,
+              lambda s: (.10, .12 + .07 * (.92 - s) / .26), f.dark, rings=3, columns=1, lift=.003)
+    kart.rbox("Front intake", (0.0, .305, 1.488), (.50, .07, .05), f.dark, k=2, exponent=.3,
+              radius=.012)
+    kart.loft("Splitter", [
+        st(1.16, .42, .222, .248, et=.35, eb=.35),
+        st(1.27, .57, .222, .248, et=.35, eb=.35),
+        st(1.45, .58, .222, .246, et=.35, eb=.35),
+        st(1.54, .46, .222, .244, et=.35, eb=.35),
+    ], f.accent, rings=6, k=3, caps=("round", "round"), cap_size=(.012, .012), cap_rings=2)
+    kart.mirror(plate(kart, "Splitter fence", (.575, .272, 1.37), (.014, .075, .19), f.accent,
+                      radius=.006))
+
+    pod = kit.Loft([
+        st(-.62, .07, .30, .500, x=.46, et=.40, eb=.35, belt=.40),
+        st(-.50, .10, .28, .520, x=.47, et=.40, eb=.35, belt=.40),
+        st(-.30, .14, .27, .535, x=.55, et=.40, eb=.35, belt=.40),
+        st(.00, .155, .27, .540, x=.575, et=.40, eb=.35, belt=.40),
+        st(.22, .15, .27, .535, x=.575, et=.40, eb=.35, belt=.40),
+        st(.36, .13, .28, .510, x=.57, et=.40, eb=.35, belt=.40),
+    ])
+    kart.pair(kart.loft, "Sidepod", pod, f.paint, rings=8, k=4, caps=("dome", "round"),
+              cap_size=(.06, .025), cap_rings=3)
+    kart.pair(kart.stripe, "Pod sill", pod, -.50, .34, lambda s: (.285, .345), f.shade,
+              rings=8, columns=2, side="side", lift=.003)
+    kart.mirror(plate(kart, "Pod intake", (.575, .40, .384), (.19, .14, .022), f.dark,
+                      radius=.01))
+
+    bucket_seat(kart, f)
+
+    deck = kit.Loft([
+        st(-1.21, .33, .52, .635, et=.40, eb=.30, belt=.35),
+        st(-1.10, .35, .52, .645, et=.40, eb=.30, belt=.35),
+        st(-.90, .34, .52, .640, et=.40, eb=.30, belt=.35),
+        st(-.70, .30, .52, .615, et=.40, eb=.30, belt=.35),
+    ])
+    kart.loft("Engine deck", deck, f.paint, rings=6, k=6, caps=("round", "round"),
+              cap_size=(.03, .03), cap_rings=3)
+    for s in (-1.10, -1.035, -.97, -.905):
+        kart.stripe("Engine louvre", deck, s, s + .032, lambda s: (-.17, .17), f.dark, rings=1,
+                    columns=4, lift=.003)
+    # Haunches rise beside the deck, outboard of the megaphones and inside the rear tires.
+    haunch = kit.Loft([
+        st(-1.22, .10, .30, .680, x=.465, et=.40, eb=.35, belt=.45),
+        st(-1.05, .11, .32, .690, x=.465, et=.40, eb=.35, belt=.45),
+        st(-.85, .11, .42, .670, x=.46, et=.40, eb=.35, belt=.45),
+        st(-.68, .09, .43, .600, x=.455, et=.40, eb=.35, belt=.45),
+    ])
+    kart.pair(kart.loft, "Haunch", haunch, f.paint, rings=6, k=4, caps=("round", "dome"),
+              cap_size=(.03, .07), cap_rings=3)
+    for x in (.40, .53):
+        kart.mirror(plate(kart, "Diffuser strake", (x, .262, -1.15), (.012, .085, .19), f.dark,
+                          radius=.005))
+
+    across = kit.Frame("x")
+    kart.loft("Rear wing", kit.Loft([
+        st(-.56, .074, .817, .853, x=1.238, et=.55, eb=.40, belt=.35),
+        st(-.40, .084, .813, .859, x=1.24, et=.55, eb=.40, belt=.35),
+        st(0.0, .086, .812, .861, x=1.24, et=.55, eb=.40, belt=.35),
+        st(.40, .084, .813, .859, x=1.24, et=.55, eb=.40, belt=.35),
+        st(.56, .074, .817, .853, x=1.238, et=.55, eb=.40, belt=.35),
+    ], across), f.paint, rings=8, k=4, caps=("round", "round"), cap_size=(.012, .012), cap_rings=2)
+    kart.mirror(plate(kart, "Wing endplate", (.576, .808, -1.24), (.016, .15, .23), f.dark,
+                      radius=.007))
+    # Swan-neck struts climb from the deck, arch over the leading edge and hang the wing.
+    path = kit.catmull_rom([Vector(p) for p in ((.20, .612, -.97), (.20, .750, -1.05),
+                                                (.20, .872, -1.135), (.20, .905, -1.20),
+                                                (.20, .866, -1.25))], 3)
+    samples = []
+    for i, point in enumerate(path):
+        ahead, behind = path[min(i + 1, len(path) - 1)], path[max(i - 1, 0)]
+        samples.append((point, (1.0, 0.0, 0.0), ahead - behind, .012, .028))
+    kart.mirror(kart.sweep("Wing strut", samples, f.dark, k=2, exponent=.6,
+                           caps=("flat", "round")))
+    tail_lamp(kart, f, "Light blade", (0.0, .585, -1.256), (.92, .022, .016))
+    megaphones(kart, f, flare=.104)
+    valance(kart, f, top=.50)
+    axles(kart, f)
+
+
 BUILDERS = {
     "gold-rush": (build_gold_rush, "GoldRush", "#e9aa2e", "#f0d8aa"),
     "riptide": (build_riptide, "Riptide", "#26bfc8", "#e0f4f1"),
     "redline": (build_redline, "Redline", "#db454e", "#f3d9ce"),
+    "afterglow": (build_afterglow, "Afterglow", "#8366d5", "#e1d5fb"),
 }
 
 
