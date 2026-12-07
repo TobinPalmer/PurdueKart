@@ -32,10 +32,14 @@ back stands out against dark suits on any paint. The cushion and back pad are in
 Under the seat, a gunmetal chassis tray with a ladder frame and axles still reads when a kart
 flips over.
 
-`racing/kart.gd` builds the steering wheel, which is not part of the GLBs. It has a graphite grip
-(#3a3f4f, roughness 0.55) with a cross spoke, two wraps in the garage paint either side of the
-top of the rim, a paint hub disc 45 mm in radius and a chrome boss. Every kart shares the wheel's
-meshes and its grip material, and the wheel takes three draw calls.
+`racing/kart.gd` builds the steering wheel, which is not part of the GLBs. Its graphite grip
+(#3a3f4f, roughness 0.55) is a 22 mm tube on a 0.141 m rim, 48 segments around by 16 across, so
+the rim shows no facets up close. Three tapered spokes in the garage paint, at 3, 6 and 9 o'clock,
+run from 18 mm in radius at the hub to 12 mm at the grip. The paint hub disc is 50 mm in radius
+and 20 mm deep, with a cream badge 30 mm in radius, and a paint wrap marks 12 o'clock. The
+drivers' hands close around the grip, so `RIM` and `RIM_TUBE` in `_build_steering_wheel` set
+their clearance. Every kart shares the wheel's meshes and its grip material, and the wheel takes
+three draw calls.
 
 In Pennant Survival, `racing/kart.gd` flies one pennant for each shield a driver has left. They
 fly from a 1.18 m whip mast in the pearl trim at (−0.17, 0.62, −0.72) in shell space, behind the
