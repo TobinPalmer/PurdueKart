@@ -181,6 +181,7 @@ func _run() -> void:
 	await _check_retro_skin(viewport, ui)
 	await _check_retro_spectator_cue(viewport, ui)
 	_check_finish_opaque()
+	_check_finish_glide()
 	_check_count_fills_second()
 	_check_count_opens_race(ui)
 	_check_minimap_dots(ui)
@@ -386,6 +387,16 @@ func _check_finish_opaque() -> void:
 	_check(is_equal_approx(RaceHud.RaceBanner.finish_alpha(fade_from + RaceHud.RaceBanner.FINISH_FADE * 0.5), 0.5)
 		and is_zero_approx(RaceHud.RaceBanner.finish_alpha(fade_from + RaceHud.RaceBanner.FINISH_FADE)),
 		"FINISH! fades out over its last %.1f s" % RaceHud.RaceBanner.FINISH_FADE)
+
+
+## The final place glides to the middle of the view only once FINISH! has faded, so the two
+## never overlap, and it has settled there by 2.4 s.
+func _check_finish_glide() -> void:
+	var gone: float = RaceHud.RaceBanner.FINISH_IN + RaceHud.RaceBanner.FINISH_HOLD + RaceHud.RaceBanner.FINISH_FADE
+	_check(Interface.FINISH_GLIDE_DELAY >= gone - 0.001,
+		"the final place glides once FINISH! is gone at %.2f s, not at %.2f s" % [gone, Interface.FINISH_GLIDE_DELAY])
+	var settled: float = Interface.FINISH_GLIDE_DELAY + Interface.FINISH_GLIDE_TIME
+	_check(settled <= 2.4, "the final place settles in the middle by 2.4 s, not %.2f s" % settled)
 
 
 ## A countdown digit's pop, settle, hold and exit fill the second before the next digit, so

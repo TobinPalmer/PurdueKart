@@ -2086,6 +2086,12 @@ func _reveal_hud(fields: Dictionary) -> void:
 	tween.tween_property(fields.minimap, "modulate:a", 1.0, 0.3).set_delay(0.12)
 
 
+## The final place glides to the middle of the view only once FINISH! has faded out, so the
+## two never overlap, and it settles there 2.35 s after the finish.
+const FINISH_GLIDE_DELAY := 1.8
+const FINISH_GLIDE_TIME := 0.55
+
+
 ## After FINISH!, clear the corners and bring the final place to the middle of the view.
 func _finish_flourish(fields: Dictionary) -> void:
 	var place: RaceHud.PlaceBadge = fields.place
@@ -2097,7 +2103,7 @@ func _finish_flourish(fields: Dictionary) -> void:
 		var pane: Rect2 = (fields.effects as Control).get_rect()
 		var target := pane.get_center() + Vector2(0.0, pane.size.y * 0.04)
 		place.spotlight_offset = target - (place.position + place.visual_center())
-		tween.tween_property(place, "spotlight", 1.0, 0.55).set_delay(1.45) \
+		tween.tween_property(place, "spotlight", 1.0, FINISH_GLIDE_TIME).set_delay(FINISH_GLIDE_DELAY) \
 			.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
