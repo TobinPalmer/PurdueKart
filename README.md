@@ -44,13 +44,15 @@ Results go to `build/qa/track-audit/report.json` with a log for each check. The 
 | Air trick | Space (or Q) | Shift (or Ctrl) | RB / R1 |
 | Pause | Escape | Escape | Start |
 
+In the menus, move with the arrow keys or the D-pad, confirm with **Enter** or **A**, and go back a page with **Escape** or **B**. Pick **Solo**, **Split Screen**, or **LAN** on the title screen, then a race mode, an engine class, your racer, and a course. **Options** on the title screen holds Handling, Graphics, and a Controls reference.
+
 For the strongest launch boost, press and hold accelerate just after **2** appears, when the second red light comes on above the starting line. The engine revs and the kart rocks slightly when the press is timed correctly. Keep holding through **GO**. Holding from **3** makes the kart bog down briefly off the line.
 
 Solo and split-screen races pause when the game window loses focus. The countdown resumes when you return to the window. During the race, resume from the pause menu.
 
 The race HUD stays in the corners of each view. Your item slot is at the top left. When you collect an item box its roulette spins, but you can use the item right away. Coins and the lap count are at the bottom left, your place is at the bottom right, and the course map is on the right. A clock appears in Time Trial and Battle. In Grand Prix it appears for the last 45 seconds of the race time limit and while you watch other drivers.
 
-Use **Customize Racer** to choose a driver, chassis, and paint. The live preview shows the equipped combination and its speed, acceleration, steering, and drift stats. Split-screen players can save separate setups. In LAN play each computer chooses its own racer.
+Racer setup opens after you pick an engine class, or a mode in Battle. Choose a driver, chassis, and paint there. The live preview shows the equipped combination and its speed, acceleration, steering, and drift stats. In split screen, use the **Player 1** and **Player 2** tabs to save separate setups. In LAN play each computer chooses its own racer.
 
 Lightweight drivers accelerate and turn more readily in a tuned chassis. Heavyweight drivers favor top speed and move less when karts bump. **Team Kart** uses stock driving stats. Purdue Pete is a middleweight driver, and the **Boilermaker Xtra Special** favors a steady drift and slightly higher top speed. CPU drivers use the same garage stats for their own loadouts. In races, a trailing CPU can accelerate a little harder and use more of its available speed on open sections. The assist fades as the gap closes.
 
@@ -66,19 +68,19 @@ The first-place item pool favors Coins, Bananas, and Green Shells, with a rarer 
 
 Golden Mushroom starts a seven-second window on first use. Press Use Item again for more boosts before it expires. Fire Flower and Boomerang Flower expire when their timer runs out or you spend the last charge. Super Star boosts and protects you while your kart cycles through rainbow colors.
 
-An incoming shell shows an item badge near the bottom of your view and a red ring around your minimap marker. Green and Red Shell alerts depend on distance and closing speed. A **Blue Shell** warns its target from lock-on through descent. The minimap shows active shells, Bananas, Bob-ombs, fireballs, boomerangs, Super Horn waves, and racers using Bullet Bill, Super Star, or Piranha Plant. Blue Shell and Bob-omb blasts appear at their impact positions. Use a **Super Horn** during the descent, or trigger a **Mushroom** just before impact. Active invincibility also protects you. **Blooper** obscures rivals ahead for up to eight seconds. A boost or successful trick clears it early. **Feather** is exclusive to Battle.
+An incoming shell shows an item badge beside your item slot and a red ring around your minimap marker. Green and Red Shell alerts depend on distance and closing speed. A **Blue Shell** warns its target from lock-on through descent. The minimap shows active shells, Bananas, Bob-ombs, fireballs, boomerangs, Super Horn waves, and racers using Bullet Bill, Super Star, or Piranha Plant. Blue Shell and Bob-omb blasts appear at their impact positions. Use a **Super Horn** during the descent, or trigger a **Mushroom** just before impact. Active invincibility also protects you. **Blooper** obscures rivals ahead for up to eight seconds. A boost or successful trick clears it early. **Feather** is exclusive to Battle.
 
 The mix gives each chassis its own engine tone and places nearby karts and impacts in stereo. Listen for drift charge, boost strips, glider deployment, wrong-way alerts, and the item roulette. Fanfares and warnings briefly lower the music. The new effects are synthesized from original designs using the render scripts in `sound/`.
 
 Press **M** to toggle the soundtrack. Press **F3** to toggle the frame-rate counter. Each course saves its best race time locally.
 
-Open **Handling** from the main menu or pause screen to adjust steering speed, drift turn speed, and how much speed you retain in a slide. Each setting runs from 60% to 140% and saves on your device. Steering at the new 100% feels like the former 80%. In LAN play, the host applies each driver’s settings to their own kart.
+Open **Handling** from **Options** or the pause screen to adjust steering speed, drift turn speed, and how much speed you retain in a slide. Each setting runs from 60% to 140% and saves on your device. Steering at the new 100% feels like the former 80%. In LAN play, the host applies each driver’s settings to their own kart.
 
-**Choose Driver** opens the 18-racer roster. Split screen saves a separate choice for Player 2. A LAN guest chooses their driver on their own main menu before joining.
+Racer setup lists the 18-racer roster. Split screen saves a separate choice for Player 2. A LAN guest chooses their driver after selecting **Join**, before entering the host's address.
 
 ## Courses and coins
 
-All courses run three laps. The courses and battle arena use a more compact scale, and the karts are smaller relative to the surrounding buildings. Bell Tower Circuit and Union Run make up the Campus Cup. Atrium Dash, Stewart Switchback, and Union After Hours make up the Indoor Cup. Each cup starts on the course you select.
+All courses run three laps. The courses and battle arena use a more compact scale, and the karts are smaller relative to the surrounding buildings. Bell Tower Circuit and Union Run make up the Campus Cup. Atrium Dash, Stewart Switchback, and Union After Hours make up the Indoor Cup. Course select groups the courses by cup.
 
 | Course | Approx. lap | Highlights |
 | --- | ---: | --- |
@@ -104,7 +106,7 @@ These three buildings are selected for full interior modeling. The first playabl
 
 ## Graphics
 
-Open **Graphics** from the main menu or pause screen. **Kyle's Computer Mode** is the default on a fresh install on every platform. Choose **Ultra** to enable the supported lighting and image-quality options. **Performance** lowers 3D resolution and shadow quality. The panel has individual switches for lighting, atmospheric effects, photographic materials and sky, antialiasing, texture filtering, resolution, and geometry detail. Changes apply live and are saved on this device. Select a preset to restore its defaults.
+Open **Graphics** from **Options** or the pause screen. **Kyle's Computer Mode** is the default on a fresh install on every platform. Choose **Ultra** to enable the supported lighting and image-quality options. **Performance** lowers 3D resolution and shadow quality. The panel has individual switches for lighting, atmospheric effects, photographic materials and sky, antialiasing, texture filtering, resolution, and geometry detail. Changes apply live and are saved on this device. Select a preset to restore its defaults.
 
 **Kyle's Computer Mode** is the lightest preset. It renders the race at up to 640 × 360 total across all views, then enlarges the pixels with nearest-neighbor sampling. The HUD and menus stay sharp. The preset uses simpler skies and materials and disables dynamic shadows, antialiasing, and expensive lighting effects.
 
@@ -114,7 +116,7 @@ On Vulkan devices that support a ray tracing pipeline, Retro Arcade also traces 
 
 ## Engine classes
 
-Choose **Engine Class** in the main menu. 50cc runs at 70% speed, 100cc at 85%, 150cc at the original pace, 200cc at 115%, and 250cc at 130%. The choice applies to every kart, moving items, track hazards, and in-race effect timers. Race results use real elapsed time and each class keeps separate records. In LAN play, the host sets the class for both players.
+Choose the engine class after picking a race mode. 50cc runs at 70% speed, 100cc at 85%, 150cc at the original pace, 200cc at 115%, and 250cc at 130%. The choice applies to every kart, moving items, track hazards, and in-race effect timers. Race results use real elapsed time and each class keeps separate records. In LAN play, the host sets the class for both players.
 
 ## AI opponents
 
@@ -122,11 +124,11 @@ Each race starts 12 racers in two diagonal rows of six. Human drivers take the f
 
 ## Time Trial
 
-Choose **Solo**, select a course, then choose **Time Trial**. Complete three laps with two starting boosts and no rivals or item pickups. The results show each lap time and save a separate course best. A translucent ghost replays the fastest recorded run on the same course and engine class. Existing best times gain a ghost when beaten. When the best run has saved splits, the clock shows your cumulative gap after each lap and the results list those same gaps.
+Choose **Solo**, then **Time Trial**, an engine class, your racer, and a course. Complete three laps with two starting boosts and no rivals or item pickups. The results show each lap time and save a separate course best. A translucent ghost replays the fastest recorded run on the same course and engine class. Existing best times gain a ghost when beaten. When the best run has saved splits, the clock shows your cumulative gap after each lap and the results list those same gaps.
 
 ## Grand Prix
 
-Choose **Grand Prix** in Solo or Split Screen, or **Host Grand Prix** in LAN. The series starts on the selected course and runs three laps on each course in that cup. First place earns 12 points and last place earns one. Ties go to the driver with more wins, then more second places and so on. If those counts match, the latest result decides.
+Choose **Grand Prix** in Solo or Split Screen, or **Host Grand Prix** in LAN, then pick a cup. The series runs three laps on each course in the cup, in the order shown. First place earns 12 points and last place earns one. Ties go to the driver with more wins, then more second places and so on. If those counts match, the latest result decides.
 
 After finishing, each player can follow a CPU kart or another player. Use the on-screen arrows, **A/D** (arrow keys for Player 2), or the controller D-pad to switch drivers. Select **Next Race** whenever you’re ready, or **Final Results** in the last round. You can also use your item button for that action. In LAN, the host controls advancement and replay, and the guest can choose whom to watch.
 
@@ -136,15 +138,15 @@ Standings appear automatically after everyone finishes or the race time limit ex
 
 ### Battles
 
-Choose **Battle Modes** in Solo or Split Screen to play a 75-second match at Engineering Mall Showdown. In **Pennant Survival**, score hits and protect your three shields. In **Checkpoint Sprint**, score by crossing the colored gates in order. In **Token Rally**, gather gold tokens as they respawn. Cyan equipment stations supply battle items around the Engineering Fountain.
+Choose **Battle** in Solo or Split Screen, then a mode, to play a 75-second match at Engineering Mall Showdown. In **Pennant Survival**, score hits and protect your three shields. In **Checkpoint Sprint**, score by crossing the colored gates in order. In **Token Rally**, gather gold tokens as they respawn. Cyan equipment stations supply battle items around the Engineering Fountain.
 
 For split-screen play, choose two players. Both players can use the keyboard, or use separate controllers; a single connected controller drives Player 2.
 If Player 2 is already driving with one controller, connecting a second controller gives it to Player 1.
 Local split-screen runs at up to 60 FPS to reduce GPU load during longer sessions.
 
-For a LAN race, run the same game version on both computers. Choose **Host** on one computer and **Join** on the other, then enter the host computer's local IP address. Both computers must be on the same network. The game uses UDP port **24680**. The host selects the course and simulates the race. The countdown begins once the guest has loaded the starting grid.
+For a LAN race, run the same game version on both computers. Choose **LAN**, then **Host Race** or **Host Grand Prix** on one computer and **Join** on the other. The guest picks a racer, then enters the host computer's local IP address. Both computers must be on the same network. The game uses UDP port **24680**. The host selects the course and simulates the race. The countdown begins once the guest has loaded the starting grid.
 
-Press **Escape** to leave the address dialog or cancel a pending connection.
+Press **Escape** or **B** to leave the address dialog or cancel a pending connection.
 
 ## Automated builds and releases
 
