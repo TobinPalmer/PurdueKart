@@ -1517,9 +1517,7 @@ func end_race():
 			if finish_times[i] < best:
 				records.set_value(record_section, record_key, finish_times[i])
 				if not records_path.is_empty(): records.save(records_path)
-				row.tag = "COURSE BEST"
-			else:
-				row.detail = "BEST " + Interface.format_race_time(best)
+				row.tag = "RECORD"
 		rows.append(row)
 	if _championship.get_race_index() >= 0:
 		if _championship.has_result() or _championship.record_result(order):
@@ -1656,7 +1654,7 @@ func _show_trial_results() -> void:
 		records.set_value(_trial_ghost_section(), key, replay)
 		if not records_path.is_empty():
 			records.save(records_path)
-		rows[0].tag = "PERSONAL BEST"
+		rows[0].tag = "RECORD"
 	else:
 		rows.append({"name": "PERSONAL BEST", "value": Interface.format_race_time(best)})
 	for index in _trial_laps.size():

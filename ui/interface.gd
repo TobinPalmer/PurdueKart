@@ -2297,7 +2297,7 @@ func _results_label(parent: Control, value: String, bounds: Rect2, pixels: int, 
 	return node
 
 
-## A small rounded tag such as COURSE BEST or +15.
+## A small rounded tag such as RECORD or +15.
 func _results_pill(parent: Control, value: String, fill: Color, ink: Color) -> PanelContainer:
 	var pill := PanelContainer.new()
 	pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -2377,8 +2377,9 @@ func _results_row(entry: Dictionary, top: float, height: float) -> Dictionary:
 	var pill: Control = null
 	var tag := str(entry.get("tag", ""))
 	if not tag.is_empty():
-		pill = _results_pill(line, tag, ResultsBoard.CUP_RED if local else ResultsBoard.GOLD,
-			Color.WHITE if local else ResultsBoard.HIGHLIGHT_INK)
+		# Gold lettering on a dark tag where the plate itself is gold.
+		pill = _results_pill(line, tag, ResultsBoard.HIGHLIGHT_INK if local else ResultsBoard.GOLD,
+			ResultsBoard.HIGHLIGHT if local else ResultsBoard.HIGHLIGHT_INK)
 	var detail := str(entry.get("detail", ""))
 	if not detail.is_empty():
 		var tone := str(entry.get("tone", ""))
@@ -2467,7 +2468,7 @@ func _results_trial_time(entries: Array[Dictionary]) -> void:
 	_content.add_child(note)
 	var tag := str(finish.get("tag", ""))
 	if not tag.is_empty():
-		_results_pill(note, tag, ResultsBoard.CUP_RED, Color.WHITE)
+		_results_pill(note, tag, ResultsBoard.GOLD, ResultsBoard.HIGHLIGHT_INK)
 	else:
 		for entry in entries:
 			if str(entry.get("name", "")) == "PERSONAL BEST":
