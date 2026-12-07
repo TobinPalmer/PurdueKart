@@ -824,15 +824,51 @@ class Cursor extends Control:
 
 
 ## The guide bar along the bottom of every menu page: Back on the left, the page title in the
-## middle and OK on the right. Its glyphs follow the most recent input device.
+## middle and OK on the right, with an optional extra action beside OK. Its glyphs follow the most
+## recent input device: key caps after keyboard or mouse input, face buttons after a controller.
+##
+## Other screens can reuse it:
+##   var bar := MenuKit.BottomBar.new()
+##   bar.back_label = "Menu"
+##   bar.accept_label = "Next Race"
+##   bar.extra_label = "Restart"       # R / Y by default; an empty label hides it
+##   bar.handles_input = true          # Esc/B, Enter/A and the extra key fire the signals
+##   bar.accept_pressed.connect(_next_race)
+##   parent.add_child(bar)
+##   bar.fit(visible_area, safe_area)  # both in the parent's coordinates
 class BottomBar extends Control:
 	signal back_pressed
 	signal accept_pressed
+	signal extra_pressed
 	var title := "":
 		set(value):
 			if title != value:
 				title = value
 				queue_redraw()
+	var back_label := "Back":
+		set(value):
+			if back_label != value:
+				back_label = value
+				queue_redraw()
+	var accept_label := "OK":
+		set(value):
+			if accept_label != value:
+				accept_label = value
+				queue_redraw()
+	## The optional third action, drawn before OK. It is hidden while the label is empty.
+	var extra_label := "":
+		set(value):
+			if extra_label != value:
+				extra_label = value
+				queue_redraw()
+	var extra_key: Key = KEY_R:
+		set(value):
+			extra_key = value
+			queue_redraw()
+	var extra_button: JoyButton = JOY_BUTTON_Y:
+		set(value):
+			extra_button = value
+			queue_redraw()
 	var back_enabled := true:
 		set(value):
 			if back_enabled != value:
@@ -843,6 +879,9 @@ class BottomBar extends Control:
 			if accept_enabled != value:
 				accept_enabled = value
 				queue_redraw()
+	## When set, the bar answers Esc/B, Enter/A and the extra key itself, after focused controls
+	## have had their turn. The menus leave this off because they route those keys themselves.
+	var handles_input := false
 	## Distance from each side of the bar to the safe area, in bar pixels.
 	var inset_left := 0.0
 	var inset_right := 0.0
@@ -850,6 +889,7 @@ class BottomBar extends Control:
 	var retro := false
 	var _left := Rect2()
 	var _right := Rect2()
+	var _extra := Rect2()
 
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_STOP
@@ -858,6 +898,16 @@ class BottomBar extends Control:
 
 	func set_retro(value: bool) -> void:
 		retro = value
+		queue_redraw()
+
+	## Pins the bar to the bottom of safe and stretches it across area. Both rects are in the
+	## parent's coordinates; the band reaches down to the bottom of area to cover any inset.
+	func fit(area: Rect2, safe: Rect2) -> void:
+		var top := minf(safe.end.y, area.end.y) - BAR_HEIGHT
+		position = Vector2(area.position.x, top)
+		size = Vector2(area.size.x, maxf(BAR_HEIGHT, area.end.y - top))
+		inset_left = maxf(0.0, safe.position.x - area.position.x)
+		inset_right = maxf(0.0, area.end.x - safe.end.x)
 		queue_redraw()
 
 	func _input(event: InputEvent) -> void:
@@ -872,17 +922,39 @@ class BottomBar extends Control:
 			uses_pad = pad
 			queue_redraw()
 
+	func _unhandled_input(event: InputEvent) -> void:
+		if not handles_input or not is_visible_in_tree():
+			return
+		var key := event as InputEventKey
+		if key != null and (key.echo or not key.pressed):
+			return
+		var button := event as InputEventJoypadButton
+		var pressed_button := button.button_index if button != null and button.pressed else JOY_BUTTON_INVALID
+		if not extra_label.is_empty() and (pressed_button == extra_button
+				or (key != null and key.keycode == extra_key)):
+			get_viewport().set_input_as_handled()
+			extra_pressed.emit()
+		elif back_enabled and (event.is_action_pressed("ui_cancel") or pressed_button == JOY_BUTTON_B):
+			get_viewport().set_input_as_handled()
+			back_pressed.emit()
+		elif accept_enabled and (event.is_action_pressed("ui_accept") or pressed_button == JOY_BUTTON_A):
+			get_viewport().set_input_as_handled()
+			accept_pressed.emit()
+
 	func _has_point(point: Vector2) -> bool:
-		return (back_enabled and _left.has_point(point)) or (accept_enabled and _right.has_point(point))
+		return _left.has_point(point) or _right.has_point(point) or _extra.has_point(point)
 
 	func _gui_input(event: InputEvent) -> void:
 		var click := event as InputEventMouseButton
 		if click == null or not click.pressed or click.button_index != MOUSE_BUTTON_LEFT:
 			return
-		if back_enabled and _left.has_point(click.position):
+		if _left.has_point(click.position):
 			accept_event()
 			back_pressed.emit()
-		elif accept_enabled and _right.has_point(click.position):
+		elif _extra.has_point(click.position):
+			accept_event()
+			extra_pressed.emit()
+		elif _right.has_point(click.position):
 			accept_event()
 			accept_pressed.emit()
 
@@ -901,39 +973,53 @@ class BottomBar extends Control:
 		var label_font := _font(900)
 		var plate_top := 6.0
 		var plate_height := BAR_HEIGHT - 12.0
+		var mid := plate_top + plate_height * 0.5
 		var slant := 16.0
 		_left = Rect2()
 		_right = Rect2()
+		_extra = Rect2()
 		var left_end := inset_left
 		if back_enabled:
-			var word := "Back"
-			var glyph_width := _glyph_width("Esc" if not uses_pad else "B")
-			var width := 24.0 + 22.0 + 8.0 + Pen.text_width(label_font, word, 21) + 10.0 + glyph_width + 18.0
+			var glyph := "B" if uses_pad else "Esc"
+			var width := 18.0 + 30.0 + Pen.text_width(label_font, back_label, 21) + 10.0 + _glyph_width(glyph) + 22.0
 			left_end = inset_left + width
 			_left = Rect2(0.0, plate_top - 4.0, left_end + slant, plate_height + 8.0)
 			_plate(PackedVector2Array([Vector2(-4.0, plate_top), Vector2(left_end + slant, plate_top),
 				Vector2(left_end, plate_top + plate_height), Vector2(-4.0, plate_top + plate_height)]))
 			var x := inset_left + 18.0
-			var mid := plate_top + plate_height * 0.5
 			_arrow(Vector2(x, mid), 11.0)
 			x += 30.0
-			var drawn := Pen.label(self, label_font, word, Rect2(x, plate_top, 200.0, plate_height), 21, YELLOW, 0.0, 0.0)
-			x += drawn + 10.0
-			_glyph(Vector2(x, mid), "Esc" if not uses_pad else "B")
-		var right_start := size.x - inset_right
+			x += Pen.label(self, label_font, back_label, Rect2(x, plate_top, 320.0, plate_height), 21, YELLOW, 0.0, 0.0)
+			_glyph(Vector2(x + 10.0, mid), glyph)
+		var actions: Array[Array] = []
+		if not extra_label.is_empty():
+			actions.append([_pad_name(extra_button) if uses_pad else _key_name(extra_key), extra_label, true])
 		if accept_enabled:
-			var word := "OK"
-			var glyph_width := _glyph_width("Enter" if not uses_pad else "A")
-			var width := 18.0 + glyph_width + 10.0 + Pen.text_width(label_font, word, 23) + 22.0
+			actions.append(["A" if uses_pad else "Enter", accept_label, false])
+		var right_start := size.x - inset_right
+		if not actions.is_empty():
+			var width := 18.0
+			for action in actions:
+				width += _glyph_width(action[0]) + 10.0 + Pen.text_width(label_font, action[1], 23) + 22.0
 			right_start = size.x - inset_right - width
-			_right = Rect2(right_start - slant, plate_top - 4.0, size.x - right_start + slant, plate_height + 8.0)
 			_plate(PackedVector2Array([Vector2(right_start, plate_top), Vector2(size.x + 4.0, plate_top),
 				Vector2(size.x + 4.0, plate_top + plate_height), Vector2(right_start - slant, plate_top + plate_height)]))
-			var mid := plate_top + plate_height * 0.5
 			var x := right_start + 18.0
-			_glyph(Vector2(x, mid), "Enter" if not uses_pad else "A")
-			x += glyph_width + 10.0
-			Pen.label(self, label_font, word, Rect2(x, plate_top, 120.0, plate_height), 23, YELLOW, 0.0, 0.0)
+			for index in actions.size():
+				var action: Array = actions[index]
+				var start := x
+				_glyph(Vector2(x, mid), action[0])
+				x += _glyph_width(action[0]) + 10.0
+				x += Pen.label(self, label_font, action[1], Rect2(x, plate_top, 320.0, plate_height), 23, YELLOW, 0.0, 0.0)
+				x += 22.0
+				# The first action's hit area takes in the slanted edge; the last runs off the bar.
+				var from := right_start - slant if index == 0 else start - 11.0
+				var to := size.x if index == actions.size() - 1 else x - 11.0
+				var hit := Rect2(from, plate_top - 4.0, to - from, plate_height + 8.0)
+				if action[2]:
+					_extra = hit
+				else:
+					_right = hit
 		_checkers(left_end + slant + 8.0, 1.0, row)
 		_checkers(right_start - slant - 8.0, -1.0, row)
 		if not title.is_empty():
@@ -965,24 +1051,57 @@ class BottomBar extends Control:
 			points.append(points[0])
 			draw_polyline(points, YELLOW, 1.0, true)
 
-	func _glyph_width(key: String) -> float:
-		if key.length() <= 1:
-			return 28.0
-		return Pen.text_width(_font(900), key, 14) + 18.0
+	static func _key_name(key: Key) -> String:
+		match key:
+			KEY_ESCAPE:
+				return "Esc"
+			KEY_ENTER, KEY_KP_ENTER:
+				return "Enter"
+		return OS.get_keycode_string(key)
 
-	## A round controller button, or a key cap for keyboard players; at is the left-centre point.
+	static func _pad_name(button: JoyButton) -> String:
+		match button:
+			JOY_BUTTON_A:
+				return "A"
+			JOY_BUTTON_B:
+				return "B"
+			JOY_BUTTON_X:
+				return "X"
+			JOY_BUTTON_Y:
+				return "Y"
+			JOY_BUTTON_LEFT_SHOULDER:
+				return "LB"
+			JOY_BUTTON_RIGHT_SHOULDER:
+				return "RB"
+			JOY_BUTTON_START:
+				return "Start"
+			JOY_BUTTON_BACK:
+				return "Back"
+		return str(button)
+
+	func _glyph_width(key: String) -> float:
+		if uses_pad and key.length() <= 1:
+			return 28.0
+		return maxf(26.0, Pen.text_width(_font(900), key, 14) + 18.0)
+
+	## A face button on a controller, or a key cap for keyboard players; at is the left-centre point.
 	func _glyph(at: Vector2, key: String) -> void:
-		if key.length() <= 1:
-			var center := at + Vector2(14.0, 0.0)
+		var width := _glyph_width(key)
+		if uses_pad:
+			var center := at + Vector2(width * 0.5, 0.0)
 			if retro:
-				draw_rect(Rect2(center - Vector2(12.0, 12.0), Vector2(24.0, 24.0)), YELLOW)
-				draw_rect(Rect2(center - Vector2(9.0, 9.0), Vector2(18.0, 18.0)), RETRO_INK)
-			else:
+				draw_rect(Rect2(at - Vector2(0.0, 12.0), Vector2(width, 24.0)), YELLOW)
+				draw_rect(Rect2(at + Vector2(3.0, -9.0), Vector2(width - 6.0, 18.0)), RETRO_INK)
+			elif key.length() <= 1:
 				draw_circle(center, 13.5, Color(0.06, 0.06, 0.08), true, -1.0, true)
 				draw_arc(center, 12.0, 0.0, TAU, 40, YELLOW, 2.5, true)
-			Pen.label(self, _font(900), key, Rect2(center - Vector2(12.0, 13.0), Vector2(24.0, 26.0)), 17, YELLOW, 0.0)
+			else:
+				var pill := Rect2(at - Vector2(0.0, 13.0), Vector2(width, 26.0))
+				Pen.fill(self, pill, 13.0, Color(0.06, 0.06, 0.08))
+				Pen.stroke(self, pill.grow(-1.25), 11.75, YELLOW, 2.5)
+			Pen.label(self, _font(900), key, Rect2(at - Vector2(0.0, 13.0), Vector2(width, 26.0)),
+				17 if key.length() <= 1 else 13, YELLOW, 0.0)
 			return
-		var width := _glyph_width(key)
 		var cap := Rect2(at - Vector2(0.0, 13.0), Vector2(width, 26.0))
 		if retro:
 			draw_rect(cap, RETRO_PAPER)

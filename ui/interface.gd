@@ -961,11 +961,7 @@ func _layout_menu_kit(safe: Rect2) -> void:
 	_menu_backdrop.size = _backdrop.size
 	_menu_backdrop.visible = _page == "menu"
 	_menu_cursor.size = _screen.size
-	var bar_top := safe_frame.end.y - MenuKit.BAR_HEIGHT
-	_menu_bar.position = Vector2(_backdrop.position.x, bar_top)
-	_menu_bar.size = Vector2(_backdrop.size.x, maxf(MenuKit.BAR_HEIGHT, _backdrop.end.y - bar_top))
-	_menu_bar.inset_left = maxf(0.0, safe_frame.position.x - _backdrop.position.x)
-	_menu_bar.inset_right = maxf(0.0, _backdrop.end.x - safe_frame.end.x)
+	_menu_bar.fit(_backdrop, safe_frame)
 	_sync_menu_bar()
 
 
