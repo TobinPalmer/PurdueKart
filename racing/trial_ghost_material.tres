@@ -1,6 +1,12 @@
-[gd_resource type="StandardMaterial3D" format=3]
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" uid="uid://co3eprsn7e36x" path="res://racing/trial_ghost_depth.gdshader" id="1_depth"]
+[ext_resource type="Shader" uid="uid://d4eerv36gkk6" path="res://racing/trial_ghost.gdshader" id="2_shell"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_shell"]
+shader = ExtResource("2_shell")
 
 [resource]
-transparency = 1
-shading_mode = 0
-albedo_color = Color(0.34, 0.82, 1, 0.46)
+render_priority = -1
+next_pass = SubResource("ShaderMaterial_shell")
+shader = ExtResource("1_depth")

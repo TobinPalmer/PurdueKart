@@ -20,6 +20,7 @@ const BoostFlames := preload("res://racing/boost_flames.gd")
 const ItemRules := preload("res://racing/item_rules.gd")
 const DizzyStars := preload("res://racing/dizzy_stars.gd")
 const SlipstreamWake := preload("res://racing/slipstream_wake.gd")
+const CoinSpill := preload("res://racing/coin_spill.gd")
 const BODYWORK := [
 	preload("res://art/karts/gold-rush.glb"),
 	preload("res://art/karts/riptide.glb"),
@@ -182,6 +183,11 @@ const DIZZY_HEAD_CLEARANCE := 0.13
 
 static var _unit_sphere: SphereMesh
 static var _star_material: ShaderMaterial
+# Tori by inner and outer radius, and the steering-wheel parts every kart shares.
+static var _ring_meshes: Dictionary[Vector2, TorusMesh] = {}
+static var _wheel_grip_mesh: ArrayMesh
+static var _wheel_trim_mesh: ArrayMesh
+static var _wheel_grip_material: StandardMaterial3D
 
 var _held_item: Node3D
 var _star_original_materials: Dictionary[MeshInstance3D, Material] = {}
@@ -885,22 +891,27 @@ static func update_item_visuals(karts: Array) -> void:
 		kart._update_held_item()
 		var target: int = kart.slipstream_target if kart.slipstream_time > 0.0 else kart.draft_target
 		kart._draw_draft(target >= 0 and target < karts.size() and karts[target] != kart)
+	CoinSpill.watch(karts)
 
 
 func _update_held_item() -> void:
 	if not is_instance_valid(_carry_socket):
 		return
 	if not is_instance_valid(_held_item) or _held_item.get_parent() != _carry_socket:
-		if item_name.is_empty() or finished:
+		if (item_name.is_empty() and plant_time <= 0.0) or finished:
 			return
 		_held_item = HeldItem.new()
 		_carry_socket.add_child(_held_item)
 	if not item_name.is_empty() and not finished:
 		# Let the socket follow the arm while the prop stays upright with the driver.
 		_held_item.global_basis = _driver.global_basis.orthonormalized().scaled_local(scale)
-	# The prop waits for the HUD reel to land on a new item, as the slot does.
-	_held_item.carry(item_name, item_charges, reserve_item_name, item_use_time, finished or item_autopilot > 0.0,
-		_shell, self if trail_item_count() > 0 else null)
+	# The prop waits for the HUD reel to land on a new item, as the slot does. A steal's ghost sets off for the
+	# robbed rival, and the kart turns see-through for the guard, leaving its skid marks and the prize solid.
+	if _held_item.carry(item_name, item_charges, reserve_item_name, item_use_time, finished or item_autopilot > 0.0,
+			_shell, self if trail_item_count() > 0 else null):
+		_held_item.haunt([_shell, _wheel_rig, _air_visual], [_skids, _carry_socket])
+	# A Track Hound's plant rides the front bumper while plant_time runs.
+	_held_item.plant(0.0 if finished else plant_time)
 
 
 static func resolve_contacts(karts: Array, impact_callback: Callable = Callable(),
@@ -1867,12 +1878,42 @@ func _oval(parent: Node3D, center: Vector3, radii: Vector3, material: Material) 
 
 
 func _ring(parent: Node3D, center: Vector3, inner: float, outer: float, material: Material) -> MeshInstance3D:
-	var mesh := TorusMesh.new()
-	mesh.inner_radius = inner
-	mesh.outer_radius = outer
-	mesh.rings = 32
-	mesh.ring_segments = 10
-	return _mesh(parent, mesh, center, material)
+	return _mesh(parent, _torus(inner, outer), center, material)
+
+
+## A shared torus, smooth enough for close-ups.
+static func _torus(inner: float, outer: float) -> TorusMesh:
+	var key := Vector2(inner, outer)
+	if not _ring_meshes.has(key):
+		var mesh := TorusMesh.new()
+		mesh.inner_radius = inner
+		mesh.outer_radius = outer
+		mesh.rings = 48
+		mesh.ring_segments = 16
+		_ring_meshes[key] = mesh
+	return _ring_meshes[key]
+
+
+## A cylinder along y, with or without end caps.
+static func _cylinder(radius: float, height: float, sides: int, capped: bool) -> CylinderMesh:
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = radius
+	mesh.bottom_radius = radius
+	mesh.height = height
+	mesh.radial_segments = sides
+	mesh.rings = 0
+	mesh.cap_top = capped
+	mesh.cap_bottom = capped
+	return mesh
+
+
+## Bakes [mesh, transform] pairs into one surface. Transforms must only rotate and move.
+static func _merge_meshes(parts: Array) -> ArrayMesh:
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for part: Array in parts:
+		surface.append_from(part[0], 0, part[1])
+	return surface.commit()
 
 
 func _round_tube(parent: Node3D, from: Vector3, to: Vector3, radius: float, material: Material) -> MeshInstance3D:
@@ -1941,7 +1982,8 @@ func _build_body(color: Color) -> void:
 	var pearl := _lacquer(color.lightened(0.52), 0.24, 0.26, 0.8)
 	var shadow := _lacquer(color.darkened(0.47), 0.22, 0.33, 0.8)
 	var graphite := _lacquer(Color("#232838"), 0.18, 0.45, 0.3)
-	var metal := _material(Color("#cbd7e5"), 0.65, 0.27)
+	# The bodies' steel-grey Chrome, which ambient light alone keeps light on tiers without reflections.
+	var metal := _material(Color("#c9cdd5"), 0.8, 0.25)
 	var cream := _material(Color("#fff3da"), 0.12, 0.35)
 	var visor := _material(Color("#162842"), 0.33, 0.19)
 	visor.clearcoat_enabled = true
@@ -1957,7 +1999,7 @@ func _build_body(color: Color) -> void:
 		_build_wheel(side, -0.81, metal, graphite, pearl)
 		_build_wheel(side, 0.82, metal, graphite, pearl)
 
-	_build_driver(paint, pearl, cream, visor, graphite, lamp)
+	_build_driver(paint, pearl, cream, visor, graphite, lamp, metal)
 	var wake := SlipstreamWake.new()
 	_shell.add_child(wake)
 	_draft_streaks.append(wake)
@@ -2059,18 +2101,42 @@ func _build_exhaust(side: float, _metal: Material, _graphite: Material, flame: M
 	jet.hide()
 	_boost_flames.append(jet)
 
-func _build_driver(paint: Material, accent: Material, cream: Material, visor: Material, suit: Material, lamp: Material) -> void:
+func _build_driver(paint: Material, accent: Material, cream: Material, visor: Material, suit: Material, lamp: Material, chrome: Material) -> void:
 	_driver_materials.assign([paint, accent, cream, visor, suit, lamp])
 	_steering_wheel = Node3D.new()
 	_steering_wheel.position = Vector3(0.0, 0.738, 0.271)
 	_steering_wheel.rotation.x = PI * 0.31
 	_shell.add_child(_steering_wheel)
-	var wheel := _ring(_steering_wheel, Vector3.ZERO, 0.124, 0.158, suit)
-	var face := _oval(wheel, Vector3.ZERO, Vector3(0.061, 0.027, 0.061), accent)
-	face.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	for side in [-1.0, 1.0]:
-		_round_tube(wheel, Vector3.ZERO, Vector3(side * 0.139, 0.0, 0.0), 0.020, suit)
+	_build_steering_wheel(paint, chrome)
 	_mount_driver()
+
+
+## A dark grip rim with a cross spoke, a paint hub disc and two paint wraps, and a chrome boss.
+## The wheel lies in its local xz plane; the driver faces -y and -z is the top of the rim.
+func _build_steering_wheel(paint: Material, chrome: Material) -> void:
+	const RIM_INNER := 0.124
+	const RIM_OUTER := 0.158
+	# Wraps sit either side of the top of the rim, clear of the hands.
+	const WRAP_ANGLE := 0.70
+	if _wheel_grip_mesh == null:
+		_wheel_grip_material = _material(Color("#3a3f4f"), 0.0, 0.55)
+		_wheel_grip_mesh = _merge_meshes([
+			[_torus(RIM_INNER, RIM_OUTER), Transform3D.IDENTITY],
+			[_cylinder(0.014, RIM_INNER + RIM_OUTER, 12, false), Transform3D(Basis(Vector3.BACK, PI * 0.5), Vector3.ZERO)],
+		])
+		var wrap := _cylinder(0.0205, 0.032, 16, true)
+		var trim: Array = [[_cylinder(0.045, 0.022, 24, true), Transform3D.IDENTITY]]
+		for side in [-1.0, 1.0]:
+			var angle: float = side * WRAP_ANGLE
+			var around := Vector3(sin(angle), 0.0, -cos(angle)) * (RIM_INNER + RIM_OUTER) * 0.5
+			var along := Vector3(cos(angle), 0.0, sin(angle))
+			trim.append([wrap, Transform3D(Basis(Quaternion(Vector3.UP, along)), around)])
+		_wheel_trim_mesh = _merge_meshes(trim)
+	_mesh(_steering_wheel, _wheel_grip_mesh, Vector3.ZERO, _wheel_grip_material)
+	var trim_part := _mesh(_steering_wheel, _wheel_trim_mesh, Vector3.ZERO, paint)
+	trim_part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var boss := _oval(_steering_wheel, Vector3.ZERO, Vector3(0.022, 0.016, 0.022), chrome)
+	boss.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 func get_driver_model() -> int:
@@ -2407,24 +2473,39 @@ func _exit_tree() -> void:
 
 
 func _set_star_visual(active: bool) -> void:
+	const ShellShader := preload("res://racing/star_shell.gdshader")
+	const StarSparkles := preload("res://racing/star_sparkles.gd")
 	var already_active := not _star_original_materials.is_empty()
 	if active == already_active:
 		return
+	var sparkles: CPUParticles3D = _shell.get_node_or_null(^"StarSparkles") if is_instance_valid(_shell) else null
 	if not active:
 		for part in _star_original_materials:
-			part.material_override = _star_original_materials[part]
+			if is_instance_valid(part):
+				part.material_overlay = _star_original_materials[part]
 		_star_original_materials.clear()
+		if sparkles != null:
+			sparkles.emitting = false
 		return
 	if _star_material == null:
+		# A fast rainbow sheen laid over the kart's own materials, so the livery still reads, with a faint glow
+		# shell round it.
 		_star_material = ShaderMaterial.new()
 		_star_material.shader = StarShader
+		var shell := ShaderMaterial.new()
+		shell.shader = ShellShader
+		_star_material.next_pass = shell
 	for rig in [_shell, _wheel_rig, _air_visual]:
 		for child in rig.find_children("*", "MeshInstance3D", true, false):
 			var part := child as MeshInstance3D
 			if _skids.is_ancestor_of(part) or _carry_socket.is_ancestor_of(part):
 				continue
-			_star_original_materials[part] = part.material_override
-			part.material_override = _star_material
+			_star_original_materials[part] = part.material_overlay
+			part.material_overlay = _star_material
+	if sparkles == null:
+		sparkles = StarSparkles.new(_shell, _star_original_materials.keys())
+		_shell.add_child(sparkles)
+	sparkles.emitting = true
 
 
 func _sync_bullet_visual(dt: float) -> bool:
