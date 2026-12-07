@@ -689,6 +689,11 @@ func _wall_hit(s: float, side: float) -> Dictionary:
 	# Walls inside the corridor belong to buildings the route passes through.
 	if best.is_empty() or nearest < width - 0.6:
 		return {}
+	# A PurdueMap export shown on this course replaces the facade of the buildings
+	# it covers, and dressing behind one of its walls would be buried in it.
+	if _campus._export_covered.has(best.building) \
+			or (_campus._exports and _campus._exports.crosses(origin + out * width, best.point)):
+		return {}
 	var layout: Array = _campus._layout["buildings"][best.building]
 	best.eave = float(ContextArchitecture.EAVES.get(best.building, layout[0]))
 	best.road = _road_top(s)
