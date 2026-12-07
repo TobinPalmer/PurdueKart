@@ -1050,9 +1050,7 @@ func _sync_menu_bar() -> void:
 	if not is_instance_valid(_menu_bar):
 		return
 	var overlay_open := is_instance_valid(_overlay)
-	# Racer setup still has its own Done button along the bottom, so the bar stays out of its way.
-	var racer_setup := overlay_open and _overlay.has_node("RacerSelect")
-	_menu_bar.visible = (_page == "menu" or overlay_open) and not racer_setup
+	_menu_bar.visible = _page == "menu" or overlay_open
 	_menu_bar.title = _overlay_title if overlay_open else _menu_title
 	_menu_bar.back_enabled = _cancel_dialog.is_valid() if overlay_open else _menu_can_go_back()
 
@@ -1087,7 +1085,7 @@ func _logo(parent: Control, x: float, y: float) -> void:
 
 
 ## Cups group the selectable courses on course select; a Grand Prix races a whole cup.
-const CUP_NAMES := ["CAMPUS CUP", "INDOOR CUP"]
+const CUP_NAMES := ["Campus Cup", "Indoor Cup"]
 const CUP_ICONS := ["campus", "indoor"]
 const CUP_PALETTES := ["teal", "orange"]
 const CARD_PALETTES := ["blue", "green", "orange", "pink", "teal", "purple", "red", "navy"]
@@ -1424,10 +1422,11 @@ func _build_menu_battles() -> Control:
 	var columns := 1 if _portrait_menu else 3
 	var tiles := _place_tiles(entries, Vector2(520, 250) if _portrait_menu else Vector2(320, 360),
 		28 if _portrait_menu else 36, columns, 32)
+	# The rules stay in the tooltip and the screen reader name; the tile shows only the mode.
 	for mode in tiles.size():
 		var tile: MenuKit.Tile = tiles[mode]
-		tile.detail = BATTLE_DETAILS[mode]
 		tile.tooltip_text = BATTLE_DETAILS[mode]
+		tile.accessibility_description = BATTLE_DETAILS[mode]
 	_link_tiles(_tile_rows(tiles, columns))
 	return _content.find_child("BattleMode%d" % _menu_battle_mode, false, false) as Control
 
@@ -1685,14 +1684,14 @@ func set_racer_selection(drivers: PackedInt32Array, chassis: PackedInt32Array, p
 	_selected_paints = paints.duplicate()
 
 
-## Opens racer setup. flow makes its Done button continue the event being set up.
+## Opens racer setup. With flow, confirming the setup continues the event being set up.
 func _show_drivers(slot: int, flow := false) -> void:
 	RacerSelect.new().populate(self, slot)
 	_racer_flow = flow
 	_sync_menu_bar()
 
 
-## Done on racer setup: inside the menu flow it continues to the course, battle or address.
+## Racer setup confirmed: inside the menu flow it continues to the course, battle or address.
 func _racer_done() -> void:
 	var proceed := _racer_flow and _page == "menu"
 	_racer_flow = false
@@ -2315,9 +2314,12 @@ func _input(event: InputEvent) -> void:
 		_menu_back()
 
 
-func _modal(title: String, cancel := Callable(), bounds := Rect2(384, 156, 512, 408)) -> void:
+## Opens a dialog over the current page. An unframed modal is a full page of its own: it covers the
+## page with the menu backdrop and draws its own panels.
+func _modal(title: String, cancel := Callable(), bounds := Rect2(384, 156, 512, 408), framed := true) -> void:
 	hide_pause(false)
 	_cancel_dialog = cancel
+	_overlay_title = ""
 	_previous_focus = get_viewport().gui_get_focus_owner()
 	_content.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
 	_content.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_DISABLED
@@ -2326,6 +2328,18 @@ func _modal(title: String, cancel := Callable(), bounds := Rect2(384, 156, 512, 
 	_overlay.set_meta("kit_cursor", true)
 	_modal_bounds = bounds
 	_screen.add_child(_overlay)
+	if is_instance_valid(_menu_bar):
+		# Clicks are picked in tree order, not by z_index. The dialog goes above the page and the guide bar
+		# moves above the dialog, so the bar's Back and OK plates stay clickable over the dialog's shade.
+		_screen.move_child(_menu_bar, -1)
+	if not framed:
+		var page := MenuKit.Backdrop.new()
+		page.name = "Shade"
+		page.use_retro(_retro_backdrop if _retro else null)
+		page.mouse_filter = Control.MOUSE_FILTER_STOP
+		_overlay.add_child(page)
+		_resize()
+		return
 	var shade := _rect(_overlay, _backdrop, Color("#0a1913b8"))
 	shade.name = "Shade"
 	shade.mouse_filter = Control.MOUSE_FILTER_STOP
