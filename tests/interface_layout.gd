@@ -78,7 +78,15 @@ func _run() -> void:
 	hud_sizes.reverse()
 	for players: int in [1, 2]:
 		ui.show_race(players)
+		# The first digit pops in step with the gantry lights, above the fading page curtain.
+		ui.banner("3")
+		var curtain: ColorRect = ui._curtain
+		for player in players:
+			_check(not is_instance_valid(curtain) or ui._hud[player].banner.z_index > curtain.z_index,
+				"player %d countdown digit draws under the page curtain" % [player + 1])
 		await create_timer(0.4).timeout
+		for player in players:
+			_check(ui._hud[player].banner.z_index == 0, "player %d countdown banner stays above the race page" % [player + 1])
 		for resolution in hud_sizes:
 			viewport.size = resolution
 			await process_frame

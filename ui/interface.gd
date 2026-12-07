@@ -1661,20 +1661,24 @@ func update_hud(player: int, lap: int, _speed: float, place: int, item: String, 
 	_update_items(fields, item, charges, item_use_time, reserve_item)
 
 
-## Seconds the page curtain takes to fade when a page opens (the reveal tween in _clear).
-const CURTAIN_FADE := 0.36
-## Curtain opacity below which the race view counts as clear.
-const CURTAIN_CLEAR := 0.05
+## The first countdown digit arrives while the page curtain is still fading in the race.
+## The banner rides above the curtain until it is gone, so the digit pops in fully visible
+## and in step with the gantry lights and the countdown beep, which all follow `countdown`.
+func _lift_over_curtain(banner: Control) -> void:
+	if not is_instance_valid(_curtain) or not _curtain.visible or banner.z_index > _curtain.z_index:
+		return
+	banner.z_index = _curtain.z_index + 1
+	if not _curtain.tree_exiting.is_connected(_settle_banners):
+		_curtain.tree_exiting.connect(_settle_banners.bind(_curtain), CONNECT_ONE_SHOT)
 
 
-## How long a countdown digit should wait so it pops in over a clear view rather than under
-## the page curtain. Zero once the curtain is gone, so only the first digit ever waits.
-func _curtain_delay() -> float:
-	if not is_instance_valid(_curtain) or not _curtain.visible:
-		return 0.0
-	# The curtain eases out cubically, so its opacity is (1 - t / CURTAIN_FADE)^3.
-	var left := pow(clampf(_curtain.modulate.a, 0.0, 1.0), 1.0 / 3.0) - pow(CURTAIN_CLEAR, 1.0 / 3.0)
-	return clampf(left * CURTAIN_FADE, 0.0, CURTAIN_FADE)
+## Puts the countdown back into the race page once the curtain it rode over is gone.
+func _settle_banners(curtain: Control) -> void:
+	if curtain != _curtain:
+		return
+	for banner in _banners:
+		if is_instance_valid(banner):
+			banner.z_index = 0
 
 
 ## Per-player announcements. The race shows most events through the HUD itself, so only these
@@ -1688,7 +1692,8 @@ func announce(screen: int, kind: int, value := "") -> void:
 		Announcement.NONE:
 			message.clear_banner()
 		Announcement.COUNT:
-			message.show_banner(kind, value, _curtain_delay())
+			message.show_banner(kind, value)
+			_lift_over_curtain(message)
 		Announcement.GO:
 			message.show_banner(kind, "GO!" if value.is_empty() else value)
 			_reveal_hud(fields)
