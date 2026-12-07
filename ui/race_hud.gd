@@ -1248,13 +1248,16 @@ class PlaceBadge extends HudWidget:
 class RaceBanner extends HudWidget:
 	enum Kind { NONE, NOTE, COUNT, GO, PAUSED, FINAL_LAP, FINISH }
 	## The countdown sits above the chase camera's driver, the way MK8D's numbers sit above
-	## the kart. Digits and GO! centre on this fraction of the view's height; the tallest
-	## driver's helmet tops out at 49% of a solo view and 38% of a split pane.
-	const COUNT_LINE := 0.25
-	const COUNT_LINE_COMPACT := 0.19
+	## the kart, and as low under the start gantry's name as the driver allows. Digits and
+	## GO! centre on this fraction of the view's height. From any grid slot the tallest
+	## driver's helmet tops out at 49% of a solo view; on the opening grid it tops out at 56%
+	## of a split pane, and the countdown's top stays clear of the split divider.
+	const COUNT_LINE := 0.285
+	const COUNT_LINE_COMPACT := 0.23
 	## Digit sizes. A digit pops from COUNT_START up to COUNT_PEAK, overshooting on the way.
-	const COUNT_PIXELS := 300
-	const COUNT_PIXELS_COMPACT := 112
+	## A split pane's digits stand about 31% of the pane, solo's about 26% of the view.
+	const COUNT_PIXELS := 255
+	const COUNT_PIXELS_COMPACT := 150
 	const COUNT_START := 0.5
 	const COUNT_PEAK := 1.15
 	## A digit's pop, settle, hold and exit. The next digit replaces it a second after it
@@ -1266,8 +1269,8 @@ class RaceBanner extends HudWidget:
 	const COUNT_HOLD := 0.67
 	const COUNT_EXIT := 0.25
 	## GO! is wider than a digit and zooms past one; at GO_PEAK it still ends above the helmet.
-	const GO_PIXELS := 280
-	const GO_PIXELS_COMPACT := 106
+	const GO_PIXELS := 238
+	const GO_PIXELS_COMPACT := 140
 	const GO_TIME := 0.7
 	const GO_FADE := 0.45
 	## GO! slams up to full size first, then keeps zooming out while it fades.
