@@ -35,10 +35,10 @@ import driver_kit as kit  # noqa: E402
 from driver_kit import Character, Geo, blob, lathe, norm, UP  # noqa: E402
 from driver_parts import (  # noqa: E402
     SkullMap, PlaneFrame, add_eyes, axis_to, boundary_distance, closed_spline, cuff, drop_faces,
-    ellipse_outline, fist, limb, pillow, seat_blob, shade, skull_blob, sph, torso)
+    ellipse_outline, fist, limb, pillow, ribbon, seat_blob, shade, skull_blob, sph, torso)
 from author_drivers import (  # noqa: E402
-    BUILDS, GRIN, SMILE, arm_pivot, brows, closed_tube, collar, finish_head, limbs, mirrored_add, patch,
-    print_bounds, rounded_polygon, smile_mouth, strap_path)
+    BUILDS, GRIN, SMILE, arm_pivot, brows, closed_tube, collar, finish_head, goggles, limbs, mirrored_add,
+    patch, print_bounds, rounded_polygon, smile_mouth, strap_path)
 
 OUT = SOURCE.parent / "cast"
 
@@ -895,12 +895,254 @@ def boulder():
 
 
 # ---------------------------------------------------------------------------
+# 14 Pip: a tiny owlet engineering student in soft slate-blue plumage. A big, broad head
+# with feathery ear tufts; a cream two-lobed facial disc rimmed in dark slate round huge
+# amber eyes and a little hooked beak; oversized brass goggles with sky-blue lenses pushed
+# up on the brow, a leather strap with a brass buckle round the back of the head over rows
+# of pale feather scallops; a yellow pencil tucked through the left ear tuft; a plump body
+# with a cream belly barred in slate chevrons, wing arms with dark feather tips and orange
+# feet. The plumage wears the "fur" finish (driver_fur.tres).
+
+PIP_SLATE = "#7c95c8"
+PIP_SLATE_DARK = "#485a8a"
+PIP_SLATE_LIGHT = "#a9bde5"
+PIP_FEATHER_EDGE = "#bfd0f2"
+PIP_CREAM = "#fdf3dc"
+PIP_CREAM_LOW = "#ead6ad"
+PIP_RIM = "#353f66"
+PIP_BAR = "#7189bf"
+PIP_BEAK = "#ffb52a"
+PIP_BEAK_TIP = "#d8701a"
+PIP_BRASS = "#e3ad46"
+PIP_LENS = ("#e2fbff", "#3d9fe0")
+PIP_STRAP = "#6e3c22"
+PIP_PENCIL = ["#ff8aa5", "#d6dbe2", "#ffc81e", "#f2cd94", "#34343c"]
+PIP_FEET = "#ffa726"
+
+PIP_EYE = dict(rx=.053, ry=.056, power=2.0, lid=(.0042, .0052), lid_color="#2c3448", sclera_color="#fff1bd",
+               iris=(.043, .046, 0.0, .001), iris_colors=("#e9800f", "#ffcf3a"), pupil=(.025, .027, 0.0, .001),
+               highlights=((-.016, .018, .0095, .011), (.013, -.016, .0045, .0045)), samples=36)
+
+# Body rows (y, rx, rz, cz): a plump egg, fullest low in front, with round shoulders the
+# head settles into.
+PIP_ROWS = [(-.005, .11, .1, -.025), (.03, .168, .152, -.012), (.09, .198, .18, .004), (.16, .208, .19, .014),
+            (.235, .202, .184, .012), (.305, .186, .166, .002), (.365, .16, .142, -.008), (.41, .13, .116, -.006),
+            (.45, .085, .076, 0.0)]
+
+# Facial disc lobes (cx, cy, rx, ry) in metres round the eye line: one round each eye and
+# one under the beak.
+PIP_DISC = [(.072, .01, .1, .1), (-.072, .01, .1, .1), (0.0, -.056, .092, .074)]
+
+# Belly chevrons (x, y) on the cream front.
+PIP_BARS = [(-.045, .305), (.045, .305), (-.088, .24), (0.0, .245), (.088, .24), (-.05, .18), (.05, .18),
+            (0.0, .12)]
+
+# Ear tuft feathers: (fan angle toward the outside, length, half width, half thickness).
+PIP_TUFT = [(.58, .055, .021, .013), (.04, .076, .025, .015), (-.44, .048, .019, .012)]
+
+# Feather scallops on the back of the head below the strap: (elevation, count) per row.
+PIP_SCALLOP_ROWS = [(.3, 5), (.12, 6), (-.06, 5)]
+PIP_SCALLOP = [(-.021, .007), (-.013, -.002), (0.0, -.007), (.013, -.002), (.021, .007)]
+
+
+def lobed_outline(lobes, count=72, sharp=10.0):
+    """Closed 2D outline round a union of ellipses [(cx, cy, rx, ry)] that all contain the
+    origin; the notches between lobes are softened (a p-norm of the exit distances)."""
+    t = 2 * pi * np.arange(count) / count
+    d = np.column_stack((np.cos(t), np.sin(t)))
+    R = []
+    for cx, cy, rx, ry in lobes:
+        q = d / (rx, ry)
+        c = np.array((cx / rx, cy / ry))
+        a = (q * q).sum(1)
+        b = q @ c
+        R.append((b + np.sqrt(b * b - a * (c @ c - 1))) / a)
+    r = (np.array(R) ** sharp).sum(0) ** (1 / sharp)
+    return d * r[:, None]
+
+
+def pencil(eraser, point, radius, K=6):
+    """Hexagonal pencil cage from the eraser end to the point; add it unsmoothed. Tags:
+    eraser 0, ferrule 1, paint 2, bare wood 3, lead 4."""
+    A, B = np.asarray(eraser, float), np.asarray(point, float)
+    s = np.array((0.0, .07, .078, .15, .158, .8, .955, 1.0))
+    r = np.array((.86, .86, 1.07, 1.07, 1.0, 1.0, .3, .05)) * radius
+    return kit.tube(A + np.outer(s, B - A), r, K=K, tags=[0, 1, 1, 2, 2, 3, 4], dome=1)
+
+
+def feather_tuft(skull, az, el, feathers, lean, color, tip_color, sink=.012):
+    """Owl ear tuft: a small fan of soft tapered feathers rising from a skull at (az, el),
+    flat faces forward, tips curling outward. feathers = [(fan angle toward the outside,
+    length, half width, half thickness)]; lean = (out, up, back) added to the surface normal
+    for the fan's middle. Returns the cages and a vertex colour callable."""
+    side = 1.0 if az > 0 else -1.0
+    p, n = skull.point(az, el)
+    d0 = norm(n + np.array((side * lean[0], lean[1], -lean[2])))
+    f = norm(np.array((0.0, 0.0, 1.0)) - d0 * d0[2])
+    out = np.cross(d0, f) * side
+    cages = []
+    for angle, length, w, th in feathers:
+        d = norm(cos(angle) * d0 + sin(angle) * out)
+        x = np.cross(d, f)
+
+        def taper(P, length=length, w=w):
+            P = P.copy()
+            t = np.clip(P[:, 1] / length, 0, 1)
+            P[:, 0] = P[:, 0] * (1 - .68 * t ** 1.3) + side * .5 * w * t * t
+            P[:, 2] *= 1 - .5 * t
+            return P
+
+        cages.append(blob(p - n * sink + d * length * .45, (w, length, th), n=3, turn=np.column_stack((x, d, f)),
+                          warp=taper))
+    reach = max(length for _, length, _, _ in feathers) * 1.4
+
+    def colors(P):
+        t = np.clip((np.asarray(P, float) - p) @ d0 / reach, 0, 1)
+        return gradient(t, [(.38, color), (1.0, tip_color)])
+
+    return cages, colors
+
+
+def wing_arms(ch, *, shoulder, elbow, phi, size, radii, feather, tip, K=8):
+    """Both wing arms on the wheel: a feathered limb fading to dark tips and a feathered
+    mitt, pivoting at the visual shoulder (left authored, right mirrored)."""
+    S = np.asarray(shoulder, float)
+    ch.pivots["CarryArm"] = S.copy()
+    ch.pivots["WheelArm"] = S * (-1.0, 1.0, 1.0)
+    E = np.asarray(elbow, float)
+    cages, wrist, M = fist(phi, 1.0, size)
+    direction = norm(wrist - E)
+    mid = S + (E - S) * .5 + np.array((.022, 0.0, -.014))
+    arm = limb([S, mid, E, wrist - direction * .01], radii, samples=7, K=K, dome=1, ends=(True, False))
+    ch.mirror_add(arm_pivot, arm, feather, "fur", 1, "arm")
+    for name, cage in cages:
+        ch.mirror_add(arm_pivot, cage, tip, "fur", 0 if name == "core" else 1, name)
+    return wrist, M
+
+
+def pip():
+    ch = Character("pip", "Pip")
+    C = np.array((0.0, .53, .05))
+    H = np.array((0.0, .715, .03))
+
+    # Head, authored at the common skull size: broad and a little boxy, flat in the face,
+    # darker over the crown and the back, paler round the cheeks.
+    head = blob(C, (.226, .2, .204), n=8, exps=(2.3, 2.3, 2.15),
+                bumps=[((0, -.05, 1), -.035, .55), ((.75, -.45, .35), .03, .4), ((-.75, -.45, .35), .03, .4)])
+
+    def plume(P):
+        P = np.asarray(P, float)
+        out = gradient(P[:, 1], [(.4, PIP_SLATE_LIGHT), (.56, PIP_SLATE), (.72, PIP_SLATE_DARK)])
+        w = kit.smoothstep(.1, .2, P[:, 2] - C[2])[:, None] * .45
+        return out * (1 - w) + kit.rgb(PIP_SLATE_LIGHT) * w
+
+    skull = SkullMap(ch.add("Head", head, plume, "fur", 1, "skull"), C)
+
+    # Facial disc: a cream two-lobed mask round the eyes, rimmed by a dark feather edge.
+    frame = skull.anchor(0.0, -.02)
+    outline = lobed_outline(PIP_DISC)
+    disc, uv = pillow(frame, outline, height=.0022, bevel=.003, base=-.0008, rings=6, cluster=2.2,
+                      center=(0.0, -.01))
+    ch.add_final("Head", disc, "#ffffff", "fur", "disc",
+                 vertex_colors=gradient(uv[:, 1], [(-.11, PIP_CREAM_LOW), (.02, PIP_CREAM)]))
+    P, N = frame(even_loop(outward_2d(outline, .0015), 64), .0018)
+    ch.add("Head", closed_tube(P, (.0042, .0062), K=6, normals=N), PIP_RIM, "fur", 0, "disc_rim")
+
+    # Huge amber eyes and a little hooked beak.
+    add_eyes(ch, skull, .32, -.02, PIP_EYE)
+    p, n = skull.point(0.0, -.2)
+    x = np.array((1.0, 0.0, 0.0))
+    y = norm(np.cross(n, x))
+
+    def hook(P):
+        P = P.copy()
+        t = np.clip(-P[:, 1] / .036, 0, 1)
+        P[:, 0] *= 1 - .55 * t
+        P[:, 2] -= .012 * t * t
+        return P
+
+    beak = blob(p + n * .006, (.022, .036, .026), n=3, turn=np.column_stack((x, y, n)), warp=hook,
+                bumps=[((0, -.3, 1), .12, .5)])
+    ch.add("Head", beak, vertical([(p[1] - .035, PIP_BEAK_TIP), (p[1] + .01, PIP_BEAK)]), "gloss", 1, "beak")
+
+    # Feathery ear tufts on the top corners of the head, dark at the tips.
+    for side in (1.0, -1.0):
+        cages, colors = feather_tuft(skull, side * 1.0, .74, PIP_TUFT, (.35, .75, .1), PIP_SLATE, PIP_SLATE_DARK)
+        for cage in cages:
+            ch.add("Head", cage, colors, "fur", 1, "tuft")
+
+    # Oversized brass goggles pushed up on the brow, the strap round the back of the head.
+    goggles(ch, skull, .34, .68, rim=PIP_BRASS, lens=PIP_LENS, strap=PIP_STRAP, radius=.06, depth=.03, tilt=.3,
+            strap_el=lambda a: .68 - .2 * (1 - cos(a)) / 2, strap_width=.016, K=12)
+
+    # A brass buckle on the strap at the back of the head, and rows of pale feather
+    # scallops below it so the head reads as plumage from the chase camera.
+    frame = skull.anchor(pi, .48)
+    loop = even_loop(rounded_polygon([(-.017, -.013), (.017, -.013), (.017, .013), (-.017, .013)], .005, 4), 28)
+    P, N = frame(loop, .0085)
+    ch.add("Head", closed_tube(P, (.0024, .0026), K=6, normals=N), PIP_BRASS, "metal", 0, "buckle")
+    scallops = []
+    for el, count in PIP_SCALLOP_ROWS:
+        step = .05 / (skull.radius(pi, el) * cos(el))
+        for k in range(count):
+            geo, _ = ribbon(skull.anchor(pi + (k - (count - 1) / 2) * step, el), PIP_SCALLOP,
+                            [.003, .0045, .005, .0045, .003], height=.0018, bevel=.0014, base=-.0008, across=2,
+                            samples=9)
+            scallops.append(geo)
+    ch.add_final("Head", Geo.join(scallops), PIP_FEATHER_EDGE, "fur", "scallops")
+
+    # A pencil tucked through the left ear tuft above the strap: the point forward beside
+    # the goggles, the eraser end standing off the head behind the tuft.
+    az, el = 1.15, .74
+    M, n = skull.point(az, el, .0135)
+    e_az = np.array((cos(az), 0.0, -sin(az)))
+    e_el = np.array((-sin(az) * sin(el), cos(el), -cos(az) * sin(el)))
+    axis = norm(-cos(.12) * e_az - sin(.12) * e_el - .1 * n)
+    ch.add("Head", pencil(M - axis * .07, M + axis * .07, .011), PIP_PENCIL,
+           ["satin", "metal", "gloss", "satin", "satin"], 0, "pencil")
+
+    # Body: a plump slate egg with a cream belly barred in small chevrons.
+    def plumage(P):
+        P = np.asarray(P, float)
+        out = gradient(P[:, 1], [(.04, PIP_SLATE_DARK), (.18, PIP_SLATE), (.42, PIP_SLATE_LIGHT)])
+        w = np.exp(-(P[:, 0] / .12) ** 2 - ((P[:, 1] - .21) / .17) ** 2) * kit.smoothstep(.04, .15, P[:, 2])
+        cream = gradient(P[:, 1], [(.06, PIP_CREAM_LOW), (.3, PIP_CREAM)])
+        return out * (1 - w[:, None]) + cream * w[:, None]
+
+    body = kit.Surface(ch.add("Body", torso(PIP_ROWS, K=16), plumage, "fur", 1, "torso"))
+    bars = []
+    for bx, by in PIP_BARS:
+        frame = PlaneFrame(body, np.array((bx, by, .1)), np.array((bx * 2.5, 0.0, 1.0)))
+        geo, _ = ribbon(frame, [(-.015, .007), (-.007, .0005), (0.0, -.003), (.007, .0005), (.015, .007)],
+                        [.0035, .0048, .0052, .0048, .0035], height=.0016, bevel=.0014, base=-.0008, across=2,
+                        samples=9)
+        bars.append(geo)
+    ch.add_final("Body", Geo.join(bars), PIP_BAR, "fur", "bars")
+    ch.add("Body", lathe([(.1, .36), (.13, .42), (.13, .52), (.1, .58)], K=12, center=(0.0, 0.0, 0.0)),
+           PIP_SLATE_LIGHT, "fur", 0, "neck")
+
+    # Wing arms with dark feather-tip mitts on the wheel.
+    wing_arms(ch, shoulder=(.15, .345, -.01), elbow=(.262, .2, .19), phi=1.01, size=(.094, .088, .1),
+              radii=(.078, .07, .06, .052), feather=vertical([(.18, PIP_SLATE_DARK), (.36, PIP_SLATE)]),
+              tip=PIP_SLATE_DARK)
+    iron_legs(ch, PIP_SLATE, PIP_FEET, hip=.075, hip_y=.035, knee=(.09, .11, .21), foot=(.085, .03, .34),
+              radii=(.064, .056, .046), boot=(.056, .04, .078), finish="fur")
+
+    # Push the head to its big owlet size, settled into the shoulders.
+    ch.scale_parts(1.5, about=C, lift=H - C, pivots=("Head", "Eyes"))
+    ch.pivots["Head"] = np.array((0.0, .6, .01))
+    ch.ao_strength.update({"disc": .15, "tuft": .25, "bars": .1, "pencil": .2, "scallops": .1, "buckle": .2})
+    return ch
+
+
+# ---------------------------------------------------------------------------
 
 # slug: (GLB filename, builder), added as each character lands.
 DRIVERS = {
     "big_rivet": ("big_rivet.glb", big_rivet),
     "kernel": ("kernel.glb", kernel),
     "boulder": ("boulder.glb", boulder),
+    "pip": ("pip.glb", pip),
 }
 
 
