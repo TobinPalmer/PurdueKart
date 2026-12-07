@@ -10,6 +10,8 @@ uniform bool vertex_ink = false;
 // (1.0 gloss, 0.9 lit gloss, 0.8 satin, 0.6 matte, 0.4 gold metal, 0.2 glow).
 uniform bool vertex_finish = false;
 uniform float rim_light = 0.0;
+// The least a prop glows of its own colour. Small props that must read at a glance set it.
+uniform float self_light = 0.0;
 // Wing props swing about the mesh's local Z axis through the origin.
 uniform float flap_rate = 0.0;
 uniform float flap_angle = 0.0;
@@ -54,12 +56,14 @@ void fragment() {
 		float lit = step(0.85, code) * (1.0 - step(0.95, code));
 		float gloss = step(0.95, code);
 		rough = gloss * 0.2 + lit * 0.18 + satin * 0.3 + matte * 0.62 + gold * 0.24 + glowing * 0.5;
-		// Cartoon gold: enough diffuse body colour that a blue sky cannot wash it out.
-		metallic = gold * 0.55;
+		// Cartoon gold: metal enough that the sky it reflects is tinted gold, with a little glow of its own to
+		// keep it bright under a dim sky without washing the body out to cream.
+		metallic = gold * 0.8;
 		SPECULAR = 0.6;
-		// Gold stays bright under a dim sky; lit and glow parts read as lit from inside.
-		glow += base * (gold * 0.3 + lit * 0.6 + glowing * 1.35);
+		// Lit and glow parts read as lit from inside.
+		glow += base * (gold * 0.15 + lit * 0.6 + glowing * 1.35);
 	}
+	glow = max(glow, base * self_light);
 	// A rim light outlines the shape. Parts that glow from inside need none.
 	float facing = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
 	glow += mix(base, vec3(1.0), 0.3) * rim_light * pow(1.0 - facing, 3.0) * (1.0 - glowing);
