@@ -27,12 +27,10 @@ func run() -> void:
 			continue
 		game.start_race(course, 1)
 		var indoor: bool = course >= Campus.FEATURED_COURSE_START
-		var north: bool = course >= Campus.NORTH_COURSE_START and not indoor
-		check_course(game, game.campus.route, game.campus.route_widths, game.campus.course_devices, indoor or north)
-		var length_targets := {0: 980.0, 1: 810.0, 3: 540.0, 4: 1100.0}
-		if not north:
-			var exhibits: Node = game.campus.find_child("Student demonstration stands", true, false)
-			check(exhibits != null and exhibits.get_child_count() > 0, "Long approaches have route-side student exhibits")
+		check_course(game, game.campus.route, game.campus.route_widths, game.campus.course_devices, indoor)
+		var length_targets := {0: 980.0, 1: 810.0}
+		var exhibits: Node = game.campus.find_child("Student demonstration stands", true, false)
+		check(exhibits != null and exhibits.get_child_count() > 0, "Long approaches have route-side student exhibits")
 		if length_targets.has(course):
 			check(game.karts[0].get_route_length() > length_targets[course] * CourseRoute.WORLD_SCALE,
 				"Course %s meets its lap target" % game.campus.titles[course])
@@ -52,9 +50,8 @@ func run() -> void:
 		if course == 0:
 			check_bounce_pickup(game)
 		check_pickup_stations(game)
-		if north and course == Campus.NORTH_COURSE_START + 1:
-			await physics_frame
-			check_finish_stripe(game.campus)
+		await physics_frame
+		check_finish_stripe(game.campus)
 		await process_frame
 	game.start_battle(0, 1)
 	check_course(game, game.battle.arena.route, game.battle.arena.route_widths, game.battle.arena.course_devices)
@@ -91,8 +88,8 @@ func check_finish_stripe(campus: Node3D) -> void:
 			if hit.has("position"):
 				sampled = true
 				min_clearance = minf(min_clearance, point.y - hit.position.y)
-	check(sampled and min_clearance > 0.005, "The stadium finish stripe stays above the asphalt")
-	check(max_offset > width - 0.2, "The stadium finish stripe reaches both shoulders")
+	check(sampled and min_clearance > 0.005, "The finish stripe stays above the asphalt")
+	check(max_offset > width - 0.2, "The finish stripe reaches both shoulders")
 
 
 func check_launch_straight(kart: Node3D, course_name: String) -> void:

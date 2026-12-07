@@ -20,6 +20,8 @@ func run() -> void:
 	var tested := 0
 	campus.build(0)
 	for course in campus.titles.size():
+		if not Campus.is_course_selectable(course):
+			continue
 		if course != 0:
 			campus.build(course)
 		var kart := Kart.new()

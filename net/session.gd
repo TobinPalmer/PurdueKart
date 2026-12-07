@@ -19,7 +19,7 @@ const KartCatalog := preload("res://racing/kart_catalog.gd")
 const ItemField := preload("res://racing/item_field.gd")
 const DEFAULT_PORT := 24680
 # Both peers must resolve the same numeric course IDs to the same route.
-const COURSE_ROSTER_VERSION := "campus-circuit/north-campus-2"
+const COURSE_ROSTER_VERSION := "campus-circuit/central-campus-3"
 const JOIN_TIMEOUT_MS := 8000
 const SNAPSHOT_INTERVAL := 1.0 / 24.0
 const COIN_STATE_INTERVAL := 0.10

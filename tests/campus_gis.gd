@@ -56,8 +56,7 @@ func _run() -> void:
 			_check(distance >= 0.0, title + " clears the surveyed tree trunk from the playable verge")
 			if distance < 65.0:
 				near += 1
-		if course < Campus.NORTH_COURSE_START or course >= Campus.FEATURED_COURSE_START:
-			_check(near >= 55, title + " has mapped trees in its immediate surroundings")
+		_check(near >= 55, title + " has mapped trees in its immediate surroundings")
 		print(title, "  ", trees.size(), " GIS trees  |  ", near, " within 65 authored metres")
 		if course == 0:
 			first_roots = trees.duplicate()
