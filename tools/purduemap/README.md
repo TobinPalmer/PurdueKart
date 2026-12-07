@@ -80,6 +80,19 @@ Windows Blender cannot open the long `\\wsl.localhost\...` worktree paths becaus
 MAX_PATH. `export.py` therefore stages the libraries and `blender_export.py` in a short
 `/tmp/purduemap-*` directory and passes `wslpath -w` paths to Blender.
 
+## Sources and licence
+
+The exported models are authored in PurdueMap, the Blender campus project supplied by
+the game's owner. PurdueMap has no licence file, and this repository adds none for the
+exports. PurdueMap outlines and places its buildings from mapped footprints:
+OpenStreetMap outlines (its `purdue_campus_buildings.json` is an Overpass API extract,
+© OpenStreetMap contributors under the Open Database License) and Purdue GIS building
+footprints.
+
+[map/README.md](../../map/README.md#finished-purduemap-buildings) carries the
+attribution: the PurdueMap commit, each export's source library and the OpenStreetMap
+notice. Update its table whenever a run adds buildings or reads a new commit.
+
 ## What the Blender step does
 
 `blender_export.py` reduces each building to one exterior mesh:

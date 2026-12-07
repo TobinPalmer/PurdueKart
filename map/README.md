@@ -40,6 +40,8 @@ Track design references: [Nintendo's Wave 6 gameplay video](https://www.nintendo
 
 `map/buildings/` holds exterior-only exports of the buildings that PurdueMap's `finished_buildings/README.md` lists as finished. They come from PurdueMap commit `bcdaf8bb` (2026-12-07) and were made with `tools/purduemap/export.py`. Each sits at its PurdueMap campus placement at 0.65× scale. Its source materials are baked to vertex colours, and interiors and hidden faces are removed. `map/buildings/manifest.json` records each building's source library, PurdueMap object, revision, SHA-256 and footprint.
 
+The models are authored in PurdueMap, the Blender campus project supplied by the game's owner. Its `finished_buildings/README.md` lists them as finished buildings assigned to the owner. PurdueMap has no licence file, and this repository adds none for the exports. PurdueMap outlines and places each model from mapped building footprints, either OpenStreetMap outlines from its `purdue_campus_buildings.json` Overpass extract or Purdue GIS building footprints, and models the heights, roofs and façades itself. OpenStreetMap outlines © OpenStreetMap contributors under the Open Database License. [OpenStreetMap copyright and license](https://www.openstreetmap.org/copyright).
+
 | Building | Export | PurdueMap source at `bcdaf8bb` | Revision |
 | --- | --- | --- | --- |
 | Bell Tower | `bell_tower.glb` | `modular/buildings/bell_tower.blend` | r05 |
