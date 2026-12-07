@@ -191,14 +191,32 @@ class Pen:
 	static func pixel_reads(text: String) -> bool:
 		return _digit.search(text) == null
 
+	## Whether retro_label letters text in Campus Pixel: the text is meant to be large, has no
+	## digits and fits the box whole at RETRO_PIXELS.
+	static func pixel_fits(text: String, box: Rect2, pixels: int, rim := 0.0) -> bool:
+		return pixels >= 24 and box.size.y >= 28.0 and pixel_reads(text) \
+			and text_width(pixel_font(), text, RETRO_PIXELS) <= box.size.x - rim * 2.0
+
+	## The width retro_label draws text at, without drawing it.
+	static func retro_width(text: String, box: Rect2, pixels: int, rim := 0.0, allow_pixel := true) -> float:
+		if text.is_empty() or box.size.x <= 4.0:
+			return 0.0
+		if allow_pixel and pixel_fits(text, box, pixels, rim):
+			return text_width(pixel_font(), text, RETRO_PIXELS)
+		var heavy := font(900)
+		var room := box.size.x - rim * 2.0
+		var width := text_width(heavy, text, pixels)
+		if width > room and width > 0.0:
+			width = text_width(heavy, text, maxi(9, floori(pixels * room / width)))
+		return width
+
 	## Text for the Retro Arcade skin: Campus Pixel at RETRO_PIXELS when the text is meant to be
-	## large and fits the box, and heavy Nunito at the requested size otherwise.
+	## large and fits the box, and heavy Nunito at the requested size otherwise. allow_pixel false
+	## keeps Nunito, for text set beside other text that cannot take Campus Pixel.
 	static func retro_label(canvas: CanvasItem, text: String, box: Rect2, pixels: int, fill_color := Color.WHITE,
-			rim := 0.0, align := 0.5) -> float:
-		var pixel := pixel_font()
-		if pixels >= 24 and box.size.y >= 28.0 and pixel_reads(text) \
-				and text_width(pixel, text, RETRO_PIXELS) <= box.size.x - rim * 2.0:
-			return label(canvas, pixel, text, box, RETRO_PIXELS, fill_color, rim, align)
+			rim := 0.0, align := 0.5, allow_pixel := true) -> float:
+		if allow_pixel and pixel_fits(text, box, pixels, rim):
+			return label(canvas, pixel_font(), text, box, RETRO_PIXELS, fill_color, rim, align)
 		return label(canvas, font(900), text, box, pixels, fill_color, rim, align)
 
 	## The side of the Retro Arcade check drawn in cell-sized pixels.
@@ -563,6 +581,12 @@ class Tile extends Button:
 	## Pointing at the tile focuses it. Pickers that equip on focus turn this off so that moving
 	## the mouse across them does not change the selection.
 	var hover_focus := true
+	## Retro Arcade may letter the caption in Campus Pixel. unify_faces clears it on every tile of
+	## a page when one caption there cannot take the pixel font, so a page never mixes faces.
+	var pixel_caption := true
+
+	## The pixel step of the Retro Arcade frame: ink, rim and face plates, each this much inside.
+	const RETRO_STEP := 4.0
 
 	func _init() -> void:
 		focus_mode = Control.FOCUS_ALL
@@ -751,49 +775,97 @@ class Tile extends Button:
 		draw_polyline(PackedVector2Array([center + Vector2(-0.45, 0.02) * r, center + Vector2(-0.12, 0.36) * r,
 			center + Vector2(0.46, -0.32) * r]), Color.WHITE, maxf(2.0, r * 0.26), true)
 
+	## The box inside the Retro Arcade frame, in tile coordinates.
+	func _retro_inner() -> Rect2:
+		return Rect2(Vector2.ZERO, size).grow(-RETRO_STEP * 4.0)
+
+	## The height of the caption band under a retro tile's icon.
+	func _retro_band(inner: Rect2) -> float:
+		return clampf(label_pixels * 1.6, inner.size.y * 0.22, inner.size.y * 0.4)
+
+	## The box the Retro Arcade skin letters the caption in, in tile coordinates. Cups have none.
+	func retro_caption_box() -> Rect2:
+		var inner := _retro_inner()
+		match look:
+			Look.ROW:
+				var room := inner.size.x
+				if not detail.is_empty():
+					room -= Pen.retro_width(detail, inner, label_pixels) + 10.0
+				if marked:
+					room -= Pen.retro_check_side(2.0) + 6.0
+				return Rect2(inner.position, Vector2(room, inner.size.y))
+			Look.CARD:
+				var art := art_rect()
+				return Rect2(art.position.x, art.end.y, art.size.x, size.y - art.end.y - RETRO_STEP * 2.0)
+			Look.WIDE:
+				var left := inner.position.x + (inner.size.y + 4.0 if not icon_key.is_empty() else 0.0)
+				return Rect2(left, inner.position.y, inner.end.x - left, inner.size.y)
+			Look.CUP:
+				return Rect2()
+		var band := _retro_band(inner)
+		return Rect2(inner.position.x, inner.end.y - band, inner.size.x, band)
+
+	## Whether the Retro Arcade skin could letter text, the caption by default, in Campus Pixel.
+	func caption_fits_pixel(text := caption) -> bool:
+		var box := retro_caption_box()
+		return box.has_area() and Pen.pixel_fits(text, box, label_pixels)
+
+	## Letters every caption among tiles in one Retro Arcade face: Campus Pixel when all of them fit
+	## it, and so do texts, which later fill the first tile's box (the course names of other cups),
+	## and heavy Nunito otherwise. Tiles without a caption box, such as cups, take no part.
+	static func unify_faces(tiles: Array, texts: Array = []) -> void:
+		var captioned: Array[Tile] = []
+		for node: Variant in tiles:
+			if is_instance_valid(node) and node is Tile and (node as Tile).retro_caption_box().has_area():
+				captioned.append(node as Tile)
+		if captioned.is_empty():
+			return
+		var pixel := true
+		for tile in captioned:
+			pixel = pixel and tile.caption_fits_pixel()
+		for text: Variant in texts:
+			pixel = pixel and captioned[0].caption_fits_pixel(str(text))
+		for tile in captioned:
+			if tile.pixel_caption != pixel:
+				tile.pixel_caption = pixel
+				tile.queue_redraw()
+
 	func _draw_retro(box: Rect2, lit: bool, colors: Array) -> void:
-		var step := 4.0
+		var step := RETRO_STEP
 		var face: Color = RETRO_PAPER if look == Look.ROW else colors[1]
 		RaceHud.Ink.pixel_plate(self, box, RETRO_INK, step)
 		RaceHud.Ink.pixel_plate(self, box.grow(-step), YELLOW if lit else RETRO_PAPER, step)
 		RaceHud.Ink.pixel_plate(self, box.grow(-step * 2.0), face, step)
 		var ink := RETRO_INK if look == Look.ROW else Color.WHITE
-		var inner := box.grow(-step * 4.0)
+		var inner := _retro_inner()
+		var caption_box := retro_caption_box()
+		var align := 0.5
 		match look:
 			Look.ROW:
-				var room := inner.size.x
 				if not detail.is_empty():
-					room -= Pen.retro_label(self, detail, inner, label_pixels, detail_color, 0.0, 1.0) + 10.0
+					Pen.retro_label(self, detail, inner, label_pixels, detail_color, 0.0, 1.0)
 				if marked:
 					var side := Pen.retro_check_side(2.0)
-					Pen.retro_check(self, Vector2(inner.position.x + room - side - 2.0, inner.get_center().y - side * 0.5), 2.0)
-					room -= side + 6.0
-				Pen.retro_label(self, caption, Rect2(inner.position, Vector2(room, inner.size.y)), label_pixels,
-					ink, 0.0, 0.5 if detail.is_empty() and not marked else 0.0)
+					Pen.retro_check(self, Vector2(caption_box.end.x + 4.0, inner.get_center().y - side * 0.5), 2.0)
+				if not detail.is_empty() or marked:
+					align = 0.0
 			Look.CARD:
-				var art := art_rect()
-				draw_rect(art, colors[0])
-				var paper := Rect2(art.position.x, art.end.y, art.size.x, size.y - art.end.y - step * 2.0)
-				draw_rect(paper, RETRO_PAPER)
-				draw_rect(Rect2(paper.position, Vector2(paper.size.x, step * 0.5)), RETRO_INK)
-				Pen.retro_label(self, caption, paper, label_pixels, RETRO_INK, 0.0)
+				draw_rect(art_rect(), colors[0])
+				draw_rect(caption_box, RETRO_PAPER)
+				draw_rect(Rect2(caption_box.position, Vector2(caption_box.size.x, step * 0.5)), RETRO_INK)
+				ink = RETRO_INK
 			Look.WIDE:
-				var left := inner.position.x
 				if not icon_key.is_empty():
 					Icon.draw(self, icon_key, Vector2(inner.position.x + inner.size.y * 0.5, inner.get_center().y),
 						inner.size.y * 0.32, icon_value, YELLOW, colors[1], true)
-					left += inner.size.y + 4.0
-				Pen.retro_label(self, caption, Rect2(left, inner.position.y, inner.end.x - left, inner.size.y),
-					label_pixels, ink, 0.0, 0.0)
+				align = 0.0
 			_:
-				var band := clampf(label_pixels * 1.6, inner.size.y * 0.22, inner.size.y * 0.4)
-				var art := Rect2(inner.position, Vector2(inner.size.x, inner.size.y - band))
+				var art := Rect2(inner.position, Vector2(inner.size.x, inner.size.y - _retro_band(inner)))
 				if not icon_key.is_empty():
 					Icon.draw(self, icon_key, art.get_center(), minf(art.size.x, art.size.y) * 0.34, icon_value, YELLOW,
 						colors[1], true)
-				if look != Look.CUP:
-					Pen.retro_label(self, caption, Rect2(inner.position.x, art.end.y, inner.size.x, band), label_pixels,
-						ink, 0.0)
+		if caption_box.has_area():
+			Pen.retro_label(self, caption, caption_box, label_pixels, ink, 0.0, align, pixel_caption)
 		if marked and look != Look.ROW:
 			var side := Pen.retro_check_side(2.0)
 			Pen.retro_check(self, Vector2(box.end.x - side - 10.0, box.position.y + 10.0), 2.0)
