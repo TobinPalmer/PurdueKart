@@ -6,6 +6,7 @@ enum Quality { PERFORMANCE, BALANCED, HIGH, ULTRA, KYLE, RETRO }
 
 const RETRO_SHADER := preload("res://race_day/retro_arcade.gdshader")
 const RetroRayContacts := preload("res://race_day/retro_ray_contacts.gd")
+const SpeedLines := preload("res://racing/speed_lines.gd")
 
 const PIXEL_VIEW_SIZE := Vector2(640, 360)
 
@@ -562,6 +563,12 @@ func follow(camera: Camera3D, kart_position: Vector3, heading: float, speed: flo
 	var narrow := lerpf(CHASE_SPLIT_LENS, 1.0, tunnel_weight) if split else 1.0
 	var fov := _chase_lens(lens + kick, narrow)
 	camera.fov = fov
+	# Speed lines race out to the view edges while the boost kick holds the lens open.
+	var lines := camera.get_node_or_null(^"SpeedLines") as SpeedLines
+	if lines == null:
+		lines = SpeedLines.new()
+		camera.add_child(lines)
+	lines.set_strength(0.0 if rear_view else clampf(kick / 5.0, 0.0, 1.0) * (1.0 - settle))
 	# Pitch so the rear tyres land on the base line whatever the lens and height. Only
 	# half the boost kick is framed out, so the kart still drops back into the view.
 	var framed := tan(deg_to_rad(_chase_lens(lens + kick * 0.5, narrow)) * 0.5)

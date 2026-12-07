@@ -16,6 +16,7 @@ const StarShader := preload("res://racing/star_rainbow.gdshader")
 const DriverRoster = preload("res://racing/driver_roster.gd")
 const KartCatalog := preload("res://racing/kart_catalog.gd")
 const CourseRoute := preload("res://map/course_route.gd")
+const BoostFlames := preload("res://racing/boost_flames.gd")
 const BODYWORK := [
 	preload("res://art/karts/gold-rush.glb"),
 	preload("res://art/karts/riptide.glb"),
@@ -123,6 +124,13 @@ const DRIFT_SQUASH_TIME := 0.12
 const DRIFT_SQUASH := 0.06
 const DRIFT_VISUAL_YAW := 0.35
 const DRIFT_YAW_RATE := 14.0
+## A boost that starts this soon after a charged drift ends is its mini-turbo and wears the tier colour.
+const MINI_TURBO_WINDOW := 0.15
+## A fresh boost shoves the nose up by BOOST_SQUAT radians over BOOST_PUNCH_TIME.
+const BOOST_PUNCH_TIME := 0.15
+const BOOST_SQUAT := 0.06
+## Shell-space exhaust tip on the left, used when the bodywork has no tip markers.
+const EXHAUST_TIP := Vector3(0.23, 0.402, -1.235)
 
 static var _unit_sphere: SphereMesh
 static var _star_material: ShaderMaterial
@@ -276,6 +284,11 @@ var _drift_tier := 0
 var _drift_hop := 0.0
 var _drift_squash := 0.0
 var _drift_yaw := 0.0
+var _flames: BoostFlames
+var _flame_boost := 0.0
+var _release_tier := 0
+var _release_window := 0.0
+var _boost_punch := 0.0
 var _tires: Array[Node3D] = []
 var _wheel_probe := PhysicsRayQueryParameters3D.new()
 var _steering: Array[Node3D] = []
@@ -2234,6 +2247,9 @@ func _sync_bullet_visual(dt: float) -> bool:
 # tyres when the charge reaches a new boost tier. Returns the visual yaw to apply.
 func _drift_turn(dt: float, grounded: bool, spinning: bool) -> Basis:
 	var active := drifting and not spinning and not finished
+	if _drift_visual and not active and _drift_tier > 0:
+		_release_tier = _drift_tier
+		_release_window = MINI_TURBO_WINDOW
 	if active and not _drift_visual and grounded and not _gliding:
 		_drift_hop = DRIFT_HOP_TIME
 		_drift_squash = 0.0
@@ -2322,7 +2338,9 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 	var curb_ripple := _shoulder_load * sin(progress * TAU / 0.61)
 	var chassis_roll := _axle_attitude.y + _corner_load * 0.11 * road_load - _contact_hit.x * recoil * 0.30 - shoulder_side * curb_ripple * 0.028
 	var rev_pitch := rev * (0.027 + 0.014 * sin(_visual_age * 38.0))
-	var chassis_pitch := _axle_attitude.x + _contact_hit.y * recoil * 0.25 - _longitudinal_load * 0.085 * road_load - rev_pitch
+	var boost_squat := BOOST_SQUAT * sin(PI * _boost_punch / BOOST_PUNCH_TIME)
+	var chassis_pitch := (_axle_attitude.x + _contact_hit.y * recoil * 0.25 - _longitudinal_load * 0.085 * road_load
+		- rev_pitch - boost_squat)
 	var compression := (absf(_corner_load) * 0.026 + absf(_longitudinal_load) * 0.012) * road_load
 	var chassis := Transform3D(Basis.from_euler(Vector3(chassis_pitch, _contact_yaw, chassis_roll)),
 		base_origin + Vector3.UP * (curb_ripple * 0.023 - compression))
@@ -2368,13 +2386,7 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 		_shell.position += lift
 		_wheel_rig.position += lift
 	var boosting := moving and boost_time > 0.0
-	for i in _boost_flames.size():
-		var flame := _boost_flames[i]
-		flame.visible = boosting
-		if boosting:
-			var flicker := sin(_visual_age * 48.0 + i * 1.8)
-			var width := 1.08 + flicker * 0.16
-			flame.scale = Vector3(width, width, 1.16 + flicker * 0.26)
+	_animate_boost(dt, boosting)
 	var spark_tint := DRIFT_TINT
 	if _drift_tier == 2:
 		spark_tint = FULL_DRIFT_TINT
@@ -2387,6 +2399,48 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 		effects.y = absf(_contact_hit.x) * _contact_hit.z
 	_skids.drive(dt, skid_ground, moving and grounded and drifting and absf(speed) > 6.0 and _drift_hop <= 0.0,
 		_drift_tier, spark_tint, effects if moving and grounded else Vector3.ZERO, burnout, boosting)
+
+
+# Every fresh boost lights the exhaust flames with a punch and shoves the nose up.
+# A mini-turbo's flames wear the drift tier colour for their first moments.
+func _animate_boost(dt: float, boosting: bool) -> void:
+	if not is_instance_valid(_flames) or _flames.get_parent() != _shell:
+		_flames = BoostFlames.new(_exhaust_tips())
+		_shell.add_child(_flames)
+		for jet in _boost_flames:
+			jet.hide()
+	_release_window = maxf(0.0, _release_window - dt)
+	_boost_punch = maxf(0.0, _boost_punch - dt)
+	if boosting and boost_time > _flame_boost + 0.05:
+		var tint := Color.TRANSPARENT
+		if _release_window > 0.0:
+			tint = FULL_DRIFT_TINT if _release_tier >= 2 else READY_DRIFT_TINT
+			_release_window = 0.0
+		_flames.ignite(boost_time, tint)
+		_boost_punch = BOOST_PUNCH_TIME
+	_flame_boost = boost_time
+	_flames.drive(dt, boosting)
+
+
+# Shell-space exhaust tips: the bodywork's ExhaustTip markers, else the old jet
+# positions, else the shared pipe positions.
+func _exhaust_tips() -> PackedVector3Array:
+	var tips := PackedVector3Array()
+	for marker in _shell.find_children("ExhaustTip*", "Marker3D", true, false):
+		var place := Transform3D.IDENTITY
+		var node := marker as Node3D
+		while node != null and node != _shell:
+			place = node.transform * place
+			node = node.get_parent() as Node3D
+		tips.append(place.origin)
+	if tips.is_empty():
+		for jet in _boost_flames:
+			if is_instance_valid(jet) and jet.get_parent() == _shell:
+				tips.append(jet.position)
+	if tips.is_empty():
+		tips.append(EXHAUST_TIP)
+		tips.append(EXHAUST_TIP * Vector3(-1.0, 1.0, 1.0))
+	return tips
 
 
 # The visual tires need a contact at each axle end. A smoothed chassis grade
