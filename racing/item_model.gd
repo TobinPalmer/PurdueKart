@@ -51,10 +51,11 @@ const GOLD_GLINTS := {
 	&"coin": [Vector3.ZERO, 0.26],
 }
 ## About six pale gold glints a second, each open for a quarter of a second and GLINT_SIZE across (prop-scaled),
-## so one draws about 10 px wide on a held prop from the chase camera at 720p.
+## so one draws about 13-17 px wide on a held prop from the chase camera at 720p: big enough to read on a gold
+## prop, and under the 24 px where a glint starts to look like a lens flare.
 const GLINT_RATE := 6.0
 const GLINT_TIME := 0.25
-const GLINT_SIZE := 0.15
+const GLINT_SIZE := 0.25
 const GLINT_TINT := Color("#ffe7a0")
 ## Props draw on their own render layer, so the contact shadows under thrown items skip them.
 const PROP_LAYER := 1 << 10
