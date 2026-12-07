@@ -195,6 +195,7 @@ func _run() -> void:
 	_check_pixel_b()
 	await _check_retro_faces(viewport, ui)
 	_check_garage_names()
+	await _check_garage_chevrons(ui)
 	_check_finish_opaque()
 	_check_finish_glide()
 	_check_count_fills_second()
@@ -504,6 +505,53 @@ func _check_garage_names() -> void:
 					"the garage name line \"%s\" fits whole at %d px: %.0f px wide in %.0f, ink rows %.1f..%.1f in %.0f..%.0f"
 					% [text, pick.label_pixels, width, line_box.size.x, ink.x, ink.y, box.position.y, box.end.y])
 			pick.free()
+
+
+## The garage frame marks more rows above and below with flat chevrons, a yellow face of 32 x 9
+## in an outline of 40 x 12, each with its base on the frame's edge. At the pulse's peak the up
+## chevron's outline, soft edge and all, stays at least 3 px clear of the ink of the name on the
+## row above, on every row of every column in both skins.
+func _check_garage_chevrons(ui: CanvasLayer) -> void:
+	ui._choose_players(1)
+	ui._show_drivers(0)
+	await process_frame
+	var setup: Control = ui._overlay.get_node("RacerSelect")
+	var highlight: Control = setup.get("_highlight")
+	var font := MenuKit.Pen.font(800)
+	for snap: bool in [false, true]:
+		# Retro Arcade fills chevrons without antialiasing; otherwise the soft edge reaches under
+		# 2 px past the outline.
+		var soft := 0.0 if snap else 2.0
+		for column: Garage.Column in setup.get("_columns"):
+			var frame := Garage.Highlight.pulsed(Garage.Highlight.frame_for(column), 1.0 + MenuKit.PULSE_SCALE, snap)
+			for direction: float in [-1.0, 1.0]:
+				var edge := frame.position.y if direction < 0.0 else frame.end.y
+				for shape: Vector2 in [Garage.Highlight.CHEVRON, Garage.Highlight.CHEVRON_OUTLINE]:
+					var bounds := _polygon_bounds(Garage.Highlight.chevron(frame, direction, shape))
+					var base := bounds.end.y if direction < 0.0 else bounds.position.y
+					_check(bounds.size.is_equal_approx(shape) and is_equal_approx(base, edge)
+						and is_equal_approx(bounds.get_center().x, frame.get_center().x),
+						"the %s garage chevron is %s based at y %.1f, not %s on the frame's edge at %.1f"
+						% ["up" if direction < 0.0 else "down", bounds.size, base, shape, edge])
+			var tip := Garage.Highlight.chevron(frame, -1.0, Garage.Highlight.CHEVRON_OUTLINE)[2].y - soft
+			for row in range(1, column.picks.size()):
+				column.centre_on(row, false)
+				var above := column.picks[row - 1]
+				var top := (column.position + column.strip.position + above.position - highlight.position).y
+				var lowest := -INF
+				for line: Array in above.caption_lines():
+					lowest = maxf(lowest, top + _label_ink(font, line[0], line[1], above.label_pixels).y)
+				_check(tip - lowest >= 3.0, "the garage's up chevron%s reaches y %.1f, %.1f px under \"%s\" above, not 3"
+					% [" in Retro Arcade" if snap else "", tip, tip - lowest, above.caption])
+	setup.call("_centre_columns")
+	ui.hide_pause()
+
+
+func _polygon_bounds(points: PackedVector2Array) -> Rect2:
+	var bounds := Rect2(points[0], Vector2.ZERO)
+	for point in points:
+		bounds = bounds.expand(point)
+	return bounds
 
 
 ## The top and bottom ink rows of text set by MenuKit.Pen.label without a rim: shrunk to fit the

@@ -301,12 +301,14 @@ class Pick extends MenuKit.Tile:
 		return Rect2(4.0, size.y - 42.0, size.x - 8.0, 40.0)
 
 	## The name's lines, each with the box it is centred in: one line when the name fits the
-	## caption box, and two split at the space nearest the middle when it does not.
+	## caption box, and two split at the space nearest the middle when it does not. One line sits a
+	## pixel above the box's centre, which keeps its descenders clear of the frame's up chevron on
+	## the row below.
 	func caption_lines() -> Array:
 		var box := caption_box()
 		var space := _middle_space()
 		if space < 0 or MenuKit.Pen.text_width(MenuKit.Pen.font(800), caption, label_pixels) <= box.size.x:
-			return [[caption, box]]
+			return [[caption, Rect2(box.position, box.size - Vector2(0.0, 2.0))]]
 		var line := Rect2(box.position + Vector2(0.0, 1.0), Vector2(box.size.x, box.size.y * 0.5 - 1.0))
 		var below := Rect2(line.position + Vector2(0.0, box.size.y * 0.5 - 2.0), line.size)
 		return [[caption.left(space), line], [caption.substr(space + 1), below]]
@@ -445,9 +447,14 @@ class Column extends Control:
 			MenuKit.Pen.stroke(self, band, 14.0, Color.WHITE, 2.0)
 
 
-## The yellow frame on the focused column's middle row. It glides between columns and hides
-## while focus is elsewhere, such as on the player tabs.
+## The yellow frame on the focused column's middle row, with a flat chevron on its top edge while
+## a row lies above and on its bottom edge while one lies below. It glides between columns and
+## hides while focus is elsewhere, such as on the player tabs.
 class Highlight extends Control:
+	## A chevron's yellow face and the dark outline around it, as width by height. Both sit with
+	## their base on the frame's edge, so the chevron grows out of the frame.
+	const CHEVRON := Vector2(32.0, 9.0)
+	const CHEVRON_OUTLINE := Vector2(40.0, 12.0)
 	var columns: Array[Column] = []
 	var retro := false
 	var _from := Rect2()
@@ -471,8 +478,7 @@ class Highlight extends Control:
 				if owner is Pick:
 					_rows = Vector2i((owner as Pick).row, column.picks.size())
 		if focused != null:
-			var middle := focused.position.y + focused.size.y * 0.5
-			var goal := Rect2(focused.position.x - 6.0, middle - PITCH * 0.5 - 2.0, focused.size.x + 12.0, PITCH + 4.0)
+			var goal := frame_for(focused)
 			if goal != _goal:
 				_from = _shown if _alpha > 0.01 else goal
 				_goal = goal
@@ -484,14 +490,41 @@ class Highlight extends Control:
 		_phase = fmod(_phase + delta / MenuKit.PULSE_TIME, 1.0)
 		queue_redraw()
 
+	## The frame around a column's middle row, before the pulse.
+	static func frame_for(column: Control) -> Rect2:
+		var middle := column.position.y + column.size.y * 0.5
+		return Rect2(column.position.x - 6.0, middle - PITCH * 0.5 - 2.0, column.size.x + 12.0, PITCH + 4.0)
+
+	## The frame scaled about its centre by the pulse, on whole pixels for Retro Arcade.
+	static func pulsed(rect: Rect2, pulse: float, snap: bool) -> Rect2:
+		var scaled := Rect2(rect.get_center() - rect.size * pulse * 0.5, rect.size * pulse)
+		return Rect2(scaled.position.round(), scaled.size.round()) if snap else scaled
+
+	## A flat chevron of the given width and height, with its base on the frame's top edge pointing
+	## up (direction -1) or on its bottom edge pointing down (direction 1).
+	static func chevron(frame: Rect2, direction: float, shape: Vector2) -> PackedVector2Array:
+		var base := Vector2(frame.get_center().x, frame.position.y if direction < 0.0 else frame.end.y)
+		return PackedVector2Array([base - Vector2(shape.x * 0.5, 0.0), base + Vector2(shape.x * 0.5, 0.0),
+			base + Vector2(0.0, shape.y * direction)])
+
 	func _draw() -> void:
 		if _alpha <= 0.01 or _shown.size.x < 1.0:
 			return
 		var pulse := 1.0 + MenuKit.PULSE_SCALE * 0.5 * (1.0 - cos(_phase * TAU))
-		var rect := Rect2(_shown.get_center() - _shown.size * pulse * 0.5, _shown.size * pulse)
+		var rect := pulsed(_shown, pulse, retro)
 		var yellow := Color(MenuKit.YELLOW, _alpha)
+		var directions: Array[float] = []
+		if _rows.x > 0:
+			directions.append(-1.0)
+		if _rows.x < _rows.y - 1:
+			directions.append(1.0)
+		if not retro:
+			MenuKit.Pen.stroke(self, Rect2(rect.position + Vector2(0.0, 4.0), rect.size), 16.0, Color(MenuKit.SHADOW, 0.3 * _alpha), 7.0)
+			MenuKit.Pen.stroke(self, rect.grow(4.0), 20.0, Color(MenuKit.YELLOW, 0.3 * _alpha), 6.0)
+		# Outlines go under the frame and faces over it, so each face runs into the frame's yellow.
+		for direction in directions:
+			_chevron(chevron(rect, direction, CHEVRON_OUTLINE), Color(MenuKit.RETRO_INK if retro else MenuKit.INK, _alpha))
 		if retro:
-			rect = Rect2(rect.position.round(), rect.size.round())
 			for ring in [[rect.grow(4.0), MenuKit.RETRO_INK], [rect, yellow], [rect.grow(-6.0), MenuKit.RETRO_INK]]:
 				var frame: Rect2 = ring[0]
 				var tone: Color = ring[1]
@@ -501,23 +534,18 @@ class Highlight extends Control:
 				draw_rect(Rect2(frame.position, Vector2(6.0, frame.size.y)), tone)
 				draw_rect(Rect2(frame.end.x - 6.0, frame.position.y, 6.0, frame.size.y), tone)
 		else:
-			MenuKit.Pen.stroke(self, Rect2(rect.position + Vector2(0.0, 4.0), rect.size), 16.0, Color(MenuKit.SHADOW, 0.3 * _alpha), 7.0)
-			MenuKit.Pen.stroke(self, rect.grow(4.0), 20.0, Color(MenuKit.YELLOW, 0.3 * _alpha), 6.0)
 			MenuKit.Pen.stroke(self, rect, 16.0, yellow, 7.0)
 			MenuKit.Pen.stroke(self, rect.grow(-4.0), 12.5, Color(MenuKit.YELLOW_DEEP, 0.85 * _alpha), 1.5)
-		if _rows.x > 0:
-			_arrow(Vector2(rect.get_center().x, rect.position.y - 3.0), -1.0)
-		if _rows.x < _rows.y - 1:
-			_arrow(Vector2(rect.get_center().x, rect.end.y + 3.0), 1.0)
+		for direction in directions:
+			_chevron(chevron(rect, direction, CHEVRON), yellow)
 
-	func _arrow(base: Vector2, direction: float) -> void:
-		var points := PackedVector2Array([base + Vector2(-18.0, 0.0), base + Vector2(18.0, 0.0),
-			base + Vector2(0.0, 18.0 * direction)])
-		var dark := Color(MenuKit.RETRO_INK if retro else MenuKit.INK, _alpha)
-		var outline := PackedVector2Array([base + Vector2(-23.0, -2.0 * direction), base + Vector2(23.0, -2.0 * direction),
-			base + Vector2(0.0, 23.0 * direction)])
-		draw_colored_polygon(outline, dark)
-		draw_colored_polygon(points, Color(MenuKit.YELLOW, _alpha))
+	## A chevron filled flat: stepped in Retro Arcade, and with a soft edge otherwise.
+	func _chevron(points: PackedVector2Array, color: Color) -> void:
+		draw_colored_polygon(points, color)
+		if not retro:
+			var edge := points.duplicate()
+			edge.append(points[0])
+			draw_polyline(edge, color, 1.0, true)
 
 
 ## The metal case around the columns, with tabs at the top and bottom and wells for each column.
