@@ -34,6 +34,10 @@ const POP_TIME := 0.3
 const PRESS_SCALE := 0.95
 ## Width of the white rim around tiles and cards.
 const RIM := 4.0
+## Meta for buttons that close or leave a screen: set to true, the button plays the back sound
+## instead of the confirm sound. Set it before the button enters the tree, when the sound player
+## reads it.
+const BACK_SOUND := &"menu_back"
 ## Tile gradients as light and deep stops.
 const PALETTES := {
 	"red": [Color("#ff6a55"), Color("#d71f33")],
@@ -187,6 +191,41 @@ class Pen:
 				and text_width(pixel, text, RETRO_PIXELS) <= box.size.x - rim * 2.0:
 			return label(canvas, pixel, text, box, RETRO_PIXELS, fill_color, rim, align)
 		return label(canvas, font(900), text, box, pixels, fill_color, rim, align)
+
+	## The width key_cap draws for a key or controller button with its name at pixels.
+	static func key_cap_width(key: String, pad := false, pixels := 14) -> float:
+		var k := pixels / 14.0
+		if pad and key.length() <= 1:
+			return 28.0 * k
+		return maxf(26.0 * k, text_width(font(900), key, pixels) + 18.0 * k)
+
+	## A face button on a controller, or a key cap for keyboard players, with its name at pixels;
+	## at is the left-centre point. Key names stay in Nunito, since the pixel font is too small to
+	## read at key-cap size.
+	static func key_cap(canvas: CanvasItem, at: Vector2, key: String, pad := false, retro := false, pixels := 14) -> void:
+		var k := pixels / 14.0
+		var width := key_cap_width(key, pad, pixels)
+		var cap := Rect2(at - Vector2(0.0, 13.0 * k), Vector2(width, 26.0 * k))
+		if pad:
+			if retro:
+				canvas.draw_rect(Rect2(at - Vector2(0.0, 12.0 * k), Vector2(width, 24.0 * k)), YELLOW)
+				canvas.draw_rect(Rect2(at + Vector2(3.0, -9.0) * k, Vector2(width - 6.0 * k, 18.0 * k)), RETRO_INK)
+			elif key.length() <= 1:
+				var center := at + Vector2(width * 0.5, 0.0)
+				canvas.draw_circle(center, 13.5 * k, Color(0.06, 0.06, 0.08), true, -1.0, true)
+				canvas.draw_arc(center, 12.0 * k, 0.0, TAU, 40, YELLOW, 2.5 * k, true)
+			else:
+				fill(canvas, cap, 13.0 * k, Color(0.06, 0.06, 0.08))
+				stroke(canvas, cap.grow(-1.25 * k), 11.75 * k, YELLOW, 2.5 * k)
+			label(canvas, font(900), key, cap, roundi((17.0 if key.length() <= 1 else 13.0) * k), YELLOW, 0.0)
+			return
+		if retro:
+			canvas.draw_rect(cap, RETRO_PAPER)
+			canvas.draw_rect(Rect2(cap.position.x, cap.end.y - 4.0 * k, cap.size.x, 4.0 * k), Color("#8d8a78"))
+		else:
+			fill(canvas, Rect2(cap.position + Vector2(0.0, 3.0 * k), cap.size), 6.0 * k, Color("#8f97b0"))
+			fill(canvas, cap, 6.0 * k, Color("#f3f4f9"))
+		label(canvas, font(900), key, cap, pixels, INK, 0.0)
 
 
 ## Pictograms for tiles, drawn around a centre c at scale s (the shape spans about 2s).
@@ -704,7 +743,8 @@ class Tile extends Button:
 					room -= Pen.retro_label(self, detail, inner, label_pixels, detail_color, 0.0, 1.0) + 10.0
 				if marked:
 					draw_rect(Rect2(inner.position.x + room - 14.0, inner.get_center().y - 6.0, 12.0, 12.0), Color("#22b34a"))
-				Pen.retro_label(self, caption, Rect2(inner.position, Vector2(room - 18.0, inner.size.y)), label_pixels,
+					room -= 18.0
+				Pen.retro_label(self, caption, Rect2(inner.position, Vector2(room, inner.size.y)), label_pixels,
 					ink, 0.0, 0.5 if detail.is_empty() and not marked else 0.0)
 			Look.CARD:
 				var art := art_rect()
@@ -1143,37 +1183,80 @@ class BottomBar extends Control:
 		return str(button)
 
 	func _glyph_width(key: String) -> float:
-		if uses_pad and key.length() <= 1:
-			return 28.0
-		return maxf(26.0, Pen.text_width(Pen.font(900), key, 14) + 18.0)
+		return Pen.key_cap_width(key, uses_pad)
 
 	## A face button on a controller, or a key cap for keyboard players; at is the left-centre point.
 	func _glyph(at: Vector2, key: String) -> void:
-		var width := _glyph_width(key)
-		if uses_pad:
-			var center := at + Vector2(width * 0.5, 0.0)
-			if retro:
-				draw_rect(Rect2(at - Vector2(0.0, 12.0), Vector2(width, 24.0)), YELLOW)
-				draw_rect(Rect2(at + Vector2(3.0, -9.0), Vector2(width - 6.0, 18.0)), RETRO_INK)
-			elif key.length() <= 1:
-				draw_circle(center, 13.5, Color(0.06, 0.06, 0.08), true, -1.0, true)
-				draw_arc(center, 12.0, 0.0, TAU, 40, YELLOW, 2.5, true)
+		Pen.key_cap(self, at, key, uses_pad, retro)
+
+
+## A control binding drawn as key caps or controller buttons, such as "W / S" or "Space or Q".
+## " / " and " or " separate the keys and are drawn as plain words between them; a lone "/" is a
+## key of its own.
+class Keys extends Control:
+	var binding := "":
+		set(value):
+			binding = value
+			queue_redraw()
+	## Draws controller buttons instead of key caps.
+	var pad := false
+	var retro := false
+	## Size of the key names; the caps scale with it.
+	var pixels := 18
+	## 0 starts the keys at the left edge, 0.5 centres them and 1 ends them at the right edge.
+	var align := 0.0
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		focus_mode = Control.FOCUS_NONE
+
+	func set_retro(value: bool) -> void:
+		retro = value
+		queue_redraw()
+
+	## The binding as [text, is_key] pairs in reading order.
+	func parts() -> Array:
+		var result := []
+		for choice in binding.split(" or "):
+			if not result.is_empty():
+				result.append(["or", false])
+			var keys := choice.split(" / ")
+			for index in keys.size():
+				if index > 0:
+					result.append(["/", false])
+				result.append([keys[index], true])
+		return result
+
+	func content_width() -> float:
+		var total := 0.0
+		for part: Array in parts():
+			if total > 0.0:
+				total += _gap()
+			total += _part_width(part)
+		return total
+
+	func _gap() -> float:
+		return 8.0 * pixels / 14.0
+
+	func _word_pixels() -> int:
+		return maxi(16, pixels - 2)
+
+	func _part_width(part: Array) -> float:
+		if part[1]:
+			return Pen.key_cap_width(part[0], pad, pixels)
+		return Pen.text_width(Pen.font(800), part[0], _word_pixels())
+
+	func _draw() -> void:
+		var x := (size.x - content_width()) * align
+		var mid := size.y * 0.5
+		for part: Array in parts():
+			var width := _part_width(part)
+			if part[1]:
+				Pen.key_cap(self, Vector2(x, mid), part[0], pad, retro, pixels)
 			else:
-				var pill := Rect2(at - Vector2(0.0, 13.0), Vector2(width, 26.0))
-				Pen.fill(self, pill, 13.0, Color(0.06, 0.06, 0.08))
-				Pen.stroke(self, pill.grow(-1.25), 11.75, YELLOW, 2.5)
-			Pen.label(self, Pen.font(900), key, Rect2(at - Vector2(0.0, 13.0), Vector2(width, 26.0)),
-				17 if key.length() <= 1 else 13, YELLOW, 0.0)
-			return
-		var cap := Rect2(at - Vector2(0.0, 13.0), Vector2(width, 26.0))
-		if retro:
-			draw_rect(cap, RETRO_PAPER)
-			draw_rect(Rect2(cap.position.x, cap.end.y - 4.0, cap.size.x, 4.0), Color("#8d8a78"))
-		else:
-			Pen.fill(self, Rect2(cap.position + Vector2(0.0, 3.0), cap.size), 6.0, Color("#8f97b0"))
-			Pen.fill(self, cap, 6.0, Color("#f3f4f9"))
-		# Key names stay in Nunito: the pixel font is too small to read at key-cap size.
-		Pen.label(self, Pen.font(900), key, cap, 14, INK, 0.0)
+				Pen.label(self, Pen.font(800), part[0], Rect2(x - 2.0, 0.0, width + 4.0, size.y), _word_pixels(),
+					Color(1.0, 1.0, 1.0, 0.85), 1.5)
+			x += width + _gap()
 
 
 ## The menu backdrop: the shader gradient with drifting emblems. It crossfades to purple for

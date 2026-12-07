@@ -30,10 +30,8 @@ const PORTRAIT_SIZE := Vector2(640, 1320)
 const INK := Color("#18231e")
 const PAPER := Color("#fff6dc")
 const GOLD := Color("#ffc951")
-const MUTED := Color("#dedccc")
 const FRAME := Color("#607468")
 const PANEL := Color("#25382f")
-const GLASS := Color("#1c2e27ed")
 const BLUE := Color("#a1ddf7")
 const PLAYER_TINTS := [GOLD, BLUE]
 const BOOST := Color("#99eed8")
@@ -58,13 +56,13 @@ const GRAPHICS_DESCRIPTIONS := [
 	"Photographic surfaces and stronger shadow detail.",
 	"Full photographic materials and the highest supported lighting detail.",
 	"Low-resolution 3D with crisp pixels and a sharp HUD.",
-	"Pixel art and chiptunes with Forward+ ray-marched lighting.",
+	"Pixel art and chiptune music over full 3D lighting.",
 ]
 const GRAPHICS_FEATURES := [
 	["shadows", "Shadows", "Directional shadows cast by the sun"],
 	["soft_shadows", "Soft shadows", "Softens shadows from the sun and overhead fixtures"],
 	["local_shadows", "Fixture shadows", "Shadows under overhead lights in tunnels and interiors"],
-	["global_illumination", "Global illumination", "Ray-marched bounced light using SDFGI"],
+	["global_illumination", "Global illumination", "Light that bounces off walls and the ground"],
 	["screen_indirect", "Screen-space lighting", "Adds indirect light from visible surfaces"],
 	["reflections", "Reflections", "Sky reflections and screen-space reflections where supported"],
 	["ambient_occlusion", "Ambient occlusion", "Contact shading in corners and under objects"],
@@ -75,7 +73,7 @@ const GRAPHICS_FEATURES := [
 	["glow", "Bloom", "Soft glow around bright lights"],
 	["temporal_aa", "Temporal antialiasing", "Reduces flicker along fine edges"],
 	["spatial_aa", "Spatial antialiasing", "Smooths jagged edges within each frame"],
-	["film_tonemap", "Film tone mapping", "AgX balances highlights and color"],
+	["film_tonemap", "Film tone mapping", "Keeps bright highlights and colors balanced"],
 	["anisotropy", "High texture filtering", "Keeps road textures sharp at shallow angles"],
 	["full_resolution", "Native 3D resolution", "Turns off reduced-resolution rendering"],
 	["high_geometry", "High geometry detail", "Holds detail farther from the camera"],
@@ -100,6 +98,16 @@ var _content: Control
 var _backdrop: Rect2
 var _overlay: Control
 var _modal_bounds: Rect2
+## The part of the screen a framed dialog centres in, as fractions of the visible area.
+var _modal_view := Rect2(0.0, 0.0, 1.0, 1.0)
+var _modal_framed := true
+## A closed dialog that is still fading out. It takes no focus or clicks.
+var _overlay_ghost: Control
+## How long a dialog takes to fade in over the page, and to fade out again.
+const DIALOG_FADE_IN := 0.15
+const DIALOG_FADE_OUT := 0.12
+## Notes and helper lines on a dialog sheet.
+const DIALOG_NOTE := Color(1.0, 1.0, 1.0, 0.88)
 var _cancel_dialog: Callable
 var _curtain: ColorRect
 var _portrait_menu := false
@@ -645,38 +653,6 @@ class StripeArtwork extends Control:
 			]), stripe)
 
 
-class TrackBand extends Control:
-	var retro := false
-
-	func _draw() -> void:
-		var w := size.x
-		var h := size.y
-		if retro:
-			draw_rect(Rect2(0, 0, w - h, h), GOLD)
-			draw_rect(Rect2(w - h, 0, h, h * 0.5), GOLD)
-			draw_rect(Rect2(0, h - 3, w - h, 3), Color("#b87633"))
-			for index in 5:
-				draw_rect(Rect2(w - h - 8 - index * 12, 2, 5, h - 5), Color("#fff2d163"))
-			return
-		var cut := minf(h * 0.55, 36.0)
-		var shape := PackedVector2Array([Vector2.ZERO, Vector2(w, 0), Vector2(w - cut, h), Vector2(0, h)])
-		draw_colored_polygon(shape, GOLD)
-		draw_polyline(PackedVector2Array([Vector2(0, h - 4), Vector2(w - cut + 2, h - 4)]),
-			Color("#ba8133"), 2.0, true)
-		for i in 3:
-			var x := w - cut - 23.0 - float(i) * 13.0
-			draw_line(Vector2(x + cut, 4), Vector2(x, h - 5), Color("#fff2d163"), 4.0, true)
-
-
-func _track_band(parent: Control, bounds: Rect2) -> void:
-	var band := TrackBand.new()
-	band.retro = _retro
-	band.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	band.position = bounds.position
-	band.size = bounds.size
-	parent.add_child(band)
-
-
 func _ready() -> void:
 	layer = 10
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -770,16 +746,37 @@ func _resize() -> void:
 
 
 func _layout_modal(safe: Rect2, portrait: bool) -> void:
-	var ratio := 1.0
-	if portrait:
-		var padded := safe.size - Vector2.ONE * 32.0
-		ratio = maxf(0.1, minf(padded.x / _modal_bounds.size.x, padded.y / _modal_bounds.size.y))
+	if not _modal_framed:
+		var ratio := 1.0
+		if portrait:
+			var padded := safe.size - Vector2.ONE * 32.0
+			ratio = maxf(0.1, minf(padded.x / _modal_bounds.size.x, padded.y / _modal_bounds.size.y))
+		_place_overlay(safe.get_center(), ratio)
+		return
+	# A dialog sheet centres in its view, inside the safe area and clear of the guide bar. Portrait
+	# screens show it larger, at the scale of the portrait menu pages, when it fits.
+	var view := Rect2(_backdrop.position + _backdrop.size * _modal_view.position, _backdrop.size * _modal_view.size)
+	var room := view.intersection(safe)
+	if not room.has_area():
+		room = safe
+	room.size.y = minf(room.end.y, minf(safe.end.y, _backdrop.end.y) - MenuKit.BAR_HEIGHT) - room.position.y
+	room = room.grow(-16.0)
+	var target := safe.size.x / PORTRAIT_SIZE.x if portrait else 1.0
+	var fit := minf(room.size.x / _modal_bounds.size.x, room.size.y / _modal_bounds.size.y)
+	_place_overlay(room.get_center(), maxf(0.1, minf(target, fit)))
+
+
+## Scales the open dialog about its bounds, centres it on center and stretches its shade over the
+## whole visible area.
+func _place_overlay(center: Vector2, ratio: float) -> void:
 	_overlay.scale = Vector2.ONE * ratio
-	_overlay.position = safe.get_center() - _modal_bounds.get_center() * ratio
-	var shade := _overlay.get_node_or_null("Shade") as ColorRect
-	if shade:
-		shade.position = (_backdrop.position - _overlay.position) / ratio
-		shade.size = _backdrop.size / ratio
+	# Whole-pixel placement keeps the pixel plates and text edges crisp.
+	_overlay.position = (center - _modal_bounds.get_center() * ratio).round()
+	for layer: String in ["Shade", "Scrim"]:
+		var cover := _overlay.get_node_or_null(layer) as Control
+		if cover:
+			cover.position = (_backdrop.position - _overlay.position) / ratio
+			cover.size = _backdrop.size / ratio
 
 
 func _resize_backdrop(node: ColorRect) -> void:
@@ -862,7 +859,7 @@ func _use_skin(node: Control) -> void:
 			node.color = RetroSurface.tint(color) if _retro else color
 	if node is TextureRect and node.has_meta("item_role"):
 		_set_item_icon(node, node.get_meta("item_role"), node.get_meta("item_name"))
-	if node is CircuitArtwork or node is Minimap or node is ShellAlert or node is TrackBand or node is StripeArtwork \
+	if node is CircuitArtwork or node is Minimap or node is ShellAlert or node is StripeArtwork \
 			or node is RaceHud.HudWidget:
 		node.retro = _retro
 		node.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if _retro else CanvasItem.TEXTURE_FILTER_PARENT_NODE
@@ -883,16 +880,6 @@ func _rect(parent: Control, bounds: Rect2, color: Color) -> ColorRect:
 		node.color = color
 	node.position = bounds.position
 	node.size = bounds.size
-	parent.add_child(node)
-	return node
-
-
-func _box(parent: Control, bounds: Rect2, color: Color, stroke := FRAME) -> Panel:
-	var node := Panel.new()
-	node.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	node.position = bounds.position
-	node.size = bounds.size
-	_install_style(node, "panel", _style(color, stroke))
 	parent.add_child(node)
 	return node
 
@@ -936,27 +923,6 @@ func _text(parent: Control, value: String, bounds: Rect2, pixels: int, color := 
 	return node
 
 
-func _button(parent: Control, value: String, bounds: Rect2, action: Callable, emphasized := false) -> Button:
-	var node := Button.new()
-	node.position = bounds.position
-	node.size = bounds.size
-	node.text = value
-	node.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	node.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	if emphasized:
-		_install_style(node, "normal", _button_style(GOLD, Color("#b7762b")))
-		_install_style(node, "hover", _button_style(Color("#ffe197"), Color("#c88c43")))
-		_install_style(node, "pressed", _button_style(Color("#eba943"), Color("#945c24"), true))
-		for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]:
-			node.add_theme_color_override(state, INK)
-	else:
-		# Selection pages customize this style instance without changing other buttons.
-		_install_style(node, "normal", _theme.get_stylebox("normal", "Button").duplicate())
-	node.pressed.connect(action)
-	parent.add_child(node)
-	return node
-
-
 func _clear(page: String) -> void:
 	var previous_page := _page
 	var slide := _menu_slide if page == "menu" and previous_page == "menu" else 0
@@ -964,6 +930,7 @@ func _clear(page: String) -> void:
 	if is_instance_valid(_overlay):
 		_overlay.hide()
 		_overlay.queue_free()
+	_free_overlay_ghost()
 	if is_instance_valid(_content):
 		if slide != 0:
 			# The old menu page slides away under the new one and frees itself.
@@ -1759,51 +1726,109 @@ func _launch_battle(mode: int) -> void:
 	battle_requested.emit(mode, _players)
 
 
-## The controls reference under Options, with the music shortcut.
+## The controls reference under Options, with the music shortcut. OK or Back closes it.
 func _show_controls() -> void:
-	_modal("Controls", hide_pause, Rect2(176, 70, 928, 540))
-	var font: Font = MenuKit.Pen.pixel_font() if _retro else MenuKit.Pen.font(800)
-	var columns := [[216.0, 300.0], [520.0, 170.0], [700.0, 170.0], [880.0, 190.0]]
+	var sheet := Rect2(166, 130, 948, 460)
+	var at := sheet.position
+	_modal("Controls", hide_pause, sheet)
+	var columns := [[36.0, 260.0], [304.0, 200.0], [512.0, 200.0], [720.0, 192.0]]
 	var headings := ["", "Player 1", "Player 2", "Controller"]
-	for column in columns.size():
-		_text(_overlay, headings[column], Rect2(columns[column][0], 166, columns[column][1], 30), 16, MUTED, font)
+	for column in range(1, columns.size()):
+		_sheet_text(headings[column], Rect2(at + Vector2(columns[column][0], 28), Vector2(columns[column][1], 30)), 18,
+			Color(1.0, 1.0, 1.0, 0.8))
 	for row in CONTROL_ROWS.size():
-		for column in columns.size():
-			_text(_overlay, CONTROL_ROWS[row][column], Rect2(columns[column][0], 202 + row * 40, columns[column][1], 36),
-				19, PAPER if column == 0 else GOLD, font)
-	_text(_overlay, "M toggles music. Arrow keys also drive in Solo and LAN.", Rect2(216, 488, 860, 30), 16, MUTED, font)
-	var done := MenuKit.Tile.new().setup("OK", MenuKit.Tile.Look.ROW)
-	done.name = "ControlsDone"
-	done.position = Vector2(904, 548)
-	done.size = Vector2(160, 44)
-	done.label_pixels = 22
-	done.set_retro(_retro)
-	done.pressed.connect(hide_pause)
-	_overlay.add_child(done)
-	done.grab_focus()
+		var top := 70.0 + row * 44.0
+		if row % 2 == 0:
+			# Faint bands on alternate rows guide the eye across the columns.
+			var band := Panel.new()
+			band.position = at + Vector2(20, top)
+			band.size = Vector2(908, 44)
+			band.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var shade := StyleBoxFlat.new()
+			shade.bg_color = Color(1.0, 1.0, 1.0, 0.07)
+			shade.set_corner_radius_all(10)
+			shade.anti_aliasing = true
+			_install_style(band, "panel", shade)
+			_overlay.add_child(band)
+		_sheet_text(CONTROL_ROWS[row][0], Rect2(at + Vector2(columns[0][0], top), Vector2(columns[0][1], 44)), 20)
+		for column in range(1, columns.size()):
+			var keys := MenuKit.Keys.new()
+			keys.binding = CONTROL_ROWS[row][column]
+			keys.pad = column == 3
+			keys.pixels = 18
+			keys.set_retro(_retro)
+			keys.position = at + Vector2(columns[column][0], top + 2)
+			keys.size = Vector2(columns[column][1], 40)
+			_overlay.add_child(keys)
+	_sheet_text("M toggles music. Arrow keys also drive in Solo and LAN.", Rect2(at + Vector2(36, 396), Vector2(876, 36)),
+		18, DIALOG_NOTE, 700)
+	# The sheet holds nothing to choose, so an invisible button over it takes focus and lets OK close it.
+	var close := Button.new()
+	close.name = "ControlsSheet"
+	for state in ["normal", "hover", "pressed", "disabled", "focus", "hover_pressed"]:
+		close.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+	close.set_meta("kit_cursor", false)
+	close.set_meta(MenuKit.BACK_SOUND, true)
+	close.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	close.focus_mode = Control.FOCUS_ALL
+	close.position = sheet.position
+	close.size = sheet.size
+	close.pressed.connect(hide_pause)
+	_overlay.add_child(close)
+	close.grab_focus()
 
 
 func _join_dialog() -> void:
-	_modal("JOIN LAN RACE", hide_pause)
-	_text(_overlay, "HOST IP ADDRESS", Rect2(419, 265, 442, 24), 15, GOLD, _label_font)
+	var sheet := Rect2(380, 232, 520, 256)
+	var at := sheet.position
+	_modal("Join LAN Race", hide_pause, sheet)
+	_sheet_text("Host IP Address", Rect2(at + Vector2(40, 28), Vector2(440, 26)), 18)
 	var address := LineEdit.new()
-	address.position = Vector2(419, 295)
-	address.size = Vector2(442, 47)
+	address.name = "HostAddress"
+	address.position = at + Vector2(40, 60)
+	address.size = Vector2(440, 52)
 	address.text = _address
 	address.placeholder_text = "For example, 192.168.1.20"
-	address.add_theme_font_override("font", _body_font)
-	address.add_theme_font_size_override("font_size", 21)
-	_install_style(address, "normal", _style(INK, FRAME))
-	var focus := _style(Color.TRANSPARENT, GOLD)
-	focus.set_border_width_all(2)
-	_install_style(address, "focus", focus)
+	address.add_theme_font_override("font", MenuKit.Pen.font(800))
+	address.add_theme_font_size_override("font_size", 22)
+	address.add_theme_color_override("font_color", MenuKit.INK)
+	address.add_theme_color_override("caret_color", MenuKit.INK)
+	address.add_theme_color_override("font_placeholder_color", Color(MenuKit.INK, 0.45))
+	address.add_theme_color_override("selection_color", Color(MenuKit.YELLOW, 0.6))
+	var field := StyleBoxFlat.new()
+	field.bg_color = Color(1.0, 1.0, 1.0, 0.94)
+	field.set_corner_radius_all(16)
+	field.corner_detail = 8
+	field.anti_aliasing = true
+	field.content_margin_left = 18.0
+	field.content_margin_right = 18.0
+	field.content_margin_top = 6.0
+	field.content_margin_bottom = 6.0
+	_install_style(address, "normal", field)
+	var ring := StyleBoxFlat.new()
+	ring.draw_center = false
+	ring.border_color = MenuKit.YELLOW
+	ring.set_border_width_all(3)
+	ring.set_corner_radius_all(16)
+	ring.corner_detail = 8
+	ring.anti_aliasing = true
+	ring.set_expand_margin_all(3.0)
+	_install_style(address, "focus", ring)
 	_overlay.add_child(address)
-	var join := _button(_overlay, "JOIN RACE   →", Rect2(419, 373, 268, 52), _join.bind(address), true)
-	join.disabled = address.text.strip_edges().is_empty()
-	address.text_changed.connect(func(value: String): join.disabled = value.strip_edges().is_empty())
-	address.text_submitted.connect(func(_value: String): _join(address))
-	_button(_overlay, "BACK", Rect2(700, 373, 161, 52), hide_pause)
-	_text(_overlay, "Connect both computers to the same local network.", Rect2(419, 472, 442, 34), 15, MUTED)
+	var join := _dialog_tile("JoinRace", "Join Race", Rect2(at + Vector2(40, 128), Vector2(440, 52)), _join.bind(address))
+	var refresh := func(value: String) -> void:
+		join.disabled = value.strip_edges().is_empty()
+		join.focus_mode = Control.FOCUS_NONE if join.disabled else Control.FOCUS_ALL
+		join.queue_redraw()
+	refresh.call(address.text)
+	address.text_changed.connect(refresh)
+	address.text_submitted.connect(func(_value: String) -> void: _join(address))
+	address.focus_neighbor_top = address.get_path_to(join)
+	address.focus_neighbor_bottom = address.get_path_to(join)
+	join.focus_neighbor_top = join.get_path_to(address)
+	join.focus_neighbor_bottom = join.get_path_to(address)
+	_sheet_text("Connect both computers to the same local network.", Rect2(at + Vector2(40, 196), Vector2(440, 32)), 16,
+		DIALOG_NOTE, 700)
 	address.grab_focus()
 	address.caret_column = address.text.length()
 
@@ -1817,11 +1842,15 @@ func _join(address: LineEdit) -> void:
 
 
 func show_network_status(message: String, failed := false) -> void:
-	_modal("CONNECTION ERROR" if failed else "LAN MULTIPLAYER", _cancel_network)
-	var detail := _text(_overlay, message, Rect2(419, 273, 442, 130), 22)
+	var sheet := Rect2(380, 234, 520, 252)
+	var at := sheet.position
+	_modal("Connection Error" if failed else "LAN Multiplayer", _cancel_network, sheet)
+	var detail := _sheet_text(message, Rect2(at + Vector2(40, 28), Vector2(440, 120)), 22)
 	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	var cancel := _button(_overlay, "BACK" if failed else "CANCEL", Rect2(419, 449, 442, 52), _cancel_network)
-	cancel.grab_focus()
+	detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var close := _dialog_tile("NetworkOk" if failed else "NetworkCancel", "OK" if failed else "Cancel",
+		Rect2(at + Vector2(130, 172), Vector2(260, 52)), _cancel_network, 22, true)
+	close.grab_focus()
 
 
 func show_network_error(message: String) -> void:
@@ -2325,12 +2354,19 @@ func _input(event: InputEvent) -> void:
 		_menu_back()
 
 
-## Opens a dialog over the current page. An unframed modal is a full page of its own: it covers the
-## page with the menu backdrop and draws its own panels.
-func _modal(title: String, cancel := Callable(), bounds := Rect2(384, 156, 512, 408), framed := true) -> void:
+## Opens a dialog over the current page. A framed dialog is a glass sheet at bounds, in 1280x720
+## units, over a dark scrim, and its title shows in the guide bar. view is the part of the screen the
+## sheet centres in, as fractions of the visible area, so a split-screen pause stays in its player's
+## half. An unframed modal is a full page of its own: it covers the page with the menu backdrop and
+## draws its own panels.
+func _modal(title: String, cancel := Callable(), bounds := Rect2(384, 156, 512, 408), framed := true,
+		view := Rect2(0.0, 0.0, 1.0, 1.0)) -> void:
+	# A dialog that replaces another, such as the pause coming back from Graphics, shows at once.
+	var replacing := is_instance_valid(_overlay) or is_instance_valid(_overlay_ghost)
 	hide_pause(false)
+	_free_overlay_ghost()
 	_cancel_dialog = cancel
-	_overlay_title = ""
+	_overlay_title = title
 	_previous_focus = get_viewport().gui_get_focus_owner()
 	_content.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
 	_content.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_DISABLED
@@ -2338,48 +2374,98 @@ func _modal(title: String, cancel := Callable(), bounds := Rect2(384, 156, 512, 
 	_overlay.size = SIZE
 	_overlay.set_meta("kit_cursor", true)
 	_modal_bounds = bounds
+	_modal_framed = framed
+	_modal_view = view
 	_screen.add_child(_overlay)
 	if is_instance_valid(_menu_bar):
 		# Clicks are picked in tree order, not by z_index. The dialog goes above the page and the guide bar
 		# moves above the dialog, so the bar's Back and OK plates stay clickable over the dialog's shade.
 		_screen.move_child(_menu_bar, -1)
-	if not framed:
+	if not framed or _page == "menu":
+		# Menu dialogs hide the page under the menu backdrop; a race or its results show through the scrim.
 		var page := MenuKit.Backdrop.new()
 		page.name = "Shade"
 		page.use_retro(_retro_backdrop if _retro else null)
+		page.set_purple(_menu_page == "course", false)
 		page.mouse_filter = Control.MOUSE_FILTER_STOP
 		_overlay.add_child(page)
+	if not framed:
 		_resize()
 		return
-	var shade := _rect(_overlay, _backdrop, Color("#0a1913b8"))
-	shade.name = "Shade"
-	shade.mouse_filter = Control.MOUSE_FILTER_STOP
+	var scrim := ColorRect.new()
+	scrim.name = "Scrim"
+	scrim.color = Color(0.0, 0.0, 0.0, 0.45)
+	scrim.mouse_filter = Control.MOUSE_FILTER_STOP
+	_overlay.add_child(scrim)
+	var sheet := Panel.new()
+	sheet.name = "Sheet"
+	sheet.position = bounds.position
+	sheet.size = bounds.size
+	sheet.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_install_style(sheet, "panel", MenuKit.Styles.glass())
+	_overlay.add_child(sheet)
 	_resize()
-	var frame := _box(_overlay, bounds, PANEL, Color("#a7b89c"))
-	var frame_style := _flat_style(frame, "panel")
-	frame_style.set_corner_radius_all(20)
-	frame_style.set_border_width_all(3)
-	frame_style.shadow_color = Color("#091510cc")
-	frame_style.shadow_size = 5
-	frame_style.shadow_offset = Vector2(0, 7)
-	_track_band(_overlay, Rect2(bounds.position + Vector2(19, 9), Vector2(118, 12)))
-	if not title.is_empty():
-		_text(_overlay, title, Rect2(bounds.position + Vector2(35, 22), Vector2(bounds.size.x - 70, 66)),
-			42, GOLD, _heading_font)
+	if not replacing:
+		_overlay.modulate.a = 0.0
+		_overlay.create_tween().set_pause_mode(Tween.TWEEN_PAUSE_PROCESS).tween_property(_overlay, "modulate:a", 1.0,
+			DIALOG_FADE_IN).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
+
+## A row tile on the open dialog's sheet. Tiles that close or leave a screen pass back, so they play
+## the back sound.
+func _dialog_tile(id: String, caption: String, bounds: Rect2, action: Callable, pixels := 22,
+		back := false) -> MenuKit.Tile:
+	var tile := MenuKit.Tile.new().setup(caption, MenuKit.Tile.Look.ROW)
+	tile.name = id
+	tile.position = bounds.position
+	tile.size = bounds.size
+	tile.label_pixels = pixels
+	tile.set_retro(_retro)
+	if back:
+		tile.set_meta(MenuKit.BACK_SOUND, true)
+	tile.pressed.connect(action)
+	_overlay.add_child(tile)
+	return tile
+
+
+## White text on the open dialog's sheet, outlined in ink so it reads over any glass.
+func _sheet_text(value: String, bounds: Rect2, pixels: int, color := Color.WHITE, weight := 800) -> Label:
+	var label := _text(_overlay, value, bounds, pixels, color, MenuKit.Pen.font(weight))
+	label.add_theme_color_override("font_outline_color", MenuKit.INK)
+	label.add_theme_constant_override("outline_size", 6)
+	return label
 
 
 func show_pause(focus_name := "") -> void:
 	if _page != "race" or is_instance_valid(_overlay):
 		return
 	var online := _local_index >= 0
-	_modal("ONLINE RACE" if online else "RACE PAUSED", _resume)
-	var resume := _button(_overlay, "RESUME RACE", Rect2(419, 245, 442, 49), _resume, true)
+	var split := _race_players > 1
+	var width := 360.0 if split else 400.0
+	var row := 44.0 if split else 52.0
+	var gap := 8.0 if split else 12.0
+	var pad := 20.0 if split else 28.0
+	var pixels := 21 if split else 24
+	var entries := [["PauseContinue", "Continue", _resume]]
 	if not online:
-		_button(_overlay, "RESTART RACE", Rect2(419, 303, 442, 49), _restart)
-	_button(_overlay, "GRAPHICS", Rect2(419, 303 if online else 361, 442, 49), _show_graphics.bind(true)).name = "PauseGraphics"
-	_button(_overlay, "HANDLING", Rect2(419, 361 if online else 419, 442, 49), _show_handling.bind(true)).name = "PauseHandling"
-	_button(_overlay, "LEAVE RACE" if online else "MAIN MENU", Rect2(419, 419 if online else 477, 442, 49), _menu)
-	var focus_target := _overlay.get_node_or_null(focus_name) as Control if not focus_name.is_empty() else resume
+		entries.append(["PauseRestart", "Restart", _restart])
+	entries.append(["PauseGraphics", "Graphics", _show_graphics.bind(true)])
+	entries.append(["PauseHandling", "Handling", _show_handling.bind(true)])
+	entries.append(["PauseQuit", "Leave Race" if online else "Quit", _menu])
+	var height := pad * 2.0 + entries.size() * row + (entries.size() - 1) * gap
+	var sheet := Rect2(((SIZE - Vector2(width, height)) * 0.5).round(), Vector2(width, height))
+	# Split screen pauses in Player 1's view at the top and leaves Player 2's view of the race clear.
+	var view := Rect2(0.0, 0.0, 1.0, 1.0 / _race_players) if split else Rect2(0.0, 0.0, 1.0, 1.0)
+	_modal("Online Race" if online else "Paused", _resume, sheet, true, view)
+	var rows := []
+	for index in entries.size():
+		var entry: Array = entries[index]
+		var bounds := Rect2(sheet.position + Vector2(pad, pad + index * (row + gap)), Vector2(width - pad * 2.0, row))
+		rows.append([_dialog_tile(entry[0], entry[1], bounds, entry[2], pixels, entry[0] == "PauseQuit")])
+	_link_tiles(rows)
+	var focus_target := _overlay.get_node_or_null(focus_name) as Control if not focus_name.is_empty() else null
+	if not _can_focus(focus_target):
+		focus_target = rows[0][0]
 	focus_target.grab_focus()
 
 
@@ -2392,27 +2478,31 @@ func set_handling(value: Vector3) -> void:
 
 func _show_handling(from_pause: bool) -> void:
 	_handling_returns_to_pause = from_pause
-	_modal("HANDLING", _close_handling, Rect2(310, 146, 660, 428))
+	var sheet := Rect2(280, 174, 720, 372)
+	_modal("Handling", _close_handling, sheet)
 	_handling_readouts.clear()
 	var labels := ["Steering speed", "Drift turn speed", "Drift speed retention"]
-	var descriptions := ["How quickly the kart turns under normal steering",
-		"How quickly the drift arc tightens or widens", "How much speed you carry through a slide"]
-	var first: Button
+	var descriptions := ["How quickly the kart turns when you steer", "How quickly a drift tightens or widens",
+		"How much speed you keep through a drift"]
+	var at := sheet.position
+	var rows := []
 	for i in labels.size():
-		var y := 236 + i * 73
-		_text(_overlay, labels[i], Rect2(344, y, 330, 27), 21, PAPER)
-		_text(_overlay, descriptions[i], Rect2(344, y + 25, 345, 21), 14, MUTED)
-		var decrease := _button(_overlay, "−", Rect2(703, y + 4, 50, 39), _adjust_handling.bind(i, -0.1))
-		if i == 0:
-			first = decrease
-		var readout := _text(_overlay, "", Rect2(757, y + 4, 97, 39), 22, GOLD, _label_font)
+		var y := 32.0 + i * 84.0
+		_sheet_text(labels[i], Rect2(at + Vector2(36, y), Vector2(396, 28)), 21)
+		_sheet_text(descriptions[i], Rect2(at + Vector2(36, y + 30), Vector2(396, 22)), 16, DIALOG_NOTE, 700)
+		var decrease := _dialog_tile("Decrease%d" % i, "−", Rect2(at + Vector2(440, y + 4), Vector2(64, 48)),
+			_adjust_handling.bind(i, -0.1), 28)
+		var readout := _sheet_text("", Rect2(at + Vector2(512, y + 4), Vector2(100, 48)), 24, MenuKit.YELLOW, 900)
 		readout.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		_handling_readouts.append(readout)
-		_button(_overlay, "+", Rect2(858, y + 4, 50, 39), _adjust_handling.bind(i, 0.1))
-	_button(_overlay, "DEFAULTS", Rect2(344, 509, 155, 40), handling_requested.emit.bind(Vector3.ONE))
-	_button(_overlay, "BACK", Rect2(768, 509, 140, 40), _close_handling)
+		var increase := _dialog_tile("Increase%d" % i, "+", Rect2(at + Vector2(620, y + 4), Vector2(64, 48)),
+			_adjust_handling.bind(i, 0.1), 28)
+		rows.append([decrease, increase])
+	rows.append([_dialog_tile("HandlingDefaults", "Defaults", Rect2(at + Vector2(36, 292), Vector2(240, 48)),
+		handling_requested.emit.bind(Vector3.ONE))])
+	_link_tiles(rows)
 	set_handling(_handling)
-	first.grab_focus()
+	(rows[0][0] as Control).grab_focus()
 
 
 func _adjust_handling(axis: int, amount: float) -> void:
@@ -2443,54 +2533,68 @@ func set_graphics_quality(value: int, features: Dictionary, supported: Dictionar
 func _show_graphics(from_pause: bool, focus_key := "") -> void:
 	_graphics_returns_to_pause = from_pause
 	var pixelated := _graphics_quality == GraphicsQuality.KYLE
-	var top := 184 if pixelated else 72
-	_modal("GRAPHICS", _close_graphics, Rect2(202, top, 876, 352 if pixelated else 576))
-	var x := 237
-	var widths := [130, 103, 76, 78, 228, 151]
+	var extent := Vector2(948, 256 if pixelated else 564)
+	var sheet := Rect2(((SIZE - extent) * 0.5).round(), extent)
+	var at := sheet.position
+	_modal("Graphics", _close_graphics, sheet)
+	# The presets fill two rows of three; the selected one carries a check.
+	var presets := []
+	var focus_target: Control
 	for quality: int in [GraphicsQuality.KYLE, GraphicsQuality.PERFORMANCE, GraphicsQuality.BALANCED,
 			GraphicsQuality.HIGH, GraphicsQuality.ULTRA, GraphicsQuality.RETRO]:
+		var index := presets.size()
 		var selected := quality == _graphics_quality
-		var caption: String = GRAPHICS_NAMES[quality]
-		var width: int = widths[quality]
-		var row := _button(_overlay, caption, Rect2(x, top + 89, width, 40), _choose_graphics.bind(quality), selected)
-		x += width + 8
-		row.tooltip_text = GRAPHICS_DESCRIPTIONS[quality]
-		if selected and _graphics_custom:
-			row.tooltip_text += " Custom settings are active. Select again to reset."
-		if selected and focus_key.is_empty():
-			row.grab_focus()
+		var preset := _dialog_tile("Graphics%d" % quality, GRAPHICS_NAMES[quality],
+			Rect2(at + Vector2(30 + index % 3 * 300, 30 + index / 3 * 56), Vector2(288, 44)),
+			_choose_graphics.bind(quality), 20)
+		preset.marked = selected
+		preset.tooltip_text = GRAPHICS_DESCRIPTIONS[quality]
+		if selected:
+			if _graphics_custom:
+				preset.tooltip_text += " Custom settings are active. Select again to reset."
+			focus_target = preset
+		presets.append(preset)
+	var rows := [presets.slice(0, 3), presets.slice(3)]
 	if pixelated:
-		_box(_overlay, Rect2(237, 333, 806, 113), GLASS)
-		_text(_overlay, GRAPHICS_DESCRIPTIONS[GraphicsQuality.KYLE], Rect2(255, 347, 770, 40), 24, PAPER, _heading_font)
-		_text(_overlay, "Simplified lighting and skies reduce the load on integrated graphics.",
-			Rect2(255, 391, 770, 35), 17, MUTED)
-		_button(_overlay, "Back", Rect2(873, 466, 170, 40), _close_graphics)
-		return
-	for index in GRAPHICS_FEATURES.size():
-		var feature: Array = GRAPHICS_FEATURES[index]
-		var key: String = feature[0]
-		var supported: bool = _graphics_supported.get(key, false)
-		var enabled: bool = _graphics_features.get(key, false)
-		var state := ("ON" if enabled else "OFF") if supported else "UNAVAILABLE"
-		var column := index / 9
-		var row := _button(_overlay, "%s  ·  %s" % [feature[1], state],
-			Rect2(237 + column * 409, 216 + (index % 9) * 39, 397, 35),
-			_choose_graphics_feature.bind(key, not enabled), supported and enabled)
-		row.add_theme_font_size_override("font_size", 16)
-		row.tooltip_text = feature[2] if supported else "%s. Requires a supported renderer." % feature[2]
-		row.disabled = not supported
-		if focus_key == key and supported:
-			row.grab_focus()
-	var details: String = GRAPHICS_DESCRIPTIONS[_graphics_quality]
-	if _retro:
-		if _graphics_supported.get("ray_traced_contacts", false):
-			details = "Pixel art and chiptunes with Vulkan ray-traced kart shadows."
-		elif not _graphics_supported.get("global_illumination", false):
-			details = "Pixel art and chiptunes. Forward+ adds ray-marched lighting."
-	if _graphics_custom:
-		details = "Custom settings · Select the preset again to restore its defaults."
-	_text(_overlay, details, Rect2(237, 582, 620, 40), 16, MUTED)
-	_button(_overlay, "BACK", Rect2(873, 582, 170, 40), _close_graphics)
+		_sheet_text(GRAPHICS_DESCRIPTIONS[GraphicsQuality.KYLE], Rect2(at + Vector2(30, 154), Vector2(888, 34)), 24)
+		_sheet_text("Simplified lighting and skies reduce the load on integrated graphics.",
+			Rect2(at + Vector2(30, 196), Vector2(888, 28)), 18, DIALOG_NOTE, 700)
+	else:
+		# The features fill two columns of nine, each showing On, Off or Unavailable.
+		var toggles := []
+		for index in GRAPHICS_FEATURES.size():
+			var feature: Array = GRAPHICS_FEATURES[index]
+			var key: String = feature[0]
+			var supported: bool = _graphics_supported.get(key, false)
+			var enabled: bool = _graphics_features.get(key, false)
+			var toggle := _dialog_tile("Feature_" + key, feature[1],
+				Rect2(at + Vector2(30 + index / 9 * 450, 150 + index % 9 * 38), Vector2(438, 34)),
+				_choose_graphics_feature.bind(key, not enabled), 18)
+			toggle.detail = ("On" if enabled else "Off") if supported else "Unavailable"
+			toggle.detail_color = (Color("#127a2c") if enabled else Color("#4b5563")) if supported else MenuKit.INK
+			toggle.disabled = not supported
+			toggle.tooltip_text = feature[2] if supported else "%s. Not available on this computer." % feature[2]
+			if focus_key == key and supported:
+				focus_target = toggle
+			toggles.append(toggle)
+		for index in 9:
+			var row := [toggles[index]]
+			if index + 9 < toggles.size():
+				row.append(toggles[index + 9])
+			rows.append(row)
+		var details: String = GRAPHICS_DESCRIPTIONS[_graphics_quality]
+		if _retro:
+			if _graphics_supported.get("ray_traced_contacts", false):
+				details = "Pixel art and chiptune music, with sharp contact shadows under the karts."
+			elif not _graphics_supported.get("global_illumination", false):
+				details = "Pixel art and chiptune music. Bounced light is not available on this computer."
+		if _graphics_custom:
+			details = "Custom settings · Select the preset again to restore its defaults."
+		_sheet_text(details, Rect2(at + Vector2(30, 500), Vector2(888, 36)), 18, DIALOG_NOTE, 700)
+	_link_tiles(rows)
+	if not _can_focus(focus_target):
+		focus_target = presets[0]
+	focus_target.grab_focus()
 
 
 func _choose_graphics(value: int) -> void:
@@ -2509,19 +2613,43 @@ func _close_graphics() -> void:
 		show_pause("PauseGraphics")
 
 
+## Closes the open dialog and gives the page below its input back. A glass sheet fades out over it.
 func hide_pause(refresh_layout := true) -> void:
 	_cancel_dialog = Callable()
-	if is_instance_valid(_overlay):
-		_overlay.hide()
-		_overlay.queue_free()
-		_overlay = null
-		_content.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
-		_content.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_INHERITED
-		if is_instance_valid(_previous_focus):
-			_previous_focus.grab_focus()
-		_previous_focus = null
-		if refresh_layout:
-			_resize()
+	if not is_instance_valid(_overlay):
+		return
+	var closing := _overlay
+	_overlay = null
+	var focused := get_viewport().gui_get_focus_owner()
+	if focused and closing.is_ancestor_of(focused):
+		focused.release_focus()
+	if refresh_layout and _modal_framed:
+		_free_overlay_ghost()
+		_overlay_ghost = closing
+		closing.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
+		closing.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_DISABLED
+		var fade := closing.create_tween().set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+		fade.tween_property(closing, "modulate:a", 0.0, DIALOG_FADE_OUT).set_trans(Tween.TRANS_CUBIC) \
+			.set_ease(Tween.EASE_IN)
+		fade.tween_callback(closing.queue_free)
+	else:
+		closing.hide()
+		closing.queue_free()
+	_content.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
+	_content.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_INHERITED
+	if is_instance_valid(_previous_focus):
+		_previous_focus.grab_focus()
+	_previous_focus = null
+	if refresh_layout:
+		_resize()
+
+
+## Frees a closed dialog that is still fading out.
+func _free_overlay_ghost() -> void:
+	if is_instance_valid(_overlay_ghost):
+		_overlay_ghost.hide()
+		_overlay_ghost.queue_free()
+	_overlay_ghost = null
 
 
 func _resume() -> void:

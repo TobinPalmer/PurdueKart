@@ -299,7 +299,9 @@ func _exit_tree() -> void:
 
 func _on_interface_node_added(node: Node) -> void:
 	if node is Button and node.get_viewport() == get_viewport():
-		var back: bool = node.text.to_upper() in ["BACK", "CANCEL", "MAIN MENU", "RETURN TO LOBBY"]
+		# Buttons that close or leave a screen carry MenuKit.BACK_SOUND; the labels cover older buttons.
+		var back: bool = node.get_meta(&"menu_back", node.text.to_upper() in ["BACK", "CANCEL", "MAIN MENU",
+			"RETURN TO LOBBY"])
 		node.pressed.connect(_on_menu_pressed.bind(back))
 
 
