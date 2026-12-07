@@ -2161,16 +2161,6 @@ func show_battle_stats(player: int, mode: int, points: int, shields: int, remain
 	clock.warning = seconds <= 10
 
 
-static func _ordinal(place: int) -> String:
-	var suffix := "TH"
-	if place % 100 < 11 or place % 100 > 13:
-		match place % 10:
-			1: suffix = "ST"
-			2: suffix = "ND"
-			3: suffix = "RD"
-	return "%d%s" % [place, suffix]
-
-
 ## Race time as m:ss.mmm, the one format the HUD and results share.
 static func format_race_time(seconds: float) -> String:
 	var millis := roundi(maxf(seconds, 0.0) * 1000.0)
