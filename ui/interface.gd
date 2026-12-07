@@ -149,12 +149,15 @@ class RaceEffects extends Control:
 	const SOOT_SHADER := preload("res://ui/soot_cloud.gdshader")
 	const SOOT_IMPACT_TIME := 0.15
 	const SOOT_FADE_TIME := 0.62
+	## Seconds a lightning strike whites out the view.
+	const FLASH_TIME := 0.12
 	var boost := 0.0
 	var obscured := 0.0
 	var _strength := 0.0
 	var _clock := 0.0
 	var _burst := -1.0
 	var _lap_flash := 0.0
+	var _flash := 0.0
 	var _soot: ColorRect
 	var _soot_material: ShaderMaterial
 	var _soot_coverage := 0.0
@@ -167,6 +170,11 @@ class RaceEffects extends Control:
 	func announce_final_lap() -> void:
 		_lap_flash = 1.0
 		set_process(true)
+
+	func flash() -> void:
+		_flash = FLASH_TIME
+		set_process(true)
+		queue_redraw()
 
 	func show_boost(value: float) -> void:
 		boost = value
@@ -195,6 +203,7 @@ class RaceEffects extends Control:
 	func _process(delta: float) -> void:
 		_clock += delta
 		_lap_flash = move_toward(_lap_flash, 0.0, delta / 0.9)
+		_flash = maxf(_flash - delta, 0.0)
 		_strength = move_toward(_strength, clampf(boost * 6.0, 0.0, 1.0), delta * 6.0)
 		if _burst >= 0.0:
 			_burst += delta
@@ -209,11 +218,14 @@ class RaceEffects extends Control:
 			_soot_material.set_shader_parameter("opacity", _soot_opacity)
 			_soot.visible = _soot_coverage > 0.0 and _soot_opacity > 0.0
 		queue_redraw()
-		set_process(_strength > 0.0 or _burst >= 0.0 or _lap_flash > 0.0 or _soot_opacity != soot_target
-			or (obscured > 0.0 and _soot_coverage < 1.0))
+		set_process(_strength > 0.0 or _burst >= 0.0 or _lap_flash > 0.0 or _flash > 0.0
+			or _soot_opacity != soot_target or (obscured > 0.0 and _soot_coverage < 1.0))
 
 	func _draw() -> void:
 		var center := size * Vector2(0.5, 0.45)
+		if _flash > 0.0:
+			# Full white for the first third, then a quick fall-off.
+			draw_rect(Rect2(Vector2.ZERO, size), Color(1.0, 1.0, 0.97, 0.82 * minf(1.0, _flash / (FLASH_TIME * 0.67))))
 		if _lap_flash > 0.0:
 			var travel := smoothstep(0.0, 1.0, 1.0 - _lap_flash)
 			var fade := sin(PI * pow(_lap_flash, 0.62))
@@ -1366,7 +1378,7 @@ func _build_hud(player: int, players: int, viewport: Rect2, effects: RaceEffects
 		"item": item, "reserve": reserve, "strip": strip, "lap": strip, "coins": strip,
 		"place": place, "time": clock, "trial_split": clock, "banner": banner,
 		"lane_panel": lane, "lane_label": lane, "shell_alert": shell_alert, "minimap": minimap,
-		"effects": effects, "tint": tint, "finished": false, "spectating": false, "revealed": false,
+		"effects": effects, "tint": tint, "finished": false, "spectating": false, "revealed": false, "banner_value": "",
 		"split": split, "time_trial": time_trial, "battle_mode": battle_mode, "clock_bounds": clock_bounds,
 		"item_bounds": Rect2(reserve_bounds.position, item_bounds.end - reserve_bounds.position),
 	}
@@ -1525,8 +1537,10 @@ func show_boost_lane(player: int, cue: Vector2i) -> void:
 		_hud[player].lane_panel.set_cue(cue.x, cue.y)
 
 
-func show_flight(_player: int, _gliding: bool) -> void:
-	pass
+## A lightning strike on this player's kart whites out their view for a moment.
+func flash_lightning(player: int) -> void:
+	if player >= 0 and player < _hud.size():
+		(_hud[player].effects as RaceEffects).flash()
 
 
 func show_battle_stats(player: int, mode: int, points: int, shields: int, remaining: float, rank: int) -> void:
@@ -1627,8 +1641,12 @@ func notice(screen_index: int, value: String) -> void:
 
 
 ## Announce to every view: the countdown digits, GO!, the host pause, or "" to clear.
+## Repeats are ignored, since a LAN guest restates the banner with every host snapshot.
 func banner(value: String) -> void:
 	for screen in _hud.size():
+		if _hud[screen].banner_value == value:
+			continue
+		_hud[screen].banner_value = value
 		match value:
 			"":
 				announce(screen, Announcement.NONE)
@@ -1892,10 +1910,6 @@ func show_trial_results(lines: Array) -> void:
 func show_battle_results(lines: Array, title: String) -> void:
 	_show_results(lines, title.to_upper(), BattleArena.TITLE.to_upper(), "PLAY AGAIN")
 
-func set_grand_prix_round(_round_number: int, _round_count: int) -> void:
-	pass
-
-
 func show_grand_prix_clock(player: int, remaining: int) -> void:
 	if player < 0 or player >= _hud.size():
 		return
@@ -1914,11 +1928,17 @@ func show_grand_prix_spectator(screen: int, driver_name: String, finish_time: fl
 	var fields := _hud[screen]
 	if not fields.has("spectator"):
 		if not fields.finished:
-			notice(screen, "FINISHED")
+			# The finish never showed here (a late LAN snapshot), so go straight to following the race.
+			fields.finished = true
+			fields.lane_panel.set_cue(-1, 0)
+			fields.effects.show_boost(0.0)
+			for widget: RaceHud.HudWidget in [fields.item, fields.reserve]:
+				widget.fade = 0.0
 		notice(screen, "")
 		fields.effects.show_obscured(0.0)
 		fields.spectator = _build_grand_prix_spectator(screen, fields.item_bounds.position, fields.tint)
-		_end_finish_flourish(fields, 2.4)
+		# The finish has already played out on track by the time the camera moves on.
+		_end_finish_flourish(fields, 0.0)
 	var view: Dictionary = fields.spectator
 	view.driver.text = driver_name
 	view.finish.text = "YOUR FINISH  ·  %.2f s" % finish_time

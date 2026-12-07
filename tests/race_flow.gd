@@ -3,6 +3,7 @@ extends SceneTree
 const InteriorRoutes := preload("res://map/interiors/interior_routes.gd")
 const Campus := preload("res://map/campus.gd")
 const CourseRoute := preload("res://map/course_route.gd")
+const RaceHud := preload("res://ui/race_hud.gd")
 
 var game
 var failures := 0
@@ -121,14 +122,9 @@ func check_split_keyboard():
 	game._physics_process(1.0 / 60.0)
 	check(first.drifting and not second.drifting, "Steer and Drift affect only the first kart")
 	game.refresh_hud()
-	check(game.ui._hud[0].pace_label.text == "DRIFT" and game.ui._hud[1].pace_label.text.is_empty(),
-		"Only the drifting driver sees their charge")
-	first.drift_charge = first.MIN_DRIFT_CHARGE
-	game.refresh_hud()
-	check(game.ui._hud[0].pace_label.text == "BOOST READY", "HUD shows the first boost threshold")
+	check(game.ui._hud[0].effects.boost == 0.0 and game.ui._hud[1].effects.boost == 0.0,
+		"A drift still charging draws no boost lines in either view")
 	first.drift_charge = first.FULL_DRIFT_CHARGE
-	game.refresh_hud()
-	check(game.ui._hud[0].pace_label.text == "FULL CHARGE", "HUD shows the full boost threshold")
 	key(KEY_SPACE, false)
 	key(KEY_D, false)
 	key(KEY_W, false)
@@ -137,21 +133,20 @@ func check_split_keyboard():
 	second.item_name = "Turbo"
 	second.reserve_item_name = "Bank Trio"
 	game.refresh_hud()
-	var second_item: Dictionary = game.ui._hud[1].item
-	var second_reserve: Dictionary = game.ui._hud[1].reserve
-	var reserve_texture: Texture2D = second_reserve.icon.texture
-	check(game.ui._hud[0].reserve.icon.texture == null and second_reserve.panel.tooltip_text.begins_with("Triple Green Shells")
-		and reserve_texture != null and second_reserve.badge.visible and second_reserve.count.text == "×3",
+	var second_item: RaceHud.ItemRing = game.ui._hud[1].item
+	var second_reserve: RaceHud.ItemRing = game.ui._hud[1].reserve
+	var reserve_texture: Texture2D = second_reserve.texture
+	check(game.ui._hud[0].reserve.texture == null and second_reserve.tooltip_text.begins_with("Triple Green Shells")
+		and reserve_texture != null and second_reserve.charges == 3,
 		"Split-screen shows the reserve icon and charges only for the driver holding it")
 	key(KEY_ENTER, true)
 	game._physics_process(1.0 / 60.0)
 	game.refresh_hud()
-	check(first.drift_charge == 0.0 and game.ui._hud[0].pace_label.text == "BOOST",
-		"Releasing a charged drift switches the HUD to boost")
+	check(first.drift_charge == 0.0 and first.boost_time > 0.0 and game.ui._hud[0].effects.boost > 0.0,
+		"Releasing a charged drift boosts the first kart and draws its boost lines")
 	check(second.boost_time > 0.0 and second.item_name == "Bank Trio" and first.item_name == "Turbo"
-		and second_item.panel.tooltip_text.begins_with("Triple Green Shells") and second_item.icon.texture == reserve_texture
-		and second_item.badge.visible and second_item.count.text == "×3"
-		and second_reserve.icon.texture == null and not second_reserve.badge.visible,
+		and second_item.tooltip_text.begins_with("Triple Green Shells") and second_item.texture == reserve_texture
+		and second_item.charges == 3 and second_reserve.texture == null and second_reserve.item.is_empty(),
 		"Enter uses only the second player's item and moves the reserve icon and charges forward")
 	key(KEY_ENTER, false)
 	game._physics_process(1.0 / 60.0)
@@ -209,9 +204,9 @@ func check_brake_drift_controls() -> void:
 	game.start_race(0, 1)
 	var pads: Array[int] = [9]
 	game._assign_pads(pads)
-	check(game.ui._hud[0].item.caption.text == "X", "Assigning a controller shows its item button")
+	check(game.ui._hud[0].item.control == "X", "Assigning a controller shows its item button")
 	key(KEY_UP, true)
-	check(game.ui._hud[0].item.caption.text == "U", "Solo arrow keys restore the keyboard item prompt")
+	check(game.ui._hud[0].item.control == "U", "Solo arrow keys restore the keyboard item prompt")
 	key(KEY_RIGHT, true)
 	var grip: Array = game.controls(0)
 	check(grip[0] == 1.0 and grip[1] == -1.0 and not grip[2],
@@ -231,9 +226,9 @@ func check_brake_drift_controls() -> void:
 	rear.device = pads[0]
 	rear.pressed = true
 	game._track_driver_input(rear)
-	check(game.ui._hud[0].item.caption.text == "X", "Controller rear view restores the controller item prompt")
+	check(game.ui._hud[0].item.control == "X", "Controller rear view restores the controller item prompt")
 	key(KEY_C, true)
-	check(game.ui._hud[0].item.caption.text == "U", "Keyboard rear view restores the keyboard item prompt")
+	check(game.ui._hud[0].item.control == "U", "Keyboard rear view restores the keyboard item prompt")
 	key(KEY_C, false)
 	game.open_menu()
 
@@ -457,9 +452,14 @@ func run():
 	solo.speed = 16.0
 	game.state = "race"
 	game._physics_process(1.0 / 60.0)
+	check(game.state == "race" and game.finish_times.size() == 1 and game._spectator_targets[0] == -1
+		and game.ui._hud[0].finished and not game.ui._hud[0].has("spectator"),
+		"Solo Grand Prix holds the camera on the player's own finish first")
+	for frame in 200:
+		game._physics_process(1.0 / 60.0)
 	game.refresh_hud()
 	check(game.state == "race" and game.finish_times.size() == 1 and game._spectator_targets[0] > 0,
-		"Solo Grand Prix immediately follows another kart after the player's finish")
+		"Solo Grand Prix follows another kart once the player's finish has played out")
 	var first_target: int = game._spectator_targets[0]
 	game.ui.spectator_cycle_requested.emit(0, 1)
 	var new_target: int = game._spectator_targets[0]
@@ -495,7 +495,8 @@ func run():
 		"Keyboard spectator selection only affects the finished player's view")
 	game.elapsed = 136.0
 	check(game._grand_prix_finished(), "The finish window prevents an unfinished driver from holding up the round")
-	game.elapsed = 93.0
+	# The second driver finished 3.5 s ago, so their own finish has played out.
+	game.elapsed = 96.5
 	game.finish_times[1] = 93.0
 	game.karts[2].progress = 12.0
 	game.karts[3].progress = 20.0
