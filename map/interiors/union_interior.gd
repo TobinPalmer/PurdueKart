@@ -10,6 +10,7 @@ const CEILING := 5.10
 const BAY := 6.0
 
 const SURFACE := preload("res://map/campus_surface.gdshader")
+const UnionDressing := preload("res://map/interiors/union_dressing.gd")
 const SCANS := preload("res://art/surface/campus-detail.png")
 const MURAL := preload("res://art/union-mural.png")
 const STAINED_GLASS := preload("res://art/union-glass.png")
@@ -123,6 +124,17 @@ func _model() -> void:
 	_side_room(-1.0, 190.0, true)
 	_side_room(1.0, 166.0, false)
 	_flush()
+	_dress()
+
+
+func _dress() -> void:
+	# Race-day props and crowds batch on their own and read the course route
+	# from the campus to keep clear of the lanes.
+	var dressing := UnionDressing.new()
+	dressing.name = "Union dressing"
+	add_child(dressing)
+	var content := get_parent()
+	dressing.build(content.get_parent() if content != null else null)
 
 
 func _camera_ceiling() -> void:
