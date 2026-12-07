@@ -4,6 +4,7 @@ const Kart := preload("res://racing/kart.gd")
 const ItemRules := preload("res://racing/item_rules.gd")
 const ItemField := preload("res://racing/item_field.gd")
 const Campus := preload("res://map/campus.gd")
+const PaceRocket := preload("res://racing/pace_rocket.gd")
 const STEP := 1.0 / 60.0
 var _failures := 0
 
@@ -37,6 +38,11 @@ func _check_straight_and_shove() -> void:
 	for racer in [kart, guest]:
 		_check(racer._pace_rocket.visible and not racer._shell.visible and not racer._wheel_rig.visible
 			and not racer._air_visual.visible, "The full rocket replaces the model on host and guest")
+	var smoke := kart._pace_rocket.get_node(^"Smoke") as CPUParticles3D
+	# The gap between puffs where they leave the trail fastest, at the end of their life.
+	var gap := (smoke.initial_velocity_max + smoke.linear_accel_max * smoke.lifetime) * smoke.lifetime / smoke.amount
+	_check(gap < PaceRocket.SMOKE_END * 0.8 and smoke.color_ramp.sample(0.3).a < 0.36,
+		"The rocket's smoke puffs overlap into one see-through trail")
 	var current := 0.0
 	var maximum := 0.0
 	var shoved := false
