@@ -21,8 +21,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import kit  # noqa: E402
-from body_parts import (Finish, axles, bucket_seat, floor_tub, megaphones, round_lamp,  # noqa: E402
-                        valance)
+from body_parts import (Finish, axles, bucket_seat, floor_tub, megaphones, plate,  # noqa: E402
+                        round_lamp, valance)
 from kit import station as st  # noqa: E402
 
 ROOT = HERE.parent
@@ -63,17 +63,6 @@ def finish():
     f.copper = kit.material("Copper", "#a35d36", .80, .34)
     f.lamp = kit.material("Warm Lamp Lens", "#fbdb9f", 0.0, .18, emission=.8)
     return f
-
-
-def plate(kart, name, center, size, mat, radius=.005, exponent=.3):
-    """A thin soft-cornered plate: an rbox whose ends are single chamfers."""
-    sx, sy, sz = size
-    stations = [
-        st(-sz * .5 + radius, sx * .5, -sy * .5, sy * .5, et=exponent, eb=exponent),
-        st(sz * .5 - radius, sx * .5, -sy * .5, sy * .5, et=exponent, eb=exponent),
-    ]
-    return kart.loft(name, stations, mat, frame=kit.rotation_frame(origin=center), rings=1, k=2,
-                     caps=("round", "round"), cap_size=(radius, radius), cap_rings=1)
 
 
 def boiler(kart, f):
