@@ -891,16 +891,20 @@ func _update_held_item() -> void:
 	if not is_instance_valid(_carry_socket):
 		return
 	if not is_instance_valid(_held_item) or _held_item.get_parent() != _carry_socket:
-		if item_name.is_empty() or finished:
+		if (item_name.is_empty() and plant_time <= 0.0) or finished:
 			return
 		_held_item = HeldItem.new()
 		_carry_socket.add_child(_held_item)
 	if not item_name.is_empty() and not finished:
 		# Let the socket follow the arm while the prop stays upright with the driver.
 		_held_item.global_basis = _driver.global_basis.orthonormalized().scaled_local(scale)
-	# The prop waits for the HUD reel to land on a new item, as the slot does.
-	_held_item.carry(item_name, item_charges, reserve_item_name, item_use_time, finished or item_autopilot > 0.0,
-		_shell, self if trail_item_count() > 0 else null)
+	# The prop waits for the HUD reel to land on a new item, as the slot does. A steal's ghost sets off for the
+	# robbed rival, and the kart turns see-through for the guard, leaving its skid marks and the prize solid.
+	if _held_item.carry(item_name, item_charges, reserve_item_name, item_use_time, finished or item_autopilot > 0.0,
+			_shell, self if trail_item_count() > 0 else null):
+		_held_item.haunt([_shell, _wheel_rig, _air_visual], [_skids, _carry_socket])
+	# A Track Hound's plant rides the front bumper while plant_time runs.
+	_held_item.plant(0.0 if finished else plant_time)
 
 
 static func resolve_contacts(karts: Array, impact_callback: Callable = Callable(),
@@ -2407,24 +2411,39 @@ func _exit_tree() -> void:
 
 
 func _set_star_visual(active: bool) -> void:
+	const ShellShader := preload("res://racing/star_shell.gdshader")
+	const StarSparkles := preload("res://racing/star_sparkles.gd")
 	var already_active := not _star_original_materials.is_empty()
 	if active == already_active:
 		return
+	var sparkles: CPUParticles3D = _shell.get_node_or_null(^"StarSparkles") if is_instance_valid(_shell) else null
 	if not active:
 		for part in _star_original_materials:
-			part.material_override = _star_original_materials[part]
+			if is_instance_valid(part):
+				part.material_overlay = _star_original_materials[part]
 		_star_original_materials.clear()
+		if sparkles != null:
+			sparkles.emitting = false
 		return
 	if _star_material == null:
+		# A fast rainbow sheen laid over the kart's own materials, so the livery still reads, with a faint glow
+		# shell round it.
 		_star_material = ShaderMaterial.new()
 		_star_material.shader = StarShader
+		var shell := ShaderMaterial.new()
+		shell.shader = ShellShader
+		_star_material.next_pass = shell
 	for rig in [_shell, _wheel_rig, _air_visual]:
 		for child in rig.find_children("*", "MeshInstance3D", true, false):
 			var part := child as MeshInstance3D
 			if _skids.is_ancestor_of(part) or _carry_socket.is_ancestor_of(part):
 				continue
-			_star_original_materials[part] = part.material_override
-			part.material_override = _star_material
+			_star_original_materials[part] = part.material_overlay
+			part.material_overlay = _star_material
+	if sparkles == null:
+		sparkles = StarSparkles.new(_shell, _star_original_materials.keys())
+		_shell.add_child(sparkles)
+	sparkles.emitting = true
 
 
 func _sync_bullet_visual(dt: float) -> bool:
