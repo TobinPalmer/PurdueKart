@@ -569,7 +569,7 @@ class SpectatorCue extends RaceHud.HudWidget:
 	const FACE := Color(0.06, 0.06, 0.08)
 	const RETRO_EDGE := Color("#8d8a78")
 	const RETRO_RIM := Color("#406988")
-	## The driver being followed, such as "CPU · Ellis".
+	## The driver being followed, such as "Ellis" or "P2 · Juniper".
 	var text := ""
 	## The keys for the previous and next driver, such as "A" and "D" or "Left" and "Right".
 	var keys := PackedStringArray()

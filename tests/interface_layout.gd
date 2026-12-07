@@ -406,7 +406,7 @@ func _check_retro_skin(viewport: SubViewport, ui: CanvasLayer) -> void:
 func _check_retro_spectator_cue(viewport: SubViewport, ui: CanvasLayer) -> void:
 	viewport.size = SIZES[0]
 	ui.show_race(1)
-	ui.show_grand_prix_spectator(0, "CPU · Rowan", "Next Race", PackedStringArray(["A", "D"]), KEY_ENTER, false, 1)
+	ui.show_grand_prix_spectator(0, "Rowan", "Next Race", PackedStringArray(["A", "D"]), KEY_ENTER, false, 1)
 	await process_frame
 	var cue: ResultsBoard.SpectatorCue = ui._hud[0].spectator.cue
 	var nunito := MenuKit.Pen.font(900)
@@ -880,7 +880,7 @@ func _check_driver_portraits(viewport: SubViewport, ui: CanvasLayer) -> void:
 	_check_row_portrait(plates.get("Guest"), 7, "", "a standings row that names its driver id")
 
 	ui.show_race(1)
-	ui.show_grand_prix_spectator(0, "CPU · " + rival, "Next Race", PackedStringArray(["A", "D"]), KEY_ENTER, false, 1)
+	ui.show_grand_prix_spectator(0, rival, "Next Race", PackedStringArray(["A", "D"]), KEY_ENTER, false, 1)
 	await process_frame
 	var cue: ResultsBoard.SpectatorCue = ui._hud[0].spectator.cue
 	_check(cue.portrait.visible and _shows_portrait(cue.portrait, 5),
@@ -890,7 +890,7 @@ func _check_driver_portraits(viewport: SubViewport, ui: CanvasLayer) -> void:
 	_check(cue._label_box.position.x >= cue.portrait.get_rect().end.x and cue.portrait.size == Vector2(32, 32)
 		and cue.portrait.position.y >= plate_top and cue.portrait.get_rect().end.y <= plate_bottom,
 		"the spectator portrait, 32 px, sits on the cue's plate left of the name")
-	ui.show_grand_prix_spectator(0, "CPU · Rowan", "Next Race", PackedStringArray(["A", "D"]), KEY_ENTER, false, 2)
+	ui.show_grand_prix_spectator(0, "Rowan", "Next Race", PackedStringArray(["A", "D"]), KEY_ENTER, false, 2)
 	await process_frame
 	_check(not cue.portrait.visible and cue.portrait.texture == null,
 		"the spectator bar drops the portrait for a driver without one")

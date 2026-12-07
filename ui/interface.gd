@@ -2903,8 +2903,8 @@ func _build_spectator_bar(screen: int, fields: Dictionary) -> Dictionary:
 	return {"bar": bar, "cue": cue}
 
 
-## The driver id behind a spectator label such as "CPU · Rowan", or -1 for a name outside
-## the roster. The cue already knows the driver while the label stays the same.
+## The driver id behind a spectator label such as "Rowan" or "P2 · Juniper", or -1 for a
+## name outside the roster. The cue already knows the driver while the label stays the same.
 func _spectated_driver(cue: ResultsBoard.SpectatorCue, label: String) -> int:
 	if label == cue.text:
 		return cue.portrait.driver
