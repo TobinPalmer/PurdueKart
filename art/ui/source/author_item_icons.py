@@ -125,14 +125,23 @@ def rocket(icon):
     icon.line([35, 29, 38, 27, 42, 29], CREAM, 1.5)
 
 
-def ink(icon):
-    icon.polygon([20, 24, 24, 16, 32, 10, 41, 13, 48, 21, 49, 32, 45, 40, 49, 48, 40, 51, 33, 43,
-                  26, 53, 18, 50, 22, 40, 13, 40, 10, 34], "#7e74a7")
-    icon.polygon([23, 24, 25, 18, 32, 13, 39, 15, 44, 22, 38, 20, 30, 20], "#bdafdf", None)
-    icon.ellipse([23, 25, 43, 36], "#302b49")
-    icon.line([26, 28, 39, 28], "#6cf4e8", 2)
-    icon.ellipse([8, 45, 15, 53], "#393151")
-    icon.ellipse([49, 45, 59, 56], "#393151")
+def canister(icon):
+    # The Chalk Cloud: a cream chalk-dust canister with banded ends, a cloud emblem and a puff from its nozzle.
+    icon.line([26, 16, 35, 8], INK, 8)
+    icon.line([26, 16, 35, 8], "#6f695c", 4)
+    for x, y, r in [(37, 11, 7), (46, 6, 6.5), (54, 12, 6), (46, 16, 6.5)]:
+        icon.ellipse([x - r, y - r, x + r, y + r], "#fbf9f3")
+    icon.polygon([33, 14, 38, 17, 44, 21, 51, 20, 57, 15, 53, 19, 46, 22, 39, 20], "#ddd7ca", None)
+    icon.box([20, 12, 31, 19], "#8d8676", 2)
+    icon.ellipse([12, 15, 40, 27], "#ece7da")
+    icon.box([10, 24, 42, 57], "#d9d3c5", 7)
+    icon.box([9, 21, 43, 29], "#8d8676", 3)
+    icon.box([9, 50, 43, 58], "#8d8676", 3)
+    icon.line([14, 32, 14, 46], "#fbf9f3", 2.5)
+    for box in ([17, 36, 26, 45], [22, 32, 32, 42], [28, 36, 36, 44]):
+        icon.ellipse(box, "#5f594d", None)
+    icon.box([19, 40, 34, 46], "#5f594d", 2, None)
+    icon.line([13, 26, 22, 25], "#bab3a3", 1.5)
 
 
 def lightning(icon):
@@ -171,18 +180,34 @@ def boomerang(icon):
     icon.line([31, 52, 43, 50, 52, 45], "#a7b8f6", 2)
 
 
-def plant(icon):
-    icon.line([31, 56, 32, 47, 36, 35], "#285258", 9)
-    icon.line([31, 56, 32, 47, 36, 35], "#70b878", 5)
-    icon.polygon([33, 48, 43, 43, 54, 45, 47, 52, 36, 54], "#6ecc93")
-    icon.polygon([33, 47, 20, 40, 12, 43, 15, 51, 26, 53], "#6ecc93")
-    icon.polygon([10, 27, 18, 12, 31, 8, 47, 15, 55, 24, 50, 31, 42, 42,
-                  26, 43, 15, 36], "#c54970")
-    icon.polygon([14, 27, 23, 22, 35, 23, 48, 17, 54, 24, 45, 33, 35, 39, 24, 37], "#593354")
-    icon.polygon([22, 23, 30, 24, 28, 31], CREAM, None)
-    icon.polygon([37, 23, 45, 20, 42, 28], CREAM, None)
-    icon.polygon([29, 37, 34, 32, 40, 36], CREAM, None)
-    icon.line([20, 16, 27, 12, 34, 12], PINK, 2)
+def hound(icon):
+    # The Track Hound: a brass clockwork hound's head on a bellows neck, with a lamp eye and its jaw open.
+    icon.polygon([22, 14, 27, 2, 35, 15], "#9c6d14")
+    icon.polygon([25, 13, 27.5, 6, 31, 14], "#1c1d24", None)
+    icon.box([10, 55, 38, 61], "#c58a1a", 2)
+    icon.polygon([15, 43, 33, 43, 35, 57, 13, 57], "#2e3039")
+    for y in (48, 53):
+        icon.line([15, y, 33, y], "#565967", 1.5)
+    icon.ellipse([12, 39, 36, 47], TEAL)
+    icon.polygon([27, 36, 48, 40, 54, 44, 51, 48, 36, 47, 27, 43], "#d39a1c")
+    icon.polygon([30, 33, 55, 32, 52, 40, 31, 38], "#2a1418", None)
+    icon.polygon([33, 38, 44, 39, 48, 42, 41, 44, 33, 42], "#e5485a", None)
+    for x in (37, 42, 47):
+        icon.polygon([x - 2, 41, x, 37, x + 2, 41], CREAM, None)
+    icon.ellipse([8, 12, 40, 42], "#d39a1c")
+    icon.polygon([27, 19, 45, 20, 54, 22, 59, 27, 57, 32, 33, 34], "#d39a1c")
+    for x in (38, 43, 48, 53):
+        icon.polygon([x - 2, 33, x, 37, x + 2, 33], CREAM, None)
+    icon.ellipse([53, 22, 61, 29], "#1c1d24")
+    icon.line([31, 22, 44, 23, 52, 25], "#f6d77a", 2)
+    icon.polygon([11, 21, 6, 3, 23, 13], "#d39a1c")
+    icon.polygon([11, 17, 9, 8, 18, 13], "#1c1d24", None)
+    icon.ellipse([23, 18, 35, 30], "#1c1d24")
+    icon.ellipse([25.5, 20.5, 32.5, 27.5], TEAL, None)
+    icon.ellipse([26.5, 21.5, 29, 24], "#e9ffff", None)
+    icon.ellipse([23, 31, 32, 40], "#9c6d14")
+    icon.ellipse([26, 34, 29, 37], "#f6d77a", None)
+    icon.line([12, 33, 13, 26, 17, 21], CREAM, 1.5)
 
 
 def horn(icon):
@@ -217,14 +242,20 @@ def coin(icon):
     icon.line([17, 23, 22, 17, 27, 15], CREAM, 2)
 
 
-def ghost(icon):
-    icon.polygon([9, 37, 11, 23, 21, 12, 35, 8, 48, 12, 54, 24, 53, 35, 60, 44, 55, 49, 47, 47,
-                  42, 54, 34, 51, 27, 56, 21, 51, 13, 53, 15, 44], "#b5e5db")
-    icon.polygon([11, 35, 22, 47, 31, 44, 40, 47, 48, 40, 55, 44, 48, 47, 42, 51, 34, 48, 27, 53,
-                  21, 47, 16, 49, 18, 43], "#68aca9", None)
-    icon.polygon([23, 26, 27, 28, 26, 34, 21, 31], "#3e4365", None)
-    icon.polygon([37, 23, 40, 26, 39, 32, 34, 31], "#3e4365", None)
-    icon.star(49, 13, 7, 3, TEAL, 4, None)
+def pennant(icon):
+    # The Decoy Pennant: a see-through lavender pennant waving from a short gold staff.
+    icon.line([17, 60, 17, 9], INK, 8)
+    icon.line([17, 60, 17, 9], "#f2cc5a", 4)
+    icon.polygon([19, 12, 28, 15, 37, 12, 46, 17, 61, 29, 47, 30, 38, 36, 28, 34, 19, 42], "#c3a9ff")
+    icon.polygon([45, 18, 59, 28.5, 47, 29, 40, 32], "#9b7cf2", None)
+    icon.polygon([20, 13.5, 25, 14.5, 25, 38.5, 20, 40.5], "#f1e9ff", None)
+    icon.line([30, 17, 32, 25, 30, 32], "#9b7cf2", 1.5)
+    icon.line([40, 16, 41, 23, 39, 31], "#9b7cf2", 1.5)
+    icon.line([27, 19, 33, 17, 37, 16], CREAM, 1.5)
+    icon.box([12, 42, 22, 46], "#c9941e", 2)
+    icon.ellipse([11, 3, 23, 15], "#f2cc5a")
+    icon.line([14, 8, 16, 6], CREAM, 1.5)
+    icon.star(50, 47, 7, 3, TEAL, 4, None)
 
 
 def feather(icon):
@@ -243,7 +274,7 @@ def build_atlas(retro=False):
         lambda icon: puck(icon, "#4ab587", "#a4e5a7", "#286d66"),
         lambda icon: puck(icon, "#dd6266", "#f6a18c", "#9c455b"),
         lambda icon: puck(icon, "#4d88d5", "#96d8ec", "#344d88", True),
-        bomb, rocket, ink, lightning, super_star, fire, boomerang, plant, horn, eight, coin, ghost, feather,
+        bomb, rocket, canister, lightning, super_star, fire, boomerang, hound, horn, eight, coin, pennant, feather,
     ]
     cell = 32 if retro else CELL
     resampling = Image.Resampling.NEAREST if retro else Image.Resampling.LANCZOS

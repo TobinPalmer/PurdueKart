@@ -1178,11 +1178,11 @@ def pennant():
     sleeve = paint("#f1e9ff", 0.5)
     lavender = paint("#c3a9ff", 0.5)
     deep = paint("#9b7cf2", 0.5)
-    m = tube([(0.0, -0.40, 0.0), (0.0, 0.37, 0.0)], [0.025, 0.025], gold, sides=10, cap0=1.8, cap1=None)
-    m.extend(ellipsoid((0.0, 0.405, 0.0), (0.046, 0.046, 0.046), gold, 14, 7))
-    for y in (0.36, -0.045):
+    m = tube([(0.0, -0.40, 0.0), (0.0, 0.41, 0.0)], [0.025, 0.025], gold, sides=10, cap0=1.8, cap1=None)
+    m.extend(ellipsoid((0.0, 0.445, 0.0), (0.046, 0.046, 0.046), gold, 14, 7))
+    for y in (0.40, -0.105):
         m.extend(torus((0.0, y, 0.0), 0.03, 0.012, gold_deep, R('X', 90.0), 12, 6))
-    shape = rounded_polygon([(0.0, 0.36), (0.36, 0.265), (PENNANT_LENGTH, 0.12), (0.32, 0.03), (0.0, -0.04)],
+    shape = rounded_polygon([(0.0, 0.40), (0.36, 0.28), (PENNANT_LENGTH, 0.10), (0.32, -0.0125), (0.0, -0.10)],
                             [0.01, 0.0, 0.012, 0.0, 0.01])
 
     def cloth_paint(p, key, a):
