@@ -146,6 +146,9 @@ const DRIFT_SQUASH_TIME := 0.12
 const DRIFT_SQUASH := 0.06
 const DRIFT_VISUAL_YAW := 0.35
 const DRIFT_YAW_RATE := 14.0
+## A drift released before its first boost tier eases the body yaw back at this slower rate,
+## so a tap-drift settles over about 0.3 s. A charged release still snaps into its mini-turbo.
+const DRIFT_YAW_RETURN := 7.0
 ## A boost that starts this soon after a charged drift ends is its mini-turbo and wears the tier colour.
 const MINI_TURBO_WINDOW := 0.15
 ## A fresh boost shoves the nose up by BOOST_SQUAT radians over BOOST_PUNCH_TIME.
@@ -366,6 +369,7 @@ var _drift_tier := 0
 var _drift_hop := 0.0
 var _drift_squash := 0.0
 var _drift_yaw := 0.0
+var _drift_yaw_rate := DRIFT_YAW_RATE
 var _flames: BoostFlames
 var _flame_boost := 0.0
 var _release_tier := 0
@@ -2703,9 +2707,11 @@ func _sync_bullet_visual(dt: float) -> bool:
 # tyres when the charge reaches a new boost tier. Returns the visual yaw to apply.
 func _drift_turn(dt: float, grounded: bool, spinning: bool) -> Basis:
 	var active := drifting and not spinning and not finished
-	if _drift_visual and not active and _drift_tier > 0:
-		_release_tier = _drift_tier
-		_release_window = MINI_TURBO_WINDOW
+	if _drift_visual and not active:
+		_drift_yaw_rate = DRIFT_YAW_RATE if _drift_tier > 0 else DRIFT_YAW_RETURN
+		if _drift_tier > 0:
+			_release_tier = _drift_tier
+			_release_window = MINI_TURBO_WINDOW
 	if active and not _drift_visual and grounded and not _gliding:
 		_drift_hop = DRIFT_HOP_TIME
 		_drift_squash = 0.0
@@ -2735,7 +2741,8 @@ func _drift_turn(dt: float, grounded: bool, spinning: bool) -> Basis:
 	if spinning:
 		_drift_yaw = 0.0
 	else:
-		_drift_yaw = lerpf(_drift_yaw, side * DRIFT_VISUAL_YAW if active else 0.0, 1.0 - exp(-dt * DRIFT_YAW_RATE))
+		var rate := DRIFT_YAW_RATE if active else _drift_yaw_rate
+		_drift_yaw = lerpf(_drift_yaw, side * DRIFT_VISUAL_YAW if active else 0.0, 1.0 - exp(-dt * rate))
 		if not active and absf(_drift_yaw) < 0.001:
 			_drift_yaw = 0.0
 	return Basis.IDENTITY if _drift_yaw == 0.0 else Basis(Vector3.UP, _drift_yaw)
