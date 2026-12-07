@@ -47,7 +47,7 @@ func _run() -> void:
 	_charge_and_reserve()
 	_pit_kit()
 	_soot_uses()
-	_soot_clears_on_boost_or_trick()
+	_soot_fades_on_boost_or_trick()
 	_counterplay()
 	_steal_and_hop()
 	_item_art()
@@ -400,19 +400,27 @@ func _soot_uses() -> void:
 		and human.item_obscured == 0.0 and _karts[2].item_obscured > 0.0, "Blooper obscures only the rival ahead")
 
 
-func _soot_clears_on_boost_or_trick() -> void:
+func _soot_fades_on_boost_or_trick() -> void:
 	_reset()
 	var target := _karts[0]
 	target.receive_soot()
 	_expect(target.store_item("Turbo Trio") and _press(0)
-		and target.boost_time > 0.0 and target.item_obscured == 0.0,
-		"An item boost immediately clears soot")
-	var airborne := _karts[1]
+		and target.boost_time > 0.0 and target.item_obscured > Kart.SOOT_DURATION - 0.1,
+		"An item boost does not wipe soot at once")
+	var calm := _karts[1]
+	calm.receive_soot()
+	for tick in 30:
+		target.step(TICK, 0.0, 0.0, false, false, false)
+		calm.step(TICK, 0.0, 0.0, false, false, false)
+	_expect(target.boost_time > 0.0 and target.item_obscured > 0.0
+		and target.item_obscured < calm.item_obscured - 1.0, "Boosting wipes soot faster than plain driving")
+	var airborne := _karts[2]
 	airborne.receive_soot()
 	airborne._air_height = 1.0
 	airborne.step(TICK, 0.0, 0.0, false, false, false, true)
-	_expect(airborne._tricked and airborne.boost_time == 0.0 and airborne.item_obscured == 0.0,
-		"An aerial trick clears soot before the landing boost")
+	_expect(airborne._tricked and airborne.boost_time == 0.0
+		and absf(airborne.item_obscured - (Kart.SOOT_DURATION - Kart.SOOT_TRICK_WIPE - TICK)) < 0.01,
+		"An aerial trick shakes off part of the soot before the landing boost")
 
 
 func _forward_toss_clears_thrower() -> void:

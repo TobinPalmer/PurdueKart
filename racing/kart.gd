@@ -80,6 +80,10 @@ const DRAFT_CHARGE_TIME := 0.75
 const DRAFT_BOOST_TIME := 0.65
 const SOOT_DURATION := 8.0
 const SOOT_REHIT_INTERVAL := 12.0
+## Boosting wipes ink this many times faster instead of clearing it at once.
+const SOOT_BOOST_FADE := 4.0
+## Seconds of ink a trick or a slow glider launch shakes off.
+const SOOT_TRICK_WIPE := 1.5
 const DRAFT_SPEED_KICK := 2.5
 const DRAFT_PASS_HOLD := 0.45
 const SLIPSTREAM_DURATION := 0.92
@@ -178,11 +182,7 @@ var coins := 0
 var _coin_loss_timer := 0.0
 var pickups_enabled := true
 var pickup_fractions := PICKUP_FRACTIONS
-var boost_time := 0.0:
-	set(value):
-		boost_time = value
-		if value > 0.0:
-			item_obscured = 0.0
+var boost_time := 0.0
 var lap_time := 0.0
 var best_lap := 0.0
 var last_lap := 0.0
@@ -976,7 +976,7 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 			consume_item()
 			item_pressed = false
 	var soot_dt := wall_dt if wall_dt > 0.0 else dt
-	item_obscured = maxf(0.0, item_obscured - soot_dt)
+	item_obscured = maxf(0.0, item_obscured - soot_dt * (SOOT_BOOST_FADE if boost_time > 0.0 else 1.0))
 	_soot_rehit_timer = maxf(0.0, _soot_rehit_timer - soot_dt)
 	item_stagger = maxf(0.0, item_stagger - dt)
 	apply_spinout_snapshot(item_stagger, spinout_duration if item_stagger > 0.0 else 0.0)
@@ -1671,7 +1671,7 @@ func _update_airborne(dt: float, before: float, trick_pressed: bool, steer: floa
 					_glide_start = trigger
 					_recovery_progress = before
 					if speed < 21.0:
-						item_obscured = 0.0
+						item_obscured = maxf(0.0, item_obscured - SOOT_TRICK_WIPE)
 					speed = maxf(speed, 21.0)
 					trick_pressed = trick_pressed or _glider_trick_buffer > 0.0
 				else:
@@ -1681,7 +1681,7 @@ func _update_airborne(dt: float, before: float, trick_pressed: bool, steer: floa
 	if _airborne() and not _tricked and not _trick_failed and item_stagger <= 0.0 and (trick_pressed or _bot_wants_trick(steer)):
 		_tricked = true
 		_trick_pose = TRICK_DURATION
-		item_obscured = 0.0
+		item_obscured = maxf(0.0, item_obscured - SOOT_TRICK_WIPE)
 		var sequence := int(_gliding)
 		_trick_style = posmod(_grid + _trick_sequences[sequence], KartMotion.GROUND.size())
 		_trick_sequences[sequence] += 1
