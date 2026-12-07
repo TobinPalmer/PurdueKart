@@ -1201,7 +1201,7 @@ class RaceBanner extends HudWidget:
 	const FINISH_HOLD := 1.3
 	const FINISH_FADE := 0.2
 	## Confetti thrown out of FINISH! as it lands.
-	const CONFETTI := 48
+	const CONFETTI := 56
 	const CONFETTI_LIFE := 1.5
 	const CONFETTI_DRAG := 2.4
 	const CONFETTI_COLORS := [Color("#ff3b4e"), Color("#ffd23f"), Color("#36d17a"), Color("#3aa8ff"),
@@ -1550,7 +1550,7 @@ class RaceBanner extends HudWidget:
 			point += Vector2(sin(landed * (5.0 + 4.0 * c) + index) * 9.0 * k, 190.0 * k * landed * landed)
 			var flip := cos(landed * (9.0 + 9.0 * b) + index)
 			flip = signf(flip) * maxf(absf(flip), 0.18)
-			var piece := Vector2(lerpf(8.0, 13.0, c), lerpf(4.5, 7.0, a)) * maxf(k, 0.6)
+			var piece := Vector2(lerpf(12.0, 18.0, c), lerpf(6.0, 9.5, a)) * maxf(k, 0.6)
 			var color: Color = CONFETTI_COLORS[index % CONFETTI_COLORS.size()]
 			color.a = fade
 			if retro:
