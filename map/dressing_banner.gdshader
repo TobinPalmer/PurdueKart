@@ -1,6 +1,7 @@
 shader_type spatial;
 render_mode cull_disabled;
-// Batched lamp-post banners and flags. The instance color is the field.
+// Batched lamp-post banners and flags. The instance color is the field and its
+// alpha scales the flutter, so flat banners can hang close to a wall.
 // INSTANCE_CUSTOM carries the linear trim color in rgb and the wave phase in a.
 
 varying flat vec3 trim;
@@ -8,7 +9,7 @@ varying flat vec3 trim;
 void vertex() {
 	trim = INSTANCE_CUSTOM.rgb;
 	float phase = INSTANCE_CUSTOM.a;
-	float falloff = pow(UV.y, 1.65);
+	float falloff = pow(UV.y, 1.65) * COLOR.a;
 	float ripple = sin(UV.x * 6.0 - TIME * 2.4 + UV.y * 7.0 + phase);
 	VERTEX.z += ripple * falloff * 0.13;
 	VERTEX.x += sin(TIME * 1.6 + phase) * falloff * 0.07;

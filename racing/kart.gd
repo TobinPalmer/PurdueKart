@@ -123,6 +123,10 @@ const GLIDER_TRICK_BOOST := 0.8
 const LANDING_MOTION := 0.32
 const LAUNCH_MOTION := 0.48
 const FINISH_MOTION := 1.15
+## A player's own finish acts out their result for FINISH_ACT_TIME seconds: the top
+## three cheer, the middle of the field waves and the back of the field slumps.
+enum FinishAct { WAVE, CHEER, SLUMP }
+const FINISH_ACT_TIME := 3.0
 const TRICK_STYLE_SCALE := 0.125
 const MOTION_PIVOT := Vector3(0.0, 0.55, 0.0)
 const MIN_DRIFT_CHARGE := 0.42
@@ -318,6 +322,8 @@ var _visual_finished := false
 var _landing_motion := 0.0
 var _launch_motion := 0.0
 var _finish_motion := 0.0
+var _finish_length := FINISH_MOTION
+var _finish_act := FinishAct.WAVE
 var _contact_shell := Transform3D.IDENTITY
 var _contact_yaw := 0.0
 var _contact_roll := 0.0
@@ -347,14 +353,14 @@ var _steering: Array[Node3D] = []
 var _boost_flames: Array[MeshInstance3D] = []
 var _skids: Node3D
 var _draft_streaks: Array[MeshInstance3D] = []
-var _body_model := 0
 var _wheel_model := 0
 var _chassis := KartCatalog.TEAM_KART
 var _chassis_color := Color.WHITE
 var _chassis_stats := Vector4.ONE
 
 
-func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_model := 0, wheel_model := 0,
+## [param _body_model] is accepted for older callers and ignored; body variants come from the chassis.
+func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, _body_model := 0, wheel_model := 0,
 		driver_model := -1, chassis := KartCatalog.TEAM_KART) -> void:
 	_route = route.duplicate()
 	if _route.size() > 2 and _route[0].distance_to(_route[-1]) < 0.01:
@@ -386,7 +392,6 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, body_m
 	_driver_model = driver_model if driver_model >= 0 and driver_model < DriverRoster.TOTAL else posmod(grid, DriverRoster.BUILTIN_COUNT)
 	_chassis = chassis if KartCatalog.valid_chassis(chassis) else KartCatalog.TEAM_KART
 	_chassis_stats = KartCatalog.stats_for(_chassis, _driver_model)
-	_body_model = clampi(body_model, 0, 2)
 	_wheel_model = clampi(wheel_model, 0, 2)
 	_bot_lane = _preferred_bot_lane()
 	_start_lane = _bot_lane
@@ -734,6 +739,20 @@ func animate_stopped(dt: float, rev := 0.0) -> void:
 	_trick_pose = maxf(0.0, _trick_pose - dt)
 	_advance_contact_reaction(dt)
 	_animate(dt, 0.0, false, rev)
+
+
+## Acts out a player's result as their kart crosses the line, in place of the short
+## wave other finished humans give: places 1-3 pump both fists with the head thrown
+## back, the middle of the field waves, and the back of the [param field] hangs its
+## head and slumps. Presentation only; battles act nothing out.
+func play_finish_reaction(place: int, field: int) -> void:
+	if battle_mode:
+		return
+	_finish_act = FinishAct.CHEER if place <= 3 \
+		else (FinishAct.WAVE if place <= maxi(6, ceili(field * 0.5)) else FinishAct.SLUMP)
+	_visual_finished = true
+	_finish_length = FINISH_ACT_TIME
+	_finish_motion = FINISH_ACT_TIME
 
 
 ## Plays the visual reaction to an item hit. Every peer calls this from the impact cue.
@@ -1915,7 +1934,6 @@ func _build_body(color: Color) -> void:
 		_build_wheel(side, 0.82, rubber, metal, graphite, pearl)
 
 	_build_driver(paint, pearl, cream, visor, graphite, lamp)
-	_build_custom_body(paint, pearl, graphite)
 	for i in 8:
 		var streak := _oval(_shell, Vector3.ZERO, Vector3(0.027, 0.024, 0.31), flame if i % 3 != 0 else core)
 		streak.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1941,26 +1959,6 @@ func _mount_bodywork(paint: Material, trim: Material, shade: Material) -> void:
 				part.set_surface_override_material(surface, trim)
 			elif material_name.begins_with("KartShade"):
 				part.set_surface_override_material(surface, shade)
-
-
-func _build_custom_body(paint: Material, trim: Material, graphite: Material) -> void:
-	match _body_model:
-		1:
-			_panel(_shell, Vector3(0.0, 0.34, 0.0), [
-				Vector4(1.16, 0.57, 0.032, 0.025), Vector4(1.29, 0.61, 0.030, 0.015),
-				Vector4(1.42, 0.55, 0.023, 0.0), Vector4(1.48, 0.39, 0.010, -0.015),
-			], trim, 0.48)
-			for side: float in [-1.0, 1.0]:
-				_oval(_shell, Vector3(side * 0.55, 0.48, 0.85), Vector3(0.09, 0.068, 0.26), paint)
-		2:
-			for side: float in [-1.0, 1.0]:
-				_round_tube(_shell, Vector3(side * 0.38, 0.61, -0.90), Vector3(side * 0.53, 1.04, -1.15),
-					0.035, graphite)
-				_oval(_shell, Vector3(side * 0.76, 1.07, -1.18), Vector3(0.035, 0.088, 0.23), paint)
-			_panel(_shell, Vector3(0.0, 1.07, -1.17), [
-				Vector4(-0.22, 0.69, 0.019, -0.02), Vector4(-0.10, 0.75, 0.036, 0.01),
-				Vector4(0.14, 0.75, 0.027, 0.03), Vector4(0.24, 0.69, 0.012, 0.01),
-			], trim, 0.54)
 
 
 func _draw_draft(rival: Node3D) -> void:
@@ -2144,12 +2142,23 @@ func _animate_driver_arms(held: bool, steer: float, dt: float) -> void:
 	var trick_reach := sin(PI * _trick_pose / TRICK_DURATION) if _trick_pose > 0.0 else 0.0
 	var wheel_pose := Vector3(-0.64, -0.22, -0.36) * trick_reach
 	wheel_pose.z += steer * 0.13
-	_wheel_arm_pose = _wheel_arm_pose.lerp(wheel_pose, response)
 	var pose := Vector3(-0.57, 1.02, 0.26) if held else Vector3(0.0, 0.0, steer * 0.13)
 	if not held and _finish_motion > 0.0:
-		var phase := 1.0 - _finish_motion / FINISH_MOTION
-		var lift := sin(phase * PI)
-		pose = Vector3(-1.3, 0.84, 0.36 + 0.28 * sin(phase * TAU * 3.0)) * lift
+		var age := _finish_length - _finish_motion
+		var reach := _finish_reach()
+		match _finish_act:
+			FinishAct.CHEER:
+				# Both fists pump overhead, out of step.
+				var pump := 0.32 * sin(age * TAU * 2.2)
+				wheel_pose = wheel_pose.lerp(Vector3(-1.62 + pump, -0.38, 0.0), reach)
+				pose = pose.lerp(Vector3(-1.62 - pump, 0.38, 0.0), reach)
+			FinishAct.SLUMP:
+				# Hands drop off the wheel into the lap.
+				wheel_pose = wheel_pose.lerp(Vector3(0.2, 0.0, 0.0), reach)
+				pose = pose.lerp(Vector3(0.42, -0.1, 0.12), reach)
+			_:
+				pose = pose.lerp(Vector3(-1.3, 0.84, 0.36 + 0.28 * sin(age * TAU * 2.6)), reach)
+	_wheel_arm_pose = _wheel_arm_pose.lerp(wheel_pose, response)
 	_carry_arm_pose = _carry_arm_pose.lerp(pose, response)
 	# A hit throws both arms up: flailing through a tumble, held high through a spin.
 	var flail := _hit_flail()
@@ -2293,6 +2302,8 @@ func _motion_pose(dt: float, moving: bool, airborne: bool) -> Array:
 		_launch_motion = LAUNCH_MOTION
 	if finished and not _visual_finished and not _bot and not battle_mode:
 		_visual_finished = true
+		_finish_act = FinishAct.WAVE
+		_finish_length = FINISH_MOTION
 		_finish_motion = FINISH_MOTION
 	if _trick_pose > 0.0:
 		var clips := KartMotion.GLIDE if _gliding else KartMotion.GROUND
@@ -2300,10 +2311,46 @@ func _motion_pose(dt: float, moving: bool, airborne: bool) -> Array:
 	if _landing_motion > 0.0:
 		return KartMotion.sample("landing", 1.0 - _landing_motion / LANDING_MOTION)
 	if _finish_motion > 0.0:
-		return KartMotion.sample("finish", 1.0 - _finish_motion / FINISH_MOTION)
+		return _finish_pose()
 	if _launch_motion > 0.0:
 		return KartMotion.sample("launch", 1.0 - _launch_motion / LAUNCH_MOTION)
 	return KartMotion.NEUTRAL
+
+
+# How far into its pose the finish act is: in over 0.22 s, out over its last 0.4 s.
+func _finish_reach() -> float:
+	return smoothstep(0.0, 0.22, _finish_length - _finish_motion) * smoothstep(0.0, 0.4, _finish_motion)
+
+
+# The kart and body for the finish act as a motion pose. The cheer bounces in the seat
+# leaning back, the slump sags forward, and the wave plays the authored clip.
+func _finish_pose() -> Array:
+	var age := _finish_length - _finish_motion
+	var reach := _finish_reach()
+	match _finish_act:
+		FinishAct.CHEER:
+			var bounce := absf(sin(age * PI * 2.2))
+			return [-0.03 * bounce * reach, 0.0, 0.0, 0.05 / scale.y * bounce * reach,
+				(-0.2 - 0.06 * bounce) * reach, 0.12 * sin(age * TAU * 1.1) * reach]
+		FinishAct.SLUMP:
+			return [0.0, 0.0, 0.0, 0.0, 0.24 * reach, 0.05 * sin(age * TAU * 0.5) * reach]
+	return KartMotion.sample("finish", minf(age / FINISH_MOTION, 1.0))
+
+
+# The head for the finish act as pitch (down), turn (toward the carry arm) and roll:
+# thrown back in the cheer, hung and shaken in the slump, turned to the waving hand.
+func _finish_head() -> Vector3:
+	if _finish_motion <= 0.0:
+		return Vector3.ZERO
+	var age := _finish_length - _finish_motion
+	var reach := _finish_reach()
+	match _finish_act:
+		FinishAct.CHEER:
+			return Vector3(-0.32 - 0.07 * absf(sin(age * PI * 2.2)), 0.0, 0.0) * reach
+		FinishAct.SLUMP:
+			var shake := smoothstep(0.35, 0.6, age) * (1.0 - smoothstep(1.7, 2.1, age))
+			return Vector3(0.38, 0.24 * sin(age * TAU * 1.4) * shake, 0.0) * reach
+	return Vector3(0.0, 0.18, 0.1) * reach
 
 
 func _exit_tree() -> void:
@@ -2599,8 +2646,9 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 	var dazed := _dizzy_amount()
 	var head_shake := 0.28 * sin(_hit_age * TAU * 5.5) * _hit_flail() + 0.2 * sin(_visual_age * TAU * 1.8) * dazed
 	var head_roll := 0.14 * cos(_visual_age * TAU * 1.8) * dazed
-	_helmet.transform = Transform3D(_helmet_rest.basis * Basis.from_euler(Vector3(0.0, _head_turn + head_shake, head_roll)),
-		_helmet_rest.origin + Vector3.UP * head_bob)
+	var finish_head := _finish_head()
+	_helmet.transform = Transform3D(_helmet_rest.basis * Basis.from_euler(Vector3(finish_head.x,
+		_head_turn + head_shake + finish_head.y, head_roll + finish_head.z)), _helmet_rest.origin + Vector3.UP * head_bob)
 	_animate_driver_arms(not item_name.is_empty() and not finished and not item_trailed, steer, dt)
 	_animate_dizzy(dt)
 	_steering_wheel.rotation.y = lerpf(_steering_wheel.rotation.y, steer * -0.62, minf(dt * 12.0, 1.0))
