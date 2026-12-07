@@ -33,9 +33,11 @@ coat, so `_build_body` sets these finishes and the coats in the files only previ
 Blender. Stripes and roundels put a `KartAccent` core inside a `KartShade` outline, so they still
 read on light paints, where the trim comes out close to the paint. The fixed finishes are Chrome,
 Gunmetal, Satin Black, Headlamp Lens and Tail Lamp Lens, which glows at emission strength 3 so the
-tail lamps read from the chase camera. Boilermaker uses Black Enamel, Brass, Copper and Warm Lamp
-Lens in place of Chrome, Satin Black and Headlamp Lens. Its 01 and XTRA SPECIAL plates are the only
-lettering on the karts, meshed from Blender's built-in text font (Bfont).
+tail lamps read from the chase camera. Chrome is a steel grey (#c9cdd5, metallic 0.8, roughness
+0.25) rather than a mirror, so bumpers, grilles and rims stay light on quality tiers that have no
+reflection source and light them with ambient alone. Boilermaker uses Black Enamel, Brass, Copper
+and Warm Lamp Lens in place of Chrome, Satin Black and Headlamp Lens. Its 01 and XTRA SPECIAL
+plates are the only lettering on the karts, meshed from Blender's built-in text font (Bfont).
 
 ## Wheels
 

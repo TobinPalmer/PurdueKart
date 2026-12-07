@@ -47,7 +47,8 @@ class Finish:
         self.dark = kit.material("Satin Black", "#24272e", .30, .45)
         # The chassis and its underside: a mid grey that still reads when a kart flips over.
         self.under = kit.material("Gunmetal", "#505660", .35, .52)
-        self.chrome = kit.material("Chrome", "#e3e7ec", 1.0, .14)
+        # Steel-grey rather than a mirror: tiers without reflections light it by ambient alone.
+        self.chrome = kit.material("Chrome", "#c9cdd5", .80, .25)
         self.lamp = kit.material("Headlamp Lens", "#c8edff", 0.0, .18, emission=.7)
         self.tail = kit.material("Tail Lamp Lens", "#ff4a42", 0.0, .28, emission=3.0)
 
