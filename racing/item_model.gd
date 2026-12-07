@@ -35,10 +35,15 @@ const PROPS := {
 const KIT_RING: Array[StringName] = [&"banana", &"shell_green", &"mushroom", &"shell_red", &"coin", &"bob_omb",
 	&"blooper", &"star"]
 const FUSE_TIP := Vector3(0.10, 0.525, -0.02)
+## Props draw on their own render layer, so the contact shadows under thrown items skip them.
+const PROP_LAYER := 1 << 10
+## The height of the box a contact shadow projects through. It sits mostly below the item's resting point.
+const SHADOW_DEPTH := 0.5
 static var _meshes: Dictionary[StringName, Mesh] = {}
 static var _materials: Dictionary[StringName, Material] = {}
 static var _quad: QuadMesh
 static var _shadow_plane: PlaneMesh
+static var _shadow_fade: GradientTexture2D
 
 
 static func mount(parent: Node3D, role: int, at: Vector3 = Vector3.ZERO, size := 1.0, projectile := false) -> Node3D:
@@ -95,6 +100,42 @@ static func mount_shadow(parent: Node3D, radius: float, at := Vector3(0.0, 0.03,
 	return shadow
 
 
+## The contact shadow of a thrown item, twice the radius across, centred on the item's resting point.
+## Its solid core reaches 62% of the radius, so size it to put the core's edge at the prop's base.
+## It is a decal, so it lies on banked and sloping pavement wherever the item is, and darkens the road
+## rather than the props. Renderers without decals get the flat blob instead.
+static func mount_ground_shadow(parent: Node3D, radius: float, darkness: float) -> VisualInstance3D:
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
+		return mount_shadow(parent, radius * 0.85, Vector3(0.0, 0.06, 0.0))
+	if _shadow_fade == null:
+		var falloff := Gradient.new()
+		falloff.interpolation_mode = Gradient.GRADIENT_INTERPOLATE_CUBIC
+		falloff.offsets = PackedFloat32Array([0.0, 0.62, 0.84, 1.0])
+		var ink := Color(0.03, 0.035, 0.05)
+		falloff.colors = PackedColorArray([ink, ink, Color(ink, 0.4), Color(ink, 0.0)])
+		_shadow_fade = GradientTexture2D.new()
+		_shadow_fade.gradient = falloff
+		_shadow_fade.fill = GradientTexture2D.FILL_RADIAL
+		_shadow_fade.fill_from = Vector2(0.5, 0.5)
+		_shadow_fade.fill_to = Vector2(1.0, 0.5)
+		_shadow_fade.width = 64
+		_shadow_fade.height = 64
+	var shadow := Decal.new()
+	shadow.name = &"Shadow"
+	shadow.texture_albedo = _shadow_fade
+	shadow.modulate = Color(1.0, 1.0, 1.0, darkness)
+	# The road can sit a little above or below the item's point on a bank or slope.
+	shadow.position.y = -0.1
+	shadow.size = Vector3(radius * 2.0, SHADOW_DEPTH, radius * 2.0)
+	shadow.normal_fade = 0.5
+	shadow.cull_mask = 0xFFFFF & ~PROP_LAYER
+	shadow.distance_fade_enabled = true
+	shadow.distance_fade_begin = 45.0
+	shadow.distance_fade_length = 15.0
+	parent.add_child(shadow)
+	return shadow
+
+
 static func prop_mesh(slug: StringName) -> Mesh:
 	if not _meshes.has(slug):
 		var scene := load("res://art/items/%s.glb" % slug) as PackedScene
@@ -117,6 +158,7 @@ static func _prop(model: Node3D, slug: StringName, finish: StringName = &"props"
 	part.mesh = prop_mesh(slug)
 	part.material_override = _material(finish)
 	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	part.layers = PROP_LAYER
 	model.add_child(part)
 	return part
 
@@ -132,6 +174,7 @@ static func _flare(model: Node3D, finish: StringName, at: Vector3, width: float)
 	flare.material_override = _material(finish)
 	flare.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	flare.extra_cull_margin = width
+	flare.layers = PROP_LAYER
 	model.add_child(flare)
 	return flare
 
