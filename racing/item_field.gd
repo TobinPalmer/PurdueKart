@@ -10,6 +10,7 @@ signal mushroom_contact(target_slot: int, point: Vector3)
 const ItemCatalog := preload("res://racing/item_catalog.gd")
 const ItemModel := preload("res://racing/item_model.gd")
 const ItemExplosion := preload("res://racing/item_explosion.gd")
+const ImpactStars := preload("res://racing/impact_stars.gd")
 const GLOW_SHADER := preload("res://racing/item_glow.gdshader")
 
 enum Kind { STRAIGHT, RICOCHET, FORWARD_SEEKER, LEADER_SEEKER, TRAP, TIMED_BLAST, RADIUS_SWEEP, RETURN_DISC }
@@ -508,6 +509,7 @@ func show_impact(point: Vector3, kind: int = -1, blocked: bool = false) -> void:
 				and _impacts[i].point.distance_squared_to(flash.point) < 9.0:
 			_impacts.remove_at(i)
 	_impacts.append(flash)
+	ImpactStars.burst(self, flash.point, blocked)
 	_build_impact_batches(true)
 	_update_impacts(0.0)
 	set_process(true)
