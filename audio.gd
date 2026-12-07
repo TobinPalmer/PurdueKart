@@ -607,7 +607,7 @@ func item_ready(item: String, screen := 0) -> void:
 	_ready_at[view] = _time + ItemRing.SPIN_TIME
 
 
-## Using an item while its roulette spins lands the reel at once.
+## The reserve stepping into the hand while its reel spins lands the reel at once.
 func item_landed(screen := 0) -> void:
 	var view := clampi(screen, 0, _roulettes.size() - 1)
 	if _ready_at[view] >= 0.0:

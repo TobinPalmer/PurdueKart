@@ -116,6 +116,9 @@ var _race_players := 0
 var _previous_focus: Control
 var _banners: Array[Control] = []
 var _hud: Array[Dictionary] = []
+## True while a dialog over the race hides its HUD, and the fade that hides or shows it again.
+var _hud_covered := false
+var _hud_cover_tween: Tween
 var _track := 0
 var _players := 1
 var _selected_drivers := PackedInt32Array([DriverRoster.BUILTIN_COUNT, DriverRoster.BUILTIN_COUNT + 1])
@@ -390,7 +393,11 @@ class ShellAlert extends Control:
 	## Blinks per second and colours, indexed by ItemField.Kind (green, red and blue shells).
 	const PULSE_RATES := [2.4, 1.6, 2.4, 3.4]
 	const ACCENTS := [Color("#ff6266"), Color("#5ee06e"), Color("#ff6266"), Color("#5aa2ff")]
-	const BODIES := [Color("#4a0f1c"), Color("#0f3a1e"), Color("#4a0f1c"), Color("#0f2152")]
+	const BODIES := [Color("#6e1424"), Color("#17552c"), Color("#6e1424"), Color("#1a3478")]
+	## A white rim just outside the accent ring, inside a dark edge, sets the badge off from
+	## light and dark scenery alike.
+	const RIM := Color(1.0, 1.0, 1.0, 0.9)
+	const RIM_WIDTH := 2.5
 	const BADGE := Color("#ffd400")
 	const BADGE_INK := Color("#231d08")
 	var kind := -1
@@ -428,11 +435,12 @@ class ShellAlert extends Control:
 		var radius := minf(size.x, size.y) * 0.5 - 6.0
 		var phase := fposmod(_age * rate, 1.0)
 		# A ping ring spreads out from the badge on every blink.
-		draw_arc(Vector2.ZERO, radius + 1.0 + phase * 8.0, 0.0, TAU, 40, Color(accent, 0.6 * (1.0 - phase)),
+		draw_arc(Vector2.ZERO, radius + RIM_WIDTH + 1.0 + phase * 8.0, 0.0, TAU, 40, Color(accent, 0.6 * (1.0 - phase)),
 			0.75 + 2.5 * (1.0 - phase), smooth)
-		draw_circle(Vector2(0.0, 2.5), radius + 1.5, Color(0.02, 0.0, 0.03, 0.55), true, -1.0, smooth)
+		draw_circle(Vector2(0.0, 1.5), radius + RIM_WIDTH + 1.5, Color(0.02, 0.0, 0.03, 0.6), true, -1.0, smooth)
 		draw_circle(Vector2.ZERO, radius, BODIES[style], true, -1.0, smooth)
 		draw_circle(Vector2.ZERO, radius * 0.8, BODIES[style].lightened(0.12), true, -1.0, smooth)
+		draw_arc(Vector2.ZERO, radius + RIM_WIDTH * 0.5, 0.0, TAU, 40, RIM, RIM_WIDTH, smooth)
 		var blink := 0.5 + 0.5 * cos(phase * TAU)
 		draw_arc(Vector2.ZERO, radius - 1.75, 0.0, TAU, 40, accent.lerp(Color.WHITE, blink), 3.5, smooth)
 		var icon := RetroSprites.item_icon(retro, ItemField.MAP_ROLES[kind])
@@ -701,7 +709,7 @@ func _ready() -> void:
 	_label_font.fallbacks = _body_font.fallbacks
 	_label_font.variation_opentype = _body_font.variation_opentype
 	_label_font.opentype_features = {"tnum": 1}
-	_retro_heading_font.base_font = preload("res://ui/fonts/PixelifySans.ttf")
+	_retro_heading_font.base_font = preload("res://ui/fonts/CampusPixel.ttf")
 	_retro_heading_font.variation_opentype = {"wght": 700}
 	_retro_heading_font.fallbacks = [_heading_font.base_font, symbols]
 	# Nunito is a variable font: "weight" selects its heaviest italic for the race HUD.
@@ -771,6 +779,7 @@ func _resize() -> void:
 		_layout_race(safe)
 	_layout_fps_counter(safe)
 	_layout_menu_kit(safe)
+	_cover_race_hud(_page == "race" and is_instance_valid(_overlay))
 	if _page == "menu" and _portrait_menu != portrait and not is_instance_valid(_overlay):
 		var focused := get_viewport().gui_get_focus_owner()
 		_render_menu(str(focused.name) if focused else "")
@@ -982,6 +991,8 @@ func _clear(page: String) -> void:
 	_banners.clear()
 	_race_anchors.clear()
 	_hud.clear()
+	_hud_covered = false
+	_hud_cover_tween = null
 	_minimaps.clear()
 	_page = page
 	_race_players = 0
@@ -1157,6 +1168,7 @@ func _render_menu(focus_name := "", entering := false) -> void:
 			_menu_page = "title"
 			_menu_stack.clear()
 			fallback = _build_menu_title()
+	_unify_menu_faces()
 	_menu_backdrop.set_purple(_menu_page == "course", slid)
 	_menu_title = _menu_page_title()
 	var target: Control = null
@@ -1169,6 +1181,17 @@ func _render_menu(focus_name := "", entering := false) -> void:
 	if entering or slid:
 		MenuKit.Motion.pop_in(_menu_tiles, 0.05 if slid else 0.0)
 	_sync_menu_bar()
+
+
+## Retro Arcade letters every caption on a menu page in one face. The course page weighs every
+## selectable course name, so the cards keep their face as the cups change.
+func _unify_menu_faces() -> void:
+	var texts := []
+	if _menu_page == "course":
+		for course in _titles.size():
+			if Campus.is_course_selectable(course):
+				texts.append(str(_titles[course]))
+	MenuKit.Tile.unify_faces(_menu_tiles, texts)
 
 
 func _menu_page_title() -> String:
@@ -1439,15 +1462,19 @@ func _build_menu_battles() -> Control:
 
 
 ## Course select: a row of cups over a glass panel holding the focused cup's course cards.
+## The panel fits the fullest cup's cards with COURSE_PANEL_PAD around them, so it never
+## shows a half-empty sheet beside a short row.
 func _build_menu_courses() -> Control:
 	var frame := _menu_frame()
 	var cups: Array[int] = []
 	var most := 1
+	var widest := 1
 	for cup in CUP_NAMES.size():
 		var courses := _cup_courses(cup)
 		if not courses.is_empty():
 			cups.append(cup)
 			most = maxi(most, ceili(courses.size() / float(_course_columns())))
+			widest = maxi(widest, mini(_course_columns(), courses.size()))
 	if cups.is_empty():
 		return null
 	if not cups.has(_menu_cup):
@@ -1455,7 +1482,8 @@ func _build_menu_courses() -> Control:
 	var cup_size := Vector2.ONE * (150.0 if _portrait_menu else 170.0)
 	var cup_gap := 40.0 if _portrait_menu else 48.0
 	var card := _course_card_size()
-	var panel_size := Vector2(592.0 if _portrait_menu else 1102.0, 48.0 + most * card.y + (most - 1) * 24.0)
+	var panel_size := Vector2(widest * card.x + (widest - 1) * COURSE_GAP + COURSE_PANEL_PAD.x * 2.0,
+		most * card.y + (most - 1) * COURSE_GAP + COURSE_PANEL_PAD.y * 2.0)
 	var top := maxf(24.0, (frame.y - MenuKit.BAR_HEIGHT - cup_size.y - 32.0 - panel_size.y) * 0.5)
 	var row_width := cups.size() * cup_size.x + (cups.size() - 1) * cup_gap
 	var cup_row := []
@@ -1499,6 +1527,11 @@ func _cup_courses(cup: int) -> Array[int]:
 	return courses
 
 
+## The space between course cards, and the glass around them on the course panel.
+const COURSE_GAP := 24.0
+const COURSE_PANEL_PAD := Vector2(32.0, 24.0)
+
+
 func _course_columns() -> int:
 	return 2 if _portrait_menu else 3
 
@@ -1527,7 +1560,7 @@ func _show_cup(cup: int, animate := true) -> void:
 	var courses := _cup_courses(cup)
 	var columns := _course_columns()
 	var card := _course_card_size()
-	var gap := 24.0
+	var gap := COURSE_GAP
 	var rows := ceili(courses.size() / float(columns))
 	var top := (_course_panel.size.y - rows * card.y - (rows - 1) * gap) * 0.5
 	var cards := []
@@ -1545,6 +1578,7 @@ func _show_cup(cup: int, animate := true) -> void:
 			tile.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_dress_course_card(tile, course)
 		cards.append(tile)
+	_unify_menu_faces()
 	if cards.is_empty():
 		return
 	if not _is_prix():
@@ -1918,6 +1952,44 @@ func _anchor_race(node: Control, player: int, anchor: Vector2, fill_view := fals
 		"node": node, "player": player, "anchor": anchor,
 		"position": node.position, "fill_view": fill_view,
 	})
+	if _hud_covered:
+		# Built while a dialog is open, such as a spectator bar during an online race.
+		for item in _race_hud_items(node):
+			item.self_modulate.a = 0.0
+
+
+## While a dialog is open over the race, the race HUD fades out with the dialog's shade, so no
+## corner widget shows under the guide bar, and it fades back in as the dialog closes. The cover
+## rides on self_modulate, apart from the reveal, fade and finish tweens that drive modulate.
+## The views' screen effects and the split divider stay, under the dialog's scrim.
+func _cover_race_hud(covered: bool) -> void:
+	if covered == _hud_covered:
+		return
+	_hud_covered = covered
+	if _hud_cover_tween:
+		_hud_cover_tween.kill()
+	_hud_cover_tween = null
+	var items: Array[CanvasItem] = []
+	for entry in _race_anchors:
+		if is_instance_valid(entry.node):
+			items.append_array(_race_hud_items(entry.node))
+	if items.is_empty():
+		return
+	_hud_cover_tween = _content.create_tween().set_parallel().set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	for item in items:
+		_hud_cover_tween.tween_property(item, "self_modulate:a", 0.0 if covered else 1.0,
+			DIALOG_FADE_IN if covered else DIALOG_FADE_OUT)
+
+
+## A laid-out race node and everything drawn under it, or nothing for a view's screen effects.
+func _race_hud_items(node: Control) -> Array[CanvasItem]:
+	var items: Array[CanvasItem] = []
+	if node is RaceEffects:
+		return items
+	items.append(node)
+	for child in node.find_children("*", "CanvasItem", true, false):
+		items.append(child as CanvasItem)
+	return items
 
 
 func _layout_race(safe: Rect2) -> void:
@@ -2086,6 +2158,12 @@ func _reveal_hud(fields: Dictionary) -> void:
 	tween.tween_property(fields.minimap, "modulate:a", 1.0, 0.3).set_delay(0.12)
 
 
+## The final place glides to the middle of the view only once FINISH! has faded out, so the
+## two never overlap, and it settles there 2.35 s after the finish.
+const FINISH_GLIDE_DELAY := 1.8
+const FINISH_GLIDE_TIME := 0.55
+
+
 ## After FINISH!, clear the corners and bring the final place to the middle of the view.
 func _finish_flourish(fields: Dictionary) -> void:
 	var place: RaceHud.PlaceBadge = fields.place
@@ -2097,7 +2175,7 @@ func _finish_flourish(fields: Dictionary) -> void:
 		var pane: Rect2 = (fields.effects as Control).get_rect()
 		var target := pane.get_center() + Vector2(0.0, pane.size.y * 0.04)
 		place.spotlight_offset = target - (place.position + place.visual_center())
-		tween.tween_property(place, "spotlight", 1.0, 0.55).set_delay(1.45) \
+		tween.tween_property(place, "spotlight", 1.0, FINISH_GLIDE_TIME).set_delay(FINISH_GLIDE_DELAY) \
 			.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
@@ -2679,6 +2757,7 @@ func _menu() -> void:
 ## Shown instead of a time for a driver who has not covered enough of the course to project one.
 const NO_TIME := "--:--.---"
 const ResultsBoard := preload("res://ui/results_board.gd")
+const DriverPortraits := preload("res://ui/driver_portraits.gd")
 ## The results rows fill a column on the right of the 1280x720 frame; the local
 ## places show large on the left, over the race that keeps running behind.
 const RESULTS_COLUMN := Vector2(700, 528)
@@ -2692,8 +2771,10 @@ const RESULTS_ROW_HEIGHT := 34.0
 ## How far rows slide in from the right, and the delay between one row and the next.
 const RESULTS_SLIDE := 60.0
 const RESULTS_STAGGER := 0.04
-## The guide bar shows, and starts taking presses, once the board has played in.
-const RESULTS_ACTIONS_DELAY := 0.75
+## The guide bar shows, and starts taking presses, once the board has played in: it starts
+## fading in at 0.55 s and is fully shown by 0.8 s.
+const RESULTS_ACTIONS_DELAY := 0.55
+const RESULTS_ACTIONS_FADE := 0.25
 const RESULTS_AHEAD := Color("#4cb4ff")
 const RESULTS_BEHIND := Color("#ff5a5a")
 ## The opacity of a time that is not final yet, such as a projected time or "--:--.---".
@@ -2775,7 +2856,8 @@ func show_grand_prix_spectator(screen: int, driver_name: String, advance_label: 
 	if bar.uses_pad != use_pad:
 		bar.uses_pad = use_pad
 		bar.queue_redraw()
-	(fields.spectator.cue as ResultsBoard.SpectatorCue).configure(driver_name, cycle_keys, use_pad)
+	(fields.spectator.cue as ResultsBoard.SpectatorCue).configure(driver_name, cycle_keys, use_pad,
+		_spectated_driver(fields.spectator.cue, driver_name))
 	if _minimaps[screen].local_index != target:
 		_minimaps[screen].local_index = target
 		_minimaps[screen].queue_redraw()
@@ -2809,6 +2891,14 @@ func _build_spectator_bar(screen: int, fields: Dictionary) -> Dictionary:
 	bar.modulate.a = 0.0
 	bar.create_tween().tween_property(bar, "modulate:a", 1.0, 0.3)
 	return {"bar": bar, "cue": cue}
+
+
+## The driver id behind a spectator label such as "CPU · Rowan", or -1 for a name outside
+## the roster. The cue already knows the driver while the label stays the same.
+func _spectated_driver(cue: ResultsBoard.SpectatorCue, label: String) -> int:
+	if label == cue.text:
+		return cue.portrait.driver
+	return DriverPortraits.driver_named(label.get_slice(" · ", label.get_slice_count(" · ") - 1))
 
 
 ## Pins a spectating driver's guide bar to the bottom of their view, inside the safe area.
@@ -2845,6 +2935,12 @@ func _shift_race_anchor(node: Control, delta: Vector2) -> void:
 		if entry.node == node:
 			entry.position += delta
 	node.position += delta
+
+
+## When the standings slide from this race's finishing order into the new totals.
+const STANDINGS_RESORT := 2.4
+## How long the race times take to fade as the re-sort starts, leaving points alone.
+const STANDINGS_TIME_FADE := 0.2
 
 
 func show_championship_results(entries: Array[Dictionary], round_number: int, round_count: int,
@@ -2888,6 +2984,8 @@ func show_championship_results(entries: Array[Dictionary], round_number: int, ro
 			"value": str(points - gained), "tag": "+%d" % gained if gained > 0 else ""}
 		if entry.has("tint"):
 			row.tint = entry.tint
+		if entry.has("character"):
+			row.character = entry.character
 		if row.local:
 			locals.append({"place": entry.get("round_place", 0), "value": entry.get("finish", ""),
 				"screen": entry.get("screen", locals.size()), "player": entry.get("player", -1)})
@@ -2906,14 +3004,20 @@ func show_championship_results(entries: Array[Dictionary], round_number: int, ro
 			tween.tween_property(pill, "modulate:a", 1.0, 0.12).set_delay(1.1 + 0.03 * slot)
 			tween.tween_property(pill, "scale", Vector2.ONE, 0.32).set_delay(1.1 + 0.03 * slot) \
 				.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-			tween.tween_property(pill, "modulate:a", 0.0, 0.25).set_delay(2.4)
+			tween.tween_property(pill, "modulate:a", 0.0, 0.25).set_delay(STANDINGS_RESORT)
+		var finish: Label = parts.detail
+		if finish:
+			# MK8D's standings show points alone: the race times, which stay in finishing
+			# order, fade as the field slides into the new standings.
+			finish.name = "FinishTime"
+			tween.tween_property(finish, "modulate:a", 0.0, STANDINGS_TIME_FADE).set_delay(STANDINGS_RESORT)
 		tween.tween_method(func(value: float) -> void: total.text = str(roundi(value)),
 			float(points - gained), float(points), 0.7).set_delay(1.45 + 0.03 * slot) \
 			.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 		if slot != index:
 			# Drivers moving up pass over the ones dropping back.
 			plate.z_index = 1 if index < slot else 0
-			tween.tween_property(plate, "position:y", _results_top(index, step), 0.45).set_delay(2.4) \
+			tween.tween_property(plate, "position:y", _results_top(index, step), 0.45).set_delay(STANDINGS_RESORT) \
 				.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
 	if final and count > 0:
 		_results_champion(entries[0], tie_note)
@@ -3095,8 +3199,10 @@ func _results_header(kind: ResultsBoard.HeaderPlate.Kind, tag: String, title: St
 	plate.kind = kind
 	var caption := _results_label(_content, tag, Rect2(684, 10, 528, 28), 20, ResultsBoard.GOLD)
 	caption.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	# The title stays a direct child of the page so checks can find it.
-	var heading := _results_label(_content, title, Rect2(684, 40, 500, 56), 30, Color.WHITE)
+	# The title stays a direct child of the page so checks can find it. Retro Arcade
+	# letters it at the smallest size that keeps Pixelify, which turns Nunito below that.
+	var pixels: int = RaceHud.HudWidget.PIXEL_FONT_MIN if _retro else 30
+	var heading := _results_label(_content, title, Rect2(684, 40, 500, 56), pixels, Color.WHITE)
 	heading.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	heading.add_theme_constant_override("outline_size", 8)
 	heading.add_theme_color_override("font_outline_color",
@@ -3116,8 +3222,9 @@ func _results_numeral(place: int, top: float, height: float) -> ResultsBoard.Ran
 	return numeral
 
 
-## One row: a slanted plate, gold for a local player, with a colour chip and then the
-## name, an optional tag and detail, and the time or points on the right.
+## One row: a slanted plate, gold for a local player, with the driver's portrait or a
+## colour chip and then the name, an optional tag and detail, and the time or points on
+## the right. A row's driver is its "character" id, or else the roster driver it names.
 func _results_row(entry: Dictionary, top: float, height: float) -> Dictionary:
 	var local := bool(entry.get("local", false))
 	var plate := ResultsBoard.RowPlate.new()
@@ -3125,16 +3232,19 @@ func _results_row(entry: Dictionary, top: float, height: float) -> Dictionary:
 	plate.position = Vector2(RESULTS_COLUMN.x, top)
 	plate.size = Vector2(RESULTS_COLUMN.y, height)
 	var player := int(entry.get("player", -1))
+	var driver := int(entry.get("character", DriverPortraits.driver_named(str(entry.get("name", "")))))
 	var chip := Color.TRANSPARENT
 	var chip_text := ""
 	if _results_split and player >= 0 and player < PLAYER_TINTS.size():
-		# Only split screen needs to say which row is whose.
+		# Only split screen needs to say which row is whose: a tag on the portrait, or the chip.
 		chip = PLAYER_TINTS[player]
 		chip_text = "P%d" % (player + 1)
 	elif entry.get("tint") is Color:
 		chip = entry.tint
-		chip_text = str(entry.get("name", "")).left(1).to_upper()
-	plate.configure(local, chip, chip_text)
+		# A portrait shows who it is; the initial only stands in for a missing one.
+		if not DriverPortraits.has_portrait(driver):
+			chip_text = str(entry.get("name", "")).left(1).to_upper()
+	plate.configure(local, chip, chip_text, driver)
 	_content.add_child(plate)
 	var ink := ResultsBoard.HIGHLIGHT_INK if local else Color.WHITE
 	var line := HBoxContainer.new()
@@ -3153,17 +3263,18 @@ func _results_row(entry: Dictionary, top: float, height: float) -> Dictionary:
 		pill = _results_pill(line, tag, ResultsBoard.HIGHLIGHT_INK if local else ResultsBoard.GOLD,
 			ResultsBoard.HIGHLIGHT if local else ResultsBoard.HIGHLIGHT_INK)
 	var detail := str(entry.get("detail", ""))
+	var detail_label: Label = null
 	if not detail.is_empty():
 		var tone := str(entry.get("tone", ""))
 		var shade := RESULTS_AHEAD if tone == "ahead" else (RESULTS_BEHIND if tone == "behind" else Color(ink, 0.72))
-		_results_label(line, detail, Rect2(), 18, shade, true)
+		detail_label = _results_label(line, detail, Rect2(), 18, shade, true)
 	var value := _results_label(line, str(entry.get("value", "")), Rect2(), 21, ink, true)
 	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	value.custom_minimum_size.x = 118.0
 	if entry.get("muted", false):
 		# A driver still on track has a projected time or "--:--.---", dimmed but readable.
 		value.modulate.a = RESULTS_MUTED_ALPHA
-	return {"plate": plate, "value": value, "tag": pill}
+	return {"plate": plate, "value": value, "tag": pill, "detail": detail_label}
 
 
 ## The local players' places, large on the left. A numeral that was on screen at the
@@ -3231,20 +3342,22 @@ func _results_trial_time(entries: Array[Dictionary]) -> void:
 	if entries.is_empty():
 		return
 	var finish := entries[0]
-	var caption := _results_label(_content, "FINISH TIME", Rect2(80, 214, 480, 30), 18, ResultsBoard.GOLD)
+	var caption := _results_label(_content, "Finish Time", Rect2(80, 214, 480, 30), 18, ResultsBoard.GOLD)
 	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var time := _results_label(_content, str(finish.get("value", "")), Rect2(40, 246, 560, 96), 72, Color.WHITE, true)
 	time.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var note := HBoxContainer.new()
 	note.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	note.alignment = BoxContainer.ALIGNMENT_CENTER
+	note.add_theme_constant_override("separation", 12)
 	note.position = Vector2(80, 348)
 	note.size = Vector2(480, 32)
 	_content.add_child(note)
 	if str(finish.get("tag", "")).is_empty():
 		for entry in entries:
 			if str(entry.get("name", "")) == "PERSONAL BEST":
-				_results_label(note, "BEST  " + str(entry.get("value", "")), Rect2(), 20, Color(1, 1, 1, 0.8), true)
+				_results_label(note, "Best", Rect2(), 20, Color(1, 1, 1, 0.8))
+				_results_label(note, str(entry.get("value", "")), Rect2(), 20, Color(1, 1, 1, 0.8), true)
 				break
 	for index in 3:
 		_results_fade_in([caption, time, note][index], 0.3 + 0.1 * index)
@@ -3316,7 +3429,7 @@ func _results_actions(accept_label: String, accept: Callable, extra_label := "",
 	reveal.tween_callback(func() -> void:
 		bar.handles_input = true
 		bar.mouse_filter = Control.MOUSE_FILTER_STOP)
-	reveal.tween_property(bar, "modulate:a", 1.0, 0.25)
+	reveal.tween_property(bar, "modulate:a", 1.0, RESULTS_ACTIONS_FADE)
 
 
 ## Runs a guide bar action, unless the results have gone or a dialog is open over them.
