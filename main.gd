@@ -44,6 +44,7 @@ const PRIX_FIRST_FINISH_WINDOW := 45.0
 ## Seconds a local driver's finish plays out on track (FINISH!, the place
 ## numeral and the victory lap) before results or the spectator camera take over.
 const FINISH_HOLD := 3.2
+const START_LIGHTS_GREEN_HOLD := 2.5
 
 const Session = preload("res://net/session.gd")
 var lan = Session.new()
@@ -1071,6 +1072,28 @@ func _apply_launch_boosts() -> void:
 
 func _process(_dt: float) -> void:
 	presentation.update_retro_racers(karts)
+	_update_start_lights()
+
+
+# The gantry lamps follow the replicated countdown, so LAN guests light them from
+# snapshots without extra data: one red column per count, then all green at GO.
+func _start_light_stage() -> int:
+	match state:
+		"grid":
+			return clampi(4 - ceili(countdown), 1, 3)
+		"race":
+			return 4 if elapsed < START_LIGHTS_GREEN_HOLD else 0
+		"paused":
+			return campus.start_light_stage
+	return 0
+
+
+func _update_start_lights() -> void:
+	if battle.rules.get_mode() >= 0 or not campus.has_method("set_start_lights"):
+		return
+	var stage := _start_light_stage()
+	if stage != campus.start_light_stage:
+		campus.set_start_lights(stage)
 
 
 func _physics_process(dt):
