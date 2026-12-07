@@ -1,5 +1,7 @@
 [gd_resource type="StandardMaterial3D" format=3]
 
+[ext_resource type="Texture2D" uid="uid://ma7j08n71fdl" path="res://art/drivers/materials/driver_knit_normal.png" id="1_knit"]
+
 [resource]
 resource_name = "Driver matte"
 vertex_color_use_as_albedo = true
@@ -7,3 +9,8 @@ roughness = 0.8
 rim_enabled = true
 rim = 0.3
 rim_tint = 0.55
+normal_enabled = true
+normal_scale = 0.3
+normal_texture = ExtResource("1_knit")
+uv1_scale = Vector3(60, 60, 60)
+uv1_triplanar = true
