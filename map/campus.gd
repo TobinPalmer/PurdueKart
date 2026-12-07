@@ -24,6 +24,7 @@ const StewartInterior := preload("res://map/interiors/stewart_interior.gd")
 const UnionInterior := preload("res://map/interiors/union_interior.gd")
 const CourseCatalog := preload("res://map/course_catalog.gd")
 const CourseDressing := preload("res://map/course_dressing.gd")
+const UnderpassDressing := preload("res://map/underpass_dressing.gd")
 const Spectators := preload("res://race_day/spectators.gd")
 const CAMPUS_COURSE_COUNT := CourseCatalog.CAMPUS_COURSE_COUNT
 const FEATURED_COURSE_START := CourseCatalog.FEATURED_COURSE_START
@@ -1439,6 +1440,9 @@ func _build_course_structures(course: int) -> void:
 		else Color("#a38f70"), Finish.BRICK if course == 0 else Finish.LIMESTONE)
 	if trench.x >= 0:
 		_build_underpass(trench, masonry)
+		var stone := _surface_material("Underpass dressed stone", Color("#cdbb98") if course == 0
+			else Color("#ddd0b6"), Finish.LIMESTONE)
+		UnderpassDressing.new().build(self, trench, course, stone)
 	_build_embankments(course, masonry)
 	if flight.x >= 0:
 		_build_flight()

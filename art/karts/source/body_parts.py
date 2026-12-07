@@ -57,6 +57,24 @@ def lean_frame(lean, origin):
     return kit.Frame(((1.0, 0.0, 0.0), (0.0, -s, -c), (0.0, c, -s)), origin)
 
 
+def fin_frame(origin, cant=0.0):
+    """A frame for an upright fin on the +x side: s rises and cants outboard by cant radians,
+    a points outboard (the fin's thickness) and b points rearward (its chord)."""
+    c, s = cos(cant), sin(cant)
+    return kit.Frame(((c, -s, 0.0), (0.0, 0.0, -1.0), (s, c, 0.0)), origin)
+
+
+def plate(kart, name, center, size, mat, radius=.005, exponent=.3, k=2):
+    """A thin soft-cornered plate: an rbox whose ends are single chamfers."""
+    sx, sy, sz = size
+    stations = [
+        st(-sz * .5 + radius, sx * .5, -sy * .5, sy * .5, et=exponent, eb=exponent),
+        st(sz * .5 - radius, sx * .5, -sy * .5, sy * .5, et=exponent, eb=exponent),
+    ]
+    return kart.loft(name, stations, mat, frame=kit.rotation_frame(origin=center), rings=1, k=k,
+                     caps=("round", "round"), cap_size=(radius, radius), cap_rings=1)
+
+
 def axis_basis(normal):
     """A right-handed (a, b, s) basis whose s axis is normal."""
     s = Vector(normal).normalized()
@@ -188,12 +206,10 @@ def valance(kart, f, front=-1.0, rear=-1.27, width=.10, top=.43):
     ], f.dark, rings=2, k=3, caps=("round", "round"), cap_size=(.02, .02), cap_rings=2)
 
 
-def tail_lamp(kart, f, name, centre, size, housing=None, yaw=0.0):
-    """A rounded rectangular tail lamp sitting proud of a dark housing."""
+def tail_lamp(kart, f, name, centre, size, housing=None):
+    """A rounded rectangular tail lamp sitting proud of a housing, facing rearward."""
     x, y, z = centre
     w, h, d = size
-    parts = [kart.rbox(f"{name} housing", (x, y, z + .012), (w + .03, h + .026, d + .02),
-                       housing or f.dark, k=2, yaw=yaw)]
-    parts.append(kart.rbox(f"{name} lens", (x, y, z - .004), (w, h, d), f.tail, k=2, yaw=yaw,
-                           exponent=.3))
-    return parts
+    return [plate(kart, f"{name} housing", (x, y, z + .012), (w + .03, h + .026, d + .02),
+                  housing or f.dark, radius=.008),
+            plate(kart, f"{name} lens", (x, y, z - .004), (w, h, d), f.tail, radius=.006)]
