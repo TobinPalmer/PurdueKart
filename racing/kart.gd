@@ -880,16 +880,20 @@ func _update_held_item() -> void:
 	if not is_instance_valid(_carry_socket):
 		return
 	if not is_instance_valid(_held_item) or _held_item.get_parent() != _carry_socket:
-		if item_name.is_empty() or finished:
+		if (item_name.is_empty() and plant_time <= 0.0) or finished:
 			return
 		_held_item = HeldItem.new()
 		_carry_socket.add_child(_held_item)
 	if not item_name.is_empty() and not finished:
 		# Let the socket follow the arm while the prop stays upright with the driver.
 		_held_item.global_basis = _driver.global_basis.orthonormalized().scaled_local(scale)
-	# The prop waits for the HUD reel to land on a new item, as the slot does.
-	_held_item.carry(item_name, item_charges, reserve_item_name, item_use_time, finished or item_autopilot > 0.0,
-		_shell, self if trail_item_count() > 0 else null)
+	# The prop waits for the HUD reel to land on a new item, as the slot does. A steal's ghost sets off for the
+	# robbed rival, and the kart turns see-through for the guard, leaving its skid marks and the prize solid.
+	if _held_item.carry(item_name, item_charges, reserve_item_name, item_use_time, finished or item_autopilot > 0.0,
+			_shell, self if trail_item_count() > 0 else null):
+		_held_item.haunt([_shell, _wheel_rig, _air_visual], [_skids, _carry_socket])
+	# A Track Hound's plant rides the front bumper while plant_time runs.
+	_held_item.plant(0.0 if finished else plant_time)
 
 
 static func resolve_contacts(karts: Array, impact_callback: Callable = Callable(),
