@@ -875,6 +875,14 @@ func _clear_hit_reaction() -> void:
 	_dizzy_time = 0.0
 
 
+## Plays what everyone sees as this driver uses an item. Every peer calls this from the use cue. A Chalk Cloud
+## puffs out of the hand and streaks off ahead, whether or not a rival is there to blind.
+func show_item_used(item: String) -> void:
+	if finished or not is_instance_valid(_held_item) or ItemCatalog.get_role(item) != ItemCatalog.Role.OBSCURE:
+		return
+	_held_item.launch_chalk(self)
+
+
 func tire_feedback() -> Vector4:
 	return Vector4(absf(_corner_load), _shoulder_load, float(_wheels_grounded()),
 		_landing_load if _landing_motion > 0.0 else 0.0)

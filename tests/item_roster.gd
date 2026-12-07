@@ -54,6 +54,7 @@ func _run() -> void:
 	_steal_and_hop()
 	_item_art()
 	_track_hound()
+	_chalk_cloud()
 	for item in Catalog.ITEMS:
 		_expect(_used.has(item), "Roster entry exercised: " + item)
 		_expect(not Catalog.get_display_name(item).is_empty() and not Catalog.get_description(item).is_empty()
@@ -132,6 +133,54 @@ func _hound_head(held: Held, head: MeshInstance3D, phase: float) -> Vector3:
 	held._plant_age = age
 	held._animate_plant(0.0)
 	return held.get_parent().to_local(head.global_transform * head.mesh.get_aabb().get_center())
+
+
+## A Chalk Cloud puffs out of the hand and its cloud streaks CHALK_REACH ahead of the kart within CHALK_FLIGHT, with no
+## rival needed, then fades and goes. It keeps up with the kart as it drives on, so the chase camera sees it go off
+## ahead rather than blow back through the view.
+func _chalk_cloud() -> void:
+	var kart := Node3D.new()
+	root.add_child(kart)
+	kart.rotation.y = 0.6
+	kart.scale = Vector3.ONE * 0.82
+	var body := Node3D.new()
+	kart.add_child(body)
+	var held := Held.new()
+	body.add_child(held)
+	held.position = Vector3(0.5, 1.1, 0.2)
+	held.show_item("", 1, body)
+	held.launch_chalk(kart)
+	var chalk: Node3D = held._chalk
+	_expect(is_instance_valid(chalk) and chalk.top_level and held.is_processing()
+		and chalk.find_children("*", "CPUParticles3D", true, false).size() == 3,
+		"A Chalk Cloud puffs chalk dust out of the hand and sends a cloud off")
+	if not is_instance_valid(chalk):
+		kart.free()
+		return
+	var hand := _kart_spot(kart, held.global_position)
+	_expect(_kart_spot(kart, held._chalk_cloud.global_position).distance_to(hand) < 0.01,
+		"The chalk cloud sets off from the hand")
+	var forward := Vector3(sin(0.6), 0.0, cos(0.6))
+	var steps := 30
+	var early := Vector3.ZERO
+	for step in steps:
+		kart.position += forward * 25.0 * Held.CHALK_FLIGHT / steps
+		held._process(Held.CHALK_FLIGHT / steps)
+		if step == roundi(steps * 0.8) - 1:
+			early = _kart_spot(kart, held._chalk_cloud.global_position)
+	var arrived := _kart_spot(kart, held._chalk_cloud.global_position)
+	_expect(early.z > Held.CHALK_REACH * 0.85 and absf(arrived.z - Held.CHALK_REACH) < 0.1 and absf(arrived.x) < 0.1
+		and arrived.y > hand.y + Held.CHALK_RISE - 0.1,
+		"The chalk cloud streaks CHALK_REACH ahead and up within CHALK_FLIGHT as the kart drives on (%.1f m by 0.4 s)"
+			% early.z)
+	held._process(Held.CHALK_FADE + 0.01)
+	_expect(held._chalk == null and chalk.is_queued_for_deletion() and not held._busy(), "The chalk cloud fades and goes")
+	kart.free()
+
+
+## A point in the space of a kart's place on the road, without its scale.
+func _kart_spot(kart: Node3D, point: Vector3) -> Vector3:
+	return Transform3D(Basis(Vector3.UP, kart.rotation.y), kart.global_position).affine_inverse() * point
 
 
 func _ranked_pickups() -> void:
