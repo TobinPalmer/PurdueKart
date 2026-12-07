@@ -6,6 +6,7 @@ const Kart = preload("res://racing/kart.gd")
 const Rules = preload("res://racing/item_rules.gd")
 const Held := preload("res://racing/held_item.gd")
 const ItemModel := preload("res://racing/item_model.gd")
+const StarSparkles := preload("res://racing/star_sparkles.gd")
 const Kind = Field.Kind
 const TICK := 1.0 / 60.0
 const RaceWeights := preload("res://racing/race_item_weights.gd")
@@ -357,6 +358,13 @@ func _timed_items() -> void:
 	_expect(part.material_overlay == Kart._star_material and part.material_override == original
 		and guest._star_original_materials.size() > guest._tires.size() and sparkles != null and sparkles.emitting,
 		"Star sheens the wheels and the rest of the model over their own livery from the authoritative timer")
+	var box := StarSparkles._bounds(guest._shell, guest._star_original_materials.keys())
+	var from_rear := sparkles != null and sparkles.emission_shape == CPUParticles3D.EMISSION_SHAPE_POINTS \
+		and not sparkles.emission_points.is_empty() and sparkles.direction.z < 0.0
+	for point in (sparkles.emission_points if sparkles != null else PackedVector3Array()):
+		from_rear = from_rear and point.z < box.get_center().z - box.size.z * 0.4
+	_expect(from_rear and (sparkles.mesh as QuadMesh).size.x > 0.44 and sparkles.amount / sparkles.lifetime >= 20.0,
+		"Star sparkles, 0.45 m across and at least twenty a second, stream back off the kart's rear corners")
 	guest.apply_item_timers_snapshot(Vector4.ZERO)
 	guest.animate_remote(TICK)
 	_expect(part.material_overlay == original_overlay and part.material_override == original
