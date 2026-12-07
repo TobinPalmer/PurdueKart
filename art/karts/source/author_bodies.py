@@ -422,11 +422,108 @@ def build_afterglow(kart, f):
     axles(kart, f)
 
 
+def build_limewire(kart, f):
+    """Limewire: a rally buggy. A rounded snout with a zigzag stripe sits behind a tube bull
+    bar carrying four rally lamps over a skid plate, side tubs wear rub strips, a chrome air
+    cleaner crowns the exposed engine and a chrome roll hoop arches over a rear light bar."""
+    floor_tub(kart, f)
+    snout = kit.Loft([
+        st(.00, .38, .28, .650, et=.70, eb=.50, belt=.45),
+        st(.20, .42, .28, .675, et=.70, eb=.50, belt=.45),
+        st(.45, .46, .28, .668, et=.70, eb=.50, belt=.45),
+        st(.75, .46, .28, .630, et=.70, eb=.50, belt=.45),
+        st(1.00, .44, .285, .575, et=.70, eb=.50, belt=.45),
+        st(1.22, .40, .29, .520, et=.70, eb=.50, belt=.45),
+        st(1.32, .32, .30, .478, et=.70, eb=.50, belt=.45),
+    ])
+    kart.loft("Snout", snout, f.paint, rings=12, k=6, caps=("round", "round"),
+              cap_size=(.03, .03), cap_rings=3)
+
+    def live_wire(s, half):
+        # Two long runs joined by a sharp jag, like a spark jumping down the snout.
+        if s <= .60:
+            c = .07 - .12 * (s - .15) / .45
+        elif s <= .70:
+            c = -.05 + .10 * (s - .60) / .10
+        else:
+            c = .05 - .12 * (s - .70) / .45
+        return c - half, c + half
+
+    # A shadow-toned outline under a pearl core reads on light and dark paints alike.
+    kart.stripe("Live wire edge", snout, .15, 1.15, lambda s: live_wire(s, .046), f.shade,
+                rings=20, columns=2, lift=.003)
+    kart.stripe("Live wire", snout, .15, 1.15, lambda s: live_wire(s, .024), f.accent,
+                rings=20, columns=1, lift=.0055)
+    kart.pair(kart.stripe, "Snout skirt", snout, .04, 1.20, lambda s: (.292, .345), f.shade,
+              rings=10, columns=2, side="side", lift=.003)
+    plate(kart, "Grille", (0.0, .385, 1.35), (.34, .10, .02), f.dark, radius=.008)
+
+    # Bull bar: one dark tube from the skid plate up round the snout, with a lower rung.
+    bar = [(-.34, .212, 1.22), (-.355, .36, 1.36), (-.35, .50, 1.415), (-.29, .55, 1.43),
+           (0.0, .558, 1.435)]
+    bar += [(-x, y, z) for x, y, z in reversed(bar[:-1])]
+    kart.tube("Bull bar", bar, .022, f.dark, sides=8, steps=4, caps=("round", "round"),
+              cap_rings=2)
+    kart.tube("Bull bar rung", [(-.352, .37, 1.368), (.352, .37, 1.368)], .016, f.dark, sides=8,
+              caps=("none", "none"), smooth_path=False)
+    for x in (-.27, -.09, .09, .27):
+        round_lamp(kart, "Rally lamp", (x, .612, 1.448), (0.0, 0.0, 1.0), .05, f,
+                   housing=f.chrome, depth=.07, segments=12)
+    kart.rbox("Skid plate", (0.0, .232, 1.30), (.74, .024, .30), f.under, k=2, exponent=.3,
+              radius=.01, pitch=-.42)
+
+    tub = kit.Loft([
+        st(-.66, .065, .30, .555, x=.47, et=.55, eb=.45, belt=.45),
+        st(-.54, .10, .28, .590, x=.47, et=.55, eb=.45, belt=.45),
+        st(-.38, .14, .27, .608, x=.52, et=.55, eb=.45, belt=.45),
+        st(-.10, .16, .27, .615, x=.555, et=.55, eb=.45, belt=.45),
+        st(.18, .155, .27, .610, x=.555, et=.55, eb=.45, belt=.45),
+        st(.30, .13, .275, .590, x=.55, et=.55, eb=.45, belt=.45),
+    ])
+    kart.pair(kart.loft, "Side tub", tub, f.paint, rings=8, k=4, caps=("round", "dome"),
+              cap_size=(.03, .07), cap_rings=3)
+    kart.pair(kart.stripe, "Rub strip", tub, -.55, .28, lambda s: (.315, .37), f.shade,
+              rings=8, columns=2, side="side", lift=.003)
+
+    bucket_seat(kart, f)
+
+    # Exposed engine: a dark block under a chrome pancake air cleaner, headers into the pipes.
+    kart.rbox("Engine block", (0.0, .455, -.90), (.27, .21, .34), f.dark, k=3)
+    kart.lathe("Air cleaner", [(0.0, .552), (.088, .553), (.114, .563), (.118, .598),
+                               (.110, .611), (.030, .617), (0.0, .619)], f.chrome,
+               (0.0, 0.0, -.90), "y", 24)
+    header = kart.tube("Exhaust header", [(.12, .49, -.80), (.19, .48, -.81), (.225, .435, -.84),
+                                          (.23, .405, -.875)], .026, f.chrome, sides=8, steps=3,
+                       caps=("round", "none"), cap_rings=2)
+    kart.mirror(header)
+
+    # Roll hoop from the tub tails over the engine, braced down to the rear light bar.
+    hoop = [(-.45, .53, -.63), (-.40, .74, -.80), (-.36, .85, -.95), (-.21, .868, -1.02),
+            (0.0, .872, -1.03)]
+    hoop += [(-x, y, z) for x, y, z in reversed(hoop[:-1])]
+    kart.tube("Roll hoop", hoop, .021, f.chrome, sides=8, steps=4, caps=("round", "round"),
+              cap_rings=2)
+    for side in (-1.0, 1.0):
+        kart.tube("Hoop brace", [(side * .35, .852, -.965), (side * .43, .565, -1.19)], .016,
+                  f.chrome, sides=8, caps=("round", "round"), cap_rings=2, smooth_path=False)
+    rear = [(-.36, .26, -1.15), (-.47, .42, -1.19), (-.455, .552, -1.20), (-.30, .565, -1.205),
+            (0.0, .567, -1.205)]
+    rear += [(-x, y, z) for x, y, z in reversed(rear[:-1])]
+    kart.tube("Light bar", rear, .022, f.dark, sides=8, steps=3, caps=("round", "round"),
+              cap_rings=2)
+    for side in (-1.0, 1.0):
+        round_lamp(kart, "Tail lamp", (side * .38, .566, -1.236), (0.0, 0.0, -1.0), .036, f,
+                   lens=f.tail, housing=f.dark, depth=.05, segments=12)
+    megaphones(kart, f, flare=.10)
+    axles(kart, f)
+
+
 BUILDERS = {
     "gold-rush": (build_gold_rush, "GoldRush", "#e9aa2e", "#f0d8aa"),
     "riptide": (build_riptide, "Riptide", "#26bfc8", "#e0f4f1"),
     "redline": (build_redline, "Redline", "#db454e", "#f3d9ce"),
     "afterglow": (build_afterglow, "Afterglow", "#8366d5", "#e1d5fb"),
+    "limewire": (build_limewire, "Limewire", "#83bf58", "#e4edc4"),
 }
 
 
