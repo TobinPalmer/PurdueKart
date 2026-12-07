@@ -6,12 +6,25 @@ uniform float roughness = 0.45;
 uniform vec4 glow_ink : source_color = vec4(0.0);
 uniform float glow_energy = 0.0;
 uniform bool vertex_ink = false;
+// Item props: vertex alpha picks the finish
+// (1.0 gloss, 0.9 lit gloss, 0.8 satin, 0.6 matte, 0.4 gold metal, 0.2 glow).
+uniform bool vertex_finish = false;
+uniform float rim_light = 0.0;
+// Wing props swing about the mesh's local Z axis through the origin.
+uniform float flap_rate = 0.0;
+uniform float flap_angle = 0.0;
 global uniform float retro_arcade_finish;
 
 varying vec3 local_surface;
 varying vec3 local_normal;
 
 void vertex() {
+	if (flap_rate > 0.0) {
+		float swing = flap_angle * sin(TIME * flap_rate * TAU);
+		mat2 turn = mat2(vec2(cos(swing), sin(swing)), vec2(-sin(swing), cos(swing)));
+		VERTEX.xy = turn * VERTEX.xy;
+		NORMAL.xy = turn * NORMAL.xy;
+	}
 	local_surface = VERTEX * vec3(length(MODEL_MATRIX[0].xyz),
 		length(MODEL_MATRIX[1].xyz), length(MODEL_MATRIX[2].xyz));
 	local_normal = NORMAL;
@@ -28,10 +41,30 @@ float pixel_enamel(vec2 uv) {
 
 void fragment() {
 	vec3 base = tint.rgb * (vertex_ink ? COLOR.rgb : vec3(1.0));
+	float rough = roughness;
+	float metallic = metal;
+	vec3 glow = glow_ink.rgb * glow_energy;
+	if (vertex_finish) {
+		float code = COLOR.a;
+		float glowing = 1.0 - step(0.3, code);
+		float gold = step(0.3, code) * (1.0 - step(0.5, code));
+		float matte = step(0.5, code) * (1.0 - step(0.7, code));
+		float satin = step(0.7, code) * (1.0 - step(0.85, code));
+		float lit = step(0.85, code) * (1.0 - step(0.95, code));
+		float gloss = step(0.95, code);
+		rough = gloss * 0.2 + lit * 0.18 + satin * 0.3 + matte * 0.62 + gold * 0.24 + glowing * 0.5;
+		// Cartoon gold: enough diffuse body colour that a blue sky cannot wash it out.
+		metallic = gold * 0.55;
+		SPECULAR = 0.6;
+		// Gold stays bright under a dim sky; lit and glow parts read as lit from inside.
+		glow += base * (gold * 0.3 + lit * 0.6 + glowing * 1.35);
+		float facing = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+		glow += mix(base, vec3(1.0), 0.3) * rim_light * pow(1.0 - facing, 3.0) * (1.0 - glowing);
+	}
 	ALBEDO = base;
-	METALLIC = metal;
-	ROUGHNESS = roughness;
-	EMISSION = glow_ink.rgb * glow_energy;
+	METALLIC = metallic;
+	ROUGHNESS = rough;
+	EMISSION = glow;
 	if (retro_arcade_finish > 0.0) {
 		vec3 tile_uv = local_surface * 14.0;
 		vec3 face = pow(abs(normalize(local_normal)), vec3(4.0)) + 0.0001;
@@ -41,7 +74,7 @@ void fragment() {
 		float luminance = dot(base, vec3(0.2126, 0.7152, 0.0722));
 		vec3 enamel = max(vec3(0.0), mix(vec3(luminance), base, 1.18));
 		ALBEDO = enamel * (1.07 + grain);
-		ROUGHNESS = clamp(roughness - 0.05 + grain * 0.71, 0.16, 1.0);
+		ROUGHNESS = clamp(rough - 0.05 + grain * 0.71, 0.16, 1.0);
 		EMISSION += enamel * (0.07 + max(grain, 0.0));
 	}
 }
