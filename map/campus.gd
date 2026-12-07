@@ -52,6 +52,12 @@ const UNION_MARQUEES := [
 	Vector2(150, 7.6), Vector2(169, -7.4),
 ]
 const MASONRY_COLORS := [Color("#b27157"), Color("#a75f4b"), Color("#bb7c58"), Color("#a75c4e")]
+# Spatial indexes for the planting checks. Each item is filed in every cell its
+# bounds can reach with the largest indexed clearance, so the answers stay exact.
+const CONTEXT_CELL := 32.0
+const CONTEXT_REACH := 8.0
+const VERGE_CELL := 24.0
+const VERGE_REACH := 12.0
 const STONE_COLORS := [Color("#d9c3a3"), Color("#c8b293"), Color("#bcb6a4")]
 
 var titles: Array[String] = CourseCatalog.titles()
@@ -85,6 +91,11 @@ var _building_bounds: Array[Rect2] = []
 var _road_lines: Array[PackedVector2Array] = []
 var _road_bounds: Array[Rect2] = []
 var _road_half_widths := PackedFloat64Array()
+var _building_cells: Dictionary[Vector2i, PackedInt32Array] = {}
+var _road_cells: Dictionary[Vector2i, PackedInt32Array] = {}
+var _verge_cells: Dictionary[Vector2i, PackedInt32Array] = {}
+var _every_building := PackedInt32Array()
+var _every_road := PackedInt32Array()
 var _race_shells: Dictionary[int, Array] = {}
 
 
@@ -152,6 +163,7 @@ func build(index: int) -> void:
 	_verge_centerline.resize(route.size())
 	for i in route.size():
 		_verge_centerline[i] = Vector2(route[i].x, route[i].z)
+	_index_verge_segments()
 	_trees = null
 	lane_boosts = _course_data.get("lane_boosts", {})
 	crossing_sample = _course_data.crossing
@@ -1069,16 +1081,53 @@ func _landscape_verge_widths() -> PackedFloat32Array:
 
 
 func _landscape_clear(at: Vector3, radius: float) -> bool:
-	return _verge_distance(Vector2(at.x, at.z), radius) >= 0.0
+	var point := Vector2(at.x, at.z)
+	if radius < 0.0 or radius > VERGE_REACH - 0.01:
+		return _verge_distance(point, radius) >= 0.0
+	var cell_segments: PackedInt32Array = _verge_cells.get(_index_cell(point, VERGE_CELL), PackedInt32Array())
+	for i: int in cell_segments:
+		var next := (i + 1) % _verge_centerline.size()
+		var nearest := Geometry2D.get_closest_point_to_segment(point, _verge_centerline[i], _verge_centerline[next])
+		var clearance := maxf(_verge_widths[i], _verge_widths[next]) + radius
+		if point.distance_squared_to(nearest) < clearance * clearance:
+			return false
+	return true
+
+
+func _index_verge_segments() -> void:
+	_verge_cells.clear()
+	for i in _verge_centerline.size():
+		var next := (i + 1) % _verge_centerline.size()
+		var bounds := Rect2(_verge_centerline[i], Vector2.ZERO).expand(_verge_centerline[next])
+		_file_in_cells(_verge_cells, bounds.grow(maxf(_verge_widths[i], _verge_widths[next]) + VERGE_REACH), i, VERGE_CELL)
+
+
+static func _index_cell(point: Vector2, size: float) -> Vector2i:
+	return Vector2i(floori(point.x / size), floori(point.y / size))
+
+
+static func _file_in_cells(cells: Dictionary[Vector2i, PackedInt32Array], bounds: Rect2, item: int, size: float) -> void:
+	var first := _index_cell(bounds.position, size)
+	var last := _index_cell(bounds.end, size)
+	for z in range(first.y, last.y + 1):
+		for x in range(first.x, last.x + 1):
+			var cell := Vector2i(x, z)
+			var items: PackedInt32Array = cells.get(cell, PackedInt32Array())
+			items.append(item)
+			cells[cell] = items
 
 
 func _prepare_plant_clearance() -> void:
 	for building: Array in _layout["buildings"]:
 		var outline := _layout_points(building)
+		_file_in_cells(_building_cells, _point_bounds(outline).grow(CONTEXT_REACH), _building_outlines.size(), CONTEXT_CELL)
+		_every_building.append(_building_outlines.size())
 		_building_outlines.append(outline)
 		_building_bounds.append(_point_bounds(outline))
 	for road: Array in _layout["roads"]:
 		var line := _layout_points(road)
+		_file_in_cells(_road_cells, _point_bounds(line).grow(road[0] * 0.5 + CONTEXT_REACH), _road_lines.size(), CONTEXT_CELL)
+		_every_road.append(_road_lines.size())
 		_road_lines.append(line)
 		_road_bounds.append(_point_bounds(line))
 		_road_half_widths.append(road[0] * 0.5)
@@ -1106,7 +1155,13 @@ func _context_clear(point: Vector2, clearance: float) -> bool:
 	# Pad the broad phase for rounding and Rect2's exclusive right and bottom edges.
 	var margin := absf(clearance) + 0.01
 	var clearance_squared := clearance * clearance
-	for building in _building_outlines.size():
+	var buildings := _every_building
+	var roads := _every_road
+	if clearance >= 0.0 and margin <= CONTEXT_REACH:
+		var cell := _index_cell(point, CONTEXT_CELL)
+		buildings = _building_cells.get(cell, PackedInt32Array())
+		roads = _road_cells.get(cell, PackedInt32Array())
+	for building: int in buildings:
 		if not _building_bounds[building].grow(margin).has_point(point):
 			continue
 		var outline := _building_outlines[building]
@@ -1116,7 +1171,7 @@ func _context_clear(point: Vector2, clearance: float) -> bool:
 			var nearest := Geometry2D.get_closest_point_to_segment(point, outline[i], outline[(i + 1) % outline.size()])
 			if point.distance_squared_to(nearest) < clearance_squared:
 				return false
-	for road in _road_lines.size():
+	for road: int in roads:
 		var distance := _road_half_widths[road] + clearance
 		if not _road_bounds[road].grow(absf(distance) + 0.01).has_point(point):
 			continue
