@@ -2,13 +2,13 @@
 
 importer="font_data_dynamic"
 type="FontFile"
-uid="uid://bw1deia4ih8g0"
-path="res://.godot/imported/PixelifySans.ttf-98c89fd18b8bcb016fad2d33425423a6.fontdata"
+uid="uid://bkymahe66ylsr"
+path="res://.godot/imported/CampusPixel.ttf-9ea245f56cd0ee3def125ccf3817eee4.fontdata"
 
 [deps]
 
-source_file="res://ui/fonts/PixelifySans.ttf"
-dest_files=["res://.godot/imported/PixelifySans.ttf-98c89fd18b8bcb016fad2d33425423a6.fontdata"]
+source_file="res://ui/fonts/CampusPixel.ttf"
+dest_files=["res://.godot/imported/CampusPixel.ttf-9ea245f56cd0ee3def125ccf3817eee4.fontdata"]
 
 [params]
 
