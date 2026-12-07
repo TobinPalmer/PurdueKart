@@ -187,6 +187,17 @@ func _check_race_loop() -> void:
 	_check(_uses == 2 and player.item_name.is_empty(), "The reserve that stepped up works at once")
 
 	_ready_player(game)
+	player.store_item("Turbo")
+	_check(player.give_item() and not player.reserve_item_name.is_empty() and game.audio._ready_at[0] > game.audio._time,
+		"A box prize for the reserve sets the reel ticking")
+	game._physics_process(STEP)
+	_tap(KEY_U)
+	game._physics_process(STEP)
+	_check(_uses == 1 and player.reserve_item_name.is_empty() and game.audio._ready_at[0] >= 0.0
+		and game.audio._ready_at[0] <= game.audio._time,
+		"The reserve stepping into the hand lands its reel sound as the HUD slides it in")
+
+	_ready_player(game)
 	_box_item(player, "Turbo")
 	game._pause_race()
 	game._paused_at_msec -= 500

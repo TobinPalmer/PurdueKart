@@ -111,6 +111,8 @@ var _trial_laps := PackedFloat64Array()
 var _trial_splits := PackedFloat64Array()
 var _final_lap_announced := false
 var _shell_warning: Array[bool] = [false, false]
+## The reserve item each screen's HUD last showed, so refresh_hud knows when it steps into the hand.
+var _hud_reserve: Array[String] = ["", ""]
 var _trial_ghost := TrialGhost.new()
 var _ghost_kart: Node3D
 var _ghost_finish := 0.0
@@ -412,6 +414,7 @@ func clear_karts():
 	_race_sparks.clear()
 	_final_lap_announced = false
 	_shell_warning.fill(false)
+	_hud_reserve.fill("")
 	for kart in karts:
 		world.remove_child(kart)
 		kart.queue_free()
@@ -1061,10 +1064,16 @@ func refresh_hud():
 		var watching := _spectator_targets[screen] >= 0 or _can_spectate(screen)
 		var i := _show_spectator(screen, owner) if watching else owner
 		var kart = karts[i]
-		ui.update_hud(screen, mini(3, kart.lap), absf(kart.speed) * race_pace * 3.6, race_place(i), "" if watching else kart.item_name,
+		var item: String = "" if watching else kart.item_name
+		var reserve: String = "" if watching else kart.reserve_item_name
+		ui.update_hud(screen, mini(3, kart.lap), absf(kart.speed) * race_pace * 3.6, race_place(i), item,
 			finish_times.get(i, elapsed), kart.boost_time, kart.drifting, kart.drift_charge,
-			"" if watching else kart.reserve_item_name, kart.item_charges, kart.coins, kart.draft_charge,
+			reserve, kart.item_charges, kart.coins, kart.draft_charge,
 			0.0 if watching else kart.item_use_time / race_pace)
+		# The HUD slides a reserve that steps into the hand straight in, ending any reel, so its sound lands too.
+		if not _hud_reserve[screen].is_empty() and item == _hud_reserve[screen] and reserve != item:
+			audio.item_landed(screen)
+		_hud_reserve[screen] = reserve
 		var lane_cue := Vector2i(-1, 0)
 		if state == "race" and not watching and not _rear_views[screen] and not client_overlay:
 			lane_cue = course_obstacles.upcoming_lane(kart, elapsed * race_pace)
