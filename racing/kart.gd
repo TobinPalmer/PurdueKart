@@ -244,11 +244,10 @@ var reserve_item_name := ""
 var item_charges := 0
 var item_trailed := false
 var _item_hold_claimed := false
-## Seconds of real time left on the roulette of the item a box just put in the hand. It counts down with the
-## wall clock, as the HUD reel does, and blocks using or trailing that item until it lands.
+## Seconds of real time left on the roulette of an item that just rolled into the hand, from an item box or a
+## steal. It counts down with the wall clock, as the HUD reel does, and blocks using or trailing that item until
+## it lands.
 var item_roulette := 0.0
-## The item button has been held since the roulette was rolling, so letting it go never uses the item.
-var _item_reel_hold := false
 var ranked_items := false
 var pickup_place := 1
 var pickup_field_size := 6
@@ -480,7 +479,6 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, _body_
 	item_trailed = false
 	_item_hold_claimed = false
 	item_roulette = 0.0
-	_item_reel_hold = false
 	item_requested = false
 	item_guard = 0.0
 	item_use_time = 0.0
@@ -646,20 +644,18 @@ func use_item_charge() -> void:
 
 ## Turns a driver's item button into a use. A press uses the item in hand, and holding the button trails a
 ## trailable item until letting go throws it. While a new item's roulette rolls, presses are dropped rather than
-## saved for the landing, and nothing trails. A button still held as the reel lands may trail the item, but
-## letting that hold go keeps the item in hand; only a fresh press uses or throws it.
+## saved for the landing, and nothing trails. A button still held as the reel lands trails a trailable item, and
+## letting go throws it as from any trail; any other item still needs a fresh press.
 func update_item_input(pressed: bool, held: bool) -> bool:
 	if pressed or not held:
 		_item_hold_claimed = false
-	var reel_hold := _item_reel_hold
-	_item_reel_hold = held and (item_roulette > 0.0 or (reel_hold and not pressed))
 	if item_autopilot > 0.0 or item_roulette > 0.0:
 		return false
 	if item_trailed:
 		if held:
 			return false
 		item_trailed = false
-		return pressed or not reel_hold
+		return true
 	if held and not _item_hold_claimed and ItemCatalog.trailing_role(item_name, item_charges) != ItemCatalog.Role.NONE:
 		_item_hold_claimed = true
 		item_trailed = true
