@@ -151,10 +151,7 @@ class RaceEffects extends Control:
 	const SOOT_FADE_TIME := 0.62
 	## Seconds a lightning strike whites out the view.
 	const FLASH_TIME := 0.12
-	var boost := 0.0
 	var obscured := 0.0
-	var _strength := 0.0
-	var _clock := 0.0
 	var _burst := -1.0
 	var _lap_flash := 0.0
 	var _flash := 0.0
@@ -176,11 +173,6 @@ class RaceEffects extends Control:
 		set_process(true)
 		queue_redraw()
 
-	func show_boost(value: float) -> void:
-		boost = value
-		if boost > 0.0:
-			set_process(true)
-
 	func show_obscured(value: float) -> void:
 		if is_equal_approx(obscured, value):
 			return
@@ -201,10 +193,8 @@ class RaceEffects extends Control:
 		set_process(true)
 
 	func _process(delta: float) -> void:
-		_clock += delta
 		_lap_flash = move_toward(_lap_flash, 0.0, delta / 0.9)
 		_flash = maxf(_flash - delta, 0.0)
-		_strength = move_toward(_strength, clampf(boost * 6.0, 0.0, 1.0), delta * 6.0)
 		if _burst >= 0.0:
 			_burst += delta
 			if _burst > 2.6:
@@ -218,11 +208,10 @@ class RaceEffects extends Control:
 			_soot_material.set_shader_parameter("opacity", _soot_opacity)
 			_soot.visible = _soot_coverage > 0.0 and _soot_opacity > 0.0
 		queue_redraw()
-		set_process(_strength > 0.0 or _burst >= 0.0 or _lap_flash > 0.0 or _flash > 0.0
+		set_process(_burst >= 0.0 or _lap_flash > 0.0 or _flash > 0.0
 			or _soot_opacity != soot_target or (obscured > 0.0 and _soot_coverage < 1.0))
 
 	func _draw() -> void:
-		var center := size * Vector2(0.5, 0.45)
 		if _flash > 0.0:
 			# Full white for the first third, then a quick fall-off.
 			draw_rect(Rect2(Vector2.ZERO, size), Color(1.0, 1.0, 0.97, 0.82 * minf(1.0, _flash / (FLASH_TIME * 0.67))))
@@ -238,16 +227,6 @@ class RaceEffects extends Control:
 					var tint: Color = COLORS[i % COLORS.size()]
 					tint.a = fade * (1.0 - i * 0.084)
 					draw_line(anchor + offset, anchor + offset + Vector2(side * (13.0 - i), -4.0), tint, 2.5, true)
-		if _strength > 0.0:
-			for index in 20:
-				var angle := index * TAU / 20.0 + sin(index * 27.7) * 0.17
-				var phase := fposmod(_clock * (1.65 + (index % 4) * 0.35) + sin(index * 13.17), 1.0)
-				var direction := Vector2(cos(angle) * size.x * 0.48, sin(angle) * size.y * 0.40)
-				var tip := center + direction * (0.62 + phase * 0.38)
-				var tail := tip - direction * (0.055 + phase * 0.12)
-				var alpha := sin(phase * PI) * _strength
-				draw_line(tail, tip, Color(0.24, 0.9, 0.84, alpha * 0.16), 5.0, true)
-				draw_line(tail, tip, Color(0.78, 1.0, 0.96, alpha * 0.66), 1.5, true)
 		if _burst >= 0.0:
 			var fade := 1.0 - smoothstep(1.25, 2.6, _burst)
 			for index in 82:
@@ -1596,7 +1575,7 @@ static func format_race_time(seconds: float) -> String:
 
 
 func update_hud(player: int, lap: int, _speed: float, place: int, item: String, elapsed: float,
-		boost_time: float = 0.0, _drifting := false, _drift_charge := 0.0, reserve_item := "", charges := 0, coins := 0,
+		_boost_time: float = 0.0, _drifting := false, _drift_charge := 0.0, reserve_item := "", charges := 0, coins := 0,
 		_draft_charge := 0.0, item_use_time := 0.0) -> void:
 	if player < 0 or player >= _hud.size():
 		return
@@ -1612,7 +1591,6 @@ func update_hud(player: int, lap: int, _speed: float, place: int, item: String, 
 	if fields.time_trial:
 		fields.time.set_text(format_race_time(elapsed))
 	_update_items(fields, item, charges, item_use_time, reserve_item)
-	fields.effects.show_boost(boost_time if not fields.finished and boost_time > 0.0 else 0.0)
 
 
 ## Per-player announcements. The race shows most events through the HUD itself, so only these
@@ -1639,7 +1617,6 @@ func announce(screen: int, kind: int, value := "") -> void:
 			message.show_banner(kind, "FINISH!")
 			fields.lane_panel.set_cue(-1, 0)
 			fields.effects.celebrate()
-			fields.effects.show_boost(0.0)
 			_finish_flourish(fields)
 		_:
 			message.show_banner(kind, value)
@@ -1972,7 +1949,6 @@ func show_grand_prix_spectator(screen: int, driver_name: String, finish_time: fl
 			# The finish never showed here (a late LAN snapshot), so go straight to following the race.
 			fields.finished = true
 			fields.lane_panel.set_cue(-1, 0)
-			fields.effects.show_boost(0.0)
 			for widget: RaceHud.HudWidget in [fields.item, fields.reserve]:
 				widget.fade = 0.0
 		notice(screen, "")
