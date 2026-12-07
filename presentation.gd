@@ -518,7 +518,37 @@ const TUNNEL_TRACK_CLEARANCE := 0.4
 const CREST_CLEARANCE := 0.45
 # Metres of the kart's recent path kept for that, enough for the longest rig.
 const TRAIL_LENGTH := 7.5
-const FINISH_ORBIT_TIME := 1.6
+# Once a player crosses the line, finish_view() swings their camera round the kart to
+# its front over FINISH_SWING seconds: FINISH_AHEAD in front and FINISH_SIDE to one
+# side at FINISH_HEIGHT, looking at the driver's helmet (FINISH_LOOK_HEIGHT; split
+# panes look a little lower so the wheels stay in the wide view). It then drifts
+# round at FINISH_DRIFT rad/s and dollies in at FINISH_DOLLY m/s, each easing out
+# before its limit, so it stays on the driver however long the results run.
+const FINISH_SWING := 1.2
+const FINISH_AHEAD := 3.4
+const FINISH_SIDE := 1.0
+const FINISH_HEIGHT := 1.05
+const FINISH_LOOK_HEIGHT := 1.09
+const FINISH_SPLIT_LOOK_HEIGHT := 0.78
+const FINISH_FOV := 55.0
+const FINISH_DRIFT := 0.096
+const FINISH_DRIFT_LIMIT := 0.9
+const FINISH_DOLLY := 0.12
+const FINISH_DOLLY_LIMIT := 0.5
+# Where the view goes while scenery blocks the front: angle from the kart's nose,
+# distance and height, high over the nose at three quarters, looking down at the kart.
+const FINISH_COVER := Vector3(0.7, 2.8, 2.3)
+const FINISH_COVER_LOOK_HEIGHT := 0.6
+
+
+## Starts the finish view on `camera` as its player's kart crosses the line. follow()
+## then swings round to the front of the kart and stays there, through the results,
+## until it follows a kart that has not finished: a new race, the menu or a spectator
+## target.
+func finish_view(camera: Camera3D) -> void:
+	var rig: Dictionary = camera.get_meta(&"chase_rig", {})
+	rig[&"finish"] = {&"time": 0.0}
+	camera.set_meta(&"chase_rig", rig)
 
 
 func follow(camera: Camera3D, kart_position: Vector3, heading: float, speed: float,
@@ -546,16 +576,14 @@ func follow(camera: Camera3D, kart_position: Vector3, heading: float, speed: flo
 	var kick_target := lerpf(5.0, 9.0, clampf((peak - 0.46) / 1.44, 0.0, 1.0)) if boost_time > 0.0 else 0.0
 	var kick: float = rig.get(&"kick", 0.0)
 	kick = lerpf(kick, kick_target, _approach(16.0 if kick_target > kick else 2.9, step))
-	var orbit_time: float = rig.get(&"orbit_time", 0.0) + minf(delta, 0.1) if finished else 0.0
-	var settle := clampf(orbit_time / FINISH_ORBIT_TIME, 0.0, 1.0)
-	settle = settle * settle * (3.0 - 2.0 * settle)
-	var look_yaw := yaw + PI * settle
-	var look := Vector3(sin(look_yaw), 0.0, cos(look_yaw))
+	# The finish view runs from finish_view() for as long as the kart stays finished.
+	var finish: Dictionary = rig.get(&"finish", {}) if finished else {}
+	var look := Vector3(sin(yaw), 0.0, cos(yaw))
 	# Split panes keep their open-road rig and lens in underpasses too.
 	var reframe := 0.0 if split else tunnel_weight
-	var distance := ((CHASE_SPLIT_DISTANCE if split else CHASE_DISTANCE) * lerpf(1.0, 0.8, settle)
+	var distance := ((CHASE_SPLIT_DISTANCE if split else CHASE_DISTANCE)
 		* lerpf(1.0, TUNNEL_REACH, reframe) + 0.35 * kick / 9.0) * CourseRoute.WORLD_SCALE
-	var height := (CHASE_SPLIT_HEIGHT if split else CHASE_HEIGHT) * lerpf(1.0, 0.75, settle) \
+	var height := (CHASE_SPLIT_HEIGHT if split else CHASE_HEIGHT) \
 		* lerpf(1.0, TUNNEL_RISE, reframe) * CourseRoute.WORLD_SCALE
 	# Carry the rig with the kart through the underpass grade so height damping cannot
 	# leave it above the descending road and outside the tunnel mouth.
@@ -566,14 +594,10 @@ func follow(camera: Camera3D, kart_position: Vector3, heading: float, speed: flo
 	var trail := _trail_push(PackedVector3Array() if snap else rig.get(&"trail", PackedVector3Array()), kart_position)
 	if tunnel_weight > 0.0 and not rear_view:
 		var track_y := _trail_floor(trail, pivot.y, distance, height * TUNNEL_TRACK_CLEARANCE)
-		candidate.y = lerpf(candidate.y, maxf(candidate.y, track_y), tunnel_weight * (1.0 - settle))
+		candidate.y = lerpf(candidate.y, maxf(candidate.y, track_y), tunnel_weight)
 	# Sweep from above the kart so the rig cannot pass through a wall or ceiling.
-	_camera_query.transform.origin = pivot
-	_camera_query.motion = candidate - pivot
-	_camera_query.collision_mask = collision_mask
-	var hit := camera.get_world_3d().direct_space_state.cast_motion(_camera_query)
-	camera.global_position = pivot + _camera_query.motion * hit[0] if not hit.is_empty() else candidate
-	var lens := CHASE_FOV + TUNNEL_LENS * reframe + CHASE_PACE_FOV * pace * (1.0 - settle)
+	camera.global_position = pivot + (candidate - pivot) * _sweep(camera, pivot, candidate, collision_mask)
+	var lens := CHASE_FOV + TUNNEL_LENS * reframe + CHASE_PACE_FOV * pace
 	var narrow := CHASE_SPLIT_LENS if split else 1.0
 	var fov := _chase_lens(lens + kick, narrow)
 	camera.fov = fov
@@ -582,7 +606,7 @@ func follow(camera: Camera3D, kart_position: Vector3, heading: float, speed: flo
 	if lines == null:
 		lines = SpeedLines.new()
 		camera.add_child(lines)
-	lines.set_strength(0.0 if rear_view else clampf(kick / 5.0, 0.0, 1.0) * (1.0 - settle))
+	lines.set_strength(0.0 if rear_view or not finish.is_empty() else clampf(kick / 5.0, 0.0, 1.0))
 	# Pitch so the rear tyres land on the base line whatever the lens and height. Only
 	# half the boost kick is framed out, so the kart still drops back into the view.
 	var framed := tan(deg_to_rad(_chase_lens(lens + kick * 0.5, narrow)) * 0.5)
@@ -597,9 +621,81 @@ func follow(camera: Camera3D, kart_position: Vector3, heading: float, speed: flo
 	var bank_target := clampf(-angle_difference(yaw, target_yaw) * (0.25 if drifting else 0.1), -0.05, 0.05)
 	var bank := lerpf(rig.get(&"bank", 0.0), bank_target, _approach(10.0, step))
 	camera.look_at(camera.global_position + aim, Vector3.UP.rotated(look, bank))
+	if not finish.is_empty():
+		# The finish view poses itself from the kart's heading, so looking behind does not turn it.
+		_follow_finish(camera, finish, kart_position, yaw + (PI if rear_view else 0.0), delta, collision_mask, split)
 	camera.set_meta(&"chase_rig", {&"anchor": kart_position, &"travel": travel, &"drift": drift_look,
 		&"yaw": yaw, &"pace": pace, &"peak": peak if boost_time > 0.0 else 0.0, &"boost": boost_time,
-		&"kick": kick, &"orbit_time": orbit_time, &"y": rig_y, &"bank": bank, &"trail": trail})
+		&"kick": kick, &"y": rig_y, &"bank": bank, &"trail": trail, &"finish": finish})
+
+
+# The finish view, posed about the kart from its smoothed heading `yaw`: an angle from
+# the kart's nose toward the chosen side, a distance and a height. The swing eases
+# those from the chase pose the camera has just taken to the front pose, so the view
+# circles the kart instead of cutting through it, and the aim and lens ease with it.
+func _follow_finish(camera: Camera3D, finish: Dictionary, kart_position: Vector3, yaw: float, delta: float,
+		collision_mask: int, split: bool) -> void:
+	var scale := CourseRoute.WORLD_SCALE
+	var forward := Vector3(sin(yaw), 0.0, cos(yaw))
+	var across := Vector3(forward.z, 0.0, -forward.x)
+	var pivot := kart_position + Vector3.UP * (FINISH_LOOK_HEIGHT * scale)
+	var front := Vector3(atan2(FINISH_SIDE, FINISH_AHEAD), Vector2(FINISH_AHEAD, FINISH_SIDE).length(), FINISH_HEIGHT) \
+		* Vector3(1.0, scale, scale)
+	if not finish.has(&"from"):
+		# End on the side of the driver's free arm, which waves to the camera, unless only
+		# the other side has room for the front pose. Swing there the shorter way round.
+		var side := 1.0
+		if _sweep(camera, pivot, _finish_point(kart_position, forward, across, front), collision_mask) < 1.0 \
+				and _sweep(camera, pivot, _finish_point(kart_position, forward, -across, front), collision_mask) >= 1.0:
+			side = -1.0
+		var offset := camera.global_position - kart_position
+		var angle := front.x + wrapf(atan2(offset.dot(across) * side, offset.dot(forward)) - front.x, -PI, PI)
+		var target := camera.global_position - camera.global_basis.z * offset.length() - kart_position
+		finish[&"side"] = side
+		finish[&"from"] = Vector3(angle, Vector2(offset.x, offset.z).length(), offset.y)
+		finish[&"aim"] = Vector3(target.dot(forward), target.y, target.dot(across) * side)
+		finish[&"fov"] = camera.fov
+	var time: float = finish[&"time"] + minf(delta, 0.1)
+	finish[&"time"] = time
+	var side: float = finish[&"side"]
+	var beside := across * side
+	var swing := smoothstep(0.0, FINISH_SWING, time)
+	# The drift and dolly pick up gently after the swing and ease out before their limits.
+	var held := maxf(time - FINISH_SWING, 0.0)
+	var ramp := held - (1.0 - exp(-4.0 * held)) / 4.0
+	var drift := FINISH_DRIFT_LIMIT * tanh(FINISH_DRIFT * ramp / FINISH_DRIFT_LIMIT)
+	var dolly := FINISH_DOLLY_LIMIT * tanh(FINISH_DOLLY * ramp / FINISH_DOLLY_LIMIT) * scale
+	var orbit: Vector3 = (finish[&"from"] as Vector3).lerp(front, swing) - Vector3(drift, dolly, 0.0)
+	# Rise over the nose while scenery blocks the front pose, and come back once it clears.
+	var clear := _sweep(camera, pivot, _finish_point(kart_position, forward, beside, orbit), collision_mask) >= 1.0
+	var cover: float = lerpf(finish.get(&"cover", 0.0), 0.0 if clear else 1.0, _approach(4.0, minf(delta, 0.1)))
+	finish[&"cover"] = cover
+	var candidate := _finish_point(kart_position, forward, beside,
+		orbit.lerp(FINISH_COVER * Vector3(1.0, scale, scale), cover))
+	camera.global_position = pivot + (candidate - pivot) * _sweep(camera, pivot, candidate, collision_mask)
+	var narrow := CHASE_SPLIT_LENS if split else 1.0
+	camera.fov = lerpf(finish[&"fov"], _chase_lens(FINISH_FOV, narrow), swing)
+	var aim: Vector3 = finish[&"aim"]
+	var look_height := lerpf(FINISH_SPLIT_LOOK_HEIGHT if split else FINISH_LOOK_HEIGHT, FINISH_COVER_LOOK_HEIGHT, cover)
+	var target := (kart_position + forward * aim.x + Vector3.UP * aim.y + beside * aim.z).lerp(
+		kart_position + Vector3.UP * (look_height * scale), swing)
+	if camera.global_position.distance_squared_to(target) > 0.01:
+		camera.look_at(target, Vector3.UP)
+
+
+# A point posed about the kart: `pose` is the angle from its nose toward `beside`, the
+# distance on the ground plane and the height above the kart.
+func _finish_point(kart_position: Vector3, forward: Vector3, beside: Vector3, pose: Vector3) -> Vector3:
+	return kart_position + (forward * cos(pose.x) + beside * sin(pose.x)) * pose.y + Vector3.UP * pose.z
+
+
+# How far from `from` toward `to` the camera's sphere gets before it meets scenery.
+func _sweep(camera: Camera3D, from: Vector3, to: Vector3, collision_mask: int) -> float:
+	_camera_query.transform.origin = from
+	_camera_query.motion = to - from
+	_camera_query.collision_mask = collision_mask
+	var hit := camera.get_world_3d().direct_space_state.cast_motion(_camera_query)
+	return hit[0] if not hit.is_empty() else 1.0
 
 
 # Append the kart's position to its recent path and drop points past TRAIL_LENGTH.
