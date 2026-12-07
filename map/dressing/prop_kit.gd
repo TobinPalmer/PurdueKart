@@ -565,9 +565,10 @@ func poster(frame: Transform3D, at: Vector3, size: Vector2, slot: int, glow := 0
 	var fields: Array = style.fields
 	var trims: Array = style.trims
 	var canvas: Array = style.canvas
-	var field := Color(fields[slot % fields.size()])
-	var accent := Color(trims[(slot + 1) % trims.size()])
-	var paper := Color(canvas[slot % canvas.size()])
+	# The field colour steps on every fourth slot, so designs and colours pair up 16 ways.
+	var field := Color(fields[(slot + int(slot / 4.0)) % fields.size()])
+	var accent := _contrast(trims, slot + 1, field)
+	var paper := _contrast(canvas, slot, field)
 	part(Kind.BOX, frame, at + Vector3(0, 0, -0.02), Vector3(size.x + 0.14, size.y + 0.14, 0.04), Color(style.iron), Finish.METAL)
 	part(Kind.BOX, frame, at + Vector3(0, 0, -0.05), Vector3(size.x, size.y, 0.03), field, Finish.PAINT, glow)
 	match slot % 4:
@@ -598,6 +599,14 @@ func poster(frame: Transform3D, at: Vector3, size: Vector2, slot: int, glow := 0
 				part(Kind.FINE_BOX, frame, at + Vector3(0, (n - 1) * size.y * 0.26, -0.07),
 					Vector3(size.x * (0.8 - n * 0.16), size.y * 0.12, 0.02), paper if n % 2 == 0 else accent,
 					Finish.PAINT, glow)
+
+
+## The first of `colors` from `start` on that differs from `field`.
+static func _contrast(colors: Array, start: int, field: Color) -> Color:
+	for n in colors.size():
+		if not Color(colors[(start + n) % colors.size()]).is_equal_approx(field):
+			return Color(colors[(start + n) % colors.size()])
+	return Color(colors[start % colors.size()])
 
 
 ## A window on a wall: stone surround, glass and a sill. `at` is the centre on
