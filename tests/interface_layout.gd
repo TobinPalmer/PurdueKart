@@ -191,6 +191,7 @@ func _run() -> void:
 	await _check_retro_skin(viewport, ui)
 	await _check_retro_spectator_cue(viewport, ui)
 	_check_pixel_b()
+	await _check_retro_faces(viewport, ui)
 	_check_finish_opaque()
 	_check_finish_glide()
 	_check_count_fills_second()
@@ -429,6 +430,52 @@ func _check_pixel_b() -> void:
 	_check(contours.size() == 3, "the retro B closes both counters: %d contours, not 3" % contours.size())
 	_check(_stem_straight(outlines.B), "the retro B stands on a straight stem, not one notched at its corners")
 	_check(not _stem_straight(outlines["8"]), "the retro 8 keeps its notched corners apart from the B")
+
+
+## Retro Arcade letters every caption on a menu page in one face: Campus Pixel when all of them
+## fit it, and heavy Nunito when one does not, so "Checkpoint Sprint" no longer sits in Nunito
+## beside pixel-lettered "Token Rally". The course cards keep one face through every cup, and the
+## mode pages, whose names all fit, stay pixel lettered.
+func _check_retro_faces(viewport: SubViewport, ui: CanvasLayer) -> void:
+	viewport.size = SIZES[0]
+	var campus := Campus.new()
+	ui.show_menu(campus.titles)
+	campus.free()
+	ui.set_graphics_quality(Presentation.Quality.RETRO, {}, {}, false)
+	await process_frame
+	var pages := [["title", 1, ""], ["options", 1, ""], ["mode", 1, ""], ["mode", 2, ""], ["lan", 0, ""],
+		["engine", 1, "vs"], ["battle", 1, ""], ["course", 1, "vs"]]
+	for entry: Array in pages:
+		ui._players = entry[1]
+		ui._menu_event = entry[2]
+		ui._menu_go(entry[0])
+		await process_frame
+		var page := "the %s page for %d players" % [entry[0], entry[1]]
+		var faces := _retro_faces(ui)
+		if entry[0] == "course":
+			page = "the course cards of every cup"
+			for cup in Interface.CUP_NAMES.size():
+				ui._show_cup(cup, false)
+				faces.append_array(_retro_faces(ui))
+		_check(not faces.is_empty() and (faces.all(func(pixel: bool) -> bool: return pixel)
+			or faces.all(func(pixel: bool) -> bool: return not pixel)),
+			"Retro Arcade letters %s in one face, not %s" % [page, faces])
+		if entry[0] == "mode":
+			_check(faces.all(func(pixel: bool) -> bool: return pixel), "Retro Arcade letters %s in Campus Pixel" % page)
+	ui._menu_go("title")
+	ui.set_graphics_quality(Presentation.Quality.BALANCED, {}, {}, false)
+	await process_frame
+
+
+## The face each captioned tile on the menu page letters in under Retro Arcade, true for Campus
+## Pixel, as Tile._draw_retro chooses it.
+func _retro_faces(ui: CanvasLayer) -> Array[bool]:
+	var faces: Array[bool] = []
+	for control: Control in ui._menu_tiles:
+		var tile := control as MenuKit.Tile
+		if tile != null and tile.retro_caption_box().has_area():
+			faces.append(tile.pixel_caption and tile.caption_fits_pixel())
+	return faces
 
 
 ## The retro check is one mark at two sizes: a 2 px ink frame around a green face of 6 x 6 cells,
