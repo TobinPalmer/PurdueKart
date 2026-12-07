@@ -49,6 +49,10 @@ const WALL_STEP := 2.0
 const WALL_REACH := 8.0
 const BRACKET_GAP := 7.0
 const SPAN_GAP := 6.0
+# The near lane of compact props stands this far beyond the verge edge.
+const NEAR_DEPTH := 3.0
+const COMPACT_KINDS := 6
+const BINS := ["#2f6f73", "#3b5f8a", "#4f7b4a"]
 const LANTERNS := ["#f2a541", "#e0533c"]
 
 const SKIN := ["#f1c7a5", "#d9a07a", "#b97850", "#8d5a3b", "#5f3b26", "#e8b896"]
@@ -229,12 +233,14 @@ func _lamps() -> void:
 
 
 func _amenities() -> void:
+	# Street furniture 5.8 m out every slot, with a near lane of compact props
+	# 3 m out half a slot later, so each verge has a prop every 6 m.
 	for slot in floori(_lap / SLOT):
 		for side: float in [1.0, -1.0]:
 			var rng := _rng(slot, side, 3)
 			var roll := rng.randi_range(0, 9)
 			if roll == 9:
-				continue
+				roll = rng.randi_range(0, 8)
 			for shift: float in [0.0, 2.5, -2.5, 5.0, -5.0]:
 				var s := (slot + 0.25) * SLOT + shift
 				if not _near_ok(s):
@@ -248,6 +254,25 @@ func _amenities() -> void:
 					continue
 				_claim(_plan(frame.origin), 1.5)
 				break
+			_near_amenity(slot, side)
+
+
+func _near_amenity(slot: int, side: float) -> void:
+	var rng := _rng(slot, side, 11)
+	var roll := rng.randi_range(0, COMPACT_KINDS - 1)
+	for shift: float in [0.0, 1.5, -1.5, 3.0, -3.0]:
+		var s := (slot + 0.75) * SLOT + shift
+		if not _near_ok(s):
+			continue
+		var frame := _frame(s, side, NEAR_DEPTH)
+		if not _free(frame.origin, 0.9, 0.9, true):
+			continue
+		_guard()
+		_compact(frame, roll, _inner_bend(s, side), rng)
+		if not _keep():
+			continue
+		_claim(_plan(frame.origin), 1.0)
+		return
 
 
 func _fences() -> void:
@@ -809,6 +834,71 @@ func _amenity(frame: Transform3D, roll: int, rng: RandomNumberGenerator) -> void
 			_part(Kind.BOX, frame, Vector3(0, 1.45, 0), Vector3(1.3, 0.85, 0.06), Color(fields[0]))
 			_part(Kind.BOX, frame, Vector3(0, 1.93, 0), Vector3(1.36, 0.12, 0.08), Color(trims[1]))
 			_person(frame, Vector3(rng.randf_range(-0.3, 0.3), 0, -0.95), PI, 0, rng)
+
+
+## A near-lane prop that keeps within 0.9 m of the frame origin. `low` keeps
+## it under a metre on the inside of bends, where the chase camera looks
+## across the verge.
+func _compact(frame: Transform3D, roll: int, low: bool, rng: RandomNumberGenerator) -> void:
+	_prop()
+	var iron: Color = Color(_style.iron)
+	var fields: Array = _style.fields
+	var trims: Array = _style.trims
+	if low and roll == 1:
+		roll = 0
+	match roll:
+		0:
+			_bench(frame)
+		1:
+			var count := rng.randi_range(2, 3)
+			for n in count:
+				var at := Vector3((n - (count - 1) * 0.5) * 0.6, 0, rng.randf_range(-0.2, 0.2))
+				_person(frame, at, rng.randf_range(-0.5, 0.5), 1 if rng.randf() < 0.4 else 0, rng)
+		2:
+			# A pair of low planters.
+			for x: float in [-0.55, 0.55]:
+				_part(Kind.BOX, frame, Vector3(x, 0.24, 0), Vector3(0.6, 0.48, 0.6), Color(_style.stone), Finish.STONE)
+				_part(Kind.BALL, frame, Vector3(x, 0.66, 0), Vector3(0.62, 0.5, 0.62), _pick(LEAVES, rng), Finish.LEAF)
+		3:
+			# A folding A-frame sign with a painted board on each face.
+			var slot := rng.randi_range(0, 7)
+			for face: float in [-1.0, 1.0]:
+				var lean := Basis(Vector3.RIGHT, face * 0.24)
+				var board := Transform3D(frame.basis * lean, frame * Vector3(0, 0, face * 0.11))
+				_part(Kind.BOX, board, Vector3(0, 0.46, 0), Vector3(0.62, 0.9, 0.03), Color(WOOD))
+				_part(Kind.FINE_BOX, board, Vector3(0, 0.5, face * 0.022), Vector3(0.5, 0.66, 0.012),
+					Color(fields[slot % fields.size()]))
+				_part(Kind.FINE_BOX, board, Vector3(0, 0.62, face * 0.03), Vector3(0.36, 0.1, 0.01),
+					Color(trims[(slot + 1) % trims.size()]))
+				_part(Kind.FINE_BOX, board, Vector3(0, 0.4, face * 0.03), Vector3(0.28, 0.06, 0.01),
+					Color(trims[(slot + 1) % trims.size()]))
+		4:
+			# A three-bin recycling station under a slim lid rail.
+			for n in 3:
+				var x := (n - 1) * 0.44
+				_part(Kind.BOX, frame, Vector3(x, 0.42, 0), Vector3(0.4, 0.84, 0.4), Color(BINS[n]))
+				_part(Kind.FINE_BOX, frame, Vector3(x, 0.86, 0), Vector3(0.42, 0.05, 0.42), iron, Finish.METAL)
+				_part(Kind.FINE_BOX, frame, Vector3(x, 0.64, -0.205), Vector3(0.24, 0.1, 0.01), Color("#efe7d4"))
+			_part(Kind.FINE_BOX, frame, Vector3(0, 0.9, 0.18), Vector3(1.32, 0.05, 0.05), iron, Finish.METAL)
+		_:
+			_compact_rack(frame, rng)
+
+
+func _compact_rack(frame: Transform3D, rng: RandomNumberGenerator) -> void:
+	# Two hoops with a bike in each, parked across the verge.
+	var iron: Color = Color(_style.iron)
+	for x: float in [-0.42, 0.42]:
+		for z: float in [-0.28, 0.28]:
+			_part(Kind.FINE_BOX, frame, Vector3(x, 0.4, z), Vector3(0.05, 0.8, 0.05), iron, Finish.METAL)
+		_part(Kind.FINE_BOX, frame, Vector3(x, 0.8, 0), Vector3(0.05, 0.05, 0.61), iron, Finish.METAL)
+	for x: float in [-0.2, 0.2]:
+		var paint := _pick(GOODS, rng)
+		for z: float in [-0.44, 0.44]:
+			_part(Kind.FINE_BALL, frame, Vector3(x, 0.28, z), Vector3(0.05, 0.56, 0.56), Color("#1c1c1e"))
+		_part(Kind.FINE_BOX, frame, Vector3(x, 0.5, 0), Vector3(0.05, 0.05, 0.82), paint, Finish.METAL)
+		_part(Kind.FINE_BOX, frame, Vector3(x, 0.6, 0.22), Vector3(0.05, 0.26, 0.05), paint, Finish.METAL)
+		_part(Kind.FINE_BOX, frame, Vector3(x, 0.76, 0.22), Vector3(0.12, 0.05, 0.2), Color("#1c1c1e"))
+		_part(Kind.FINE_BOX, frame, Vector3(x, 0.78, -0.38), Vector3(0.38, 0.04, 0.04), Color("#1c1c1e"), Finish.METAL)
 
 
 func _bench(frame: Transform3D) -> void:
