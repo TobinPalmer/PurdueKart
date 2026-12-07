@@ -317,6 +317,8 @@ class ItemRing extends HudWidget:
 
 	## Show an item. A newly granted item rolls through the roulette when animate is true.
 	func set_item(value: String, count: int, use_time := 0.0, animate := true) -> void:
+		# A use window opening on the item already shown means the driver used it.
+		var put_to_use := use_time > 0.0 and _use_time <= 0.0 and value == item and not value.is_empty()
 		_use_time = maxf(use_time, 0.0)
 		_use_peak = maxf(_use_peak, _use_time) if _use_time > 0.0 else 0.0
 		if value == item:
@@ -330,6 +332,10 @@ class ItemRing extends HudWidget:
 				_refresh_accessibility()
 				_wake()
 			elif _use_time > 0.0:
+				if put_to_use:
+					# Used without spending a charge, as a Turbo Relay's first press is: settle
+					# any roulette on the item just the same.
+					_stop_spin()
 				_wake()
 			return
 		var previous := _resting_texture()

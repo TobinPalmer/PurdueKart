@@ -154,6 +154,7 @@ func _run() -> void:
 	await _check_grand_prix_results_escape(viewport, ui)
 	await _check_split_results_divider(viewport, ui)
 	await _check_results_record_once(viewport, ui)
+	_check_item_use_settles_reel(ui)
 	await _check_retro_skin(viewport, ui)
 	viewport.queue_free()
 	await process_frame
@@ -446,6 +447,22 @@ func _check_record_tags(ui: CanvasLayer, expected: int, name: String) -> void:
 		_check(label.get_theme_font_size("font_size") >= 16 and pill.size.y >= 24.0,
 			"%s letter RECORD at 16 px or more on a 24 px pill" % name)
 		_check(pill.get_parent().get_parent() is ResultsBoard.RowPlate, "%s tag RECORD on the driver's row" % name)
+
+
+## Using an item settles the HUD roulette on it, even when the use spends no charge, as a
+## Turbo Relay's first press does. An item that arrives already in use still rolls in.
+func _check_item_use_settles_reel(ui: CanvasLayer) -> void:
+	ui.show_race(1)
+	var fields: Dictionary = ui._hud[0]
+	var ring: RaceHud.ItemRing = fields.item
+	ui._update_items(fields, "Turbo Relay", 1, 0.0, "")
+	_check(ring.rolling(), "a new Turbo Relay rolls the HUD roulette")
+	ui._update_items(fields, "Turbo Relay", 1, 7.0, "")
+	_check(not ring.rolling() and ring.item == "Turbo Relay", "pressing a rolling Turbo Relay settles the roulette on it")
+	ui._update_items(fields, "", 0, 0.0, "")
+	ui._update_items(fields, "Turbo Relay", 1, 5.0, "")
+	ui._update_items(fields, "Turbo Relay", 1, 4.9, "")
+	_check(ring.rolling(), "a Turbo Relay that arrives in use still rolls in")
 
 
 func _key_press(viewport: SubViewport, key: Key) -> void:
