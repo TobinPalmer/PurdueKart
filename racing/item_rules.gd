@@ -25,9 +25,10 @@ static func causes_spinout(kind: int) -> bool:
 	return kind in [KIND.TRAP, KIND.RICOCHET, KIND.FORWARD_SEEKER, KIND.LEADER_SEEKER]
 
 
-# Hits that throw the struck kart into an airborne tumble. The tumble is visual only.
+# Hits that throw the struck kart into an airborne tumble. The tumble is visual only; a fireball
+# spins the kart out on the road instead.
 static func causes_launch(kind: int) -> bool:
-	return kind in [KIND.STRAIGHT, KIND.RICOCHET, KIND.FORWARD_SEEKER, KIND.LEADER_SEEKER, KIND.TIMED_BLAST,
+	return kind in [KIND.RICOCHET, KIND.FORWARD_SEEKER, KIND.LEADER_SEEKER, KIND.TIMED_BLAST,
 		KIND.RADIUS_SWEEP, KIND.RETURN_DISC]
 
 
