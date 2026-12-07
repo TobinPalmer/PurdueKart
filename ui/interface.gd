@@ -351,11 +351,17 @@ class ShellAlert extends Control:
 
 
 class Minimap extends Control:
-	const LOCAL_RADIUS := 6.5
-	const RIVAL_RADIUS := 4.0
-	const MARKER_GAP := 1.5
+	const LOCAL_RADIUS := 7.0
+	const RIVAL_RADIUS := 4.4
 	const MARKER_OUTLINE := Color("#121614")
-	const AI_TINT := Color("#c0c2b1")
+	const AI_TINT := Color("#c9ccbf")
+	const RIBBON := Color("#eef1ea")
+	const RIBBON_EDGE := Color("#1d2328")
+	const RIBBON_BASE := Color("#06090b")
+	const RETRO_RIBBON := Color("#81bed4")
+	const RETRO_EDGE := Color("#22334d")
+	const CHECKER_DARK := Color("#15191c")
+	const LARGE_ITEMS := [ItemCatalog.Role.RICOCHET, ItemCatalog.Role.SEEKER, ItemCatalog.Role.LEADER_SEEKER]
 
 	var route: PackedVector2Array
 	var karts: PackedVector2Array
@@ -365,8 +371,19 @@ class Minimap extends Control:
 	var warned := false
 	var local_index := 0
 	var human_count := 1
-	var _bounds: Rect2
 	var retro := false
+	var _bounds: Rect2
+	var _scale := 1.0
+	var _origin := Vector2.ZERO
+	## The course ribbon fitted to the map, closed by repeating its first segment, so a
+	## frame only draws it.
+	var _path := PackedVector2Array()
+	var _start := Vector2.ZERO
+	var _start_angle := 0.0
+
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_RESIZED:
+			_fit_route()
 
 	func set_view(view: int, view_count: int, network_index: int) -> void:
 		local_index = network_index if network_index >= 0 else view
@@ -379,29 +396,29 @@ class Minimap extends Control:
 			_bounds = Rect2(route[0], Vector2.ZERO)
 			for point in route:
 				_bounds = _bounds.expand(point)
+		_fit_route()
+
+	## How large this map draws relative to the solo layout.
+	func _unit() -> float:
+		return clampf(minf(size.x, size.y) / 186.0, 0.55, 1.6)
+
+	func _fit_route() -> void:
+		_scale = minf((size.x - 28.0) / maxf(_bounds.size.x, 1.0), (size.y - 25.0) / maxf(_bounds.size.y, 1.0))
+		_origin = size / 2.0 - _bounds.get_center() * _scale
+		var path := PackedVector2Array()
+		if route.size() >= 3:
+			path.resize(route.size() + 2)
+			for index in route.size():
+				path[index] = _fit_point(route[index])
+			path[route.size()] = path[0]
+			path[route.size() + 1] = path[1]
+			_start = path[0]
+			_start_angle = (path[1] - path[0]).angle()
+		_path = path
 		queue_redraw()
 
 	func _fit_point(point: Vector2) -> Vector2:
-		var fit := minf((size.x - 28) / maxf(_bounds.size.x, 1), (size.y - 25) / maxf(_bounds.size.y, 1))
-		return size / 2 + (point - _bounds.get_center()) * fit
-
-	func _marker_fits(point: Vector2, occupied: PackedVector2Array, local: Vector2) -> bool:
-		if point.distance_squared_to(local) < pow(LOCAL_RADIUS + RIVAL_RADIUS + MARKER_GAP, 2):
-			return false
-		for other in occupied:
-			if point.distance_squared_to(other) < pow(RIVAL_RADIUS * 2 + MARKER_GAP, 2):
-				return false
-		return true
-
-	func _callout_position(anchor: Vector2, occupied: PackedVector2Array, local: Vector2) -> Vector2:
-		var inset := Vector2.ONE * (RIVAL_RADIUS + 2.0)
-		for ring in range(1, 5):
-			for direction in 8:
-				var offset := Vector2.UP.rotated(direction * TAU / 8.0) * (ring * 13.0)
-				var candidate := (anchor + offset).clamp(inset, size - inset)
-				if _marker_fits(candidate, occupied, local):
-					return candidate
-		return anchor
+		return _origin + point * _scale
 
 	func _driver_tint(index: int) -> Color:
 		if index >= human_count:
@@ -416,6 +433,17 @@ class Minimap extends Control:
 		draw_circle(point, radius, MARKER_OUTLINE, true, -1, true)
 		draw_circle(point, radius - 1.5, tint, true, -1, true)
 
+	## A person's marker: a dark edge, a ring in their color and a white face.
+	func _draw_badge(point: Vector2, radius: float, tint: Color) -> void:
+		if retro:
+			_draw_marker(point, radius + 1.5, tint)
+			var core := maxf(radius - 2.5, 1.0)
+			draw_rect(Rect2(point - Vector2.ONE * core, Vector2.ONE * core * 2.0), Color.WHITE)
+			return
+		draw_circle(point, radius + 1.5, MARKER_OUTLINE, true, -1, true)
+		draw_circle(point, radius, tint, true, -1, true)
+		draw_circle(point, radius * 0.5, Color.WHITE, true, -1, true)
+
 	func _draw_item(point: Vector2, role: int, radius: float) -> void:
 		var icon := RetroSprites.item_icon(retro, role)
 		var tint: Color = ItemCatalog.PRESENTATION[role][1]
@@ -425,98 +453,94 @@ class Minimap extends Control:
 			ItemCatalog.Role.LEADER_SEEKER: tint = Color("#7fc8ff")
 			ItemCatalog.Role.IMMUNITY: tint = GOLD
 		_draw_marker(point, radius + 1.0, tint)
-		draw_circle(point, radius - 2.0, MARKER_OUTLINE, true, -1, true)
+		if retro:
+			var core := radius - 2.0
+			draw_rect(Rect2(point - Vector2.ONE * core, Vector2.ONE * core * 2.0), MARKER_OUTLINE)
+		else:
+			draw_circle(point, radius - 2.0, MARKER_OUTLINE, true, -1, true)
 		var art := Vector2.ONE * (radius * 1.66)
 		draw_texture_rect(icon, Rect2(point - art / 2.0, art), false)
 
-	func _item_position(anchor: Vector2, occupied: PackedVector2Array, radius: float) -> Vector2:
-		var spacing := pow(radius + 7.0, 2)
-		if not _item_overlaps(anchor, occupied, spacing):
-			return anchor
-		var inset := Vector2.ONE * (radius + 2.0)
-		for distance in [14.0, 22.0]:
-			for direction in 8:
-				var offset := Vector2.UP.rotated(direction * TAU / 8.0) * float(distance)
-				var candidate := (anchor + offset).clamp(inset, size - inset)
-				if not _item_overlaps(candidate, occupied, spacing):
-					return candidate
-		return anchor
-
-	static func _item_overlaps(point: Vector2, occupied: PackedVector2Array, spacing: float) -> bool:
-		for other in occupied:
-			if point.distance_squared_to(other) < spacing:
-				return true
-		return false
-
 	func _draw() -> void:
-		if route.size() < 3:
+		if _path.size() < 5:
 			return
-		var path := PackedVector2Array()
-		for point in route:
-			path.append(_fit_point(point))
-		path.append(path[0])
-		draw_polyline(path, Color("#22334d") if retro else Color("#343f36"), 8, not retro)
-		draw_polyline(path, Color("#81bed4") if retro else Color("#b7b9a2"), 2, not retro)
+		var unit := _unit()
+		var road := maxf(roundf(7.0 * unit), 3.0)
+		var edge := road + maxf(roundf(4.0 * unit), 2.0)
+		var smooth := not retro
+		# A darker base under the ribbon gives the course a little thickness.
+		draw_set_transform(Vector2(0.0, maxf(roundf(2.0 * unit), 1.0)))
+		draw_polyline(_path, MARKER_OUTLINE if retro else RIBBON_BASE, edge, smooth)
+		draw_set_transform(Vector2.ZERO)
+		draw_polyline(_path, RETRO_EDGE if retro else RIBBON_EDGE, edge, smooth)
+		draw_polyline(_path, RETRO_RIBBON if retro else RIBBON, road, smooth)
+		_draw_start_line(edge)
+		var badge_unit := maxf(unit, 0.78)
 		for blast in blasts:
 			var center := _fit_point(Vector2(blast.x, blast.z))
 			var tint := Color("#85cbff") if int(blast.w) == ItemField.Kind.LEADER_SEEKER else Color("#ffc26a")
-			draw_circle(center, 10.0, Color(tint, 0.28), true, -1, true)
-			draw_arc(center, 10.0, 0.0, TAU, 24, tint, 1.8, true)
+			var reach := 10.0 * badge_unit
+			draw_circle(center, reach, Color(tint, 0.28), true, -1, true)
+			draw_arc(center, reach, 0.0, TAU, 24, tint, 1.8, true)
 			for index in 6:
 				var ray := Vector2.from_angle(index * TAU / 6.0)
-				draw_line(center + ray * 6.0, center + ray * 13.0, tint, 1.6, true)
-		if local_index >= karts.size():
-			return
-
-		var anchors := PackedVector2Array()
-		for kart in karts:
-			anchors.append(_fit_point(kart))
-		var local := anchors[local_index]
-		var markers := anchors.duplicate()
-		var occupied := PackedVector2Array()
-		var overlapping: Array[int] = []
-		# Reserve markers that fit at their true positions before placing callouts.
-		for index in anchors.size():
-			if index == local_index:
-				continue
-			if _marker_fits(anchors[index], occupied, local):
-				occupied.append(anchors[index])
-			else:
-				overlapping.append(index)
-		for index in overlapping:
-			var anchor := anchors[index]
-			var marker := _callout_position(anchor, occupied, local)
-			markers[index] = marker
-			occupied.append(marker)
-			if marker != anchor:
-				var tint := _driver_tint(index)
-				draw_line(anchor, marker, MARKER_OUTLINE, 3.0, true)
-				draw_line(anchor, marker, tint, 1.0, true)
-				draw_circle(anchor, 1.5, tint, true, -1, true)
-		var item_positions := markers.duplicate()
+				draw_line(center + ray * reach * 0.6, center + ray * reach * 1.3, tint, 1.6, true)
 		for item in items:
 			var role := int(item.w)
-			var radius := 7.4 if role in [ItemCatalog.Role.RICOCHET, ItemCatalog.Role.SEEKER, ItemCatalog.Role.LEADER_SEEKER] else 6.0
+			var radius := (7.4 if role in LARGE_ITEMS else 6.0) * badge_unit
 			var inset := Vector2.ONE * (radius + 2.0)
-			var anchor := _fit_point(Vector2(item.x, item.z)).clamp(inset, size - inset)
-			var point := _item_position(anchor, item_positions, radius)
-			item_positions.append(point)
-			if point != anchor:
-				draw_line(anchor, point, PAPER, 1.0, true)
-			_draw_item(point, role, radius)
-		for index in markers.size():
+			_draw_item(_fit_point(Vector2(item.x, item.z)).clamp(inset, size - inset), role, radius)
+		var count := karts.size()
+		if local_index >= count:
+			return
+		# Markers stay on the course where the karts are, like the classic racers: computer
+		# drivers first, then the other people, then this player on top.
+		var rival_radius := RIVAL_RADIUS * badge_unit
+		for index in range(human_count, count):
 			if index != local_index:
-				_draw_kart(index, markers[index], RIVAL_RADIUS)
-		_draw_kart(local_index, local, LOCAL_RADIUS)
-		if warned:
-			draw_arc(local, 11.0, 0.0, TAU, 32, ShellAlert.DANGER, 2.0, true)
+				_draw_kart(index, rival_radius, badge_unit)
+		for index in mini(human_count, count):
+			if index != local_index:
+				_draw_kart(index, rival_radius + 0.8 * badge_unit, badge_unit)
+		_draw_local(LOCAL_RADIUS * badge_unit, badge_unit)
 
-	func _draw_kart(index: int, point: Vector2, radius: float) -> void:
+	func _draw_kart(index: int, radius: float, badge_unit: float) -> void:
+		var point := _fit_point(karts[index])
 		var role := kart_items[index] if index < kart_items.size() else ItemCatalog.Role.NONE
-		if role == ItemCatalog.Role.NONE:
-			_draw_marker(point, radius, _driver_tint(index))
+		if role != ItemCatalog.Role.NONE:
+			_draw_item(point, role, 7.4 * badge_unit)
+		elif index < human_count:
+			_draw_badge(point, radius, _driver_tint(index))
 		else:
-			_draw_item(point, role, 7.4)
+			_draw_marker(point, radius, AI_TINT)
+
+	func _draw_local(radius: float, badge_unit: float) -> void:
+		var point := _fit_point(karts[local_index])
+		var tint := _driver_tint(local_index)
+		if not retro:
+			# A soft beacon pulses around this player so they find themselves at a glance.
+			var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.0055)
+			draw_circle(point, radius + (3.0 + 2.5 * pulse) * badge_unit,
+				Color(tint, 0.2 + 0.18 * (1.0 - pulse)), true, -1, true)
+		var role := kart_items[local_index] if local_index < kart_items.size() else ItemCatalog.Role.NONE
+		if role != ItemCatalog.Role.NONE:
+			var item_radius := 7.4 * badge_unit
+			_draw_item(point, role, item_radius)
+			draw_arc(point, item_radius + 2.5, 0.0, TAU, 28, tint, 2.0, not retro)
+		else:
+			_draw_badge(point, radius, tint)
+		if warned:
+			draw_arc(point, radius + 5.0 * badge_unit, 0.0, TAU, 32, ShellAlert.DANGER, 2.0, not retro)
+
+	## A small checkered bar across the ribbon at the start line.
+	func _draw_start_line(edge: float) -> void:
+		var square := edge / 4.0
+		draw_set_transform(_start, _start_angle)
+		for column in 4:
+			for row in 2:
+				var color := Color.WHITE if (column + row) % 2 == 0 else CHECKER_DARK
+				draw_rect(Rect2(Vector2((row - 1) * square, -edge * 0.5 + column * square), Vector2.ONE * square), color)
+		draw_set_transform(Vector2.ZERO)
 
 
 class StripeArtwork extends Control:
