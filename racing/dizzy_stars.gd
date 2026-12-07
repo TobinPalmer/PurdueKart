@@ -1,14 +1,19 @@
 extends MultiMeshInstance3D
 
-## A ring of little stars circling over a dazed driver's head after a hit.
+## A ring of little stars circling over a dazed driver's head after a hit. Each star
+## carries a soft additive glow, so the ring still reads in a 640x360 chase view.
 
 const COUNT := 5
-const ORBIT_RADIUS := 0.29
+const ORBIT_RADIUS := 0.36
 const ORBIT_SPEED := 10.5
-const STAR_OUTER := 0.12
-const STAR_INNER := 0.052
-const STAR_DEPTH := 0.024
+const STAR_OUTER := 0.18
+const STAR_INNER := 0.078
+const STAR_DEPTH := 0.036
 const STAR_TINT := Color("#ffd94a")
+## The glow behind each star reaches GLOW_REACH times the star's outer radius and
+## peaks at GLOW_STRENGTH opacity.
+const GLOW_REACH := 2.0
+const GLOW_STRENGTH := 0.6
 
 static var _star_mesh: ArrayMesh
 
@@ -42,8 +47,8 @@ func drive(dt: float, head: Vector3, amount: float) -> void:
 			Vector3(cos(angle) * ORBIT_RADIUS, bob, sin(angle) * ORBIT_RADIUS)))
 
 
-# A flat five-pointed star with a little depth. Each star faces the camera, so the
-# ring reads the same from the chase view and the side.
+# A flat five-pointed star with a little depth, and a soft glow card just behind it.
+# Each star faces the camera, so the ring reads the same from the chase view and the side.
 static func _mesh() -> ArrayMesh:
 	if _star_mesh != null:
 		return _star_mesh
@@ -72,4 +77,41 @@ static func _mesh() -> ArrayMesh:
 	material.albedo_color = STAR_TINT
 	tool.set_material(material)
 	_star_mesh = tool.commit()
+	# The glow card sits just behind the star, so the star's body stays solid and the
+	# glow shows around its points.
+	var reach := STAR_OUTER * GLOW_REACH
+	var back := Vector3.FORWARD * STAR_DEPTH
+	var glow_tool := SurfaceTool.new()
+	glow_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for corner: Vector2 in [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 0), Vector2(1, 1), Vector2(0, 1)]:
+		glow_tool.set_uv(corner)
+		glow_tool.add_vertex(Vector3((corner.x * 2.0 - 1.0) * reach, (1.0 - corner.y * 2.0) * reach, 0.0) + back)
+	var glow := StandardMaterial3D.new()
+	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	glow.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glow.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	glow.cull_mode = BaseMaterial3D.CULL_DISABLED
+	glow.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	glow.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	glow.billboard_keep_scale = true
+	glow.albedo_color = Color(STAR_TINT, GLOW_STRENGTH)
+	glow.albedo_texture = _glow_texture()
+	glow_tool.set_material(glow)
+	glow_tool.commit(_star_mesh)
 	return _star_mesh
+
+
+# A round falloff from a bright centre to nothing at the card's edge.
+static func _glow_texture() -> GradientTexture2D:
+	var falloff := Gradient.new()
+	falloff.offsets = PackedFloat32Array([0.0, 0.25, 0.6, 1.0])
+	falloff.colors = PackedColorArray([Color(1, 1, 1, 0.9), Color(1, 1, 1, 0.45), Color(1, 1, 1, 0.12),
+		Color(1, 1, 1, 0.0)])
+	var texture := GradientTexture2D.new()
+	texture.gradient = falloff
+	texture.fill = GradientTexture2D.FILL_RADIAL
+	texture.fill_from = Vector2(0.5, 0.5)
+	texture.fill_to = Vector2(1.0, 0.5)
+	texture.width = 64
+	texture.height = 64
+	return texture
