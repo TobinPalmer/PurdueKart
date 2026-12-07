@@ -11,6 +11,19 @@ const BUILDINGS := {
 	46: "Materials and Electrical Engineering",
 	207: "Physics Skywalk",
 }
+# Eave heights of the interpreted buildings, which replace their layout heights.
+# Keep these in step with the builders below.
+const EAVES := {17: 9.2, 41: 4.6, 44: 14.7, 46: 8.55, 207: 7.96}
+# Undersides of the upper floors that bridge open ground.
+const SOFFITS := {207: 5.45}
+# Entrance bays as (first outline corner, last outline corner, half width). Each
+# opening is centred between the two corners and dressing keeps clear of it.
+const ENTRANCES := {
+	17: [Vector3(5, 6, 4.0), Vector3(13, 14, 4.0)],
+	41: [Vector3(2, 3, 3.6)],
+	44: [Vector3(30, 31, 3.4)],
+	46: [Vector3(4, 6, 3.6)],
+}
 const LIMESTONE := Color("#cab89a")
 const BRONZE := Color("#393932")
 const BLUE_GLASS := Color("#466876")
