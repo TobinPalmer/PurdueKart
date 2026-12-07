@@ -7,7 +7,7 @@ const RaceHud := preload("res://ui/race_hud.gd")
 const BACKDROP_SHADER := preload("res://ui/menu_backdrop.gdshader")
 const NUNITO := preload("res://ui/fonts/Nunito.ttf")
 const NUNITO_ITALIC := preload("res://ui/fonts/Nunito-Italic.ttf")
-const PIXEL_FONT := preload("res://ui/fonts/PixelifySans.ttf")
+const PIXEL_FONT := preload("res://ui/fonts/CampusPixel.ttf")
 const SYMBOLS := preload("res://ui/fonts/NotoSansSymbols2-UI.ttf")
 
 const YELLOW := Color("#ffe000")
@@ -21,8 +21,9 @@ const PLATE := Color(0.13, 0.13, 0.16, 0.96)
 const RETRO_INK := Color("#0a0f1e")
 const RETRO_PAPER := Color("#f4f0d8")
 const BAR_HEIGHT := 52.0
-## PixelifySans draws its letters on an 11 px grid and only reads cleanly from 33 px, three
-## screen pixels to each font pixel. Smaller retro text falls back to Nunito.
+## Campus Pixel (Pixelify Sans with a closed B) draws its letters on an 11 px grid and only reads
+## cleanly from 33 px, three screen pixels to each font pixel. Smaller retro text falls back to
+## Nunito.
 const RETRO_PIXELS := 33
 const FOCUS_TIME := 0.12
 const PULSE_TIME := 0.8
@@ -73,8 +74,8 @@ class Pen:
 			_fonts[key] = made
 		return _fonts[key]
 
-	## PixelifySans at its regular weight. Bolder weights close the one-pixel gaps in letters such
-	## as c and B, so "Back" starts to read as "Baok".
+	## Campus Pixel at its regular weight. Bolder weights close the one-pixel gap in c, so "Back"
+	## starts to read as "Baok".
 	static func pixel_font() -> FontVariation:
 		if not _fonts.has("pixel"):
 			var made := FontVariation.new()
@@ -177,12 +178,12 @@ class Pen:
 	static func text_width(font: Font, text: String, pixels: int) -> float:
 		return font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x
 
-	## Whether PixelifySans can carry text. It draws its 5 almost like an S, so "50cc" would read as
+	## Whether Campus Pixel can carry text. It draws its 5 almost like an S, so "50cc" would read as
 	## "S0cc"; text with numbers uses Nunito instead.
 	static func pixel_reads(text: String) -> bool:
 		return _digit.search(text) == null
 
-	## Text for the Retro Arcade skin: PixelifySans at RETRO_PIXELS when the text is meant to be
+	## Text for the Retro Arcade skin: Campus Pixel at RETRO_PIXELS when the text is meant to be
 	## large and fits the box, and heavy Nunito at the requested size otherwise.
 	static func retro_label(canvas: CanvasItem, text: String, box: Rect2, pixels: int, fill_color := Color.WHITE,
 			rim := 0.0, align := 0.5) -> float:

@@ -189,6 +189,7 @@ func _run() -> void:
 	_check_shell_badge()
 	await _check_retro_skin(viewport, ui)
 	await _check_retro_spectator_cue(viewport, ui)
+	_check_pixel_b()
 	_check_finish_opaque()
 	_check_finish_glide()
 	_check_count_fills_second()
@@ -411,6 +412,44 @@ func _check_retro_spectator_cue(viewport: SubViewport, ui: CanvasLayer) -> void:
 		"the retro spectator cue keeps Pixelify from %d px up" % ResultsBoard.SpectatorCue.PIXEL_FONT_MIN)
 	ui.set_graphics_quality(Presentation.Quality.BALANCED, {}, {}, false)
 	_check(not cue.retro, "a standard preset takes the spectator cue out of Retro Arcade")
+
+
+## The retro font's B closes both counters and stands on a straight, square-cornered stem, so
+## retro titles read "Bell" and "Back", not "Gell" and "Gack" as Pixelify's open B did. The 8
+## keeps its notched corners, which is all that tells it from the B.
+func _check_pixel_b() -> void:
+	var server := TextServerManager.get_primary_interface()
+	var font: RID = MenuKit.PIXEL_FONT.get_rids()[0]
+	var outlines := {}
+	for letter: String in ["B", "8"]:
+		var glyph := server.font_get_glyph_index(font, MenuKit.RETRO_PIXELS, letter.unicode_at(0), 0)
+		outlines[letter] = server.font_get_glyph_contours(font, MenuKit.RETRO_PIXELS, glyph)
+	var contours: PackedInt32Array = outlines.B.get("contours", PackedInt32Array())
+	_check(contours.size() == 3, "the retro B closes both counters: %d contours, not 3" % contours.size())
+	_check(_stem_straight(outlines.B), "the retro B stands on a straight stem, not one notched at its corners")
+	_check(not _stem_straight(outlines["8"]), "the retro 8 keeps its notched corners apart from the B")
+
+
+## Whether a glyph outline's leftmost edge runs its full height, from the lowest point to the
+## highest, as a B's stem does and an 8's rounded side does not.
+func _stem_straight(outline: Dictionary) -> bool:
+	var points: PackedVector3Array = outline.get("points", PackedVector3Array())
+	if points.is_empty():
+		return false
+	var left := INF
+	var low := INF
+	var high := -INF
+	for point in points:
+		left = minf(left, point.x)
+		low = minf(low, point.y)
+		high = maxf(high, point.y)
+	var stem_low := INF
+	var stem_high := -INF
+	for point in points:
+		if point.x <= left + 0.5:
+			stem_low = minf(stem_low, point.y)
+			stem_high = maxf(stem_high, point.y)
+	return stem_low <= low + 0.5 and stem_high >= high - 0.5
 
 
 ## FINISH! drops in fully opaque from its first frame: its strokes and shadow seen through a

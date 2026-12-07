@@ -709,7 +709,7 @@ func _ready() -> void:
 	_label_font.fallbacks = _body_font.fallbacks
 	_label_font.variation_opentype = _body_font.variation_opentype
 	_label_font.opentype_features = {"tnum": 1}
-	_retro_heading_font.base_font = preload("res://ui/fonts/PixelifySans.ttf")
+	_retro_heading_font.base_font = preload("res://ui/fonts/CampusPixel.ttf")
 	_retro_heading_font.variation_opentype = {"wght": 700}
 	_retro_heading_font.fallbacks = [_heading_font.base_font, symbols]
 	# Nunito is a variable font: "weight" selects its heaviest italic for the race HUD.
