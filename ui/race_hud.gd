@@ -488,8 +488,9 @@ class ItemRing extends HudWidget:
 	static func _interior_texture() -> GradientTexture2D:
 		if _interior == null:
 			var gradient := Gradient.new()
-			gradient.offsets = PackedFloat32Array([0.0, 0.6, 1.0])
-			gradient.colors = PackedColorArray([Color("#3a3f48eb"), Color("#1d2028ee"), Color("#0d0f14f2")])
+			# A mid-grey centre keeps dark icons (tire, bomb, squid) readable inside the rim.
+			gradient.offsets = PackedFloat32Array([0.0, 0.55, 1.0])
+			gradient.colors = PackedColorArray([Color("#4a505ceb"), Color("#2e333dee"), Color("#1a1d24f2")])
 			_interior = GradientTexture2D.new()
 			_interior.gradient = gradient
 			_interior.fill = GradientTexture2D.FILL_RADIAL
