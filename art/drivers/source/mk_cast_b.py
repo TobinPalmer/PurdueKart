@@ -26,7 +26,8 @@ Set import_script/path="res://art/drivers/driver_import.gd" in each new .glb.imp
 
 EXTRA_FINISHES adds finishes beyond driver_kit.FINISHES. The GLB names each one
 "Driver <finish>", and driver_import.gd swaps it for art/drivers/materials/driver_<finish>.tres
-(jewel: clear-coated gold and gems).
+(jewel: clear-coated gold and gems; ghost: a soft lavender glow with rim light and a little
+subsurface scattering for Wisp's sheet).
 """
 import shutil
 import sys
@@ -44,14 +45,15 @@ import numpy as np  # noqa: E402
 import driver_kit as kit  # noqa: E402
 from driver_kit import Character, Geo, Surface, blob, lathe, norm, Rx, Ry, Rz, UP, smoothstep as ss  # noqa: E402
 from driver_parts import (  # noqa: E402
-    PlaneFrame, above_rim, add_eyes, closed_spline, drop_faces, grip_point, orient_out, pillow, rim_radial,
-    ribbon, seat_blob, shade, shell, skull_blob)
+    PlaneFrame, SkullMap, above_rim, add_eyes, closed_spline, drop_faces, grip_point, orient_out, pillow,
+    rim_radial, ribbon, seat_blob, shade, shell, skull_blob)
 from author_drivers import (  # noqa: E402
-    HEAD_C, SMIRK, badge, body, finish_head, head_base, limbs, mirrored_add, smile_mouth, wrap_angle)
+    BUILDS, HEAD_C, SKULL_BUMPS, SMILE, SMIRK, badge, body, closed_tube, finish_head, gloved_arms, head_base,
+    limbs, mirrored_add, mouth, smile_mouth, strap_path, wrap_angle)
 
 OUT = SOURCE.parent / "cast"
 # Finishes beyond driver_kit.FINISHES (registered in main before the shared materials).
-EXTRA_FINISHES = {"jewel": {"roughness": .12, "metallic": .3}}
+EXTRA_FINISHES = {"jewel": {"roughness": .12, "metallic": .3}, "ghost": {"roughness": .36, "metallic": 0.0}}
 BUDGET_TRIANGLES = 22000
 BUDGET_MATERIALS = 7
 
@@ -304,7 +306,8 @@ def presto():
 
     # Hair: a full brown cut puffing out under the hat, a side-swept fringe, sideburns, and
     # the ears clear of it.
-    hair_shade = shade(PR_HAIR, spots=[((.15, .58, .1), .08, PR_HAIR_LIGHT, .4), ((-.15, .58, .1), .08, PR_HAIR_LIGHT, .4),
+    hair_shade = shade(PR_HAIR, spots=[((.15, .58, .1), .08, PR_HAIR_LIGHT, .4),
+                                       ((-.15, .58, .1), .08, PR_HAIR_LIGHT, .4),
                                        ((0.0, .55, -.17), .1, PR_HAIR_LIGHT, .45)])
     ch.add("Head", shell(skull, presto_rim, presto_hair_offset, samples=(-.04, 0.0, .14, .3, .46, .62, .8),
                          az=hair_azimuths(PR_HAIR_W)), hair_shade, "satin", 1, "hair")
@@ -360,8 +363,8 @@ def presto():
         return P
 
     wing = blob((0.0, 0.0, 0.0), (.032, .021, .012), n=2, warp=flare).turned(Ry(.3) @ Rz(-.1))
-    mirrored_add(ch, "Body", wing.moved(knot + (.031, 0.0, -.003)), shade(PR_RED, vertical=(.43, .46, PR_RED_LOW, PR_RED)),
-                 "satin", 1, "bow_wing")
+    mirrored_add(ch, "Body", wing.moved(knot + (.031, 0.0, -.003)),
+                 shade(PR_RED, vertical=(.43, .46, PR_RED_LOW, PR_RED)), "satin", 1, "bow_wing")
     ch.add("Body", blob(knot, (.014, .016, .012), n=2), PR_RED, "satin", 1, "bow_knot")
 
     # Cape: violet outside, crimson lining, gold star clasps and a star on the back.
@@ -380,10 +383,242 @@ def presto():
 
 
 # ---------------------------------------------------------------------------
+# 0 wisp: Wisp, a friendly campus ghost and "the perpetual senior" (middle). A tall
+# lavender sheet that falls from the head in a soft bell with folds, stubby sleeve arms
+# ending in bell cuffs, a plum mortarboard with a gold button and its tassel still on the
+# right (he never graduated), round gold wire spectacles over big amber eyes, a gold
+# graduation stole tipped in black, and a gentle open smile with no teeth or tongue. No
+# legs: the sheet fills the seat.
+
+WI_SHEET = "#c4b0f4"
+WI_SHEET_LOW = "#9381d6"
+WI_SHEET_LIGHT = "#e7ddff"
+WI_SLEEVE_LOW = "#a998e4"
+WI_HAND = "#d9ccfb"
+WI_BLUSH = "#f48ab4"
+WI_BROW = "#6f52bf"
+WI_LID = "#5a3ea4"
+WI_MOUTH = "#4a1d5c"
+WI_CAP = "#2e2545"
+WI_CAP_LOW = "#18131f"
+WI_CAP_SHEEN = "#53467d"
+WI_GOLD = "#ffc738"
+WI_TASSEL = "#f4b833"
+WI_TASSEL_LOW = "#c98a1c"
+WI_WIRE = "#e9b444"
+WI_STOLE = "#efc13e"
+WI_STOLE_LOW = "#c99a24"
+WI_TRIM = "#1d1824"
+
+WI_EYE = dict(rx=.031, ry=.05, tilt=.04, power=2.1, lid=(0.0, .007), lid_color=WI_LID,
+              iris=(.0225, .044, -.002, .005), iris_colors=("#6a2f08", "#f3ab3c"),
+              pupil=(.011, .021, 0.0, .001), samples=24)
+WI_EYE_AZ, WI_EYE_EL = .33, .02
+# Skull radii (head units) and its lower half: no jaw taper, the sides and back eased from
+# the ellipse toward a superellipse of this power so they fall almost straight from the
+# widest line into the sheet, like cloth over a ball. The front keeps WI_SKULL_FRONT of the
+# swell for a soft chin under the smile; WI_CHIN lifts the bottom as head_base's chin does.
+WI_SKULL = (.21, .205, .2)
+WI_SKULL_POWER = 6.0
+WI_SKULL_FRONT = .35
+WI_CHIN = .06
+# Brow for the left eye (frame x toward the temple), set just above the spectacle rim.
+WI_BROW_CURVE = ((-.03, .081), (-.008, .092), (.016, .095), (.038, .087))
+# Spectacles: rim half axes round each eye, wire radius and lift off the face.
+WI_RIM = (.056, .066)
+WI_WIRE_R = .0045
+WI_GLASS_LIFT = .014
+# Sheet rows from the hem up (y, half width, half depth, centre z): a bell that fills the
+# seat inside the tub's ~.25 half width, swells a little over the arms and rises into the
+# skull's flat underside, so its sides carry on the head's outline with no neck.
+WI_SHEET_ROWS = [(-.01, .2, .18, -.04), (.035, .225, .2, -.04), (.1, .232, .2, -.035), (.18, .242, .205, -.03),
+                 (.26, .258, .212, -.026), (.34, .274, .222, -.022), (.41, .282, .228, -.018), (.47, .28, .227, -.014),
+                 (.51, .266, .218, -.01), (.55, .242, .198, -.005), (.59, .19, .155, 0.0), (.625, .11, .09, .005)]
+WI_FOLDS = 8
+WI_FOLD_DEPTH = .07
+# Mortarboard: board half size and half thickness (head units) and its jaunty tilt, down on
+# the tassel side with the front edge dipped a touch.
+WI_BOARD = (.25, .011)
+WI_BOARD_TURN = Rz(.07) @ Rx(.05)
+# Stole route on the sheet for the driver's left half, from the front tip up over the
+# shoulder and down into a loop across the upper back (mirrored for the right half).
+WI_STOLE_ROUTE = [(.075, .17, .3), (.095, .3, .3), (.14, .41, .26), (.215, .475, .12), (.255, .455, -.06),
+                  (.16, .42, -.22), (0.0, .4, -.26)]
+
+
+def ghost_skull(ch):
+    """Lavender skull whose lower half fills out into the sheet; returns its SkullMap."""
+    ry = WI_SKULL[1]
+
+    def warp(P):
+        t = np.clip(-P[:, 1] / ry, 0.0, 1.0)  # 0 at the widest line, 1 at the bottom
+        ellipse = np.sqrt(np.clip(1 - t * t, 1e-4, 1.0))
+        drop = np.clip(1 - t ** WI_SKULL_POWER, 0.0, 1.0) ** (1 / WI_SKULL_POWER)
+        gain = np.minimum(drop / ellipse, 2.6) - 1
+        front = ss(.3, .95, P[:, 2] / (np.hypot(P[:, 0], P[:, 2]) + 1e-9))
+        k = 1 + gain * (1 - (1 - WI_SKULL_FRONT) * front)
+        out = P.copy()
+        out[:, 0] *= k
+        out[:, 2] *= k
+        out[:, 1] *= 1 - WI_CHIN * t ** 1.6
+        return out
+
+    spots = [((.1, .455, .225), .055, WI_BLUSH, .55), ((-.1, .455, .225), .055, WI_BLUSH, .55),
+             ((0.0, .6, .24), .08, WI_SHEET_LIGHT, .3)]
+    cage = blob(HEAD_C, WI_SKULL, n=5, bumps=SKULL_BUMPS, warp=warp)
+    return SkullMap(ch.add("Head", cage, shade(WI_SHEET, spots=spots), "skin", 1, "skull"), HEAD_C)
+
+
+def wisp_cap_rim(a):
+    """Skullcap rim elevation: across the upper forehead, lower at the back."""
+    return .45 + .15 * cos(a)
+
+
+def fold_weight(y):
+    """0..1 strength of the sheet's folds at height y: full at the hem, easing to about a third
+    at the stole and smoothing away under the head, so the folds fall from the stole and the
+    sheet meets the skull without bumps."""
+    return (1 - .65 * ss(.05, .5, y)) * (1 - ss(.42, .52, y))
+
+
+def spectacles(ch, skull):
+    """Round gold wire spectacles: a rim round each eye, an arched bridge and temples that
+    run back into the sides of the head."""
+    ax, ay = WI_RIM
+    lift, wire = WI_GLASS_LIFT, WI_WIRE_R
+    t = 2 * pi * np.arange(36) / 36
+    ellipse = np.column_stack((ax * np.cos(t), ay * np.sin(t)))
+    joint = np.array((ax * cos(.2), ay * sin(.2)))  # rim point where the bridge or temple joins
+    inner = []
+    for side in (1.0, -1.0):
+        frame = skull.anchor(side * WI_EYE_AZ, WI_EYE_EL)
+        P, N = frame(ellipse, lift)
+        ch.add("Head", closed_tube(P, wire, K=6, normals=N), WI_WIRE, "metal", 0, "spectacles")
+        p, _ = frame(joint * (-side, 1.0), lift)
+        inner.append(p[0])
+        q, _ = frame(joint * (side, 1.0), lift)
+        P, _ = skull.points(side * np.array((.78, .98, 1.18, 1.36, 1.5)), np.full(5, .07),
+                            np.array((.012, .01, .007, .003, -.004)))
+        temple = kit.catmull(np.vstack((q, P)), 14)
+        ch.add("Head", kit.tube(temple, wire * .9, K=6, dome=1), WI_WIRE, "metal", 0, "spectacles")
+    mid, _ = skull.point(0.0, WI_EYE_EL + .1, lift + .002)
+    ch.add("Head", kit.tube(kit.catmull([inner[0], mid, inner[1]], 9), wire, K=6, dome=1), WI_WIRE, "metal", 0,
+           "spectacles")
+
+
+def mortarboard(ch, skull):
+    """Plum skullcap and square board with a gold button, and a gold cord and tassel hanging
+    off the driver's right (-X) edge."""
+    b, h = WI_BOARD
+    M = WI_BOARD_TURN
+    cap = shade(WI_CAP, spots=[((-.07, .7, .17), .08, WI_CAP_SHEEN, .4)], vertical=(.6, .7, WI_CAP_LOW, WI_CAP))
+    ch.add("Head", shell(skull, wisp_cap_rim, lambda a, s: -.004 if s < 0 else .013, samples=(-.04, 0.0, .3, .6, .85)),
+           cap, "gloss", 1, "cap")
+    drop_faces(ch, "skull", above_rim(HEAD_C, wisp_cap_rim, .12))
+    top, _ = skull.point(0.0, pi / 2)
+    centre = np.array((0.0, top[1] + .013 + h - .004, .045))
+    rings = [kit.ring((0.0, y, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0), r, r, 32, 10.0)
+             for r, y in ((b - .007, -h), (b, -h + .005), (b, h - .005), (b - .007, h))]
+    low, felt, sheen = kit.rgb(WI_CAP_LOW), kit.rgb(WI_CAP), kit.rgb(WI_CAP_SHEEN)
+
+    def board_color(P):
+        L = (np.asarray(P, float) - centre) @ M  # board-local: top face at +h
+        t = ss(-h, h, L[:, 1])
+        out = low * (1 - t)[:, None] + felt * t[:, None]
+        for (cx, cz), r, a in (((-.1, .12), .12, .5), ((.12, -.06), .1, .3)):
+            w = (a * t * np.exp(-((L[:, 0] - cx) ** 2 + (L[:, 2] - cz) ** 2) / (r * r)))[:, None]
+            out = out * (1 - w) + sheen * w
+        return out
+
+    ch.add("Head", kit.loft(rings).turned(M).moved(centre), board_color, "gloss", 1, "board")
+    ch.add("Head", blob(centre + M @ np.array((0.0, h, 0.0)), (.02, .009, .02), n=2, turn=M), WI_GOLD, "jewel", 1,
+           "button")
+    knots = [(0.0, h + .003, 0.0), (-.09, h + .0045, .035), (-.18, h + .0045, .055), (-.243, h + .002, .062),
+             (-.258, h - .012, .064), (-.262, -.045, .066), (-.263, -.085, .066)]
+    cord = kit.catmull(knots, 24) @ M.T + centre
+    ch.add("Head", kit.tube(cord, .0048, K=6, dome=1), WI_TASSEL, "satin", 0, "cord")
+    end = cord[-1]
+    tassel = lathe([(.012, -.078), (.018, -.076), (.021, -.066), (.017, -.036), (.011, -.014), (.0085, -.008),
+                    (.0125, -.003), (.0115, .006), (.006, .009)], K=16, center=end,
+                   radial=lambda a: 1 + .07 * np.cos(8 * a))
+    ch.add("Head", tassel, shade(WI_TASSEL, vertical=(end[1] - .08, end[1], WI_TASSEL_LOW, WI_TASSEL)), "satin", 1,
+           "tassel")
+
+
+def sheet_body(ch):
+    """Teardrop sheet on Body with soft folds fading up from a wavy hem; returns its Surface."""
+    a = 2 * pi * np.arange(32) / 32
+    rings = []
+    for y, rx, rz, cz in WI_SHEET_ROWS:
+        f = WI_FOLD_DEPTH * fold_weight(y)
+        R = kit.ring((0.0, y, cz), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0), rx, rz, 32,
+                     radial=lambda t, f=f: 1 + f * np.cos(WI_FOLDS * t))
+        R[:, 1] -= .018 * (1 - ss(-.01, .06, y)) * np.cos(WI_FOLDS * a)
+        rings.append(R)
+    base = shade(WI_SHEET, spots=[((0.0, .36, .2), .14, WI_SHEET_LIGHT, .3)],
+                 vertical=(.02, .44, WI_SHEET_LOW, WI_SHEET))
+
+    def color(P):
+        P = np.asarray(P, float)
+        valley = .5 * (1 - np.cos(WI_FOLDS * np.arctan2(P[:, 2] + .02, P[:, 0]))) * fold_weight(P[:, 1])
+        return base(P) * (1 - .12 * valley)[:, None]
+
+    return Surface(ch.add("Body", kit.loft(rings), color, "ghost", 1, "sheet"))
+
+
+def stole(ch, sheet):
+    """Gold graduation stole round the back of the neck and down the front, tipped in black."""
+    route = WI_STOLE_ROUTE + [(-x, y, z) for x, y, z in reversed(WI_STOLE_ROUTE[:-1])]
+    path, normals = strap_path(sheet, route, lift=.0045, samples=40)
+    radii = np.column_stack((np.full(len(path), .005), np.full(len(path), .036)))
+    gold, low, trim = kit.rgb(WI_STOLE), kit.rgb(WI_STOLE_LOW), kit.rgb(WI_TRIM)
+
+    def color(P):
+        y = np.asarray(P, float)[:, 1]
+        t = ss(.24, .5, y)[:, None]
+        tip = ss(.245, .23, y)[:, None]
+        return (low * (1 - t) + gold * t) * (1 - tip) + trim * tip
+
+    ch.add("Body", kit.tube(path, radii, K=8, normals=normals, dome=1), color, "satin", 0, "stole")
+
+
+def wisp():
+    ch = Character("wisp", "Wisp")
+    skull = ghost_skull(ch)
+
+    # Face: amber eyes behind round gold spectacles, soft brows, a gentle open smile.
+    add_eyes(ch, skull, WI_EYE_AZ, WI_EYE_EL, WI_EYE)
+    for side in (1.0, -1.0):
+        geo, _ = ribbon(skull.anchor(side * WI_EYE_AZ, WI_EYE_EL), np.asarray(WI_BROW_CURVE) * (side, 1.0),
+                        (.009, .013, .012, .007), height=.0065, bevel=.006, base=-.001, across=4, samples=10)
+        ch.add_final("Head", geo, WI_BROW, "satin", "brow")
+    mouth(ch, skull, -.36, closed_spline(np.asarray(SMILE[0]) * (.95, .9), 44), color=WI_MOUTH)
+    spectacles(ch, skull)
+    mortarboard(ch, skull)
+
+    # Sheet body, stole and stubby sleeve arms with bell cuffs (no legs).
+    sheet = sheet_body(ch)
+    stole(ch, sheet)
+    b = BUILDS["middle"]
+    gloved_arms(ch, sleeve=shade(WI_SHEET, vertical=(.12, .38, WI_SLEEVE_LOW, WI_SHEET)), glove=WI_HAND,
+                shoulder=b["shoulder"], elbow=b["elbow"], size=b["hand"], radii=(.088, .082, .075, .069),
+                cuff_profile=[(.05, 0.0), (.068, .007), (.076, .021), (.07, .033)], cuff_color=WI_SHEET,
+                sleeve_finish="ghost", glove_finish="ghost")
+
+    finish_head(ch, "middle", WI_SHEET, lift=0)
+    # The shared helpers give the skull and neck skin and the cuffs satin: all sheet here.
+    for p in ch.parts:
+        if p.name in ("skull", "neck", "cuff", "palm", "finger", "thumb", "core"):
+            p.finishes = ["ghost"] * len(p.finishes)
+    return ch
+
+
+# ---------------------------------------------------------------------------
 
 # slug (racing/driver_roster.gd SLUGS): builder. Builders are added as each character lands.
 DRIVERS = {
     "presto": presto,
+    "wisp": wisp,
 }
 
 
