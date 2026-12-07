@@ -185,28 +185,56 @@ def bucket_seat(kart, f, front=-.535, base=.53, lean=.19, width=.23, height=.235
     """A sculpted bucket: cushion, padded backrest and a rounded shell behind it.
 
     The back stays low and narrows toward the top (shell top near y = .83), so the chase
-    camera sees the driver's shoulders and torso above it.
+    camera sees the driver's shoulders and torso above it. The shell is in the paint and
+    pearl piping outlines it, so the back reads against dark suits on any paint. The
+    cushion and pad sit under and behind the driver, so they take one smoothing step less
+    than the shell.
     """
-    shell = shell or f.dark
+    shell = shell or f.paint
     parts = [kart.loft("Seat cushion", [
         st(-.52, width * .92, .46, .578, et=.38, eb=.3),
         st(-.16, width * .95, .46, .578, et=.38, eb=.3),
         st(.04, width * .84, .47, .555, et=.38, eb=.3),
-    ], f.shade, rings=3, k=4, caps=("round", "round"), cap_size=(.03, .03), cap_rings=2)]
+    ], f.shade, rings=3, k=3, caps=("round", "round"), cap_size=(.03, .03), cap_rings=2)]
     origin = (0.0, base, front - .045 * cos(lean))
     frame = lean_frame(lean, origin)
     parts.append(kart.loft("Seat back pad", kit.Loft([
         st(0.0, width * 1.0, -.045, .04, et=.45, eb=.62),
         st(height * .5, width * 1.0, -.05, .04, et=.45, eb=.62),
         st(height, width * .86, -.045, .04, et=.45, eb=.62),
-    ], frame), f.shade, rings=3, k=k, caps=("round", "dome"), cap_size=(.02, .06), cap_rings=3))
-    parts.append(kart.loft("Seat shell", kit.Loft([
+    ], frame), f.shade, rings=3, k=k - 1, caps=("round", "dome"), cap_size=(.02, .06),
+        cap_rings=3))
+    back = kit.Loft([
         st(-.02, width * 1.07, -.024, .085, et=.40, eb=.42),
         st(height * .5, width * 1.08, -.028, .095, et=.40, eb=.42),
         st(height, width * .93, -.024, .085, et=.40, eb=.42),
-    ], frame), shell, rings=3, k=k, caps=("round", "dome"), cap_size=(.02, .07), cap_rings=3))
+    ], frame)
+    parts.append(kart.loft("Seat shell", back, shell, rings=3, k=k, caps=("round", "dome"),
+                           cap_size=(.02, .07), cap_rings=3))
+    parts.append(seat_piping(kart, f, back, .07))
     parts.append(kart.rbox("Seat base", (0.0, .39, -.25), (.50, .16, .56), f.dark, k=2))
     return parts
+
+
+def seat_piping(kart, f, back, dome, lift=.05, radius=.01):
+    """Pearl piping, 0.02 m thick, around the seat shell's outline as seen from behind.
+
+    It climbs both sides along the widest line of the shell from s = lift and arcs over its
+    dome cap, sitting just proud of the edge so it reads as a bead.
+    """
+    proud = radius * .4
+
+    def edge(s, side):
+        v = back.values(s)
+        return back.point(side * (v["hw"] + proud), v["y0"] + (v["y1"] - v["y0"]) * v["belt"], s)
+
+    top = back.values(back.s1)
+    centre = top["y0"] + (top["y1"] - top["y0"]) * top["belt"]
+    middle = (lift + back.s1) * .5
+    arc = [back.point((top["hw"] + proud) * cos(t), centre, back.s1 + (dome + proud) * sin(t))
+           for t in (pi * (1.0 - i / 4.0) for i in range(5))]
+    points = [edge(lift, -1.0), edge(middle, -1.0)] + arc + [edge(middle, 1.0), edge(lift, 1.0)]
+    return kart.tube("Seat piping", points, radius, f.accent, sides=6, steps=2, cap_rings=2)
 
 
 def valance(kart, f, front=-1.0, rear=-1.27, width=.10, top=.43):

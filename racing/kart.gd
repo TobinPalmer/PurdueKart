@@ -182,6 +182,11 @@ const DIZZY_HEAD_CLEARANCE := 0.13
 
 static var _unit_sphere: SphereMesh
 static var _star_material: ShaderMaterial
+# Tori by inner and outer radius, and the steering-wheel parts every kart shares.
+static var _ring_meshes: Dictionary[Vector2, TorusMesh] = {}
+static var _wheel_grip_mesh: ArrayMesh
+static var _wheel_trim_mesh: ArrayMesh
+static var _wheel_grip_material: StandardMaterial3D
 
 var _held_item: Node3D
 var _star_original_materials: Dictionary[MeshInstance3D, Material] = {}
@@ -1871,12 +1876,42 @@ func _oval(parent: Node3D, center: Vector3, radii: Vector3, material: Material) 
 
 
 func _ring(parent: Node3D, center: Vector3, inner: float, outer: float, material: Material) -> MeshInstance3D:
-	var mesh := TorusMesh.new()
-	mesh.inner_radius = inner
-	mesh.outer_radius = outer
-	mesh.rings = 32
-	mesh.ring_segments = 10
-	return _mesh(parent, mesh, center, material)
+	return _mesh(parent, _torus(inner, outer), center, material)
+
+
+## A shared torus, smooth enough for close-ups.
+static func _torus(inner: float, outer: float) -> TorusMesh:
+	var key := Vector2(inner, outer)
+	if not _ring_meshes.has(key):
+		var mesh := TorusMesh.new()
+		mesh.inner_radius = inner
+		mesh.outer_radius = outer
+		mesh.rings = 48
+		mesh.ring_segments = 16
+		_ring_meshes[key] = mesh
+	return _ring_meshes[key]
+
+
+## A cylinder along y, with or without end caps.
+static func _cylinder(radius: float, height: float, sides: int, capped: bool) -> CylinderMesh:
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = radius
+	mesh.bottom_radius = radius
+	mesh.height = height
+	mesh.radial_segments = sides
+	mesh.rings = 0
+	mesh.cap_top = capped
+	mesh.cap_bottom = capped
+	return mesh
+
+
+## Bakes [mesh, transform] pairs into one surface. Transforms must only rotate and move.
+static func _merge_meshes(parts: Array) -> ArrayMesh:
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for part: Array in parts:
+		surface.append_from(part[0], 0, part[1])
+	return surface.commit()
 
 
 func _round_tube(parent: Node3D, from: Vector3, to: Vector3, radius: float, material: Material) -> MeshInstance3D:
@@ -1945,7 +1980,8 @@ func _build_body(color: Color) -> void:
 	var pearl := _lacquer(color.lightened(0.52), 0.24, 0.26, 0.8)
 	var shadow := _lacquer(color.darkened(0.47), 0.22, 0.33, 0.8)
 	var graphite := _lacquer(Color("#232838"), 0.18, 0.45, 0.3)
-	var metal := _material(Color("#cbd7e5"), 0.65, 0.27)
+	# The bodies' steel-grey Chrome, which ambient light alone keeps light on tiers without reflections.
+	var metal := _material(Color("#c9cdd5"), 0.8, 0.25)
 	var cream := _material(Color("#fff3da"), 0.12, 0.35)
 	var visor := _material(Color("#162842"), 0.33, 0.19)
 	visor.clearcoat_enabled = true
@@ -1961,7 +1997,7 @@ func _build_body(color: Color) -> void:
 		_build_wheel(side, -0.81, metal, graphite, pearl)
 		_build_wheel(side, 0.82, metal, graphite, pearl)
 
-	_build_driver(paint, pearl, cream, visor, graphite, lamp)
+	_build_driver(paint, pearl, cream, visor, graphite, lamp, metal)
 	var wake := SlipstreamWake.new()
 	_shell.add_child(wake)
 	_draft_streaks.append(wake)
@@ -2063,18 +2099,42 @@ func _build_exhaust(side: float, _metal: Material, _graphite: Material, flame: M
 	jet.hide()
 	_boost_flames.append(jet)
 
-func _build_driver(paint: Material, accent: Material, cream: Material, visor: Material, suit: Material, lamp: Material) -> void:
+func _build_driver(paint: Material, accent: Material, cream: Material, visor: Material, suit: Material, lamp: Material, chrome: Material) -> void:
 	_driver_materials.assign([paint, accent, cream, visor, suit, lamp])
 	_steering_wheel = Node3D.new()
 	_steering_wheel.position = Vector3(0.0, 0.738, 0.271)
 	_steering_wheel.rotation.x = PI * 0.31
 	_shell.add_child(_steering_wheel)
-	var wheel := _ring(_steering_wheel, Vector3.ZERO, 0.124, 0.158, suit)
-	var face := _oval(wheel, Vector3.ZERO, Vector3(0.061, 0.027, 0.061), accent)
-	face.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	for side in [-1.0, 1.0]:
-		_round_tube(wheel, Vector3.ZERO, Vector3(side * 0.139, 0.0, 0.0), 0.020, suit)
+	_build_steering_wheel(paint, chrome)
 	_mount_driver()
+
+
+## A dark grip rim with a cross spoke, a paint hub disc and two paint wraps, and a chrome boss.
+## The wheel lies in its local xz plane; the driver faces -y and -z is the top of the rim.
+func _build_steering_wheel(paint: Material, chrome: Material) -> void:
+	const RIM_INNER := 0.124
+	const RIM_OUTER := 0.158
+	# Wraps sit either side of the top of the rim, clear of the hands.
+	const WRAP_ANGLE := 0.70
+	if _wheel_grip_mesh == null:
+		_wheel_grip_material = _material(Color("#3a3f4f"), 0.0, 0.55)
+		_wheel_grip_mesh = _merge_meshes([
+			[_torus(RIM_INNER, RIM_OUTER), Transform3D.IDENTITY],
+			[_cylinder(0.014, RIM_INNER + RIM_OUTER, 12, false), Transform3D(Basis(Vector3.BACK, PI * 0.5), Vector3.ZERO)],
+		])
+		var wrap := _cylinder(0.0205, 0.032, 16, true)
+		var trim: Array = [[_cylinder(0.045, 0.022, 24, true), Transform3D.IDENTITY]]
+		for side in [-1.0, 1.0]:
+			var angle: float = side * WRAP_ANGLE
+			var around := Vector3(sin(angle), 0.0, -cos(angle)) * (RIM_INNER + RIM_OUTER) * 0.5
+			var along := Vector3(cos(angle), 0.0, sin(angle))
+			trim.append([wrap, Transform3D(Basis(Quaternion(Vector3.UP, along)), around)])
+		_wheel_trim_mesh = _merge_meshes(trim)
+	_mesh(_steering_wheel, _wheel_grip_mesh, Vector3.ZERO, _wheel_grip_material)
+	var trim_part := _mesh(_steering_wheel, _wheel_trim_mesh, Vector3.ZERO, paint)
+	trim_part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var boss := _oval(_steering_wheel, Vector3.ZERO, Vector3(0.022, 0.016, 0.022), chrome)
+	boss.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 func get_driver_model() -> int:
