@@ -505,12 +505,26 @@ func _check_finish_glide() -> void:
 	_check(settled <= 2.4, "the final place settles in the middle by 2.4 s, not %.2f s" % settled)
 
 
-## A countdown digit's pop, settle, hold and exit fill the second before the next digit, so
-## no frame between two digits is empty.
+## A countdown digit shows from its first frame and is still on screen when the next digit
+## takes over, even a frame late, so no frame between two digits is empty.
 func _check_count_fills_second() -> void:
+	# The next digit replaces this one a second in, or a frame later at 30 fps.
+	var late := 1.0 + 1.0 / 30.0
+	var faintest := Vector2.INF
+	var faintest_at := 0.0
+	var t := 0.0
+	while t <= late:
+		var pose: Vector2 = RaceHud.RaceBanner.count_pose(t)
+		if minf(pose.x, pose.y) < minf(faintest.x, faintest.y):
+			faintest = pose
+			faintest_at = t
+		t += 1.0 / 240.0
+	_check(faintest.x >= 0.4 and faintest.y >= 0.4,
+		"a countdown digit shows from its first frame until a late next digit, not at %.0f%% size and %.0f%% opacity %.3f s in"
+		% [faintest.x * 100.0, faintest.y * 100.0, faintest_at])
 	var length: float = RaceHud.RaceBanner.COUNT_POP + RaceHud.RaceBanner.COUNT_SETTLE \
 		+ RaceHud.RaceBanner.COUNT_HOLD + RaceHud.RaceBanner.COUNT_EXIT
-	_check(absf(length - 1.0) < 0.005, "a countdown digit plays for the whole second, not %.2f s" % length)
+	_check(length > late, "a countdown digit outlasts a late next digit, not just %.2f s" % length)
 
 
 ## The race opens on its first countdown digit. The page curtain that fades in the race goes
