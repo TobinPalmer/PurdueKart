@@ -25,7 +25,7 @@ const PROPS := {
 	Role.IMMUNITY: &"star",
 	Role.RAPID_FIRE: &"fire_flower",
 	Role.RETURN_THROW: &"boomerang",
-	Role.BITE: &"piranha_plant",
+	Role.BITE: &"hound",
 	Role.SWEEP: &"super_horn",
 	Role.KIT: &"crazy_eight",
 	Role.TOKEN: &"coin",
@@ -36,6 +36,13 @@ const PROPS := {
 const KIT_RING: Array[StringName] = [&"banana", &"shell_green", &"mushroom", &"shell_red", &"coin", &"bob_omb",
 	&"blooper", &"star"]
 const FUSE_TIP := Vector3(0.10, 0.525, -0.02)
+## The Track Hound's lower jaw swings about this hinge in the head's space (author_items.py HOUND_HINGE). It
+## drops JAW_OPEN radians at its widest.
+const JAW_HINGE := Vector3(0.0, -0.06, 0.16)
+const JAW_OPEN := 0.6
+const JAW_PATH := ^"Hound/HoundJaw"
+## A jaw nobody drives with set_bite snaps on its own at the Track Hound's beat (held_item.gd BITE_EVERY).
+const JAW_BEAT := 0.85
 ## Small props that must read at a glance from the chase camera carry a stronger rim and glow from inside.
 const BRIGHT_PROPS: Array[StringName] = [&"star", &"fire_flower", &"blooper"]
 ## Gold props catch the light: the centre and radius of the ball their glints twinkle in.
@@ -88,6 +95,11 @@ static func mount(parent: Node3D, role: int, at: Vector3 = Vector3.ZERO, size :=
 				wing.scale = Vector3(side, 1.0, 1.0) * 0.85
 		Role.BLAST:
 			_flare(model, &"fuse", FUSE_TIP, 0.24)
+		Role.BITE:
+			var jaw := _prop(prop, &"hound_jaw")
+			jaw.position = JAW_HINGE
+			jaw.rotation.x = bite_open(0.0) * JAW_OPEN
+			_idle_jaw(jaw)
 		Role.KIT:
 			for i in KIT_RING.size():
 				var angle := TAU * i / KIT_RING.size()
@@ -95,6 +107,45 @@ static func mount(parent: Node3D, role: int, at: Vector3 = Vector3.ZERO, size :=
 				mini.position = Vector3(cos(angle) * 0.36, sin(angle) * 0.36, 0.0)
 				mini.scale = Vector3.ONE * 0.24
 	return model
+
+
+## Opens a Track Hound's jaw (a model mount() built for Role.BITE): 0 is shut and 1 is wide open. From the
+## first call on, the jaw follows only this and stops snapping on its own beat.
+static func set_bite(model: Node3D, open: float) -> void:
+	var jaw := model.get_node_or_null(JAW_PATH) as Node3D
+	if jaw == null:
+		return
+	if not jaw.has_meta(&"driven"):
+		jaw.set_meta(&"driven", true)
+		var idle := jaw.get_meta(&"idle", null) as Tween
+		if idle != null:
+			idle.kill()
+	jaw.rotation.x = clampf(open, 0.0, 1.0) * JAW_OPEN
+
+
+## How open a Track Hound's jaw is at phase seconds into a bite of beat seconds. It slams shut as the head lunges
+## (0 to 0.06 s), bounces once, rests a little open, and hangs wide open through the last 0.2 s of wind-up.
+static func bite_open(phase: float, beat := JAW_BEAT) -> float:
+	var t := fposmod(phase, beat)
+	if t < 0.06:
+		return 1.0 - sin(t / 0.06 * PI * 0.5)
+	if t < 0.2:
+		return 0.12 * sin((t - 0.06) / 0.14 * PI)
+	return lerpf(0.25 * smoothstep(0.2, 0.4, t), 1.0, smoothstep(beat - 0.2, beat, t))
+
+
+## Snaps a jaw on JAW_BEAT until set_bite drives it. The loop runs on the jaw's own tween, so it pauses with the
+## game and ends with the prop.
+static func _idle_jaw(jaw: Node3D) -> void:
+	if not jaw.is_inside_tree():
+		jaw.tree_entered.connect(_idle_jaw.bind(jaw), CONNECT_ONE_SHOT)
+		return
+	if jaw.has_meta(&"driven") or jaw.has_meta(&"idle"):
+		return
+	var swing := func(phase: float) -> void: jaw.rotation.x = bite_open(phase) * JAW_OPEN
+	var idle := jaw.create_tween().set_loops()
+	idle.tween_method(swing, 0.0, JAW_BEAT, JAW_BEAT)
+	jaw.set_meta(&"idle", idle)
 
 
 ## A soft round contact shadow on the road, twice the radius across, for items that sit on or above it.
