@@ -1,10 +1,20 @@
 extends RefCounted
 ## Opaque blade clusters around the whole course, backed by the turf material in the distance.
+## Course loads plan the clusters on a worker thread while the rest of the course builds:
+## start() begins the plan and finish() waits for it, then adds the patches.
 
 const GRASS_SHADER := preload("res://map/grass_cover.gdshader")
 const TILE_SIZE := 12.0
 const CLUSTERS_PER_SIDE := 20
 const COVER_DISTANCE := 31.0
+
+## Planned patches: tile centres, cluster counts and packed cluster transforms.
+var _centers := PackedVector2Array()
+var _counts := PackedInt32Array()
+var _buffers: Array[PackedFloat32Array] = []
+var _height := 0.0
+var _tint := Color.WHITE
+var _task := -1
 
 
 static func strip(a: Vector3, b: Vector3, edge_a: Vector3, edge_b: Vector3) -> PackedVector2Array:
@@ -16,8 +26,56 @@ static func rectangle(bounds: Rect2) -> PackedVector2Array:
 		bounds.end, Vector2(bounds.position.x, bounds.end.y)])
 
 
+## Plans and places the cover on the calling thread.
 static func build(parent: Node3D, route: PackedVector3Array, edges: PackedVector3Array,
 		plot: Rect2, height: float, tint: Color, exclusions: Array[PackedVector2Array]) -> void:
+	var cover := new()
+	cover._height = height
+	cover._tint = tint
+	cover._plan(route, edges, plot, exclusions)
+	cover.finish(parent)
+
+
+## Plans the cover on a worker thread. The plan appends the route strips to
+## `exclusions`, so the caller hands that array over and leaves it alone.
+func start(route: PackedVector3Array, edges: PackedVector3Array, plot: Rect2, height: float,
+		tint: Color, exclusions: Array[PackedVector2Array]) -> void:
+	_height = height
+	_tint = tint
+	_task = WorkerThreadPool.add_task(_plan.bind(route, edges, plot, exclusions), true, "Grass cover")
+
+
+## Waits for a plan started on a worker thread, then adds its patches under `parent`.
+func finish(parent: Node3D) -> void:
+	if _task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_task)
+		_task = -1
+	var cover := Node3D.new()
+	cover.name = "Grass Cover"
+	parent.add_child(cover)
+	var material := ShaderMaterial.new()
+	material.shader = GRASS_SHADER
+	material.set_shader_parameter("turf", _tint)
+	var mesh := _blade_cluster()
+	for i in _centers.size():
+		var batch := MultiMesh.new()
+		batch.transform_format = MultiMesh.TRANSFORM_3D
+		batch.mesh = mesh
+		batch.instance_count = _counts[i]
+		batch.buffer = _buffers[i]
+		var patch := MultiMeshInstance3D.new()
+		patch.multimesh = batch
+		patch.material_override = material
+		patch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		patch.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		patch.visibility_range_end = 32.0
+		cover.add_child(patch)
+		patch.position = Vector3(_centers[i].x, _height, _centers[i].y)
+
+
+## Pure data work with no scene or rendering calls, so it is safe on a worker thread.
+func _plan(route: PackedVector3Array, edges: PackedVector3Array, plot: Rect2,
+		exclusions: Array[PackedVector2Array]) -> void:
 	var segments: Dictionary[Vector2i, Array] = {}
 	var masks: Dictionary[Vector2i, Array] = {}
 	for i in route.size():
@@ -44,13 +102,6 @@ static func build(parent: Node3D, route: PackedVector3Array, edges: PackedVector
 					masks[tile] = []
 				masks[tile].append([bounds, outline])
 
-	var cover := Node3D.new()
-	cover.name = "Grass Cover"
-	parent.add_child(cover)
-	var material := ShaderMaterial.new()
-	material.shader = GRASS_SHADER
-	material.set_shader_parameter("turf", tint)
-	var mesh := _blade_cluster()
 	var random := RandomNumberGenerator.new()
 	random.seed = 1869
 	var step_size := TILE_SIZE / CLUSTERS_PER_SIDE
@@ -86,19 +137,9 @@ static func build(parent: Node3D, route: PackedVector3Array, edges: PackedVector
 				count += 1
 		if count == 0:
 			continue
-		var batch := MultiMesh.new()
-		batch.transform_format = MultiMesh.TRANSFORM_3D
-		batch.mesh = mesh
-		batch.instance_count = count
-		batch.buffer = buffer
-		var patch := MultiMeshInstance3D.new()
-		patch.multimesh = batch
-		patch.material_override = material
-		patch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		patch.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
-		patch.visibility_range_end = 32.0
-		cover.add_child(patch)
-		patch.position = Vector3(center.x, height, center.y)
+		_centers.append(center)
+		_counts.append(count)
+		_buffers.append(buffer)
 
 
 static func _tiles_in(region: Rect2) -> Array[Vector2i]:

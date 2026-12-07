@@ -80,6 +80,8 @@ var dynamic_sample := -1
 var start_light_stage := 0
 var _course_data := {}
 var _dressing_blocked := PackedVector3Array()
+## Grass clusters planned on a worker thread while the rest of the course builds.
+var _grass: GrassCover
 ## Batched trackside props, built after the landscape on dressed courses.
 var dressing: Node3D
 var _catalog: CourseCatalog
@@ -194,6 +196,8 @@ func build(index: int) -> void:
 	_build_signs(course_index)
 	_build_campus_scenery(course_index, reservations)
 	_build_horizon(course_index)
+	_grass.finish(_content)
+	_grass = null
 	_publish_world_route()
 
 
@@ -610,7 +614,8 @@ func _build_course_ground(reservations: Array[Rect2]) -> void:
 	var grass_edges := PackedVector3Array()
 	for i in route.size():
 		grass_edges.append(_track_side(i) * (route_widths[i] + 0.34))
-	GrassCover.build(_content, route, grass_edges, plot, GROUND_HEIGHT + 0.003, turf, exclusions)
+	_grass = GrassCover.new()
+	_grass.start(route, grass_edges, plot, GROUND_HEIGHT + 0.003, turf, exclusions)
 
 
 func _flat_outside(surface: SurfaceTool, polygon: PackedVector2Array,
