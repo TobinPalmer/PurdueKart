@@ -2,7 +2,10 @@ extends Node3D
 ## Service crossings and alternating indoor boost lanes use the race clock.
 ## The host resolves contacts. Guests derive the same visuals from the replicated clock.
 
+const ServiceCart := preload("res://map/service_cart.gd")
 const CROSSING_PERIOD := 7.2
+## Fraction of a half cycle the cart spends pivoting at each verge.
+const CROSSING_TURN := 0.09
 const CROSSING_HIT_RADIUS := 1.40
 const LANE_PHASE_DURATION := 3.5
 const LANE_HALF_LENGTH := 2.2
@@ -15,7 +18,7 @@ const BODY_COLORS := [Color("#a85829"), Color("#c7bc86"), Color("#447188"),
 	Color("#ba6029"), Color("#716bb2")]
 
 var _cart: Node3D
-var _sign: Label3D
+var _beacons: Array[StandardMaterial3D] = []
 var _left: Vector3
 var _right: Vector3
 var _heading := 0.0
@@ -36,7 +39,7 @@ func clear() -> void:
 		remove_child(node)
 		node.queue_free()
 	_cart = null
-	_sign = null
+	_beacons.clear()
 	_crossing_contacts.clear()
 	_lane_glows.clear()
 	_lane_awarded_laps.clear()
@@ -63,40 +66,25 @@ func _build_crossing(kart: Node3D, sample: int, course: int) -> void:
 	_right = origin + side * range_limit + Vector3.UP * (0.06 + kart._bank_height(at, side * range_limit))
 	_heading = tangent + PI * 0.5
 	_phase = 0.6 + float(course) * 0.85
+	var palette := ServiceCart.materials(BODY_COLORS[posmod(course, BODY_COLORS.size())])
+	_beacons.append(palette[ServiceCart.Slot.BEACON_A])
+	_beacons.append(palette[ServiceCart.Slot.BEACON_B])
 	_cart = Node3D.new()
 	add_child(_cart)
-	var enamel := _material(BODY_COLORS[posmod(course, BODY_COLORS.size())])
-	var frame := _material(Color("#252a2d"))
-	var lens := _material(Color("#ffcd6a"), 1.0)
-	_box(_cart, Vector3(0, 0.35, 0), Vector3(1.38, 0.47, 1.54), enamel)
-	_box(_cart, Vector3(0, 0.78, -0.24), Vector3(1.08, 0.46, 0.83), frame)
-	_box(_cart, Vector3(0, 0.85, -0.24), Vector3(1.14, 0.15, 0.90), enamel)
-	_box(_cart, Vector3(0, 1.04, -0.22), Vector3(0.31, 0.17, 0.25), lens)
-	for wheel_x: float in [-0.63, 0.63]:
-		for wheel_z: float in [-0.47, 0.47]:
-			var wheel := CylinderMesh.new()
-			wheel.height = 0.25
-			wheel.top_radius = 0.20
-			wheel.bottom_radius = 0.20
-			wheel.radial_segments = 10
-			var tire := MeshInstance3D.new()
-			tire.mesh = wheel
-			tire.material_override = frame
-			_cart.add_child(tire)
-			tire.position = Vector3(wheel_x, 0.22, wheel_z)
-			tire.rotation.z = PI * 0.5
+	var model := MeshInstance3D.new()
+	model.name = "Utility cart"
+	model.mesh = ServiceCart.cart_mesh()
+	ServiceCart.dress(model, palette)
+	_cart.add_child(model)
+	# The pictogram sign stands on the approach verge and faces oncoming karts.
 	var approach: Vector3 = kart.sample_route(at - 12.0)
-	var verge := approach + side * (range_limit + 3.4)
-	_box(self, verge + Vector3.UP * 1.2, Vector3(0.14, 2.4, 0.14), frame)
-	_sign = Label3D.new()
-	_sign.text = "SERVICE CROSSING"
-	_sign.modulate = Color("#ffe8a9")
-	_sign.outline_size = 9
-	_sign.font_size = 48
-	_sign.pixel_size = 0.009
-	_sign.position = verge + Vector3.UP * 2.25
-	add_child(_sign)
-	_sign.look_at(_sign.global_position - forward, Vector3.UP, true)
+	var warning := MeshInstance3D.new()
+	warning.name = "Crossing sign"
+	warning.mesh = ServiceCart.sign_mesh()
+	ServiceCart.dress(warning, palette)
+	add_child(warning)
+	warning.transform = Transform3D(Basis(-side, Vector3.UP, -forward),
+		approach + side * (range_limit + 3.4))
 
 
 func _build_lanes(kart: Node3D, sample: int) -> void:
@@ -155,8 +143,8 @@ func animate(race_time: float) -> void:
 	if is_instance_valid(_cart):
 		var angle := TAU * race_time / CROSSING_PERIOD + _phase
 		_cart.position = _left.lerp(_right, 0.5 - 0.5 * cos(angle))
-		_cart.rotation.y = _heading if sin(angle) >= 0.0 else _heading + PI
-		_sign.modulate.a = 0.75 + 0.25 * cos(angle * 4.0)
+		_cart.rotation.y = wrapf(_heading + _turn(angle), -PI, PI)
+		ServiceCart.flash(_beacons, angle)
 	if _lane_glows.is_empty():
 		return
 	var lane := _lane_at(race_time)
@@ -166,6 +154,13 @@ func animate(race_time: float) -> void:
 	for i in _lane_glows.size():
 		_lane_glows[i].albedo_color = LANE_LIT if i == _active_lane else LANE_UNLIT
 		_lane_glows[i].emission_enabled = i == _active_lane
+
+
+## Faces the cart along its travel and pivots it on the spot at each verge.
+func _turn(angle: float) -> float:
+	var half_turns := angle / PI
+	var verge := roundf(half_turns)
+	return PI * (verge - 1.0 + smoothstep(-CROSSING_TURN, CROSSING_TURN, half_turns - verge))
 
 
 func _lane_at(race_time: float) -> int:
@@ -259,13 +254,3 @@ func _material(color: Color, glow := 0.0) -> StandardMaterial3D:
 		result.emission = color
 		result.emission_energy_multiplier = glow
 	return result
-
-
-func _box(parent: Node3D, at: Vector3, size: Vector3, material: Material) -> void:
-	var mesh := BoxMesh.new()
-	mesh.size = size
-	var node := MeshInstance3D.new()
-	node.mesh = mesh
-	node.material_override = material
-	parent.add_child(node)
-	node.position = at
