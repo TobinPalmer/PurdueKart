@@ -33,6 +33,8 @@ const KIND_CUSTOM := [true, true, true, true, true, true, false, false, false]
 const FINE_FADE := Vector2(105.0, 135.0)
 const GROUND := -0.08
 const SLOT := 12.0
+# Spacing along the route of the far tree wall's sites in each row.
+const WALL_TREE_STEP := 7.0
 const CLAIM_CELL := 8.0
 const CLAIM_REACH := 5.0
 const RESERVATION_CELL := 32.0
@@ -95,7 +97,7 @@ const STYLES := {
 	},
 }
 
-var census := {"props": 0, "parts": {}, "batches": 0, "dropped": 0}
+var census := {"props": 0, "parts": {}, "batches": 0, "dropped": 0, "wall trees": 0}
 
 # The campus node. Untyped so this script does not preload campus.gd.
 var _campus
@@ -316,7 +318,8 @@ func _mid_ground() -> void:
 
 
 func _far_ground() -> void:
-	# Tree groups close the long lawn views, with a sparser second row behind.
+	# Tree groups and turf mounds break up the lawns beyond the tents, and a
+	# wall of tall trees closes the long views behind them.
 	for slot in floori(_lap / SLOT):
 		for side: float in [1.0, -1.0]:
 			var s := (slot + 0.75) * SLOT
@@ -326,8 +329,48 @@ func _far_ground() -> void:
 			if slot % 6 == (1 if side > 0.0 else 4):
 				_mound(s, side, rng)
 			_tree_cluster(s, side, rng, Vector2(30.0, 48.0), 2, 1.2)
-			if slot % 2 == (0 if side > 0.0 else 1):
-				_tree_cluster(s + SLOT * 0.5, side, rng, Vector2(52.0, 74.0), 2, 1.2)
+	_tree_wall()
+
+
+func _tree_wall() -> void:
+	# Two staggered rows of 10 to 14 m shade trees at 48 to 74 m. Each site
+	# tries a few depths to step around paths, and claims thin the rows where
+	# bends crowd them together.
+	var count := floori(_lap / WALL_TREE_STEP)
+	for row in 2:
+		var depths := Vector2(48.0, 60.0) if row == 0 else Vector2(62.0, 74.0)
+		for n in count:
+			var s := (n + 0.5 * row) * WALL_TREE_STEP
+			if not _mid_ok(s):
+				continue
+			for side: float in [1.0, -1.0]:
+				var rng := _rng(n, side, 8 + row)
+				var height := rng.randf_range(7.0, 9.5)
+				var spread := rng.randf_range(7.5, 9.5)
+				var tree_seed := rng.randi()
+				for _attempt in 4:
+					var frame := _frame(s + rng.randf_range(-2.0, 2.0), side, rng.randf_range(depths.x, depths.y))
+					if not _wall_site_ok(frame.origin):
+						continue
+					_guard()
+					_tree(frame.origin, height, spread, 1, tree_seed, 0.3)
+					if _keep():
+						_claim(_plan(frame.origin), 2.6)
+						census["wall trees"] += 1
+					break
+
+
+## True when a wall tree fits at `at`. Trunks may stand beside paths, as on
+## the campus walks, but crowns keep off the facades.
+func _wall_site_ok(at: Vector3) -> bool:
+	var plan := _plan(at)
+	if not _plot.grow(-2.2).has_point(plan) or _claimed(plan, 2.2) or _reserved_at(plan, 2.2):
+		return false
+	if not _campus._landscape_clear(at, 2.2) or not _campus._context_clear(plan, 1.0):
+		return false
+	if not _campus._context_clear(plan, 4.0, false):
+		return false
+	return not _campus._trees.has_root_near(at, 3.2)
 
 
 # --- Facades -----------------------------------------------------------------
@@ -949,6 +992,10 @@ func _kiosk_at(frame: Transform3D, slot: int, rng: RandomNumberGenerator) -> voi
 	var body := Color(canvas[slot % canvas.size()])
 	var field := Color(fields[slot % fields.size()])
 	_part(Kind.BOX, frame, Vector3(0, 1.2, 0), Vector3(2.2, 2.4, 1.8), body)
+	# A kick band and a back poster so the kiosk reads from behind too.
+	_part(Kind.BOX, frame, Vector3(0, 0.25, 0), Vector3(2.26, 0.5, 1.86), field)
+	_part(Kind.BOX, frame, Vector3(0, 1.45, 0.91), Vector3(1.4, 1.1, 0.04), Color(trims[slot % trims.size()]))
+	_part(Kind.BOX, frame, Vector3(0, 1.45, 0.94), Vector3(1.1, 0.8, 0.03), Color(canvas[(slot + 1) % canvas.size()]))
 	_part(Kind.BOX, frame, Vector3(0, 1.35, -0.91), Vector3(1.5, 0.8, 0.04), Color(_style.lamp), Finish.PAINT, 0.7)
 	_part(Kind.BOX, frame, Vector3(0, 2.47, 0), Vector3(2.6, 0.14, 2.2), Color(_style.iron), Finish.METAL)
 	_part(Kind.BOX, frame, Vector3(0, 2.0, -1.28), Vector3(2.4, 0.06, 0.9), field, Finish.PAINT, 0.0,
@@ -1000,13 +1047,13 @@ func _tree_cluster(s: float, side: float, rng: RandomNumberGenerator, depths: Ve
 			_claim(_plan(frame.origin), 2.4)
 
 
-func _tree(at: Vector3, height: float, spread: float, lobes: int, tree_seed: int) -> void:
+func _tree(at: Vector3, height: float, spread: float, lobes: int, tree_seed: int, trunk := 0.52) -> void:
 	_prop()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = tree_seed
 	var green := _pick(LEAVES, rng)
 	var crown := at + Vector3.UP * height
-	_emit(Kind.TRUNK, Transform3D(Basis.from_scale(Vector3(spread * 0.52, height, spread * 0.52)),
+	_emit(Kind.TRUNK, Transform3D(Basis.from_scale(Vector3(spread * trunk, height, spread * trunk)),
 		at + Vector3.UP * height * 0.5), Color.WHITE, Color())
 	_emit(Kind.CROWN, Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(spread, spread * 0.83, spread)),
 		crown), green.darkened(0.12), Color())
