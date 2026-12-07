@@ -1,13 +1,49 @@
 extends RefCounted
 ## Original item props shared by the driver's hand and the item field.
+## art/items/source/author_items.py authors every prop as one vertex-coloured mesh;
+## its colour is in vertex RGB and its finish in vertex alpha (see item_finish.gdshader).
 
 const ItemFinish := preload("res://racing/item_finish.gd")
 const Role = preload("res://racing/item_catalog.gd").Role
-const BRASS := Color("#dc9e48")
-const IVORY := Color("#fff0c5")
-const DARK := Color("#252632")
-static var _materials: Dictionary[Color, ShaderMaterial] = {}
-static var _sphere: SphereMesh
+const GHOST_SHADER := preload("res://racing/item_ghost.gdshader")
+const SPARK_SHADER := preload("res://racing/item_spark.gdshader")
+const SHADOW_SHADER := preload("res://racing/item_shadow.gdshader")
+const PROPS := {
+	Role.BOOST: &"mushroom",
+	Role.BOOST_RELAY: &"mushroom_golden",
+	Role.SLIPSTREAM: &"slipstream",
+	Role.GRIP: &"grip",
+	Role.TRAP: &"banana",
+	Role.RICOCHET: &"shell_green",
+	Role.SEEKER: &"shell_red",
+	Role.LEADER_SEEKER: &"shell_blue",
+	Role.BLAST: &"bob_omb",
+	Role.AUTOPILOT: &"bullet_bill",
+	Role.OBSCURE: &"blooper",
+	Role.GLOBAL_SLOW: &"lightning",
+	Role.IMMUNITY: &"star",
+	Role.RAPID_FIRE: &"fire_flower",
+	Role.RETURN_THROW: &"boomerang",
+	Role.BITE: &"piranha_plant",
+	Role.SWEEP: &"super_horn",
+	Role.KIT: &"crazy_eight",
+	Role.TOKEN: &"coin",
+	Role.STEAL: &"boo",
+	Role.HOP: &"feather",
+}
+## The eight items a Pit Kit hands out, circling its emblem in the same order.
+const KIT_RING: Array[StringName] = [&"banana", &"shell_green", &"mushroom", &"shell_red", &"coin", &"bob_omb",
+	&"blooper", &"star"]
+const FUSE_TIP := Vector3(0.10, 0.525, -0.02)
+## Props draw on their own render layer, so the contact shadows under thrown items skip them.
+const PROP_LAYER := 1 << 10
+## The height of the box a contact shadow projects through. It sits mostly below the item's resting point.
+const SHADOW_DEPTH := 0.5
+static var _meshes: Dictionary[StringName, Mesh] = {}
+static var _materials: Dictionary[StringName, Material] = {}
+static var _quad: QuadMesh
+static var _shadow_plane: PlaneMesh
+static var _shadow_fade: GradientTexture2D
 
 
 static func mount(parent: Node3D, role: int, at: Vector3 = Vector3.ZERO, size := 1.0, projectile := false) -> Node3D:
@@ -16,194 +52,160 @@ static func mount(parent: Node3D, role: int, at: Vector3 = Vector3.ZERO, size :=
 	model.position = at
 	model.scale = Vector3.ONE * size
 	parent.add_child(model)
+	if role == Role.RAPID_FIRE and projectile:
+		_prop(model, &"fireball")
+		_flare(model, &"halo", Vector3(0, 0, 0.07), 1.0)
+		return model
+	if not PROPS.has(role):
+		return model
+	var prop := _prop(model, PROPS[role], &"ghost" if role == Role.STEAL else &"props")
 	match role:
-		Role.BOOST, Role.BOOST_RELAY:
-			_mushroom(model, role == Role.BOOST_RELAY)
-		Role.TRAP:
-			_peel(model)
-		Role.RICOCHET, Role.SEEKER, Role.LEADER_SEEKER:
-			_shell(model, role)
-		Role.BLAST:
-			_ball(model, Vector3.ZERO, Vector3.ONE * 0.78, DARK)
-			_ball(model, Vector3(0, 0.36, 0), Vector3(0.34, 0.19, 0.32), BRASS)
-			_beam(model, Vector3(0, 0.38, 0), Vector3(0.12, 0.58, 0), 0.055, IVORY)
-			_ball(model, Vector3(0.12, 0.58, 0), Vector3.ONE * 0.14, Color("#ff8542"))
-		Role.RAPID_FIRE:
-			if projectile:
-				_ball(model, Vector3.ZERO, Vector3(0.53, 0.53, 0.73), Color("#ff6b32"))
-				_ball(model, Vector3(0, 0, 0.24), Vector3(0.35, 0.35, 0.42), Color("#ffdc64"))
-				for side: float in [-1.0, 1.0]:
-					_beam(model, Vector3(side * 0.08, 0, -0.49), Vector3(side * 0.16, 0, -0.17), 0.09, Color("#ea4831"))
-			else:
-				for i in 5:
-					var petal := Vector3(0, 0.29, 0).rotated(Vector3.BACK, TAU * i / 5.0)
-					_ball(model, petal, Vector3(0.29, 0.31, 0.21), Color("#ec7142"))
-				_ball(model, Vector3(0, 0, 0.075), Vector3(0.38, 0.38, 0.23), Color("#ffc551"))
 		Role.RETURN_THROW:
+			# A thrown disc lies flat; a held one stands up to show its face, apex high.
+			if not projectile:
+				prop.rotation.x = deg_to_rad(-80.0)
+		Role.LEADER_SEEKER:
 			for side: float in [-1.0, 1.0]:
-				_beam(model, Vector3.ZERO, Vector3(side * 0.45, 0, -0.31), 0.13, Color("#8259c2"))
-				_beam(model, Vector3(side * 0.34, 0, -0.24), Vector3(side * 0.47, 0, -0.34), 0.12, IVORY)
-			_ball(model, Vector3.ZERO, Vector3(0.35, 0.17, 0.32), BRASS)
-		Role.SWEEP:
-			_cylinder(model, Vector3(0, 0, -0.10), 0.17, 0.21, 0.46, Color("#cd4943")).rotation.x = PI * 0.5
-			_cylinder(model, Vector3(0, 0, 0.20), 0.34, 0.13, 0.31, BRASS).rotation.x = PI * 0.5
-			_ball(model, Vector3(0, 0, 0.36), Vector3(0.45, 0.45, 0.055), DARK)
-			_ball(model, Vector3(0, 0, 0.39), Vector3(0.13, 0.13, 0.05), IVORY)
-		Role.TOKEN:
-			_medal(model, BRASS, IVORY)
-		Role.IMMUNITY:
-			_star(model, BRASS)
-		Role.GLOBAL_SLOW:
-			var amber := Color("#f8c64f")
-			_beam(model, Vector3(0.18, 0.46, 0), Vector3(-0.23, -0.04, 0), 0.12, amber)
-			_beam(model, Vector3(-0.23, -0.04, 0), Vector3(0.20, 0.04, 0), 0.10, amber)
-			_beam(model, Vector3(0.20, 0.04, 0), Vector3(-0.12, -0.45, 0), 0.11, amber)
-		Role.OBSCURE, Role.STEAL:
-			_cloud(model, role == Role.STEAL)
-		Role.BITE:
-			var green := Color("#62aa74")
-			_beam(model, Vector3(0, -0.42, 0), Vector3(0, 0.05, 0), 0.10, green)
-			_ball(model, Vector3(0, -0.27, 0), Vector3(0.68, 0.16, 0.26), green)
-			for side: float in [-1.0, 1.0]:
-				_ball(model, Vector3(0, 0.22 + side * 0.14, 0), Vector3(0.64, 0.26, 0.59), Color("#c55364"))
-				_ball(model, Vector3(0, 0.22 + side * 0.064, 0.22), Vector3(0.50, 0.09, 0.18), IVORY)
-		Role.AUTOPILOT:
-			_ball(model, Vector3.ZERO, Vector3(0.54, 0.51, 1.02), Color("#35435a"))
-			_ball(model, Vector3(0, 0, -0.42), Vector3(0.42, 0.36, 0.18), BRASS)
-			_ball(model, Vector3(0, 0.084, 0.23), Vector3(0.34, 0.39, 0.33), Color("#71c8da"))
-			for side: float in [-1.0, 1.0]:
-				_beam(model, Vector3(side * 0.16, 0, -0.17), Vector3(side * 0.37, 0, -0.40), 0.085, BRASS)
-		Role.HOP:
-			var mint := Color("#a6dfcd")
-			_beam(model, Vector3(-0.22, -0.42, 0), Vector3(0.21, 0.37, 0), 0.036, IVORY)
-			_ball(model, Vector3(0.07, 0.09, -0.01), Vector3(0.34, 0.72, 0.11), mint).rotation.z = -0.50
-			for i in 4:
-				var center := Vector3(-0.11 + i * 0.08, -0.17 + i * 0.14, 0.042)
-				_beam(model, center, center + Vector3(0.17 - i * 0.024, 0.13, 0), 0.015, IVORY)
+				var wing := _prop(model, &"shell_blue_wing", &"wings")
+				wing.name = &"WingLeft" if side < 0.0 else &"WingRight"
+				wing.position = Vector3(side * 0.40, 0.02, -0.06)
+				wing.rotation.y = side * 0.45
+				wing.scale = Vector3(side, 1.0, 1.0) * 0.85
+		Role.BLAST:
+			_flare(model, &"fuse", FUSE_TIP, 0.24)
 		Role.KIT:
-			_medal(model, Color("#675a97"), BRASS)
-			for i in 8:
-				var angle := TAU * i / 8.0
-				_ball(model, Vector3(cos(angle) * 0.28, sin(angle) * 0.28, 0.10), Vector3.ONE * 0.12,
-					Color.from_hsv(float(i) / 8.0, 0.58, 0.97))
-		Role.GRIP:
-			_cylinder(model, Vector3.ZERO, 0.40, 0.40, 0.25, DARK).rotation.x = PI * 0.5
-			_cylinder(model, Vector3(0, 0, 0.13), 0.26, 0.26, 0.06, Color("#52828f")).rotation.x = PI * 0.5
-			_ball(model, Vector3(0, 0, 0.16), Vector3(0.18, 0.18, 0.06), IVORY)
-		Role.SLIPSTREAM:
-			for offset: float in [-0.22, 0.0, 0.22]:
-				var tail := Vector3(-0.40, offset - 0.08, 0)
-				var tip := Vector3(0.38, offset + 0.08, 0)
-				_beam(model, tail, tip - Vector3.RIGHT * 0.08, 0.045, Color("#5ca9d4"))
-				_beam(model, tip, tip - Vector3(0.21, 0.13, 0), 0.050, Color("#a5ede4"))
-				_beam(model, tip, tip - Vector3(0.23, -0.04, 0), 0.050, Color("#a5ede4"))
+			for i in KIT_RING.size():
+				var angle := TAU * i / KIT_RING.size()
+				var mini := _prop(model, KIT_RING[i])
+				mini.position = Vector3(cos(angle) * 0.36, sin(angle) * 0.36, 0.0)
+				mini.scale = Vector3.ONE * 0.24
 	return model
 
 
-static func _mushroom(model: Node3D, golden: bool) -> void:
-	var cap := BRASS if golden else Color("#ec6654")
-	var vent := DARK if golden else IVORY
-	_ball(model, Vector3(0, -0.17, 0), Vector3(0.44, 0.47, 0.43), IVORY)
-	_ball(model, Vector3(0, 0.13, 0), Vector3(0.92, 0.57, 0.83), cap)
-	for angle: float in [0.0, TAU / 3.0, TAU * 2.0 / 3.0]:
-		var badge := _ball(model, Vector3(0, 0.20, 0.385).rotated(Vector3.UP, angle), Vector3(0.21, 0.12, 0.045), vent)
-		badge.rotation.y = angle
+## A soft round contact shadow on the road, twice the radius across, for items that sit on or above it.
+static func mount_shadow(parent: Node3D, radius: float, at := Vector3(0.0, 0.03, 0.0)) -> MeshInstance3D:
+	if _shadow_plane == null:
+		_shadow_plane = PlaneMesh.new()
+		_shadow_plane.size = Vector2(2.0, 2.0)
+	var shadow := MeshInstance3D.new()
+	shadow.name = &"Shadow"
+	shadow.mesh = _shadow_plane
+	shadow.position = at
+	shadow.scale = Vector3.ONE * radius
+	shadow.material_override = _material(&"shadow")
+	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Glass and glows above the shadow draw after it.
+	shadow.sorting_offset = -1.0
+	parent.add_child(shadow)
+	return shadow
 
 
-static func _shell(model: Node3D, role: int) -> void:
-	var colors := [Color("#4ca478"), Color("#d65648"), Color("#427eca")]
-	var tint: Color = colors[role - Role.RICOCHET]
-	_ball(model, Vector3(0, -0.10, 0), Vector3(1.0, 0.21, 0.92), BRASS)
-	_ball(model, Vector3(0, 0.05, 0), Vector3(0.93, 0.43, 0.86), tint.darkened(0.38))
-	_ball(model, Vector3(0, 0.22, 0), Vector3(0.45, 0.22, 0.43), tint.lightened(0.12))
-	for i in 6:
-		var angle := TAU * i / 6.0
-		var panel := _ball(model, Vector3(0, 0.09, 0.31).rotated(Vector3.UP, angle), Vector3(0.33, 0.31, 0.25), tint)
-		panel.rotation.y = angle
-		if role == Role.LEADER_SEEKER:
-			var spike := _cylinder(model, Vector3(0, 0.29, 0.33).rotated(Vector3.UP, angle), 0.0, 0.095, 0.25, IVORY)
-			spike.rotation = Vector3(0.55, angle, 0)
+## The contact shadow of a thrown item, twice the radius across, centred on the item's resting point.
+## Its solid core reaches 62% of the radius, so size it to put the core's edge at the prop's base.
+## It is a decal, so it lies on banked and sloping pavement wherever the item is, and darkens the road
+## rather than the props. Renderers without decals get the flat blob instead.
+static func mount_ground_shadow(parent: Node3D, radius: float, darkness: float) -> VisualInstance3D:
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
+		return mount_shadow(parent, radius * 0.85, Vector3(0.0, 0.06, 0.0))
+	if _shadow_fade == null:
+		var falloff := Gradient.new()
+		falloff.interpolation_mode = Gradient.GRADIENT_INTERPOLATE_CUBIC
+		falloff.offsets = PackedFloat32Array([0.0, 0.62, 0.84, 1.0])
+		var ink := Color(0.03, 0.035, 0.05)
+		falloff.colors = PackedColorArray([ink, ink, Color(ink, 0.4), Color(ink, 0.0)])
+		_shadow_fade = GradientTexture2D.new()
+		_shadow_fade.gradient = falloff
+		_shadow_fade.fill = GradientTexture2D.FILL_RADIAL
+		_shadow_fade.fill_from = Vector2(0.5, 0.5)
+		_shadow_fade.fill_to = Vector2(1.0, 0.5)
+		_shadow_fade.width = 64
+		_shadow_fade.height = 64
+	var shadow := Decal.new()
+	shadow.name = &"Shadow"
+	shadow.texture_albedo = _shadow_fade
+	shadow.modulate = Color(1.0, 1.0, 1.0, darkness)
+	# The road can sit a little above or below the item's point on a bank or slope.
+	shadow.position.y = -0.1
+	shadow.size = Vector3(radius * 2.0, SHADOW_DEPTH, radius * 2.0)
+	shadow.normal_fade = 0.5
+	shadow.cull_mask = 0xFFFFF & ~PROP_LAYER
+	shadow.distance_fade_enabled = true
+	shadow.distance_fade_begin = 45.0
+	shadow.distance_fade_length = 15.0
+	parent.add_child(shadow)
+	return shadow
 
 
-static func _peel(model: Node3D) -> void:
-	var yellow := Color("#f3c446")
-	_ball(model, Vector3(0, -0.16, 0), Vector3(0.37, 0.36, 0.39), yellow)
-	_cylinder(model, Vector3(0, 0.10, 0), 0.08, 0.15, 0.42, yellow)
-	_ball(model, Vector3(0, 0.34, 0), Vector3(0.15, 0.15, 0.15), DARK)
-	for i in 3:
-		var angle := TAU * i / 3.0
-		_beam(model, Vector3(0, -0.12, 0), Vector3(0, -0.28, 0.34).rotated(Vector3.UP, angle), 0.105, yellow)
-		_beam(model, Vector3(0, -0.28, 0.31).rotated(Vector3.UP, angle),
-			Vector3(0, -0.16, 0.47).rotated(Vector3.UP, angle), 0.075, IVORY)
+static func prop_mesh(slug: StringName) -> Mesh:
+	if not _meshes.has(slug):
+		var scene := load("res://art/items/%s.glb" % slug) as PackedScene
+		var found: Mesh
+		if scene != null:
+			var root := scene.instantiate()
+			var parts := root.find_children("*", "MeshInstance3D", true, false)
+			if root is MeshInstance3D:
+				parts.push_front(root)
+			if not parts.is_empty():
+				found = (parts[0] as MeshInstance3D).mesh
+			root.free()
+		_meshes[slug] = found
+	return _meshes[slug]
 
 
-static func _cloud(model: Node3D, ghost: bool) -> void:
-	var tint := Color("#a9d5d2") if ghost else Color("#765993")
-	_ball(model, Vector3(0, 0.12, 0), Vector3(0.74, 0.60, 0.52), tint)
-	if not ghost:
-		_ball(model, Vector3(0, 0.11, 0.23), Vector3(0.49, 0.18, 0.13), DARK)
-		_beam(model, Vector3(-0.17, 0.13, 0.30), Vector3(0.17, 0.13, 0.30), 0.022, Color("#79d7d3"))
-		for i in 4:
-			var x := (i - 1.5) * 0.16
-			_beam(model, Vector3(x, -0.08, 0), Vector3(x * 1.65, -0.34, 0.03), 0.047, tint)
-		return
-	for side: float in [-1.0, 1.0]:
-		_ball(model, Vector3(side * 0.14, 0.16, 0.23), Vector3(0.12, 0.13, 0.06), DARK)
-		_ball(model, Vector3(side * 0.29, -0.08, -0.03), Vector3(0.27, 0.30, 0.31), tint.darkened(0.13))
-	_ball(model, Vector3(0, -0.20, 0), Vector3(0.36, 0.32, 0.34), tint)
-
-
-static func _medal(model: Node3D, base: Color, center: Color) -> void:
-	_cylinder(model, Vector3.ZERO, 0.40, 0.40, 0.14, base).rotation.x = PI * 0.5
-	for side: float in [-1.0, 1.0]:
-		_ball(model, Vector3(0, 0, side * 0.07), Vector3(0.25, 0.44, 0.06), center)
-
-
-static func _star(model: Node3D, tint: Color) -> void:
-	_ball(model, Vector3.ZERO, Vector3(0.49, 0.49, 0.24), tint)
-	for i in 5:
-		var angle := TAU * i / 5.0
-		var tip := _cylinder(model, Vector3(0, 0.28, 0).rotated(Vector3.BACK, angle), 0.018, 0.15, 0.40, tint)
-		tip.rotation.z = angle
-	_ball(model, Vector3(0, 0, 0.11), Vector3(0.23, 0.23, 0.05), IVORY)
-
-
-static func _ball(parent: Node3D, at: Vector3, size: Vector3, color: Color) -> MeshInstance3D:
-	if _sphere == null:
-		_sphere = SphereMesh.new()
-		_sphere.radial_segments = 12
-		_sphere.rings = 6
-	var part := _part(parent, at, _sphere, color)
-	part.scale = size
+static func _prop(model: Node3D, slug: StringName, finish: StringName = &"props") -> MeshInstance3D:
+	var part := MeshInstance3D.new()
+	part.name = String(slug).to_pascal_case()
+	part.mesh = prop_mesh(slug)
+	part.material_override = _material(finish)
+	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	part.layers = PROP_LAYER
+	model.add_child(part)
 	return part
 
 
-static func _beam(parent: Node3D, from: Vector3, to: Vector3, radius: float, color: Color) -> void:
-	var beam := _cylinder(parent, from.lerp(to, 0.5), radius, radius, from.distance_to(to), color)
-	var direction := from.direction_to(to)
-	var axis := Vector3.UP.cross(direction)
-	if axis.length_squared() > 0.000001:
-		beam.basis = Basis(axis.normalized(), Vector3.UP.angle_to(direction))
+static func _flare(model: Node3D, finish: StringName, at: Vector3, width: float) -> MeshInstance3D:
+	if _quad == null:
+		_quad = QuadMesh.new()
+	var flare := MeshInstance3D.new()
+	flare.name = &"Spark" if finish == &"fuse" else &"Halo"
+	flare.mesh = _quad
+	flare.position = at
+	flare.scale = Vector3.ONE * width
+	flare.material_override = _material(finish)
+	flare.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	flare.extra_cull_margin = width
+	flare.layers = PROP_LAYER
+	model.add_child(flare)
+	return flare
 
 
-static func _cylinder(parent: Node3D, at: Vector3, top: float, bottom: float, height: float, color: Color) -> MeshInstance3D:
-	var mesh := CylinderMesh.new()
-	mesh.top_radius = top
-	mesh.bottom_radius = bottom
-	mesh.height = height
-	mesh.radial_segments = 10
-	mesh.rings = 1
-	return _part(parent, at, mesh, color)
-
-
-static func _part(parent: Node3D, at: Vector3, mesh: Mesh, color: Color) -> MeshInstance3D:
-	if not _materials.has(color):
-		var brass := color == BRASS
-		_materials[color] = ItemFinish.make(color, 0.62 if brass else 0.13, 0.32 if brass else 0.44)
-	var node := MeshInstance3D.new()
-	node.mesh = mesh
-	node.position = at
-	node.material_override = _materials[color]
-	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	parent.add_child(node)
-	return node
+static func _material(finish: StringName) -> Material:
+	if _materials.has(finish):
+		return _materials[finish]
+	var material: ShaderMaterial
+	match finish:
+		&"wings":
+			material = ItemFinish.make_props()
+			material.set_shader_parameter(&"flap_rate", 6.0)
+			material.set_shader_parameter(&"flap_angle", 0.32)
+		&"ghost":
+			material = ShaderMaterial.new()
+			material.shader = GHOST_SHADER
+		&"fuse":
+			material = ShaderMaterial.new()
+			material.shader = SPARK_SHADER
+		&"shadow":
+			material = ShaderMaterial.new()
+			material.shader = SHADOW_SHADER
+		&"halo":
+			material = ShaderMaterial.new()
+			material.shader = SPARK_SHADER
+			material.set_shader_parameter(&"color", Color("#ff6a12"))
+			material.set_shader_parameter(&"core", Color("#ffe9a6"))
+			material.set_shader_parameter(&"energy", 1.1)
+			material.set_shader_parameter(&"rays", 0.0)
+			material.set_shader_parameter(&"flicker_rate", 15.0)
+		_:
+			material = ItemFinish.make_props()
+	_materials[finish] = material
+	return material

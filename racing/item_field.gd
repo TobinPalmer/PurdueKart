@@ -10,6 +10,7 @@ signal mushroom_contact(target_slot: int, point: Vector3)
 const ItemCatalog := preload("res://racing/item_catalog.gd")
 const ItemModel := preload("res://racing/item_model.gd")
 const ItemExplosion := preload("res://racing/item_explosion.gd")
+const GLOW_SHADER := preload("res://racing/item_glow.gdshader")
 
 enum Kind { STRAIGHT, RICOCHET, FORWARD_SEEKER, LEADER_SEEKER, TRAP, TIMED_BLAST, RADIUS_SWEEP, RETURN_DISC }
 
@@ -52,6 +53,13 @@ const MAX_IMPACTS := 8
 const MAX_EXPLOSIONS := 8
 const IMPACT_DARTS := 9
 const IMPACT_LIFETIME := 0.36
+## The thrown peel model: its scale, the height of its origin, and its base below that origin.
+const TRAP_SIZE := 1.18
+const TRAP_LIFT := 0.36
+const TRAP_BASE := 0.335
+const TRAP_SETTLE_TIME := 0.12
+## A bomb glows red for this long before it blows.
+const BLAST_WARNING := 0.3
 const IMPACT_TINTS := [
 	Color("#ffac63"), Color("#82db9f"), Color("#ff8575"), Color("#85bdff"),
 	Color("#ffdc72"), Color("#ffd27d"), Color("#8af3e2"), Color("#c5a8ff"),
@@ -110,6 +118,7 @@ class EffectVisual extends Node3D:
 	var warning: Node3D
 	var footprint: Node3D
 	var trim: Node3D
+	var shadow: VisualInstance3D
 	var target_position: Vector3
 	var target_yaw: float
 	var target_age: float
@@ -1101,23 +1110,35 @@ func _animate_visual(visual: EffectVisual) -> void:
 				body.rotation.z = sin(age * TAU * 3.0) * 0.23
 				body.rotation.y = maxf(age - LEADER_WARNING, 0.0) * TAU * 2.0
 		Kind.TRAP:
-			# Clients cannot tell a drop from a toss, so wait out the longer lob before showing the trim.
+			# Clients cannot tell a drop from a toss, so the shadow waits out the longer lob.
 			var landing := clampf(age / TRAP_LOB_TIME, 0.0, 1.0)
-			visual.trim.visible = landing >= 1.0
+			visual.shadow.visible = landing >= 1.0
 			var bounce := sin(PI * landing)
-			visual.accent.position.y = 0.36 + 0.24 * bounce
-			visual.accent.rotation.z = sin(age * 6.0) * (0.10 + 0.24 * bounce)
-			visual.accent.rotation.y = landing * PI * 0.66 + sin(age * 2.0) * 0.12
-			var glow := 0.92 + sin(age * TAU * 0.85) * 0.08
-			visual.trim.scale = Vector3(glow, 0.6, glow)
+			visual.accent.rotation.z = sin(age * 6.0) * 0.24 * bounce
+			visual.accent.rotation.y = landing * PI * 0.66
+			# The peel lands with a squash and settles flat on its base.
+			var settle := 1.0
+			if landing >= 1.0:
+				settle = 1.0 - pow(1.0 - clampf((age - TRAP_LOB_TIME) / TRAP_SETTLE_TIME, 0.0, 1.0), 2.0)
+			var squash := lerpf(0.8, 1.0, settle)
+			var spread := TRAP_SIZE * (1.5 - 0.5 * squash)
+			visual.accent.scale = Vector3(spread, TRAP_SIZE * squash, spread)
+			visual.accent.position.y = TRAP_LIFT - TRAP_BASE * (1.0 - squash) + 0.25 * bounce
 		Kind.TIMED_BLAST:
 			visual.footprint.scale = Vector3(BLAST_RADIUS, 0.38, BLAST_RADIUS)
 			var tension := clampf(age / BLAST_FUSE, 0.0, 1.0)
 			var flash := 0.5 + 0.5 * sin(tension * tension * TAU * 7.0)
 			body.scale = Vector3.ONE * (1.0 + flash * tension * 0.13)
 			body.rotation.z = sin(age * 19.0) * tension * 0.18
-			visual.accent.scale = Vector3.ONE * (0.55 + flash * 0.70)
-			visual.trim.scale = Vector3(0.62 + 0.32 * tension, 1.0, 0.62 + 0.32 * tension)
+			# The blast radius stays a faint guide until the fuse runs low.
+			var ring := visual.trim as MeshInstance3D
+			(ring.material_override as StandardMaterial3D).albedo_color.a = 0.12 + 0.38 * tension * tension * flash
+			# The bomb glows red, pulsing faster, for the last moments of the fuse.
+			var heat := clampf((age - BLAST_FUSE + BLAST_WARNING) / BLAST_WARNING, 0.0, 1.0)
+			var glow := visual.accent as MeshInstance3D
+			glow.visible = heat > 0.0
+			(glow.material_override as ShaderMaterial).set_shader_parameter(&"strength",
+				heat * (0.6 + 0.4 * sin(age * TAU * 12.0)))
 		Kind.RADIUS_SWEEP:
 			var radius := _sweep_radius(age)
 			body.scale = Vector3(radius, 0.7, radius)
@@ -1187,14 +1208,19 @@ func _build_visual(kind: int) -> EffectVisual:
 	visual.body = body
 	match kind:
 		Kind.STRAIGHT:
-			ItemModel.mount(body, ItemModel.Role.RAPID_FIRE, Vector3(0, 0.44, 0), 1.05, true)
+			# The ball spins about its own center, so it never rolls through the road.
+			body.position.y = 0.44
+			ItemModel.mount(body, ItemModel.Role.RAPID_FIRE, Vector3.ZERO, 1.05, true)
 			_add_wake(visual, Color("#ff9951"), 0.44)
+			visual.shadow = ItemModel.mount_ground_shadow(visual, 0.5, 0.45)
 		Kind.RICOCHET:
 			ItemModel.mount(body, ItemModel.Role.RICOCHET, Vector3(0, 0.39, 0), 1.12)
 			_add_wake(visual, Color("#a8dd94"), 0.30)
+			visual.shadow = ItemModel.mount_ground_shadow(visual, 0.9, 0.85)
 		Kind.FORWARD_SEEKER:
 			ItemModel.mount(body, ItemModel.Role.SEEKER, Vector3(0, 0.44, 0), 1.12)
 			_add_wake(visual, Color("#f59586"), 0.42)
+			visual.shadow = ItemModel.mount_ground_shadow(visual, 0.9, 0.85)
 		Kind.LEADER_SEEKER:
 			ItemModel.mount(body, ItemModel.Role.LEADER_SEEKER, Vector3(0, 0.55, 0), 1.38)
 			var red := _signal_material(Color("#ff594a"))
@@ -1209,19 +1235,25 @@ func _build_visual(kind: int) -> EffectVisual:
 					Vector3(0.41, 0.15, 0.21), red)
 				stripe.rotation.y = angle
 		Kind.TRAP:
-			visual.accent = ItemModel.mount(body, ItemModel.Role.TRAP, Vector3(0, 0.36, 0), 1.18)
-			visual.trim = _ring(body, Vector3(0, 0.035, 0), 0.59, 0.63, _signal_material(Color("#efbb50")))
+			visual.accent = ItemModel.mount(body, ItemModel.Role.TRAP, Vector3(0, TRAP_LIFT, 0), TRAP_SIZE)
+			visual.shadow = ItemModel.mount_ground_shadow(visual, 0.7, 0.8)
 		Kind.TIMED_BLAST:
-			var amber := _signal_material(Color("#ffb06c"))
 			ItemModel.mount(body, ItemModel.Role.BLAST, Vector3(0, 0.41, 0))
-			visual.accent = _box(body, Vector3(0.12, 1.0, 0), Vector3.ONE * 0.11, amber)
-			visual.accent.rotation.z = PI * 0.25
+			var sphere := SphereMesh.new()
+			sphere.radius = 0.37
+			sphere.height = 0.74
+			sphere.radial_segments = 24
+			sphere.rings = 12
+			var glow := ShaderMaterial.new()
+			glow.shader = GLOW_SHADER
+			visual.accent = _part(body, Vector3(0, 0.41, 0), sphere, glow)
+			visual.accent.hide()
 			var footprint := Node3D.new()
 			footprint.name = "Footprint"
 			visual.add_child(footprint)
 			visual.footprint = footprint
-			_ring(footprint, Vector3(0, 0.20, 0), 0.98, 1.0, amber)
-			visual.trim = _ring(footprint, Vector3(0, 0.30, 0), 0.93, 0.96, amber)
+			visual.trim = _ring(footprint, Vector3(0, 0.20, 0), 0.98, 1.0, _glow_material(Color("#ffb06c")))
+			visual.shadow = ItemModel.mount_ground_shadow(visual, 0.62, 0.85)
 		Kind.RADIUS_SWEEP:
 			var turquoise := _signal_material(Color("#81f4e6"))
 			_ring(body, Vector3(0, 0.1, 0), 0.97, 1.0, turquoise)
@@ -1231,7 +1263,8 @@ func _build_visual(kind: int) -> EffectVisual:
 			for side: float in [-1.0, 1.0]:
 				_box(visual.trim, Vector3(side * 0.94, 0.15, 0), Vector3(0.12, 0.16, 0.17), turquoise)
 		Kind.RETURN_DISC:
-			ItemModel.mount(body, ItemModel.Role.RETURN_THROW, Vector3(0, 0.60, 0), 1.05)
+			ItemModel.mount(body, ItemModel.Role.RETURN_THROW, Vector3(0, 0.60, 0), 1.05, true)
+			visual.shadow = ItemModel.mount_ground_shadow(visual, 0.75, 0.38)
 	return visual
 
 
@@ -1252,6 +1285,15 @@ static func _signal_material(color: Color) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()
 	material.albedo_color = color
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	return material
+
+
+## Additive light for glows and guides; its alpha sets the strength.
+static func _glow_material(color: Color) -> StandardMaterial3D:
+	var material := _signal_material(color)
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	material.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	return material
 
 
