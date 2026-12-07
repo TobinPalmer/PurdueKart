@@ -731,8 +731,17 @@ func _input(event):
 			else: ui.hide_pause()
 			return
 		if state in ["grid","race"]:
-			_pause_race()
+			_pause_race(false, _pausing_player(event))
 		elif state == "paused": resume_race()
+
+## Who pressed pause, so a split-screen pause opens in their view: a pad's driver, or on the
+## keyboard the first driver without a pad.
+func _pausing_player(event: InputEvent) -> int:
+	if networked or players < 2:
+		return 0
+	if event is InputEventJoypadButton:
+		return maxi(0, driver_pads.find(event.device))
+	return maxi(0, driver_pads.find(-1))
 
 func _on_window_focus_exited() -> void:
 	if not networked and state in ["grid", "race"]:
@@ -743,7 +752,7 @@ func _on_window_focus_entered() -> void:
 		resume_race()
 	_resume_grid_on_focus = false
 
-func _pause_race(resume_grid_on_focus := false) -> void:
+func _pause_race(resume_grid_on_focus := false, player := 0) -> void:
 	_resume_grid_on_focus = resume_grid_on_focus
 	previous_state = state
 	state = "paused"
@@ -753,7 +762,7 @@ func _pause_race(resume_grid_on_focus := false) -> void:
 		kart.item_trailed = false
 	Kart.update_item_visuals(karts)
 	if networked: lan.clear_feedback()
-	ui.show_pause()
+	ui.show_pause("", player)
 	audio.cue(&"pause")
 	audio.music_scene(&"paused")
 	audio.engine(0,false)

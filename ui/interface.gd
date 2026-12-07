@@ -131,6 +131,8 @@ var _address := ""
 var _handling := Vector3.ONE
 var _handling_readouts: Array[Label] = []
 var _handling_returns_to_pause := false
+## The player who paused. A split-screen pause keeps to their view, back from Handling or Graphics too.
+var _pause_player := 0
 var _selected_cc := EngineClass.DEFAULT_CC
 var _race_cc := EngineClass.DEFAULT_CC
 var _graphics_quality := 1
@@ -2555,13 +2557,16 @@ func _sheet_text(value: String, bounds: Rect2, pixels: int, color := Color.WHITE
 	return label
 
 
-func show_pause(focus_name := "") -> void:
+## Pauses the race with a sheet of choices. player is the one who paused: a split-screen pause
+## keeps to their view.
+func show_pause(focus_name := "", player := 0) -> void:
 	if _page != "race" or is_instance_valid(_overlay):
 		return
 	var online := _local_index >= 0
 	var split := _race_players > 1
+	_pause_player = clampi(player, 0, _race_players - 1) if split else 0
 	var width := 360.0 if split else 400.0
-	# The split sheet fits at full size in Player 1's half of a 720-line screen, above its guide bar.
+	# The split sheet fits at full size in its player's half of a 720-line screen, above its guide bar.
 	var row := 42.0 if split else 52.0
 	var gap := 6.0 if split else 12.0
 	var pad := 20.0 if split else 28.0
@@ -2574,9 +2579,10 @@ func show_pause(focus_name := "") -> void:
 	entries.append(["PauseQuit", "Leave Race" if online else "Quit", _menu])
 	var height := pad * 2.0 + entries.size() * row + (entries.size() - 1) * gap
 	var sheet := Rect2(((SIZE - Vector2(width, height)) * 0.5).round(), Vector2(width, height))
-	# Split screen pauses in Player 1's view at the top, guide bar and scrim with it, and leaves
-	# Player 2's view of the race clear, its HUD still in sight.
-	var view := Rect2(0.0, 0.0, 1.0, 1.0 / _race_players) if split else Rect2(0.0, 0.0, 1.0, 1.0)
+	# Split screen pauses in the view of the player who paused, guide bar and scrim with it, and
+	# leaves the other view of the race clear, its HUD still in sight.
+	var share := 1.0 / maxi(1, _race_players)
+	var view := Rect2(0.0, _pause_player * share, 1.0, share) if split else Rect2(0.0, 0.0, 1.0, 1.0)
 	_modal("Online Race" if online else "Paused", _resume, sheet, true, view)
 	var rows := []
 	for index in entries.size():
@@ -2635,7 +2641,7 @@ func _adjust_handling(axis: int, amount: float) -> void:
 func _close_handling() -> void:
 	hide_pause()
 	if _handling_returns_to_pause:
-		show_pause("PauseHandling")
+		show_pause("PauseHandling", _pause_player)
 
 
 func set_graphics_quality(value: int, features: Dictionary, supported: Dictionary, custom: bool) -> void:
@@ -2731,7 +2737,7 @@ func _choose_graphics_feature(key: String, enabled: bool) -> void:
 func _close_graphics() -> void:
 	hide_pause()
 	if _graphics_returns_to_pause:
-		show_pause("PauseGraphics")
+		show_pause("PauseGraphics", _pause_player)
 
 
 ## Closes the open dialog and gives the page below its input back. A glass sheet fades out over it.

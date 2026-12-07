@@ -211,6 +211,8 @@ func _run() -> void:
 		ui.hide_pause()
 		await create_timer(Interface.DIALOG_FADE_OUT + 0.1).timeout
 		_check_hud_covered(ui, no_view, "the %d-player pause closes" % players)
+		if players == 2:
+			await _check_second_player_pause(viewport, ui)
 
 	await _check_results_bar(viewport, ui)
 	await _check_grand_prix_results_escape(viewport, ui)
@@ -1696,22 +1698,46 @@ func _check_overlay_clear_of_bar(ui: CanvasLayer, name: String) -> void:
 			_check(shown.end.y <= bar_top + 0.5, "%s control %s sits under the guide bar" % [name, control.name])
 
 
-## A pause keeps to Player 1's view: its sheet at full size, its guide bar along the foot of the
-## view and its scrim over the whole view and nothing more, so a split screen leaves Player 2's view
-## clear.
+## A pause keeps to the view of the player who paused: its sheet at full size, its guide bar along
+## the foot of the view and its scrim over the whole view and nothing more, so a split screen leaves
+## the other player's view clear.
 func _check_pause_view(ui: CanvasLayer, view: Rect2, name: String) -> void:
 	var sheet := ui._overlay.get_node_or_null("Sheet") as Control
-	_check(sheet != null and view.grow(0.5).encloses(_bounds(sheet)), "%s lies outside Player 1's view" % name)
+	_check(sheet != null and view.grow(0.5).encloses(_bounds(sheet)), "%s lies outside its view %s" % [name, view])
 	if (ui.get_viewport() as SubViewport).size == Vector2i(1280, 720):
 		_check(is_equal_approx(ui._overlay.scale.x, 1.0), "%s shrinks its sheet to %.3f at 1280x720"
 			% [name, ui._overlay.scale.x])
 	var bar := _bounds(ui._menu_bar)
 	_check(view.grow(0.5).encloses(bar) and absf(bar.end.y - view.end.y) <= 0.5
 		and absf(bar.size.x - view.size.x) <= 0.5,
-		"%s keeps its guide bar %s along the foot of Player 1's view %s" % [name, bar, view])
+		"%s keeps its guide bar %s along the foot of its view %s" % [name, bar, view])
 	var scrim := ui._overlay.get_node_or_null("Scrim") as Control
 	_check(scrim != null and _bounds(scrim).grow(0.5).encloses(view) and view.grow(0.5).encloses(_bounds(scrim)),
-		"%s dims Player 1's view and nothing more" % name)
+		"%s dims its view %s and nothing more" % [name, view])
+
+
+## Player 2's split-screen pause keeps to Player 2's view, back from Graphics too, leaving Player
+## 1's race and HUD in sight.
+func _check_second_player_pause(viewport: SubViewport, ui: CanvasLayer) -> void:
+	var half := Vector2(viewport.size) / Vector2(1, 2)
+	var second_view := Rect2(Vector2(0.0, half.y), half)
+	var second_only: Array[int] = [1]
+	var no_view: Array[int] = []
+	ui.show_pause("", 1)
+	_check_focus(viewport, ui._overlay, "Player 2's pause")
+	_check_overlay_clear_of_bar(ui, "Player 2's pause")
+	_check_pause_view(ui, second_view, "Player 2's pause")
+	await create_timer(Interface.DIALOG_FADE_IN + 0.1).timeout
+	_check_hud_covered(ui, second_only, "Player 2's pause")
+	ui._show_graphics(true)
+	ui._close_graphics()
+	_check(viewport.gui_get_focus_owner().name == "PauseGraphics", "Player 2's pause keeps focus back from Graphics")
+	_check_pause_view(ui, second_view, "Player 2's pause back from Graphics")
+	await create_timer(Interface.DIALOG_FADE_OUT + 0.1).timeout
+	_check_hud_covered(ui, second_only, "Player 2's pause back from Graphics")
+	ui.hide_pause()
+	await create_timer(Interface.DIALOG_FADE_OUT + 0.1).timeout
+	_check_hud_covered(ui, no_view, "Player 2's pause closes")
 
 
 ## While a dialog is open over the race, the HUD of each view under it is hidden, the coins and
