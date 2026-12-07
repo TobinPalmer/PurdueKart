@@ -222,9 +222,100 @@ def build_riptide(kart, f):
     axles(kart, f)
 
 
+def build_redline(kart, f):
+    """Redline: a muscle-car kart. A long slab hood with twin rally stripes and twin scoops,
+    a full-width chrome grille with big round lamps, slab doors with a flank flash and a flat
+    rear deck that ends in a stock-car spoiler over a split tail-lamp bar."""
+    floor_tub(kart, f)
+    hood = kit.Loft([
+        st(.02, .42, .27, .650, et=.30, eb=.30, belt=.42),
+        st(.22, .45, .27, .700, et=.28, eb=.30, belt=.42),
+        st(.50, .46, .27, .700, et=.26, eb=.30, belt=.42),
+        st(.85, .46, .27, .680, et=.26, eb=.30, belt=.42),
+        st(1.15, .465, .27, .650, et=.26, eb=.30, belt=.42),
+        st(1.32, .48, .265, .625, et=.27, eb=.30, belt=.43),
+        st(1.46, .475, .26, .600, et=.30, eb=.30, belt=.44),
+    ])
+    kart.loft("Hood", hood, f.paint, rings=12, k=6, caps=("round", "round"),
+              cap_size=(.03, .035), cap_rings=3)
+    kart.pair(kart.stripe, "Rally stripe", hood, .05, 1.45, lambda s: (.045, .125), f.accent,
+              rings=12, columns=2, lift=.003)
+    scoop = kit.Loft([
+        st(.50, .050, .655, .700, x=.30, et=.5, eb=.5),
+        st(.62, .072, .655, .735, x=.30, et=.5, eb=.5),
+        st(.80, .078, .650, .742, x=.30, et=.5, eb=.5),
+        st(.92, .076, .640, .738, x=.30, et=.5, eb=.5),
+    ])
+    kart.pair(kart.loft, "Hood scoop", scoop, f.paint, rings=4, k=3, caps=("dome", "flat"),
+              cap_size=(.06, None), cap_rings=3)
+    kart.mirror(plate(kart, "Scoop mouth", (.30, .712, .924), (.118, .042, .012), f.dark,
+                      radius=.005))
+
+    # Full-width grille: a chrome surround, a dark mesh with two chrome bars, big round lamps.
+    plate(kart, "Grille surround", (0.0, .445, 1.494), (.84, .19, .02), f.chrome, radius=.008)
+    plate(kart, "Grille", (0.0, .445, 1.501), (.78, .15, .016), f.dark, radius=.006)
+    for y in (.422, .468):
+        kart.tube("Grille bar", [(-.235, y, 1.511), (.235, y, 1.511)], .0075, f.chrome, sides=6,
+                  caps=("round", "round"), cap_rings=2, smooth_path=False)
+    for side in (-1.0, 1.0):
+        round_lamp(kart, "Headlamp", (side * .33, .445, 1.509), (0.0, 0.0, 1.0), .057, f,
+                   depth=.05)
+    across = kit.Frame("x")
+    kart.loft("Front bumper", kit.Loft([
+        st(-.52, .040, .255, .312, x=-1.455),
+        st(-.42, .048, .250, .318, x=-1.515),
+        st(0.0, .050, .248, .320, x=-1.528),
+        st(.42, .048, .250, .318, x=-1.515),
+        st(.52, .040, .255, .312, x=-1.455),
+    ], across), f.chrome, rings=10, k=4, caps=("round", "round"), cap_size=(.025, .025), cap_rings=2)
+
+    door = kit.Loft([
+        st(-.66, .100, .27, .640, x=.44, et=.35, eb=.30, belt=.45),
+        st(-.50, .125, .26, .615, x=.455, et=.35, eb=.30, belt=.45),
+        st(-.10, .130, .26, .600, x=.46, et=.35, eb=.30, belt=.45),
+        st(.20, .125, .26, .625, x=.455, et=.35, eb=.30, belt=.45),
+        st(.36, .110, .27, .650, x=.44, et=.35, eb=.30, belt=.45),
+    ])
+    kart.pair(kart.loft, "Door", door, f.paint, rings=6, k=4, caps=("round", "round"),
+              cap_size=(.03, .03), cap_rings=2)
+    kart.pair(kart.stripe, "Door flash", door, -.60, .30, lambda s: (.395, .455), f.accent,
+              rings=8, columns=2, side="side", lift=.003)
+
+    bucket_seat(kart, f)
+
+    deck = kit.Loft([
+        st(-.70, .50, .52, .670, et=.30, eb=.30, belt=.40),
+        st(-.85, .53, .52, .685, et=.28, eb=.30, belt=.40),
+        st(-1.05, .54, .52, .690, et=.28, eb=.30, belt=.40),
+        st(-1.22, .53, .52, .690, et=.30, eb=.30, belt=.40),
+    ])
+    kart.loft("Rear deck", deck, f.paint, rings=6, k=6, caps=("round", "round"),
+              cap_size=(.03, .03), cap_rings=3)
+    kart.pair(kart.stripe, "Deck stripe", deck, -1.20, -.74, lambda s: (.045, .125), f.accent,
+              rings=6, columns=2, lift=.003)
+    kart.lathe("Fuel filler", [(0.0, .688), (.034, .690), (.036, .700), (.030, .708), (0.0, .710)],
+               f.chrome, (.36, 0.0, -1.0), "y", 12)
+    # Stock-car spoiler: a blade standing up off the deck's trailing edge between endplates.
+    kart.rbox("Rear spoiler", (0.0, .728, -1.222), (1.04, .016, .11), f.paint, k=2,
+              exponent=.3, radius=.006, pitch=.95)
+    kart.mirror(plate(kart, "Spoiler endplate", (.528, .715, -1.205), (.014, .12, .15), f.dark,
+                      radius=.006))
+    for side in (-1.0, 1.0):
+        tail_lamp(kart, f, "Tail lamp", (side * .245, .605, -1.262), (.35, .040, .02))
+    plate(kart, "Tail badge", (0.0, .605, -1.262), (.075, .052, .024), f.chrome, radius=.006)
+    bumper = kart.tube("Rear bumperette", [(.385, .515, -1.262), (.50, .515, -1.262),
+                                           (.545, .515, -1.20)], .017, f.chrome, sides=8,
+                       steps=3, caps=("round", "round"), cap_rings=2)
+    kart.mirror(bumper)
+    megaphones(kart, f, flare=.106)
+    valance(kart, f)
+    axles(kart, f)
+
+
 BUILDERS = {
     "gold-rush": (build_gold_rush, "GoldRush", "#e9aa2e", "#f0d8aa"),
     "riptide": (build_riptide, "Riptide", "#26bfc8", "#e0f4f1"),
+    "redline": (build_redline, "Redline", "#db454e", "#f3d9ce"),
 }
 
 
