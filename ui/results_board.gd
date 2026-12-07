@@ -160,12 +160,12 @@ class RankNumeral extends RaceHud.HudWidget:
 	func _apply() -> void:
 		var pair: Array = RaceHud.PLACE_COLORS[clampi(place - 1, 0, RaceHud.PLACE_COLORS.size() - 1)]
 		Ink.set_gradient(_gradient, pair[0], pair[1], 3 if retro else 0)
-		var display := active_font()
+		var display := face_for(_text, pixels)
 		_width = display.get_string_size(_text, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x if display else 0.0
 		queue_redraw()
 
 	func _draw() -> void:
-		var display := active_font()
+		var display := face_for(_text, pixels)
 		if display == null or _text.is_empty():
 			return
 		var baseline := roundf(size.y * 0.5 + pixels * 0.36)
@@ -180,6 +180,9 @@ class RankNumeral extends RaceHud.HudWidget:
 ## One results row: a slanted glass plate, gold for a local player, with a colour chip
 ## at its left end. The interface lays the row's labels out on top of it.
 class RowPlate extends RaceHud.HudWidget:
+	## The chip's lettering never drops below this, so "P1" and "P2" stay readable on a
+	## 34 px row.
+	const CHIP_TEXT_MIN := 14
 	static var _glass: StyleBoxFlat
 	static var _gold: StyleBoxFlat
 	var highlighted := false
@@ -218,8 +221,8 @@ class RowPlate extends RaceHud.HudWidget:
 		_measure()
 
 	func _measure() -> void:
-		_chip_pixels = roundi(chip_radius() * (1.15 if chip_text.length() < 2 else 0.86))
-		var display := active_font()
+		_chip_pixels = maxi(CHIP_TEXT_MIN, roundi(chip_radius() * (1.15 if chip_text.length() < 2 else 0.86)))
+		var display := face_for(chip_text, _chip_pixels)
 		_chip_width = display.get_string_size(chip_text, HORIZONTAL_ALIGNMENT_LEFT, -1, _chip_pixels).x if display else 0.0
 		queue_redraw()
 
@@ -249,7 +252,7 @@ class RowPlate extends RaceHud.HudWidget:
 			draw_circle(center, radius + 0.5, Color.WHITE, true, -1.0, true)
 			draw_circle(center, radius - 1.5, chip_color, true, -1.0, true)
 			draw_circle(center + Vector2(-0.28, -0.32) * radius, radius * 0.34, Color(1, 1, 1, 0.28), true, -1.0, true)
-		var display := active_font()
+		var display := face_for(chip_text, _chip_pixels)
 		if display == null or chip_text.is_empty():
 			return
 		var at := Vector2(center.x - _chip_width * 0.5, center.y + _chip_pixels * 0.36)
@@ -453,6 +456,8 @@ class SpectatorCue extends RaceHud.HudWidget:
 	## The driver's name, the size of the bar's own labels and above the HUD's 18 pixel floor.
 	const TEXT_PIXELS := 21
 	const KEY_PIXELS := 18
+	## A key named in full, such as "Tab", which needs a smaller letter to fit its cap.
+	const KEY_NAME_PIXELS := 14
 	const KEY_HEIGHT := 26.0
 	const KEY_GAP := 6.0
 	const DPAD_WIDTH := 28.0
@@ -508,13 +513,19 @@ class SpectatorCue extends RaceHud.HudWidget:
 	func _skin_changed() -> void:
 		_measure()
 
-	func _face() -> Font:
-		return MenuKit.Pen.pixel_font() if retro else MenuKit.Pen.font(900)
+	## The font for text at pixels: Pixelify in the retro skin from PIXEL_FONT_MIN up, else
+	## Nunito 900, since smaller Pixelify closes its C up ("CPU" read "OPU" at 21 px).
+	func _face(pixels: int) -> Font:
+		return MenuKit.Pen.pixel_font() if retro and pixels >= PIXEL_FONT_MIN else MenuKit.Pen.font(900)
+
+	## The letter size on key's cap.
+	func _key_pixels(key: String) -> int:
+		return KEY_PIXELS if key.length() <= 1 else KEY_NAME_PIXELS
 
 	func _key_width(key: String) -> float:
 		if key.length() <= 1 or key == "Left" or key == "Right":
 			return KEY_HEIGHT
-		return maxf(KEY_HEIGHT, MenuKit.Pen.text_width(_face(), key, 14) + 18.0)
+		return maxf(KEY_HEIGHT, MenuKit.Pen.text_width(_face(_key_pixels(key)), key, _key_pixels(key)) + 18.0)
 
 	func _measure() -> void:
 		var x := inset + 18.0
@@ -529,7 +540,7 @@ class SpectatorCue extends RaceHud.HudWidget:
 				_keys[index] = Rect2(x, top, width, KEY_HEIGHT)
 				x += width + (KEY_GAP if index == 0 else 0.0)
 		x += 12.0
-		var width := minf(MenuKit.Pen.text_width(_face(), text, TEXT_PIXELS), MAX_TEXT_WIDTH)
+		var width := minf(MenuKit.Pen.text_width(_face(TEXT_PIXELS), text, TEXT_PIXELS), MAX_TEXT_WIDTH)
 		_label_box = Rect2(x, PLATE_TOP, width + 2.0, PLATE_HEIGHT)
 		_end = roundf(x + width + 22.0)
 		_plate = PackedVector2Array([Vector2(-4.0, PLATE_TOP), Vector2(_end + PLATE_SLANT, PLATE_TOP),
@@ -563,7 +574,7 @@ class SpectatorCue extends RaceHud.HudWidget:
 		else:
 			for index in 2:
 				_draw_key(_keys[index], keys[index] if index < keys.size() else "")
-		MenuKit.Pen.label(self, _face(), text, _label_box, TEXT_PIXELS, Color.WHITE, 0.0, 0.0)
+		MenuKit.Pen.label(self, _face(TEXT_PIXELS), text, _label_box, TEXT_PIXELS, Color.WHITE, 0.0, 0.0)
 
 	## A key cap in the guide bar's style; the arrow keys carry arrows instead of names.
 	func _draw_key(box: Rect2, key: String) -> void:
@@ -576,7 +587,7 @@ class SpectatorCue extends RaceHud.HudWidget:
 		if key == "Left" or key == "Right":
 			_draw_arrow(box.get_center(), -1 if key == "Left" else 1, 5.0)
 		else:
-			MenuKit.Pen.label(self, _face(), key, box, KEY_PIXELS if key.length() <= 1 else 14, MenuKit.INK, 0.0)
+			MenuKit.Pen.label(self, _face(_key_pixels(key)), key, box, _key_pixels(key), MenuKit.INK, 0.0)
 
 	## A solid arrow centred on center, pointing left for -1 and right for 1.
 	func _draw_arrow(center: Vector2, direction: int, half: float) -> void:
