@@ -257,6 +257,14 @@ var _carry_socket: Node3D
 var _driver_model := 0
 var _driver_materials: Array[Material] = []
 var _helmet: Node3D
+# Mounted rest poses; driver acting is layered on top so rigs can move their joints.
+var _driver_rest := Transform3D.IDENTITY
+var _helmet_rest := Transform3D.IDENTITY
+var _wheel_arm_rest := Basis.IDENTITY
+var _carry_arm_rest := Basis.IDENTITY
+var _head_turn := 0.0
+var _wheel_arm_pose := Vector3.ZERO
+var _carry_arm_pose := Vector3.ZERO
 var _steering_wheel: Node3D
 var _visual_heading := 0.0
 var _visual_age := 0.0
@@ -2004,6 +2012,7 @@ func _mount_driver() -> void:
 		_wheel_arm = rig.get_node("WheelArm")
 		_carry_arm = rig.get_node("CarryArm")
 		_carry_socket = _carry_arm.get_node("CarrySocket")
+		_store_rig_rest()
 		return
 
 	var paint := _driver_materials[0]
@@ -2036,6 +2045,18 @@ func _mount_driver() -> void:
 	_helmet.position = Vector3(0.0, 0.545, 0.055)
 	_driver.add_child(_helmet)
 	_build_helmet(paint, accent, cream, visor, suit, lamp)
+	_store_rig_rest()
+
+
+## Remembers the mounted driver joints so the acting poses are offsets from them.
+func _store_rig_rest() -> void:
+	_driver_rest = _driver.transform
+	_helmet_rest = _helmet.transform
+	_wheel_arm_rest = _wheel_arm.basis
+	_carry_arm_rest = _carry_arm.basis
+	_head_turn = 0.0
+	_wheel_arm_pose = Vector3.ZERO
+	_carry_arm_pose = Vector3.ZERO
 
 
 func _animate_driver_arms(held: bool, steer: float, dt: float) -> void:
@@ -2043,13 +2064,15 @@ func _animate_driver_arms(held: bool, steer: float, dt: float) -> void:
 	var trick_reach := sin(PI * _trick_pose / TRICK_DURATION) if _trick_pose > 0.0 else 0.0
 	var wheel_pose := Vector3(-0.64, -0.22, -0.36) * trick_reach
 	wheel_pose.z += steer * 0.13
-	_wheel_arm.rotation = _wheel_arm.rotation.lerp(wheel_pose, response)
+	_wheel_arm_pose = _wheel_arm_pose.lerp(wheel_pose, response)
+	_wheel_arm.basis = _wheel_arm_rest * Basis.from_euler(_wheel_arm_pose)
 	var pose := Vector3(-0.57, 1.02, 0.26) if held else Vector3(0.0, 0.0, steer * 0.13)
 	if not held and _finish_motion > 0.0:
 		var phase := 1.0 - _finish_motion / FINISH_MOTION
 		var lift := sin(phase * PI)
 		pose = Vector3(-1.3, 0.84, 0.36 + 0.28 * sin(phase * TAU * 3.0)) * lift
-	_carry_arm.rotation = _carry_arm.rotation.lerp(pose, response)
+	_carry_arm_pose = _carry_arm_pose.lerp(pose, response)
+	_carry_arm.basis = _carry_arm_rest * Basis.from_euler(_carry_arm_pose)
 
 
 func _build_helmet(paint: Material, accent: Material, cream: Material, visor: Material, suit: Material, lamp: Material) -> void:
@@ -2365,10 +2388,14 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 	_air_visual.update_glider(_gliding, dt)
 	var driver_roll := -_corner_load * 0.14 - _contact_hit.x * recoil * 0.38
 	_driver_steer_roll = lerpf(_driver_steer_roll, driver_roll, minf(dt * 10.0, 1.0))
-	_driver.rotation.x = float(pose[4]) * pose_strength - _longitudinal_load * 0.045 + 0.018 * sin(_visual_age * 4.0)
-	_driver.rotation.z = _driver_steer_roll + float(pose[5]) * pose_strength
-	_helmet.rotation.y = lerpf(_helmet.rotation.y, steer * 0.28, minf(dt * 7.0, 1.0))
-	_helmet.position.y = 0.545 + 0.014 * sin(_visual_age * (3.5 + absf(speed) * 0.09))
+	var driver_pitch := float(pose[4]) * pose_strength - _longitudinal_load * 0.045 + 0.018 * sin(_visual_age * 4.0)
+	var driver_lean := _driver_steer_roll + float(pose[5]) * pose_strength
+	_driver.transform = Transform3D(_driver_rest.basis * Basis.from_euler(Vector3(driver_pitch, 0.0, driver_lean)),
+		_driver_rest.origin)
+	_head_turn = lerpf(_head_turn, steer * 0.28, minf(dt * 7.0, 1.0))
+	var head_bob := 0.014 * sin(_visual_age * (3.5 + absf(speed) * 0.09))
+	_helmet.transform = Transform3D(_helmet_rest.basis * Basis(Vector3.UP, _head_turn),
+		_helmet_rest.origin + Vector3.UP * head_bob)
 	_animate_driver_arms(not item_name.is_empty() and not finished and not item_trailed, steer, dt)
 	_steering_wheel.rotation.y = lerpf(_steering_wheel.rotation.y, steer * -0.62, minf(dt * 12.0, 1.0))
 	for pivot in _steering:
