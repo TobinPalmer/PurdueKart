@@ -5,8 +5,9 @@ Run from the repository root (Blender 5.2 or newer):
 
 Every body is modelled with kit.py and the shared fittings in body_parts.py: smooth lofted
 panels, a sculpted bucket seat, chrome megaphones that end at the boost jets, lamps with
-rolled bezels and a gunmetal chassis tray with a ladder frame. Each exports as one mesh with
-eight surfaces. A full run also saves kart-bodies.blend with every body's named parts.
+rolled bezels, a cream race-number plate at the tail and a gunmetal chassis tray with a
+ladder frame. Each exports as one mesh with nine surfaces. A full run also saves
+kart-bodies.blend with every body's named parts.
 `--only` rebuilds and exports the listed bodies without saving kart-bodies.blend, and
 `--parts` lists the triangle cost of each part.
 """
@@ -20,7 +21,7 @@ sys.path.insert(0, str(HERE))
 
 import kit  # noqa: E402
 from body_parts import (Finish, axles, bucket_seat, fin_frame, floor_tub, megaphones,  # noqa: E402
-                        plate, round_lamp, tail_lamp, valance)
+                        number_plate, plate, race_roundel, round_lamp, tail_lamp, valance)
 from kit import station as st  # noqa: E402
 
 ROOT = HERE.parent
@@ -28,7 +29,8 @@ ROOT = HERE.parent
 
 def build_gold_rush(kart, f):
     """Gold Rush: a hot-rod roadster with a striped wedge nose, bug-eye lamps on a tube
-    bumper, sponson pods, an exposed chrome-dressed engine, a split ducktail and megaphones."""
+    bumper, numbered sponson pods, an exposed chrome-dressed engine, a split ducktail and
+    megaphones."""
     floor_tub(kart, f)
     cowl = kit.Loft([
         st(.02, .40, .27, .640, et=.46, eb=.30, belt=.40),
@@ -68,8 +70,7 @@ def build_gold_rush(kart, f):
     ])
     kart.pair(kart.loft, "Side pod", pod, f.paint, rings=7, k=4, caps=("dome", "round"),
               cap_size=(.06, .025), cap_rings=3)
-    kart.pair(kart.stripe, "Pod flank", pod, -.36, .34, lambda s: (.290, .405), f.accent,
-              rings=8, columns=2, side="side", lift=.003)
+    race_roundel(kart, f, pod, -.05, .39, "49", ring=.085, disc=.060, figures=.08)
     intake = kart.rbox("Pod intake", (.530, .372, .405), (.165, .150, .03), f.dark, k=2,
                        exponent=.3, radius=.012)
     kart.mirror(intake)
@@ -108,8 +109,9 @@ def build_gold_rush(kart, f):
         st(.54, .065, .550, .655, x=1.200, et=.45, eb=.40),
     ], across), f.dark, rings=8, k=4, caps=("round", "round"), cap_size=(.03, .03), cap_rings=2)
     for side in (-1.0, 1.0):
-        round_lamp(kart, "Tail lamp", (side * .40, .612, -1.27), (0.0, 0.0, -1.0), .052, f,
-                   lens=f.tail, housing=f.chrome, depth=.07)
+        round_lamp(kart, "Tail lamp", (side * .40, .612, -1.27), (0.0, 0.0, -1.0), .064, f,
+                   lens=f.tail, housing=f.chrome, depth=.07, bezel=f.dark)
+    number_plate(kart, f, (0.0, .612, -1.272), "49", depth=.02)
     megaphones(kart, f, flare=.108)
     valance(kart, f)
     axles(kart, f)
@@ -118,7 +120,8 @@ def build_gold_rush(kart, f):
 def build_riptide(kart, f):
     """Riptide: a jet-boat roadster. A paint deck overhangs a deep-toned V hull that lifts
     into the bow, sponsons ride between the wheels, swept twin fins rise from a louvred
-    engine hatch, a jet nozzle sits between the megaphones and a hydrofoil spans the nose."""
+    engine hatch with porthole tail lamps, a jet nozzle sits between the megaphones and a
+    hydrofoil spans the nose."""
     floor_tub(kart, f)
     deck = kit.Loft([
         st(.00, .40, .50, .645, et=.42, eb=.30, belt=.25),
@@ -175,14 +178,15 @@ def build_riptide(kart, f):
 
     bucket_seat(kart, f)
 
+    # The hatch ends in a tall transom that carries the porthole lamps and the number.
     hatch = kit.Loft([
-        st(-1.19, .40, .52, .600, et=.38, eb=.30, belt=.30),
-        st(-1.05, .46, .51, .625, et=.38, eb=.30, belt=.30),
-        st(-.90, .50, .49, .650, et=.38, eb=.30, belt=.30),
-        st(-.72, .50, .47, .665, et=.38, eb=.30, belt=.30),
+        st(-1.19, .42, .51, .655, et=.38, eb=.30, belt=.30),
+        st(-1.05, .465, .505, .66, et=.38, eb=.30, belt=.30),
+        st(-.90, .50, .49, .665, et=.38, eb=.30, belt=.30),
+        st(-.72, .50, .47, .67, et=.38, eb=.30, belt=.30),
     ])
     kart.loft("Engine hatch", hatch, f.paint, rings=6, k=6, caps=("round", "round"),
-              cap_size=(.03, .03), cap_rings=3)
+              cap_size=(.02, .03), cap_rings=3)
     for lo in (-.15, -.035, .08):
         kart.stripe("Hatch louvre", hatch, -1.10, -.84, lambda s, lo=lo: (lo, lo + .07), f.dark,
                     rings=4, columns=1, lift=.003)
@@ -193,7 +197,9 @@ def build_riptide(kart, f):
     ], fin_frame((.42, .56, 0.0), .14)), f.accent, rings=4, k=3, caps=("none", "round"),
         cap_size=(None, .014), cap_rings=2)
     for side in (-1.0, 1.0):
-        tail_lamp(kart, f, "Tail lamp", (side * .30, .562, -1.228), (.12, .028, .02))
+        round_lamp(kart, "Tail lamp", (side * .31, .575, -1.212), (0.0, 0.0, -1.0), .064, f,
+                   lens=f.tail, housing=f.dark, depth=.05, bezel=f.dark)
+    number_plate(kart, f, (0.0, .58, -1.212), "12")
     # The jet: a hull-toned fairing between the megaphones ends in a chrome nozzle.
     kart.loft("Jet fairing", [
         st(-.96, .060, .25, .40, et=.6, eb=.5),
@@ -221,7 +227,7 @@ def build_riptide(kart, f):
 def build_redline(kart, f):
     """Redline: a muscle-car kart. A long slab hood with twin rally stripes and twin scoops,
     a full-width chrome grille with big round lamps, slab doors with a flank flash and a flat
-    rear deck that ends in a stock-car spoiler over a split tail-lamp bar."""
+    rear deck that ends in a stock-car spoiler over split tail-lamp bars and a number plate."""
     floor_tub(kart, f)
     hood = kit.Loft([
         st(.02, .42, .27, .650, et=.30, eb=.30, belt=.42),
@@ -297,8 +303,8 @@ def build_redline(kart, f):
     kart.mirror(plate(kart, "Spoiler endplate", (.528, .715, -1.205), (.014, .12, .15), f.dark,
                       radius=.006))
     for side in (-1.0, 1.0):
-        tail_lamp(kart, f, "Tail lamp", (side * .245, .605, -1.262), (.35, .040, .02))
-    plate(kart, "Tail badge", (0.0, .605, -1.262), (.075, .052, .024), f.chrome, radius=.006)
+        tail_lamp(kart, f, "Tail lamp", (side * .32, .605, -1.262), (.30, .060, .02))
+    number_plate(kart, f, (0.0, .605, -1.258), "70", depth=.02)
     bumper = kart.tube("Rear bumperette", [(.385, .515, -1.262), (.50, .515, -1.262),
                                            (.545, .515, -1.20)], .017, f.chrome, sides=8,
                        steps=3, caps=("round", "round"), cap_rings=2)
@@ -412,7 +418,9 @@ def build_afterglow(kart, f):
         samples.append((point, (1.0, 0.0, 0.0), ahead - behind, .012, .028))
     kart.mirror(kart.sweep("Wing strut", samples, f.dark, k=2, exponent=.6,
                            caps=("flat", "round")))
-    tail_lamp(kart, f, "Light blade", (0.0, .585, -1.256), (.92, .022, .016))
+    # The number plate stands in front of the blade's middle and leaves two lit wings.
+    tail_lamp(kart, f, "Light blade", (0.0, .585, -1.256), (.92, .06, .016))
+    number_plate(kart, f, (0.0, .58, -1.276), "77", depth=.016)
     megaphones(kart, f, flare=.104)
     valance(kart, f, top=.50)
     axles(kart, f)
@@ -508,8 +516,9 @@ def build_limewire(kart, f):
     kart.tube("Light bar", rear, .022, f.dark, sides=8, steps=3, caps=("round", "round"),
               cap_rings=2)
     for side in (-1.0, 1.0):
-        round_lamp(kart, "Tail lamp", (side * .38, .566, -1.236), (0.0, 0.0, -1.0), .036, f,
-                   lens=f.tail, housing=f.dark, depth=.05, segments=12)
+        round_lamp(kart, "Tail lamp", (side * .38, .566, -1.236), (0.0, 0.0, -1.0), .064, f,
+                   lens=f.tail, housing=f.dark, depth=.05, bezel=f.dark)
+    number_plate(kart, f, (0.0, .566, -1.233), "44")
     megaphones(kart, f, flare=.10)
     axles(kart, f)
 
@@ -517,8 +526,9 @@ def build_limewire(kart, f):
 def build_silver_arrow(kart, f):
     """Silver Arrow: a streamliner from the golden age of road racing. A long rounded bonnet
     with a chrome hinge, leather straps and side louvres ends in an oval slatted grille
-    between teardrop lamp pods; cockpit flanks carry race roundels and side headers, and a
-    headrest fairing flows back into a boat tail over the megaphones."""
+    between teardrop lamp pods; cockpit flanks carry numbered race roundels and side headers,
+    and a headrest fairing flows back into a cut-off boat tail with a lamp bar, over a
+    valance that carries the number plate between the megaphones."""
     floor_tub(kart, f)
     bonnet = kit.Loft([
         st(.00, .30, .28, .655, et=.70, eb=.55, belt=.42),
@@ -576,18 +586,7 @@ def build_silver_arrow(kart, f):
               cap_size=(.05, .03), cap_rings=3)
     kart.pair(kart.stripe, "Coaming", flank, -.60, .10, lambda s: (-.085, -.01), f.shade,
               rings=8, columns=2, lift=.004)
-
-    def roundel(zc, yc, r):
-        def edges(s):
-            h = max(r * r - (s - zc) ** 2, 0.0) ** .5
-            return yc - h, yc + h
-        return edges
-
-    # Race roundels: a shadow-toned ring round a pearl disc, pressed onto each flank.
-    kart.pair(kart.stripe, "Roundel ring", flank, -.17 - .082, -.17 + .082,
-              roundel(-.17, .45, .084), f.shade, rings=12, columns=2, side="side", lift=.003)
-    kart.pair(kart.stripe, "Roundel", flank, -.17 - .057, -.17 + .057, roundel(-.17, .45, .058),
-              f.accent, rings=10, columns=2, side="side", lift=.0055)
+    race_roundel(kart, f, flank, -.17, .45, "25")
     header = kart.tube("Exhaust header", [(.44, .44, -.60), (.40, .43, -.72), (.30, .41, -.80),
                                           (.24, .403, -.84), (.23, .402, -.875)], .028, f.chrome,
                        sides=8, steps=3, caps=("round", "none"), cap_rings=2)
@@ -595,14 +594,15 @@ def build_silver_arrow(kart, f):
 
     bucket_seat(kart, f)
 
+    # The boat tail is cut off square so that its end can carry a lamp bar.
     tail = kit.Loft([
-        st(-1.22, .17, .52, .640, et=.60, eb=.45, belt=.30),
+        st(-1.24, .18, .515, .645, et=.60, eb=.45, belt=.32),
         st(-1.05, .27, .52, .675, et=.60, eb=.45, belt=.30),
         st(-.86, .33, .52, .690, et=.60, eb=.45, belt=.30),
         st(-.68, .35, .52, .680, et=.60, eb=.45, belt=.30),
     ])
-    kart.loft("Boat tail", tail, f.paint, rings=6, k=6, caps=("dome", "round"),
-              cap_size=(.10, .03), cap_rings=3)
+    kart.loft("Boat tail", tail, f.paint, rings=6, k=6, caps=("round", "round"),
+              cap_size=(.025, .03), cap_rings=3)
     kart.loft("Headrest fairing", [
         st(-1.15, .045, .62, .675, et=.6, eb=.6),
         st(-.95, .085, .62, .740, et=.6, eb=.6),
@@ -611,10 +611,11 @@ def build_silver_arrow(kart, f):
     ], f.paint, rings=6, k=4, caps=("dome", "round"), cap_size=(.06, .03), cap_rings=3)
     kart.lathe("Fuel filler", [(0.0, .668), (.034, .670), (.037, .692), (.030, .700), (0.0, .702)],
                f.chrome, (.21, 0.0, -.90), "y", 12)
-    round_lamp(kart, "Tail lamp", (0.0, .582, -1.318), (0.0, 0.0, -1.0), .036, f, lens=f.tail,
-               housing=f.chrome, depth=.06, segments=12)
+    tail_lamp(kart, f, "Tail lamp", (0.0, .58, -1.27), (.30, .06, .02))
     megaphones(kart, f, flare=.10)
-    valance(kart, f, top=.48)
+    # A taller, wider valance runs up into the tail and carries the number plate.
+    valance(kart, f, rear=-1.255, width=.12, top=.54)
+    number_plate(kart, f, (0.0, .455, -1.281), "25")
     axles(kart, f)
 
 
