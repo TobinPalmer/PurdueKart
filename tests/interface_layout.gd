@@ -202,6 +202,7 @@ func _run() -> void:
 	_check_finish_glide()
 	_check_count_fills_second()
 	_check_count_opens_race(ui)
+	_check_count_sizes(ui)
 	_check_minimap_dots(ui)
 	_check_lightning_flash(ui)
 	await _check_results_chips(viewport, ui)
@@ -691,6 +692,33 @@ func _check_count_opens_race(ui: CanvasLayer) -> void:
 			var digit: RaceHud.RaceBanner = ui._hud[player].banner
 			_check(digit.text == "3" and digit.z_index == 0,
 				"player %d countdown digit draws in the race page, not lifted to z %d" % [player + 1, digit.z_index])
+
+
+## Like MK8D's, a split pane's countdown stands about a third of the pane: a "3" whose
+## capitals rise 105 to 115 px in a 360 px pane, popping and zooming clear of the divider
+## above it. Solo digits are about a quarter of the view and settle lower, their tops at
+## least 14% down the view, so more of the start gantry's name shows above them.
+func _check_count_sizes(ui: CanvasLayer) -> void:
+	for players: int in [1, 2]:
+		ui.show_race(players)
+		var height: float = Interface.SIZE.y / players
+		for player in players:
+			var banner: RaceHud.RaceBanner = ui._hud[player].banner
+			var shown := banner.size
+			banner.size = Vector2(Interface.SIZE.x, height)
+			var cap := banner.count_pixels() * RaceHud.RaceBanner.TEXT_CAP
+			var settled := banner.count_center().y + banner.count_pixels() \
+				* (RaceHud.RaceBanner.TEXT_DROP - RaceHud.RaceBanner.TEXT_CAP)
+			var top := minf(banner.count_bounds("3").position.y, banner.count_bounds("GO!").position.y)
+			banner.size = shown
+			if players > 1:
+				_check(cap >= 105.0 and cap <= 115.0 and top >= 2.0,
+					"player %d's split countdown stands 105-115 px clear of the divider, not %.0f px from %.1f px"
+					% [player + 1, cap, top])
+			else:
+				_check(cap >= height * 0.24 and cap <= height * 0.27 and settled >= height * 0.14 and top >= 0.0,
+					"the solo countdown stands a quarter of the view under the gantry name, not %.0f px from %.0f px"
+					% [cap, settled])
 
 
 ## The course map draws computer drivers as 6 px dots (5 px on a split map) inside a dark
