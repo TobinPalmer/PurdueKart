@@ -9,11 +9,12 @@ const ICON_SIZE := 96
 const COLUMNS := 7
 const STACK_CELLS := {"Turbo Trio": 21, "Marker Trio": 22, "Bank Trio": 23, "Finder Trio": 24}
 const PICKUP_TIME := 0.36
-## A single prop is about the size of the driver's head. It sits low in the raised hand, at the helmet's
-## side rather than on top of it, pushed out along the carry arm so the bigger prop clears the head.
-const HAND_SIZE := 0.75
-const HAND_LIFT := 0.06
-const HAND_OUT := 0.16
+## A single prop is a little narrower than the driver's head, about 0.7 to 0.9 of its width. It rides up in the
+## raised hand beside the helmet, lifted along the hand's up axis and only just out along the carry arm, so it
+## neither hides the face from the side nor sits over the head from behind.
+const HAND_SIZE := 0.50
+const HAND_LIFT := 0.10
+const HAND_OUT := 0.05
 const STACK_SIZE := 0.50
 ## Stacked charges circle the kart at bumper height, on an ellipse wide enough to clear the wheels and the nose.
 const ORBIT_SIZE := 0.70
