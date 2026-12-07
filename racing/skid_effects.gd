@@ -17,15 +17,23 @@ const EMBER_TINT := Color("#ffb347")
 ## streaking down the road behind it.
 const SPARK_CARRY := 0.9
 const SPARK_GRAVITY := 12.0
-## HDR gain that lets additive sparks and flares bloom where glow is enabled.
-const SPARK_GLOW := 2.2
+## Spark and flare tints stay at or below 1.0, a little more saturated than the tier
+## colour, so tonemapping and glow keep their hue; their white cores do the blooming.
+const SPARK_RIM := 0.85
+const SPARK_SATURATION := 1.15
+## Light added over the road drifts toward the tint's linear-light hue (blues toward
+## violet, oranges toward red), so rims start this share of that drift on the other side.
+## The faint flare halos drift further than the bright sparks.
+const SPARK_HUE_LEAD := 0.35
+const FLARE_HUE_LEAD := 0.6
 ## Mini-turbo sparks per tyre per spray and flare size in wheel-rig units, by charge tier.
-const TIER_SPARKS: Array[int] = [0, 3, 5]
-const TIER_FLARE: Array[float] = [0.0, 0.95, 1.2]
+const TIER_SPARKS: Array[int] = [0, 2, 4]
+const TIER_FLARE: Array[float] = [0.0, 0.85, 1.05]
 const TIER_PULSE_TIME := 0.12
 const MARK_SHADER := preload("res://racing/skid_mark.gdshader")
 const SMOKE_SHADER := preload("res://racing/drift_smoke.gdshader")
 const GLOW_SHADER := preload("res://racing/drift_glow.gdshader")
+const SPARK_SHADER := preload("res://racing/drift_spark.gdshader")
 
 var _marks: MultiMesh
 class Puff:
@@ -44,6 +52,9 @@ var _spark_points: Array[Vector3] = []
 var _spark_velocity: Array[Vector3] = []
 var _spark_life: Array[float] = []
 var _spark_colors: PackedColorArray = []
+## Drift sparks live in the kart's frame (metres, unscaled) so they stay on the tyre.
+var _spark_local: Array[bool] = []
+var _frame := Transform3D.IDENTITY
 var _left := Vector3.ZERO
 var _right := Vector3.ZERO
 var _has_contacts := false
@@ -70,6 +81,7 @@ func drive(dt: float, ground: Transform3D, skidding: bool, tier: int, tint: Colo
 	if _marks == null:
 		_build_batches()
 	_track(dt, ground.origin)
+	_frame = Transform3D(ground.basis.orthonormalized(), ground.origin)
 	_time += dt
 	_spray_timer -= dt
 	_puff_timer -= dt
@@ -101,14 +113,14 @@ func drive(dt: float, ground: Transform3D, skidding: bool, tier: int, tint: Colo
 			_left = left
 			_right = right
 
+		var to_frame := _frame.affine_inverse()
 		if _spray_timer <= 0.0 and travel > 0.008:
 			_spray_timer = SPRAY_INTERVAL
-			var energy := 1.3 if tier >= 2 else 1.0
-			_emit_sparks(left, -lateral, forward, TIER_SPARKS[tier], energy, tint)
-			_emit_sparks(right, lateral, forward, TIER_SPARKS[tier], energy, tint)
+			_emit_drift_sparks(to_frame * left, TIER_SPARKS[tier], tint)
+			_emit_drift_sparks(to_frame * right, TIER_SPARKS[tier], tint)
 		if _burst and tier > 0:
-			_emit_burst(left, up, tint)
-			_emit_burst(right, up, tint)
+			_emit_burst(to_frame * left, tint)
+			_emit_burst(to_frame * right, tint)
 		if _puff_timer <= 0.0 and travel > 0.008:
 			_puff_timer = PUFF_INTERVAL
 			_emit_puff(left, -lateral, forward)
@@ -168,15 +180,14 @@ func _build_batches() -> void:
 	mark_material.shader = MARK_SHADER
 	_marks = _batch(plate, mark_material, MAX_MARKS)
 
-	# An elongated low-poly chip reads as a streak; additive HDR colour lets it bloom.
-	var chip := BoxMesh.new()
-	chip.size = Vector3(2.0, 2.0, 2.0)
-	var glitter := StandardMaterial3D.new()
-	glitter.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	glitter.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	glitter.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	glitter.vertex_color_use_as_albedo = true
-	_sparks = _batch(chip, glitter, MAX_SPARKS)
+	# Each spark is a camera-facing streak along its motion; the shader builds it from a
+	# unit plane whose z runs head to tail.
+	var ribbon := PlaneMesh.new()
+	ribbon.size = Vector2.ONE
+	ribbon.orientation = PlaneMesh.FACE_X
+	var glitter := ShaderMaterial.new()
+	glitter.shader = SPARK_SHADER
+	_sparks = _batch(ribbon, glitter, MAX_SPARKS)
 	var smoke := ShaderMaterial.new()
 	smoke.shader = SMOKE_SHADER
 	smoke.render_priority = -1
@@ -185,13 +196,14 @@ func _build_batches() -> void:
 	var glow := ShaderMaterial.new()
 	glow.shader = GLOW_SHADER
 	glow.render_priority = 1
-	_flares = _batch(QuadMesh.new(), glow, 2)
+	_flares = _batch(QuadMesh.new(), glow, 2, true)
 
 
-func _batch(mesh: Mesh, material: Material, capacity: int) -> MultiMesh:
+func _batch(mesh: Mesh, material: Material, capacity: int, custom := false) -> MultiMesh:
 	var batch := MultiMesh.new()
 	batch.transform_format = MultiMesh.TRANSFORM_3D
 	batch.use_colors = true
+	batch.use_custom_data = custom
 	batch.mesh = mesh
 	batch.instance_count = capacity
 	batch.visible_instance_count = 0
@@ -217,7 +229,7 @@ func _add_mark(from: Vector3, to: Vector3, normal: Vector3) -> void:
 
 
 func _emit_sparks(contact: Vector3, away: Vector3, forward: Vector3, count: int, energy: float, tint: Color) -> void:
-	var color := tint.srgb_to_linear()
+	var color := _spark_rim(tint)
 	for i in count:
 		if _spark_points.size() == MAX_SPARKS:
 			break
@@ -225,25 +237,53 @@ func _emit_sparks(contact: Vector3, away: Vector3, forward: Vector3, count: int,
 		var mix := fposmod(_serial * 0.618034, 1.0)
 		var scatter := fposmod(_serial * 0.414214, 1.0)
 		var spray := -forward * (1.6 + 2.8 * mix) + away * (0.5 + 2.0 * scatter) + Vector3.UP * (1.3 + 2.0 * scatter)
-		_spark_points.append(contact - forward * (scatter * 0.14) + away * (mix * 0.1)
-			+ Vector3.UP * (0.07 + 0.06 * scatter))
-		_spark_velocity.append(_velocity * SPARK_CARRY + spray * energy)
-		_spark_life.append(0.14 + 0.12 * mix)
-		_spark_colors.append(color)
+		_add_spark(contact - forward * (scatter * 0.14) + away * (mix * 0.1) + Vector3.UP * (0.07 + 0.06 * scatter),
+			_velocity * SPARK_CARRY + spray * energy, 0.14 + 0.12 * mix, color, false)
 
 
-func _emit_burst(contact: Vector3, up: Vector3, tint: Color) -> void:
-	var color := tint.srgb_to_linear().lerp(Color.WHITE, 0.2)
-	for i in 6:
+## Mini-turbo sparks leave a rear contact patch (in the kart frame) in a tight cone:
+## mostly backward and up, from 6 degrees inboard to 21 degrees outboard, and short
+## lived, so none lands more than about 0.55 m from the tyre.
+func _emit_drift_sparks(contact: Vector3, count: int, tint: Color) -> void:
+	var color := _spark_rim(tint)
+	var side := signf(contact.x)
+	for i in count:
 		if _spark_points.size() == MAX_SPARKS:
 			break
 		_serial += 1
-		var angle := TAU * (i + 0.5 * fposmod(_serial * 0.618034, 1.0)) / 6.0
-		var ring := Vector3(cos(angle), 0.0, sin(angle))
-		_spark_points.append(contact + up * 0.2)
-		_spark_velocity.append(_velocity + (ring - up * ring.dot(up)) * 4.4 + up * 2.4)
-		_spark_life.append(0.24)
-		_spark_colors.append(color)
+		var mix := fposmod(_serial * 0.618034, 1.0)
+		var scatter := fposmod(_serial * 0.414214, 1.0)
+		var spread := fposmod(_serial * 0.754878, 1.0)
+		var back := 1.4 + 1.1 * mix
+		var spray := Vector3(side * back * (-0.1 + 0.48 * spread), 0.9 + 0.8 * scatter, -back)
+		_add_spark(contact + Vector3(side * 0.03 * spread, 0.04 + 0.04 * scatter, -0.03 - 0.05 * scatter), spray,
+			0.10 + 0.08 * mix, color, true)
+
+
+## A new boost tier throws a small ring of sparks around each rear contact patch.
+func _emit_burst(contact: Vector3, tint: Color) -> void:
+	var color := _spark_rim(tint)
+	for i in 8:
+		if _spark_points.size() == MAX_SPARKS:
+			break
+		_serial += 1
+		var angle := TAU * (i + 0.5 * fposmod(_serial * 0.618034, 1.0)) / 8.0
+		_add_spark(contact + Vector3.UP * 0.12, Vector3(cos(angle) * 1.9, 1.4, sin(angle) * 1.9), 0.15, color, true)
+
+
+func _add_spark(point: Vector3, velocity: Vector3, life: float, color: Color, local: bool) -> void:
+	_spark_points.append(point)
+	_spark_velocity.append(velocity)
+	_spark_life.append(life)
+	_spark_colors.append(color)
+	_spark_local.append(local)
+
+
+func _spark_rim(tint: Color, lead := SPARK_HUE_LEAD) -> Color:
+	var vivid := Color.from_hsv(tint.h, minf(tint.s * SPARK_SATURATION, 1.0), tint.v)
+	var drift := wrapf(vivid.srgb_to_linear().h - vivid.h, -0.5, 0.5)
+	var rim := Color.from_hsv(fposmod(vivid.h - drift * lead, 1.0), vivid.s, vivid.v).srgb_to_linear()
+	return Color(rim.r * SPARK_RIM, rim.g * SPARK_RIM, rim.b * SPARK_RIM)
 
 
 func _emit_puff(contact: Vector3, away: Vector3, forward: Vector3, strength := 1.0) -> void:
@@ -263,14 +303,15 @@ func _update_flares(ground: Transform3D, tint: Color) -> void:
 	_flares.visible_instance_count = 2
 	var span := ground.basis.x.length()
 	var pulse := _pulse / TIER_PULSE_TIME
-	var color := tint.srgb_to_linear()
-	var gain := (1.6 + 1.4 * pulse) * SPARK_GLOW * 0.5
+	var color := _spark_rim(tint, FLARE_HUE_LEAD)
 	for side in 2:
 		var flicker := 0.09 * sin(_time * 47.0 + side * 2.4) + 0.05 * sin(_time * 83.0 + side * 1.3)
-		var diameter := _flare_size * span * (1.0 + flicker) * (1.0 + 0.9 * pulse)
-		var center := ground * Vector3(0.84 if side == 1 else -0.84, 0.14, -1.0)
+		var diameter := _flare_size * span * (1.0 + flicker) * (1.0 + 0.6 * pulse)
+		# A glow puff low on the back of each rear tyre, just clear of the tread.
+		var center := ground * Vector3(0.82 if side == 1 else -0.82, 0.2, -1.12)
 		_flares.set_instance_transform(side, Transform3D(Basis.from_scale(Vector3.ONE * diameter), center))
-		_flares.set_instance_color(side, Color(color.r * gain, color.g * gain, color.b * gain, 0.82 + flicker))
+		_flares.set_instance_color(side, Color(color.r, color.g, color.b, 0.82 + flicker))
+		_flares.set_instance_custom_data(side, Color(pulse, 0.0, 0.0, 0.0))
 
 
 func _update_smoke(dt: float) -> void:
@@ -303,6 +344,7 @@ func _update_batches(dt: float) -> void:
 
 	for index in range(_spark_points.size() - 1, -1, -1):
 		_spark_life[index] -= dt
+		# Drift sparks fall along the kart's own up axis, which is close enough for their short lives.
 		_spark_velocity[index].y -= SPARK_GRAVITY * dt
 		_spark_points[index] += _spark_velocity[index] * dt
 		if _spark_life[index] <= 0.0:
@@ -310,17 +352,21 @@ func _update_batches(dt: float) -> void:
 			_spark_velocity.remove_at(index)
 			_spark_life.remove_at(index)
 			_spark_colors.remove_at(index)
+			_spark_local.remove_at(index)
 	_sparks.visible_instance_count = _spark_points.size()
 	for index in _spark_points.size():
-		var life := _spark_life[index]
-		# Streak along the motion seen from the kart, which the chase camera shares.
+		# Streak back along the motion seen from the kart, which the chase camera shares.
+		var head := _spark_points[index]
 		var apparent := _spark_velocity[index] - _velocity
+		if _spark_local[index]:
+			head = _frame * head
+			apparent = _frame.basis * _spark_velocity[index]
 		var speed := apparent.length()
-		var direction := apparent / speed if speed > 0.01 else Vector3.BACK
-		var up := Vector3.UP if absf(direction.y) < 0.98 else Vector3.BACK
-		var axis := Basis.looking_at(direction, up).scaled_local(Vector3(0.022, 0.022, 0.035 + minf(speed * 0.017, 0.15)))
-		_sparks.set_instance_transform(index, Transform3D(axis, _spark_points[index]))
-		var tint := _spark_colors[index].lerp(Color.WHITE, clampf(life * 1.4 - 0.16, 0.0, 0.15))
-		_sparks.set_instance_color(index, Color(tint.r * SPARK_GLOW, tint.g * SPARK_GLOW, tint.b * SPARK_GLOW,
-			minf(life * 14.0, 1.0)))
+		var direction := apparent / speed if speed > 0.01 else Vector3.UP
+		var trail := direction * -clampf(speed * 0.085, 0.07, 0.3)
+		var across := direction.cross(Vector3.UP if absf(direction.y) < 0.98 else Vector3.BACK).normalized()
+		var basis := Basis(across * 0.055, direction.cross(across) * 0.055, trail)
+		_sparks.set_instance_transform(index, Transform3D(basis, head + trail * 0.5))
+		var tint := _spark_colors[index]
+		_sparks.set_instance_color(index, Color(tint.r, tint.g, tint.b, minf(_spark_life[index] * 14.0, 1.0)))
 	_update_smoke(dt)
