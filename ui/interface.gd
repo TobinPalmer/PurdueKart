@@ -1168,6 +1168,7 @@ func _render_menu(focus_name := "", entering := false) -> void:
 			_menu_page = "title"
 			_menu_stack.clear()
 			fallback = _build_menu_title()
+	_unify_menu_faces()
 	_menu_backdrop.set_purple(_menu_page == "course", slid)
 	_menu_title = _menu_page_title()
 	var target: Control = null
@@ -1180,6 +1181,17 @@ func _render_menu(focus_name := "", entering := false) -> void:
 	if entering or slid:
 		MenuKit.Motion.pop_in(_menu_tiles, 0.05 if slid else 0.0)
 	_sync_menu_bar()
+
+
+## Retro Arcade letters every caption on a menu page in one face. The course page weighs every
+## selectable course name, so the cards keep their face as the cups change.
+func _unify_menu_faces() -> void:
+	var texts := []
+	if _menu_page == "course":
+		for course in _titles.size():
+			if Campus.is_course_selectable(course):
+				texts.append(str(_titles[course]))
+	MenuKit.Tile.unify_faces(_menu_tiles, texts)
 
 
 func _menu_page_title() -> String:
@@ -1566,6 +1578,7 @@ func _show_cup(cup: int, animate := true) -> void:
 			tile.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_dress_course_card(tile, course)
 		cards.append(tile)
+	_unify_menu_faces()
 	if cards.is_empty():
 		return
 	if not _is_prix():

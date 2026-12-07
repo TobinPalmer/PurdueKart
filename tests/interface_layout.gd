@@ -8,6 +8,8 @@ const Presentation := preload("res://presentation.gd")
 const DriverRoster := preload("res://racing/driver_roster.gd")
 const KartCatalog := preload("res://racing/kart_catalog.gd")
 const MenuKit := preload("res://ui/menu_kit.gd")
+const Garage := preload("res://ui/menu_garage.gd")
+const RacerSelect := preload("res://ui/racer_select.gd")
 const RaceHud := preload("res://ui/race_hud.gd")
 const ResultsBoard := preload("res://ui/results_board.gd")
 const SIZES := [Vector2i(1280, 720), Vector2i(2560, 1080), Vector2i(1080, 2340)]
@@ -191,6 +193,9 @@ func _run() -> void:
 	await _check_retro_skin(viewport, ui)
 	await _check_retro_spectator_cue(viewport, ui)
 	_check_pixel_b()
+	await _check_retro_faces(viewport, ui)
+	_check_garage_names()
+	await _check_garage_chevrons(ui)
 	_check_finish_opaque()
 	_check_finish_glide()
 	_check_count_fills_second()
@@ -429,6 +434,144 @@ func _check_pixel_b() -> void:
 	_check(contours.size() == 3, "the retro B closes both counters: %d contours, not 3" % contours.size())
 	_check(_stem_straight(outlines.B), "the retro B stands on a straight stem, not one notched at its corners")
 	_check(not _stem_straight(outlines["8"]), "the retro 8 keeps its notched corners apart from the B")
+
+
+## Retro Arcade letters every caption on a menu page in one face: Campus Pixel when all of them
+## fit it, and heavy Nunito when one does not, so "Checkpoint Sprint" no longer sits in Nunito
+## beside pixel-lettered "Token Rally". The course cards keep one face through every cup, and the
+## mode pages, whose names all fit, stay pixel lettered.
+func _check_retro_faces(viewport: SubViewport, ui: CanvasLayer) -> void:
+	viewport.size = SIZES[0]
+	var campus := Campus.new()
+	ui.show_menu(campus.titles)
+	campus.free()
+	ui.set_graphics_quality(Presentation.Quality.RETRO, {}, {}, false)
+	await process_frame
+	var pages := [["title", 1, ""], ["options", 1, ""], ["mode", 1, ""], ["mode", 2, ""], ["lan", 0, ""],
+		["engine", 1, "vs"], ["battle", 1, ""], ["course", 1, "vs"]]
+	for entry: Array in pages:
+		ui._players = entry[1]
+		ui._menu_event = entry[2]
+		ui._menu_go(entry[0])
+		await process_frame
+		var page := "the %s page for %d players" % [entry[0], entry[1]]
+		var faces := _retro_faces(ui)
+		if entry[0] == "course":
+			page = "the course cards of every cup"
+			for cup in Interface.CUP_NAMES.size():
+				ui._show_cup(cup, false)
+				faces.append_array(_retro_faces(ui))
+		_check(not faces.is_empty() and (faces.all(func(pixel: bool) -> bool: return pixel)
+			or faces.all(func(pixel: bool) -> bool: return not pixel)),
+			"Retro Arcade letters %s in one face, not %s" % [page, faces])
+		if entry[0] == "mode":
+			_check(faces.all(func(pixel: bool) -> bool: return pixel), "Retro Arcade letters %s in Campus Pixel" % page)
+	ui._menu_go("title")
+	ui.set_graphics_quality(Presentation.Quality.BALANCED, {}, {}, false)
+	await process_frame
+
+
+## The face each captioned tile on the menu page letters in under Retro Arcade, true for Campus
+## Pixel, as Tile._draw_retro chooses it.
+func _retro_faces(ui: CanvasLayer) -> Array[bool]:
+	var faces: Array[bool] = []
+	for control: Control in ui._menu_tiles:
+		var tile := control as MenuKit.Tile
+		if tile != null and tile.retro_caption_box().has_area():
+			faces.append(tile.pixel_caption and tile.caption_fits_pixel())
+	return faces
+
+
+## Garage names letter in Nunito 800 at 18 px, and none shrinks or spills: a name too wide for
+## one line splits in two, and each line fits its box whole with its ink inside the caption box,
+## under the art.
+func _check_garage_names() -> void:
+	var font := MenuKit.Pen.font(800)
+	for category in RacerSelect.COLUMN_NAMES.size():
+		for id: int in RacerSelect._ids(category):
+			var pick := Garage.Pick.new()
+			pick.setup(RacerSelect._caption(category, id))
+			pick.size = Garage.PICK_SIZE
+			var box := pick.caption_box()
+			_check(pick.label_pixels == 18, "the garage letters \"%s\" at %d px, not 18" % [pick.caption, pick.label_pixels])
+			var lines := pick.caption_lines()
+			_check(lines.size() <= 2, "the garage name \"%s\" takes %d lines, not one or two" % [pick.caption, lines.size()])
+			for line: Array in lines:
+				var text: String = line[0]
+				var line_box: Rect2 = line[1]
+				var width := MenuKit.Pen.text_width(font, text, pick.label_pixels)
+				var ink := _label_ink(font, text, line_box, pick.label_pixels)
+				_check(width <= line_box.size.x and ink.x >= box.position.y and ink.y <= box.end.y,
+					"the garage name line \"%s\" fits whole at %d px: %.0f px wide in %.0f, ink rows %.1f..%.1f in %.0f..%.0f"
+					% [text, pick.label_pixels, width, line_box.size.x, ink.x, ink.y, box.position.y, box.end.y])
+			pick.free()
+
+
+## The garage frame marks more rows above and below with flat chevrons, a yellow face of 32 x 9
+## in an outline of 40 x 12, each with its base on the frame's edge. At the pulse's peak the up
+## chevron's outline, soft edge and all, stays at least 3 px clear of the ink of the name on the
+## row above, on every row of every column in both skins.
+func _check_garage_chevrons(ui: CanvasLayer) -> void:
+	ui._choose_players(1)
+	ui._show_drivers(0)
+	await process_frame
+	var setup: Control = ui._overlay.get_node("RacerSelect")
+	var highlight: Control = setup.get("_highlight")
+	var font := MenuKit.Pen.font(800)
+	for snap: bool in [false, true]:
+		# Retro Arcade fills chevrons without antialiasing; otherwise the soft edge reaches under
+		# 2 px past the chevron's outermost shape.
+		var soft := 0.0 if snap else 2.0
+		var shapes := Garage.Highlight.chevron_shapes(snap)
+		for column: Garage.Column in setup.get("_columns"):
+			var frame := Garage.Highlight.pulsed(Garage.Highlight.frame_for(column), 1.0 + MenuKit.PULSE_SCALE, snap)
+			for direction: float in [-1.0, 1.0]:
+				var edge := frame.position.y if direction < 0.0 else frame.end.y
+				for shape: Vector2 in shapes:
+					var bounds := _polygon_bounds(Garage.Highlight.chevron(frame, direction, shape))
+					var base := bounds.end.y if direction < 0.0 else bounds.position.y
+					_check(bounds.size.is_equal_approx(shape) and is_equal_approx(base, edge)
+						and is_equal_approx(bounds.get_center().x, frame.get_center().x),
+						"the %s garage chevron is %s based at y %.1f, not %s on the frame's edge at %.1f"
+						% ["up" if direction < 0.0 else "down", bounds.size, base, shape, edge])
+			var tip := Garage.Highlight.chevron(frame, -1.0, shapes[0])[2].y - soft
+			for row in range(1, column.picks.size()):
+				column.centre_on(row, false)
+				var above := column.picks[row - 1]
+				var top := (column.position + column.strip.position + above.position - highlight.position).y
+				var lowest := -INF
+				for line: Array in above.caption_lines():
+					lowest = maxf(lowest, top + _label_ink(font, line[0], line[1], above.label_pixels).y)
+				_check(tip - lowest >= 3.0, "the garage's up chevron%s reaches y %.1f, %.1f px under \"%s\" above, not 3"
+					% [" in Retro Arcade" if snap else "", tip, tip - lowest, above.caption])
+	setup.call("_centre_columns")
+	ui.hide_pause()
+
+
+func _polygon_bounds(points: PackedVector2Array) -> Rect2:
+	var bounds := Rect2(points[0], Vector2.ZERO)
+	for point in points:
+		bounds = bounds.expand(point)
+	return bounds
+
+
+## The top and bottom ink rows of text set by MenuKit.Pen.label without a rim: shrunk to fit the
+## box's width and centred on its height, from the glyph outlines.
+func _label_ink(font: Font, text: String, box: Rect2, pixels: int) -> Vector2:
+	var size := pixels
+	var width := MenuKit.Pen.text_width(font, text, pixels)
+	if width > box.size.x and width > 0.0:
+		size = maxi(9, floori(pixels * box.size.x / width))
+	var baseline := box.position.y + (box.size.y + font.get_ascent(size) - font.get_descent(size)) * 0.5
+	var server := TextServerManager.get_primary_interface()
+	var rid: RID = font.get_rids()[0]
+	var rows := Vector2(INF, -INF)
+	for index in text.length():
+		var glyph := server.font_get_glyph_index(rid, size, text.unicode_at(index), 0)
+		var outline: Dictionary = server.font_get_glyph_contours(rid, size, glyph)
+		for point: Vector3 in outline.get("points", PackedVector3Array()):
+			rows = Vector2(minf(rows.x, baseline + point.y), maxf(rows.y, baseline + point.y))
+	return rows
 
 
 ## The retro check is one mark at two sizes: a 2 px ink frame around a green face of 6 x 6 cells,
