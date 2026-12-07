@@ -550,7 +550,8 @@ func advance_championship() -> void:
 	if lan.is_client or _championship.get_race_index() < 0:
 		return
 	if state == "race" and not client_overlay:
-		var local_finished := finish_times.has(local_index) or (not networked and players == 2 and finish_times.has(1))
+		# A LAN driver can move on after their own finish; offline the round waits for every player.
+		var local_finished := finish_times.has(local_index) if networked else _humans_finished()
 		if not local_finished:
 			return
 		end_race()
@@ -933,8 +934,11 @@ func _start_banner_weight() -> float:
 		return 0.0
 	return 1.0 - smoothstep(0.0, START_BANNER_RELEASE, elapsed)
 
+## Only LAN drivers watch the others after their finish: offline, as in MK8D, the round ends once
+## every player's finish has played out, and a player who finishes first keeps their own kart in view.
 func _can_spectate(screen: int) -> bool:
-	if state != "race" or client_overlay or _championship.get_race_index() < 0 or screen < 0 or screen >= cameras.size():
+	if not networked or state != "race" or client_overlay or _championship.get_race_index() < 0 \
+			or screen < 0 or screen >= cameras.size():
 		return false
 	var owner := local_index if networked else screen
 	# The finish plays out on the player's own kart before the camera moves on.
@@ -995,6 +999,11 @@ func _show_spectator(screen: int, owner: int) -> int:
 		for i in karts.size():
 			if i != owner and not finish_times.has(i) and (target < 0 or ranks_ahead(i, target)):
 				target = i
+		# The other player comes first while they are still racing, then the leading CPU.
+		for i in mini(players, karts.size()):
+			if i != owner and not finish_times.has(i):
+				target = i
+				break
 		if target < 0:
 			target = (owner + 1) % karts.size()
 		_spectator_targets[screen] = target
@@ -1411,7 +1420,7 @@ func _step_race(dt: float, wall_dt: float) -> void:
 		end_race()
 	elif in_prix and _grand_prix_finished() and not celebrating:
 		end_race()
-	elif not in_battle and not in_prix and finish_times.has(0) and (players == 1 or finish_times.has(1)) and not celebrating:
+	elif not in_battle and not in_prix and _humans_finished() and not celebrating:
 		end_race()
 
 
@@ -1434,14 +1443,30 @@ func _finish_crossing_time(kart, before: float, dt: float) -> float:
 		return elapsed
 	return elapsed - dt + dt * clampf((line - before) / traveled, 0.0, 1.0)
 
+## A Grand Prix round ends once everyone has finished or the clock runs out. Offline it also ends,
+## as in MK8D, once every player has finished: end_race places the CPUs still racing by progress.
 func _grand_prix_finished() -> bool:
-	return finish_times.size() == karts.size() or elapsed >= _grand_prix_deadline()
+	if finish_times.size() == karts.size() or elapsed >= _grand_prix_deadline():
+		return true
+	return not networked and _humans_finished()
 
+## True once every human driver has finished: each split-screen player, or both LAN drivers.
+func _humans_finished() -> bool:
+	for i in mini(players, karts.size()):
+		if not finish_times.has(i):
+			return false
+	return true
+
+## When a Grand Prix round closes on drivers still racing. Offline only the race time limit applies,
+## since the round ends with the players; LAN also closes it a window after the first player finishes.
 func _grand_prix_deadline() -> float:
+	var limit := PRIX_RACE_LIMIT / race_pace
+	if not networked:
+		return limit
 	var first: float = finish_times.get(0, INF)
 	if players == 2:
 		first = minf(first, finish_times.get(1, INF))
-	return minf(PRIX_RACE_LIMIT / race_pace, first + PRIX_FIRST_FINISH_WINDOW / race_pace)
+	return minf(limit, first + PRIX_FIRST_FINISH_WINDOW / race_pace)
 
 func _on_item_field_blocked(id: int, kind: int, _owner: int, target: int, at: Vector3, role: int) -> void:
 	_race_cue(Session.RaceCue.ITEM_BLOCKED, target, at, "", kind, id)

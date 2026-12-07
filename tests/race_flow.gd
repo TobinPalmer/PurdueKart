@@ -251,17 +251,31 @@ func has_label_text(node: Node, needle: String) -> bool:
 			return true
 	return false
 
-## On the last round the solo guide bar offers the final results, and a pad's A takes it.
-func check_final_round_spectator() -> void:
+## LAN drivers still follow the race after their own finish; tests/grand_prix_lan.gd plays that
+## over sockets. This runs main.gd as the LAN host's single view without them, on the cup's last
+## round: the other player comes first while still racing, and a pad's A opens the final results.
+func check_lan_spectator() -> void:
 	check(game.state == "grid" and game._championship.get_race_index() + 1 == game._championship.get_lineup().size(),
 		"The second grid is the cup's final round")
+	game.networked = true
+	game.players = 2
 	var pads: Array[int] = [9]
 	game._assign_pads(pads)
 	game.state = "race"
 	game.finish_times = {0: 91.0}
 	game.elapsed = 100.0
+	# The guest is still racing, behind the leading CPU.
+	game.karts[1].progress = 40.0
+	game.karts[2].progress = 60.0
 	game.refresh_hud()
-	check_spectator_bar(0, "Final Results", KEY_ENTER, PackedStringArray(["Left", "Right"]), "CPU · ")
+	check(game._spectator_targets[0] == 1, "A finished LAN driver follows the other player while they race")
+	check_spectator_bar(0, "Final Results", KEY_ENTER, PackedStringArray(["Left", "Right"]), "P2 · ")
+	game.ui.spectator_cycle_requested.emit(0, 1)
+	var target: int = game._spectator_targets[0]
+	check(target == 2 and game.ui._minimaps[0].local_index == target
+		and game.cameras[0].is_position_in_frustum(game.karts[target].position + Vector3.UP),
+		"Changing the followed kart switches the camera and minimap together")
+	check(game.ui._hud[0].spectator.cue.text.begins_with("CPU · "), "The spectator cue names the newly followed CPU")
 	var press := InputEventJoypadButton.new()
 	press.device = 9
 	press.button_index = JOY_BUTTON_A
@@ -269,6 +283,8 @@ func check_final_round_spectator() -> void:
 	game._input(press)
 	check(game.state == "results" and game._championship.is_complete(),
 		"A pad's A on the final round's guide bar opens the final results")
+	game.networked = false
+	game.players = 1
 	pads.clear()
 	game._assign_pads(pads)
 
@@ -626,22 +642,18 @@ func run():
 		"Solo Grand Prix holds the camera on the player's own finish first")
 	for frame in 200:
 		game._physics_process(1.0 / 60.0)
-	game.refresh_hud()
-	check(game.state == "race" and game.finish_times.size() == 1 and game._spectator_targets[0] > 0,
-		"Solo Grand Prix follows another kart once the player's finish has played out")
-	var first_target: int = game._spectator_targets[0]
-	game.ui.spectator_cycle_requested.emit(0, 1)
-	var new_target: int = game._spectator_targets[0]
-	check(new_target != first_target and game.ui._minimaps[0].local_index == new_target
-		and game.cameras[0].is_position_in_frustum(game.karts[new_target].position + Vector3.UP),
-		"Changing the followed kart switches the camera and minimap together")
-	check_spectator_bar(0, "Next Race", KEY_ENTER, PackedStringArray(["Left", "Right"]), "CPU · ")
-	key(KEY_ENTER, true)
-	key(KEY_ENTER, false)
+	var solo_round: Array = game._championship.get_round_results()
+	var cpu_order: Array = solo_round[0].slice(1) if solo_round.size() == 1 else []
+	var by_progress: bool = solo_round.size() == 1 and solo_round[0][0] == 0 and cpu_order.size() == game.karts.size() - 1
+	for place in range(1, cpu_order.size()):
+		by_progress = by_progress and game.karts[cpu_order[place - 1]].progress >= game.karts[cpu_order[place]].progress
+	check(game.state == "results" and game.finish_times.size() == 1 and game._spectator_targets[0] == -1
+		and by_progress,
+		"Solo Grand Prix ends once the player's finish plays out, placing the CPUs still racing by progress")
+	game.ui.championship_advance_requested.emit()
 	check(game.state == "grid" and game._championship.get_round_results().size() == 1
-		and game._spectator_targets[0] == -1,
-		"Enter advances a solo driver from spectating and the next round clears its target")
-	check_final_round_spectator()
+		and game._spectator_targets[0] == -1, "Next Race opens the cup's next round")
+	check_lan_spectator()
 	game.open_menu()
 	game.ui.championship_requested.emit(1, 2)
 	check(game.course == 1 and game.cameras.size() == 2 and game._championship.get_race_index() == 0,
@@ -657,19 +669,24 @@ func run():
 	game.elapsed = 100.0
 	game.state = "race"
 	game.refresh_hud()
-	check(not game._grand_prix_finished() and game._spectator_targets[0] == 1
-		and game._spectator_targets[1] == -1,
-		"The first finished split-screen driver can follow a human who is still racing")
-	check_spectator_bar(0, "Next Race", KEY_U, PackedStringArray(["A", "D"]), "P2 · ")
-	check(not game.ui._hud[1].has("spectator"), "A driver still racing has no spectator bar")
+	check(not game._grand_prix_finished() and game._spectator_targets == PackedInt32Array([-1, -1])
+		and not game.ui._hud[0].has("spectator") and not game.ui._hud[1].has("spectator"),
+		"A split-screen driver who finishes first keeps their own kart in view, with no spectator bar")
 	key(KEY_D, true)
 	key(KEY_D, false)
-	check(game._spectator_targets[0] == 2 and game._spectator_targets[1] == -1,
-		"Keyboard spectator selection only affects the finished player's view")
-	check(game.ui._hud[0].spectator.cue.text.begins_with("CPU · "), "The spectator bar names the newly followed CPU")
+	check(game._spectator_targets == PackedInt32Array([-1, -1]),
+		"A finished split-screen driver's steering keys don't switch to another kart")
+	check(not game.ui._hud[0].time.visible and not game.ui._hud[1].time.visible,
+		"An offline finish starts no Grand Prix clock")
 	game.elapsed = 136.0
-	check(game._grand_prix_finished(), "The finish window prevents an unfinished driver from holding up the round")
-	# The second driver finished 3.5 s ago, so their own finish has played out.
+	check(not game._grand_prix_finished(), "Offline, the first finish doesn't cut the other player's round short")
+	game.elapsed = game.PRIX_RACE_LIMIT / game.race_pace - 30.0
+	game.refresh_hud()
+	check(not game._grand_prix_finished() and game.ui._hud[0].time.visible and game.ui._hud[1].time.visible,
+		"The Grand Prix clock shows for the last 45 seconds of the race time limit")
+	game.elapsed = game.PRIX_RACE_LIMIT / game.race_pace
+	check(game._grand_prix_finished(), "The race time limit still closes an offline round")
+	# The second driver finished 3.5 s ago, so both finishes have played out.
 	game.elapsed = 96.5
 	game.finish_times[1] = 93.0
 	game.karts[2].progress = 12.0
@@ -680,15 +697,13 @@ func run():
 		game.karts[i].progress = -3.0 * i
 	game.state = "race"
 	game._physics_process(1.0 / 60.0)
-	game.refresh_hud()
-	check(game.state == "race" and game.finish_times.size() == 2 and game._spectator_targets[1] >= 2,
-		"Both finished players can continue watching independently")
-	check_spectator_bar(1, "Next Race", KEY_ENTER, PackedStringArray(["Left", "Right"]), "CPU · ")
-	game.ui.championship_advance_requested.emit()
-	check(game.state == "grid" and game.course == 0 and game._championship.get_race_index() == 1
+	check(game.state == "results" and game._spectator_targets == PackedInt32Array([-1, -1])
 		and game._championship.get_round_results() == [[0, 1, 4, 3, 2, 5, 6, 7, 8, 9, 10, 11]]
 		and game._championship.get_standings()[0].points == 12,
-		"Advancing from the live round scores it once and places unfinished CPU drivers by progress")
+		"The round ends once both players' finishes play out and places unfinished CPU drivers by progress")
+	game.ui.championship_advance_requested.emit()
+	check(game.state == "grid" and game.course == 0 and game._championship.get_race_index() == 1
+		and game._championship.get_round_results().size() == 1, "Next Race scores the round once and opens the next")
 	check(game.karts[4].progress > game.karts[5].progress and game.karts[4].progress > game.karts[2].progress,
 		"Grand Prix uses the previous finish order for the next starting grid")
 	game.finish_times = {0: 250.0, 1: 251.0}
