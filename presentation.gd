@@ -318,6 +318,188 @@ func update_retro_racers(karts: Array) -> void:
 	_retro_contacts.set_karts(transforms)
 
 
+# A kart close to a view's camera fades out of that view between NEAR_FADE_FAR and
+# NEAR_FADE_NEAR, so a chase or finish camera brushing past a rival never fills the
+# frame with its shell. Distances run from the lens to the nearest point of KART_BOX,
+# the shell-space bounds of every chassis with its driver, not to the kart's origin.
+const NEAR_FADE_FAR := 2.2
+const NEAR_FADE_NEAR := 1.2
+const KART_BOX := AABB(Vector3(-0.96, 0.0, -1.36), Vector3(1.92, 1.78, 2.94))
+# Transparency is shared by every view. While another view sees the kart from further
+# off, the near view hides it on a render layer of its own instead, from NEAR_HIDE until
+# it is back past NEAR_FADE_FAR, so one player's camera never thins a kart out of the
+# other player's view. A mesh on ONLY_VIEW_LAYERS[v] draws in view v alone, and one on
+# NO_VIEW_LAYER in no view, though it still casts its shadow.
+const NEAR_HIDE := 1.7
+const ONLY_VIEW_LAYERS: Array[int] = [1 << 18, 1 << 19]
+const NO_VIEW_LAYER := 1 << 17
+const VIEW_CULL_MASK := 0xFFFFF
+# Once a view has seen a faded kart, its bounding sphere must clear the frustum by this
+# much more before the view stops counting it, so a kart on the edge of one view does
+# not flip how the other view draws it from frame to frame.
+const SEEN_SLACK := 1.2
+const SEEN_PAD := 0.3
+
+# Karts the fade has touched, by instance id: the views hiding and seeing each, and the
+# layers and transparency each of its meshes had before, by mesh instance id.
+var _near_karts := {}
+
+
+## Fades karts out of each view whose camera comes near them. `followed[v]` is the
+## index in `karts` of the kart view `v` follows, which never fades from that view.
+## Call once a frame after the cameras move; restore_near_karts() undoes it all.
+func fade_near_karts(karts: Array, cameras: Array[Camera3D], followed: PackedInt32Array) -> void:
+	var views := mini(cameras.size(), ONLY_VIEW_LAYERS.size())
+	var eyes := PackedVector3Array()
+	var frustums: Array = []
+	for v in views:
+		var camera := cameras[v]
+		var ready := is_instance_valid(camera) and camera.is_inside_tree()
+		if ready:
+			var mask := VIEW_CULL_MASK & ~NO_VIEW_LAYER & ~ONLY_VIEW_LAYERS[1 - v]
+			if camera.cull_mask != mask:
+				camera.cull_mask = mask
+		eyes.append(camera.global_position if ready else Vector3.INF)
+		frustums.append(camera.get_frustum() if ready else [])
+	var kept := {}
+	for k in karts.size():
+		if not is_instance_valid(karts[k]):
+			continue
+		var kart := karts[k] as Node3D
+		if kart == null or not kart.is_inside_tree():
+			continue
+		var id := kart.get_instance_id()
+		var entry: Dictionary = _near_karts.get(id, {})
+		var was_hidden: Array = entry.get(&"hidden", [false, false])
+		var was_seen: Array = entry.get(&"seen", [false, false])
+		var shell := kart.get(&"_shell") as Node3D
+		var box := (shell if shell != null else kart).global_transform
+		var to_box := box.affine_inverse()
+		var center := box * KART_BOX.get_center()
+		var radius := KART_BOX.size.length() * 0.5 * box.basis.get_scale().abs().x
+		var near: Array[float] = [INF, INF]
+		var shown: Array[float] = [1.0, 1.0]
+		var sees: Array[bool] = [false, false]
+		var hidden: Array[bool] = [false, false]
+		for v in views:
+			if not eyes[v].is_finite():
+				continue
+			if v < followed.size() and followed[v] == k:
+				sees[v] = true
+				continue
+			near[v] = eyes[v].distance_to(box * (to_box * eyes[v]).clamp(KART_BOX.position, KART_BOX.end))
+			shown[v] = smoothstep(NEAR_FADE_NEAR, NEAR_FADE_FAR, near[v])
+			sees[v] = _in_frustum(frustums[v], center, radius * SEEN_SLACK + SEEN_PAD if was_seen[v] else radius)
+			# A view that hid the kart keeps it hidden until it is clear again.
+			hidden[v] = was_hidden[v] and near[v] < NEAR_FADE_FAR
+		# The shared opacity serves the view that sees the kart best, and a view that
+		# wants it fainter than that hides it instead. A kart no view sees takes the
+		# faintest opacity any view wants.
+		var opacity := -1.0
+		var faintest := 1.0
+		for v in views:
+			if not hidden[v]:
+				faintest = minf(faintest, shown[v])
+				if sees[v]:
+					opacity = maxf(opacity, shown[v])
+		if opacity < 0.0:
+			opacity = faintest
+		if not _forward_plus:
+			# Only Forward+ draws GeometryInstance3D.transparency; elsewhere views hide it.
+			opacity = 1.0
+		for v in views:
+			if not hidden[v] and sees[v] and shown[v] < opacity and near[v] < NEAR_HIDE:
+				hidden[v] = true
+		var hides := hidden.count(true)
+		var layer := 0
+		if opacity <= 0.0 or (views > 0 and hides >= views):
+			# Gone from every view: taken off their layers rather than drawn invisible.
+			layer = NO_VIEW_LAYER
+			opacity = 1.0
+		elif hides > 0:
+			layer = ONLY_VIEW_LAYERS[1 if hidden[0] else 0]
+		if layer == 0 and opacity >= 1.0:
+			if not entry.is_empty():
+				_restore_near_kart(entry)
+				_near_karts.erase(id)
+			continue
+		if entry.is_empty():
+			entry = {&"meshes": {}}
+			_near_karts[id] = entry
+		# Only a view's own hide sticks; a kart that faded to nothing fades back in.
+		entry[&"hidden"] = hidden
+		entry[&"seen"] = sees
+		_fade_near_kart(entry, kart, layer, 1.0 - opacity)
+		kept[id] = true
+	for id in _near_karts.keys():
+		if not kept.has(id):
+			_restore_near_kart(_near_karts[id])
+			_near_karts.erase(id)
+
+
+## Puts every kart the near-camera fade touched back as it was.
+func restore_near_karts() -> void:
+	for entry: Dictionary in _near_karts.values():
+		_restore_near_kart(entry)
+	_near_karts.clear()
+
+
+func _fade_near_kart(entry: Dictionary, kart: Node3D, layer: int, transparency: float) -> void:
+	var meshes: Dictionary = entry[&"meshes"]
+	var current := {}
+	var found: Array[GeometryInstance3D] = []
+	for mesh in _kart_meshes(kart, found):
+		var id := mesh.get_instance_id()
+		current[id] = true
+		if not meshes.has(id):
+			meshes[id] = [mesh, mesh.layers, mesh.transparency]
+		var original: Array = meshes[id]
+		var layers: int = original[1] if layer == 0 else layer
+		if mesh.layers != layers:
+			mesh.layers = layers
+		var faded := maxf(original[2], transparency)
+		if mesh.transparency != faded:
+			mesh.transparency = faded
+	# Parts that left the kart, such as a thrown item, go back to how they were.
+	for id in meshes.keys():
+		if not current.has(id):
+			_restore_mesh(meshes[id])
+			meshes.erase(id)
+
+
+func _restore_near_kart(entry: Dictionary) -> void:
+	var meshes: Dictionary = entry[&"meshes"]
+	for original: Array in meshes.values():
+		_restore_mesh(original)
+	meshes.clear()
+
+
+func _restore_mesh(original: Array) -> void:
+	if is_instance_valid(original[0]):
+		var mesh := original[0] as GeometryInstance3D
+		mesh.layers = original[1]
+		mesh.transparency = original[2]
+
+
+# Every GeometryInstance3D on the kart, leaving out top-level effects such as its skid
+# marks and sparks, which lie along the road rather than on the kart.
+func _kart_meshes(node: Node, found: Array[GeometryInstance3D]) -> Array[GeometryInstance3D]:
+	for child in node.get_children():
+		if child is Node3D and (child as Node3D).top_level:
+			continue
+		if child is GeometryInstance3D:
+			found.append(child)
+		_kart_meshes(child, found)
+	return found
+
+
+static func _in_frustum(planes: Array, center: Vector3, radius: float) -> bool:
+	for plane: Plane in planes:
+		if plane.distance_to(center) > radius:
+			return false
+	return true
+
+
 func configure_view(view: SubViewport) -> void:
 	_registered_views.append(weakref(view))
 	if view.is_node_ready():
