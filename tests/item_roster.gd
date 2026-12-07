@@ -375,9 +375,10 @@ func _soot_uses() -> void:
 	var remaining := target.item_obscured
 	_expect(other_cpu.store_item("Chalk Cloud") and Rules.release(_field, _karts, 0, _apply_hit)
 		and target.item_obscured == remaining, "Overlapping soot cannot extend the effect")
-	for tick in 444:
+	# Soot runs on wall time: 0.5 s is left here, where race time would already have cleared it.
+	for tick in roundi((Kart.SOOT_DURATION - 0.6) / TICK):
 		target.step(TICK * 1.30, 0.0, 0.0, false, false, false, false, TICK)
-	_expect(target.item_obscured > 0.0, "Uncleared soot lasts almost eight seconds in a faster engine class")
+	_expect(target.item_obscured > 0.0, "Uncleared soot lasts almost its full duration in a faster engine class")
 	for tick in 36:
 		target.step(TICK, 0.0, 0.0, false, false, false)
 	_expect(cpu.store_item("Chalk Cloud") and Rules.release(_field, _karts, 1, _apply_hit)

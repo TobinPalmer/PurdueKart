@@ -3,14 +3,16 @@ render_mode cull_disabled;
 // Batched banners, pennants, posters and boards for the campus interiors. The
 // instance color is the field. INSTANCE_CUSTOM.rgb carries the linear trim and
 // .a the shape * 8 plus a phase below 8. Shapes: 0 banner, 1 pennant,
-// 2 swallowtail, 3 wall panel, 4 poster, 5 board, 6 lit board, 7 artwork.
-// The first three sway; the rest hang still.
+// 2 swallowtail, 3 wall panel, 4 poster, 5 board, 6 lit board, 7 artwork,
+// 8 lane board. The first three sway; the rest hang still.
 
 uniform float glow_energy = 1.0;
 
 varying flat vec3 trim;
 varying flat float shape;
 varying flat float phase;
+// Print width over height, from the instance scale.
+varying flat float aspect;
 
 float box(vec2 p, vec2 low, vec2 high) {
 	return step(low.x, p.x) * step(p.x, high.x) * step(low.y, p.y) * step(p.y, high.y);
@@ -24,6 +26,7 @@ void vertex() {
 	trim = INSTANCE_CUSTOM.rgb;
 	shape = floor(INSTANCE_CUSTOM.a / 8.0 + 0.001);
 	phase = INSTANCE_CUSTOM.a - shape * 8.0;
+	aspect = length(MODEL_MATRIX[0].xyz) / max(length(MODEL_MATRIX[1].xyz), 0.0001);
 	if (shape < 2.5) {
 		float falloff = pow(UV.y, 1.5);
 		VERTEX.z += sin(UV.x * 5.0 - TIME * 2.1 + UV.y * 6.0 + phase) * falloff * 0.07;
@@ -55,7 +58,7 @@ void fragment() {
 		float band = box(p, vec2(0.0, 0.10), vec2(1.0, 0.17)) + box(p, vec2(0.0, 0.76), vec2(1.0, 0.80));
 		vec2 check = floor(vec2(p.x * 8.0, (p.y - 0.10) * 28.0));
 		float checker = box(p, vec2(0.0, 0.10), vec2(1.0, 0.17)) * mod(check.x + check.y, 2.0);
-		vec2 c = (p - vec2(0.5, 0.45)) * vec2(1.0, 2.2);
+		vec2 c = (p - vec2(0.5, 0.45)) * vec2(1.0, clamp(1.0 / aspect, 1.0, 4.0));
 		float r = length(c);
 		float wheel = step(0.26, r) * step(r, 0.33) + step(r, 0.08);
 		float spokes = step(r, 0.27) * step(abs(sin(atan(c.y, c.x) * 3.0)), 0.18);
@@ -83,6 +86,19 @@ void fragment() {
 		if (kind == 6) {
 			glow = 0.85;
 		}
+		roughness = 0.5;
+	} else if (kind == 8) {
+		// Lane board: chevrons running with travel between checkered ends,
+		// measured in board heights so every length keeps square checks.
+		float u = p.x * aspect;
+		float run = phase < 4.0 ? u : aspect - u;
+		float chevron = step(0.5, fract((run + abs(p.y - 0.5)) * 0.8));
+		float end = min(u, aspect - u);
+		float ends = 1.0 - step(0.5, end);
+		float checker = mod(floor(end * 4.0) + floor(p.y * 4.0), 2.0);
+		float band = 1.0 - box(p, vec2(0.0, 0.1), vec2(1.0, 0.9));
+		ink = mix(field, trim, max(chevron, band));
+		ink = mix(ink, mix(vec3(0.07), vec3(0.94, 0.91, 0.85), checker), ends);
 		roughness = 0.5;
 	} else {
 		// Original abstract artwork in the field and trim colors.
