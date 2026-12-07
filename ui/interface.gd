@@ -2897,18 +2897,19 @@ func _results_label(parent: Control, value: String, bounds: Rect2, pixels: int, 
 	return node
 
 
-## A small rounded tag such as RECORD or +15.
+## A small rounded tag such as RECORD or +15, 24 px tall with 16 px lettering.
 func _results_pill(parent: Control, value: String, fill: Color, ink: Color) -> PanelContainer:
 	var pill := PanelContainer.new()
 	pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	pill.custom_minimum_size.y = 24.0
 	_install_style(pill, "panel", ResultsBoard.Styles.pill(fill, fill.darkened(0.35)))
 	var label := Label.new()
 	label.text = value
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	label.add_theme_font_override("font", _retro_display_font if _retro else _display_font)
-	label.add_theme_font_size_override("font_size", 13)
+	label.add_theme_font_size_override("font_size", 16)
 	label.add_theme_color_override("font_color", ink)
 	pill.add_child(label)
 	parent.add_child(pill)
@@ -2995,7 +2996,8 @@ func _results_row(entry: Dictionary, top: float, height: float) -> Dictionary:
 
 
 ## The local players' places, large on the left. A numeral that was on screen at the
-## finish glides here from where it was, shrinking to its results size.
+## finish glides here from where it was, shrinking to its results size. A record stays
+## a tag on the driver's row, so it shows once.
 func _results_places(locals: Array[Dictionary], handoff: Array[Dictionary], split_views := true) -> void:
 	var compact := locals.size() > 1
 	if compact and split_views:
@@ -3046,16 +3048,14 @@ func _results_places(locals: Array[Dictionary], handoff: Array[Dictionary], spli
 		note.position = Vector2(80, top + (40.0 if compact else 56.0))
 		note.size = Vector2(480, 28)
 		_content.add_child(note)
-		var tag := str(entry.get("tag", ""))
-		if not tag.is_empty():
-			_results_pill(note, tag, ResultsBoard.GOLD, ResultsBoard.HIGHLIGHT_INK)
 		var detail := str(entry.get("detail", ""))
 		if not detail.is_empty():
 			_results_label(note, detail, Rect2(), 16, Color(1, 1, 1, 0.8), true)
 		_results_fade_in(note, 0.55)
 
 
-## The time-trial result on the left: the finish time, large, and the best to beat.
+## The time-trial result on the left: the finish time, large, and the best to beat. A new
+## record shows once, as the tag on the board's TIME row.
 func _results_trial_time(entries: Array[Dictionary]) -> void:
 	if entries.is_empty():
 		return
@@ -3070,10 +3070,7 @@ func _results_trial_time(entries: Array[Dictionary]) -> void:
 	note.position = Vector2(80, 348)
 	note.size = Vector2(480, 32)
 	_content.add_child(note)
-	var tag := str(finish.get("tag", ""))
-	if not tag.is_empty():
-		_results_pill(note, tag, ResultsBoard.GOLD, ResultsBoard.HIGHLIGHT_INK)
-	else:
+	if str(finish.get("tag", "")).is_empty():
 		for entry in entries:
 			if str(entry.get("name", "")) == "PERSONAL BEST":
 				_results_label(note, "BEST  " + str(entry.get("value", "")), Rect2(), 20, Color(1, 1, 1, 0.8), true)

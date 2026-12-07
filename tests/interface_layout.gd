@@ -153,6 +153,7 @@ func _run() -> void:
 	await _check_results_bar(viewport, ui)
 	await _check_grand_prix_results_escape(viewport, ui)
 	await _check_split_results_divider(viewport, ui)
+	await _check_results_record_once(viewport, ui)
 	await _check_retro_skin(viewport, ui)
 	viewport.queue_free()
 	await process_frame
@@ -416,6 +417,35 @@ func _check_split_results_divider(viewport: SubViewport, ui: CanvasLayer) -> voi
 	_check(rows_crossed == 0, "the split-screen divider stays off the results rows")
 	_check(badges.size() == 2 and badges[0].end.y <= line.position.y and badges[1].position.y >= line.end.y,
 		"split-screen results show P1's place above the divider and P2's below")
+
+
+## A record shows once per board, as a readable tag on the driver's row, and not at all
+## without one. Time Trial keeps it on the board's TIME row rather than under the big time.
+func _check_results_record_once(viewport: SubViewport, ui: CanvasLayer) -> void:
+	viewport.size = SIZES[0]
+	var driver := {"place": 1, "name": "Purdue Pete", "value": "2:10.645", "local": true, "player": 0, "screen": 0}
+	var rival := {"place": 2, "name": "Rowan", "value": "2:11.002"}
+	ui.show_results([driver.merged({"tag": "RECORD"}), rival])
+	await _check_record_tags(ui, 1, "race results with a record")
+	ui.show_results([driver, rival])
+	await _check_record_tags(ui, 0, "race results without a record")
+	ui.show_trial_results([{"name": "TIME", "value": "2:10.645", "local": true, "tag": "RECORD"},
+		{"name": "LAP 1", "value": "0:43.120"}])
+	await _check_record_tags(ui, 1, "time trial results with a record")
+
+
+func _check_record_tags(ui: CanvasLayer, expected: int, name: String) -> void:
+	await process_frame
+	var tags: Array[Label] = []
+	for label: Label in ui._content.find_children("*", "Label", true, false):
+		if label.text == "RECORD" and label.is_visible_in_tree():
+			tags.append(label)
+	_check(tags.size() == expected, "%s show %d RECORD tag(s), not %d" % [name, expected, tags.size()])
+	for label in tags:
+		var pill := label.get_parent() as Control
+		_check(label.get_theme_font_size("font_size") >= 16 and pill.size.y >= 24.0,
+			"%s letter RECORD at 16 px or more on a 24 px pill" % name)
+		_check(pill.get_parent().get_parent() is ResultsBoard.RowPlate, "%s tag RECORD on the driver's row" % name)
 
 
 func _key_press(viewport: SubViewport, key: Key) -> void:

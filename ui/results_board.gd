@@ -50,17 +50,18 @@ class Styles:
 		style.anti_aliasing = true
 		return style
 
-	## The rounded pill behind small tags such as COURSE BEST and +15.
+	## The rounded pill behind small tags such as RECORD and +15, with round ends at its
+	## 24 px height.
 	static func pill(fill: Color, edge: Color) -> StyleBoxFlat:
 		var style := StyleBoxFlat.new()
 		style.bg_color = fill
 		style.border_color = edge
 		style.set_border_width_all(1)
 		style.border_width_bottom = 2
-		style.set_corner_radius_all(9)
-		style.corner_detail = 5
-		style.content_margin_left = 8.0
-		style.content_margin_right = 8.0
+		style.set_corner_radius_all(12)
+		style.corner_detail = 6
+		style.content_margin_left = 10.0
+		style.content_margin_right = 10.0
 		style.content_margin_top = 0.0
 		style.content_margin_bottom = 1.0
 		style.anti_aliasing = true
