@@ -7,6 +7,9 @@ const FIRST_ORDER := [1, 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
 const FINAL_ORDER := [0, 1, 3, 2, 4, 5, 6, 7, 8, 9, 10, 11]
 const REPLAY_ORDER := [1, 2, 0, 3, 4, 5, 6, 7, 8, 9, 10, 11]
 const TIMEOUT_MS := 45000
+# The guest process starts only after the host listens. On a busy machine its cold start can
+# take most of a minute, so the first join and grid get a longer wait than later steps.
+const JOIN_WAIT_MS := 180000
 const TEST_PORT := 24721
 
 class TestSession extends "res://net/session.gd":
@@ -20,6 +23,10 @@ var _game
 
 
 func _initialize() -> void:
+	# Headless runs are otherwise uncapped. Under load, Godot's audio mixer thread has crashed
+	# reading playback bus details that the main thread had already freed, and an idle uncapped
+	# loop replaces those details far more often than the game does. Run at a normal frame rate.
+	Engine.max_fps = 60
 	_run.call_deferred()
 
 
@@ -52,6 +59,8 @@ func _host() -> bool:
 	if not _check(_game.state == "network" and _game.lan.is_host, "Host Grand Prix menu opens the server"):
 		return false
 	print("LAN Grand Prix host listening")
+	if not await _wait_for(func(): return _game.lan.connected, "Guest joins the Grand Prix host", JOIN_WAIT_MS):
+		return false
 	if not await _wait_for(func(): return _game.state == "grid", "Host receives the starting grid"):
 		return false
 	for i in range(2, _game.karts.size()):
@@ -129,7 +138,7 @@ func _host() -> bool:
 
 func _guest(address: String) -> bool:
 	_game.ui.join_requested.emit(address)
-	if not await _wait_for(func(): return _game.state == "grid", "Guest receives Grand Prix grid"):
+	if not await _wait_for(func(): return _game.state == "grid", "Guest receives Grand Prix grid", JOIN_WAIT_MS):
 		return false
 	if not _check_round(1, 0, []):
 		return false
@@ -271,8 +280,8 @@ func _acknowledge() -> void:
 	_game.lan.send_controls([0.0, 0.0, false, true, false])
 
 
-func _wait_for(condition: Callable, message: String) -> bool:
-	var deadline := Time.get_ticks_msec() + TIMEOUT_MS
+func _wait_for(condition: Callable, message: String, timeout_ms := TIMEOUT_MS) -> bool:
+	var deadline := Time.get_ticks_msec() + timeout_ms
 	while Time.get_ticks_msec() < deadline:
 		if condition.call():
 			return true

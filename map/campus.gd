@@ -225,7 +225,7 @@ func _block_dressing(at: Vector3, radius: float) -> void:
 
 func _build_race_day_interludes(course: int, reservations: Array[Rect2]) -> void:
 	var points := CourseRoute.distances(route)
-	var count := 5 if course < CAMPUS_COURSE_COUNT else 3
+	var count := 5
 	var stands := FestivalScenery.new()
 	stands.name = "Campus student events"
 	_content.add_child(stands)
@@ -253,7 +253,8 @@ func _build_race_day_interludes(course: int, reservations: Array[Rect2]) -> void
 				var plan := Vector2(at.x, at.z)
 				if not _landscape_clear(at, 4.0) or not _context_clear(plan, 4.0):
 					continue
-				if InteriorRoutes.room_at(course, at) != InteriorRoutes.Room.NONE:
+				# Indoor rooms are built later, so keep the whole stand clear of them.
+				if _near_room(course, plan, 5.0):
 					continue
 				if reservations.any(func(site): return site.grow(4.0).has_point(plan)):
 					continue
@@ -264,6 +265,16 @@ func _build_race_day_interludes(course: int, reservations: Array[Rect2]) -> void
 			if selected:
 				break
 	stands.build_central_events(sites, course)
+
+
+## True when `plan` lies within `margin` of an indoor room active on `course`.
+func _near_room(course: int, plan: Vector2, margin: float) -> bool:
+	for room: InteriorRoutes.Room in InteriorRoutes.ROOMS:
+		var box: AABB = InteriorRoutes.ROOMS[room]
+		if InteriorRoutes.active(course, room) \
+				and Rect2(box.position.x, box.position.z, box.size.x, box.size.z).grow(margin).has_point(plan):
+			return true
+	return false
 
 
 func _build_straightaway_exhibits(course: int, reservations: Array[Rect2]) -> void:

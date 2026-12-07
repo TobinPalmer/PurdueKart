@@ -7,6 +7,9 @@ const KartCatalog := preload("res://racing/kart_catalog.gd")
 const ItemRules := preload("res://racing/item_rules.gd")
 const ItemField := preload("res://racing/item_field.gd")
 const TIMEOUT_MS := 45000
+# The guest process starts only after the host listens. On a busy machine its cold start can
+# take most of a minute, so the first join and grid get a longer wait than later steps.
+const JOIN_WAIT_MS := 180000
 const CONTACT_PROGRESS := 10.0
 const HOST_DRIVER := 10
 const GUEST_DRIVER := DriverRoster.PETE
@@ -65,6 +68,10 @@ class RaceAudio extends "res://audio.gd":
 
 
 func _initialize() -> void:
+	# Headless runs are otherwise uncapped. Under load, Godot's audio mixer thread has crashed
+	# reading playback bus details that the main thread had already freed, and an idle uncapped
+	# loop replaces those details far more often than the game does. Run at a normal frame rate.
+	Engine.max_fps = 60
 	call_deferred("_run")
 
 
@@ -99,6 +106,9 @@ func _host() -> void:
 		_fail("LAN host could not open its game port")
 		return
 	print("LAN game host listening")
+	if not await _wait_until(func(): return _game.lan.connected, JOIN_WAIT_MS):
+		_fail("The guest never joined the host")
+		return
 	if not await _wait_until(func(): return _game.state == "grid"):
 		_fail("The host never built its grid")
 		return
@@ -198,6 +208,10 @@ func _host() -> void:
 	if not host_kart.store_item("Safety Flag") or not ItemRules.release(_game.item_field, _game.karts, 0, _game._apply_item_hit):
 		_fail("The host could not activate a Super Star for the remote visual check")
 		return
+	# The star's boost would drive the idle host into the guest or a wall while the
+	# guest checks its two staged contacts. Keep only the star timer the guest looks for.
+	host_kart.boost_time = 0.0
+	host_kart.speed = 0.0
 	guest_kart.apply_track_boost()
 	guest_kart._coin_loss_timer = 2.0 # The earlier wall impact owns this fixture's coin loss.
 	_game._apply_item_hit(0, 1, 1.8, 0.58, ItemField.LIGHTNING_HIT)
@@ -209,6 +223,12 @@ func _host() -> void:
 	if not _game.audio.recoveries.is_empty():
 		_fail("Guest recovery played on the host")
 		return
+	# Park the guest behind the Pace Car's start. The rocket shoves every unfinished
+	# rival it reaches, so a late client acknowledgement would add a third contact.
+	guest_kart.progress = -70.0
+	guest_kart._place_on_route(guest_kart.progress, 0.0)
+	guest_kart.speed = 0.0
+	guest_kart.boost_time = 0.0
 	host_kart.progress = -45.0
 	host_kart._place_on_route(host_kart.progress, 0.0)
 	if not host_kart.store_item("Pace Car") or not ItemRules.release(_game.item_field, _game.karts, 0, _game._apply_item_hit):
@@ -303,7 +323,7 @@ func _client() -> void:
 	_game.set_handling(GUEST_HANDLING)
 	_game.set_physics_process(false)
 	_game.ui.join_requested.emit("127.0.0.1")
-	if not await _wait_until(func(): return _game.state == "grid"):
+	if not await _wait_until(func(): return _game.state == "grid", JOIN_WAIT_MS):
 		_fail("Client did not receive the starting grid")
 		return
 	if _game.course != 1 or _game.local_index != 1 or _game.cameras.size() != 1 or _game.karts.size() != 12:
@@ -508,13 +528,14 @@ func _pass(role: String) -> void:
 	quit()
 
 
-func _wait_until(condition: Callable) -> bool:
-	var deadline := Time.get_ticks_msec() + TIMEOUT_MS
+func _wait_until(condition: Callable, timeout_ms := TIMEOUT_MS) -> bool:
+	var deadline := Time.get_ticks_msec() + timeout_ms
 	while Time.get_ticks_msec() < deadline:
 		if condition.call():
 			return true
 		await physics_frame
-	return false
+	# One long frame, such as a course build on a busy machine, can end past the deadline.
+	return bool(condition.call())
 
 
 func _set_key(code: Key, holding: bool) -> void:
