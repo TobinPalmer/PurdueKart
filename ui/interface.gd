@@ -1957,19 +1957,25 @@ const ResultsBoard := preload("res://ui/results_board.gd")
 ## The results rows fill a column on the right of the 1280x720 frame; the local
 ## places show large on the left, over the race that keeps running behind.
 const RESULTS_COLUMN := Vector2(700, 528)
-const RESULTS_ROW_TOP := 108.0
-const RESULTS_ROW_SPACE := 496.0
-const RESULTS_ROW_STEP := 42.0
-const RESULTS_ROW_HEIGHT := 38.0
+## Twelve 34 px plates with 4 px gaps fit without scrolling.
+const RESULTS_ROW_TOP := 112.0
+const RESULTS_ROW_SPACE := 456.0
+const RESULTS_ROW_STEP := 38.0
+const RESULTS_ROW_HEIGHT := 34.0
+## How far rows slide in from the right, and the delay between one row and the next.
+const RESULTS_SLIDE := 60.0
+const RESULTS_STAGGER := 0.04
 const RESULTS_BAR := Rect2(52, 636, 1176, 52)
 const RESULTS_AHEAD := Color("#4cb4ff")
 const RESULTS_BEHIND := Color("#ff5a5a")
+## Whether two local players share the board, so their rows carry P1 and P2 chips.
+var _results_split := false
 
 
 ## Race results. Each row is a dictionary with any of: place, name, value, player,
 ## tint, local, muted, tag, detail, tone and screen. "NAME     VALUE" strings still work.
 func show_results(rows: Array) -> void:
-	_show_results(rows, "RACE RESULTS  ·  %dcc" % _race_cc, _results_course(), "RACE AGAIN  →")
+	_show_results(rows, "%dcc" % _race_cc, _results_course(), "RACE AGAIN  →")
 
 ## A Time Trial gap to the best run as a signed race time: "−0:00.456" ahead of it,
 ## "+0:01.234" behind.
@@ -2092,6 +2098,7 @@ func _spectator_rect(x: float, y: float, width: float, height: float, k: float) 
 func show_championship_results(entries: Array[Dictionary], round_number: int, round_count: int,
 		next_course: String, tie_note: String, cup_title := "") -> void:
 	var final := next_course.is_empty()
+	_results_split = entries.filter(func(entry: Dictionary) -> bool: return entry.get("local", false)).size() > 1
 	var handoff := _open_results_page()
 	var tag := "FINAL STANDINGS" if final else "RACE %d OF %d" % [round_number, round_count]
 	if not final and not _results_course().is_empty():
@@ -2114,7 +2121,7 @@ func show_championship_results(entries: Array[Dictionary], round_number: int, ro
 		start_slot[opening[slot]] = slot
 	for slot in count:
 		var numeral := _results_numeral(slot + 1, _results_top(slot, step), height)
-		_results_slide_in(numeral, 0.25 + 0.04 * slot)
+		_results_slide_in(numeral, 0.25 + RESULTS_STAGGER * slot)
 		# Once the field has re-sorted, each numeral shows the standing at its slot.
 		var standing := int(entries[slot].get("rank", slot + 1))
 		if standing != slot + 1:
@@ -2138,7 +2145,7 @@ func show_championship_results(entries: Array[Dictionary], round_number: int, ro
 		var total: Label = parts.value
 		var pill: Control = parts.tag
 		total.custom_minimum_size.x = 64.0
-		_results_slide_in(plate, 0.25 + 0.04 * slot)
+		_results_slide_in(plate, 0.25 + RESULTS_STAGGER * slot)
 		var tween := plate.create_tween().set_parallel()
 		if pill:
 			pill.modulate.a = 0.0
@@ -2181,6 +2188,7 @@ func show_championship_results(entries: Array[Dictionary], round_number: int, ro
 
 func _show_results(rows: Array, tag: String, title: String, retry_label: String, trial := false) -> void:
 	var entries := _results_entries(rows)
+	_results_split = entries.filter(func(entry: Dictionary) -> bool: return entry.get("local", false)).size() > 1
 	var handoff := _open_results_page()
 	_results_header(ResultsBoard.HeaderPlate.Kind.RACE, tag, title)
 	var step := _results_step(entries.size())
@@ -2192,8 +2200,8 @@ func _show_results(rows: Array, tag: String, title: String, retry_label: String,
 		var top := _results_top(index, step)
 		var place := int(entry.get("place", 0))
 		if place > 0:
-			_results_slide_in(_results_numeral(place, top, height), 0.25 + 0.04 * index)
-		_results_slide_in(_results_row(entry, top, height).plate, 0.25 + 0.04 * index)
+			_results_slide_in(_results_numeral(place, top, height), 0.25 + RESULTS_STAGGER * index)
+		_results_slide_in(_results_row(entry, top, height).plate, 0.25 + RESULTS_STAGGER * index)
 		if entry.get("local", false) and not trial:
 			locals.append(entry)
 			celebrate = celebrate or place == 1
@@ -2356,7 +2364,8 @@ func _results_row(entry: Dictionary, top: float, height: float) -> Dictionary:
 	var player := int(entry.get("player", -1))
 	var chip := Color.TRANSPARENT
 	var chip_text := ""
-	if player >= 0 and player < PLAYER_TINTS.size():
+	if _results_split and player >= 0 and player < PLAYER_TINTS.size():
+		# Only split screen needs to say which row is whose.
 		chip = PLAYER_TINTS[player]
 		chip_text = "P%d" % (player + 1)
 	elif entry.get("tint") is Color:
@@ -2555,7 +2564,7 @@ func _glass_button(parent: Control, value: String, bounds: Rect2, action: Callab
 
 func _results_slide_in(node: Control, delay: float) -> void:
 	var target := node.position.x
-	node.position.x = target + 80.0
+	node.position.x = target + RESULTS_SLIDE
 	node.modulate.a = 0.0
 	var tween := node.create_tween().set_parallel()
 	tween.tween_property(node, "position:x", target, 0.3).set_delay(delay).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
