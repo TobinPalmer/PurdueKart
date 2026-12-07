@@ -22,8 +22,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import kit  # noqa: E402
-from body_parts import (Finish, axles, bucket_seat, floor_tub, megaphones, round_lamp,  # noqa: E402
-                        valance)
+from body_parts import (Finish, axles, bucket_seat, fin_frame, floor_tub, megaphones,  # noqa: E402
+                        plate, round_lamp, tail_lamp, valance)
 from kit import station as st  # noqa: E402
 
 ROOT = HERE.parent
@@ -119,7 +119,113 @@ def build_gold_rush(kart, f):
     axles(kart, f)
 
 
-BUILDERS = {"gold-rush": (build_gold_rush, "GoldRush", "#e9aa2e", "#f0d8aa")}
+def build_riptide(kart, f):
+    """Riptide: a jet-boat roadster. A paint deck overhangs a deep-toned V hull that lifts
+    into the bow, sponsons ride between the wheels, swept twin fins rise from a louvred
+    engine hatch, a jet nozzle sits between the megaphones and a hydrofoil spans the nose."""
+    floor_tub(kart, f)
+    deck = kit.Loft([
+        st(.00, .40, .50, .645, et=.42, eb=.30, belt=.25),
+        st(.25, .44, .50, .700, et=.42, eb=.30, belt=.25),
+        st(.50, .455, .49, .700, et=.44, eb=.30, belt=.25),
+        st(.80, .43, .47, .655, et=.46, eb=.30, belt=.25),
+        st(1.05, .38, .45, .605, et=.48, eb=.30, belt=.25),
+        st(1.28, .29, .43, .555, et=.52, eb=.30, belt=.25),
+        st(1.44, .18, .415, .515, et=.56, eb=.30, belt=.25),
+        st(1.53, .08, .41, .480, et=.60, eb=.30, belt=.25),
+    ])
+    kart.loft("Bow deck", deck, f.paint, rings=12, k=6, caps=("round", "dome"),
+              cap_size=(.03, .03), cap_rings=3)
+    # The hull sits just inside the deck's lip, so the two tones break on a shadow line.
+    kart.loft("Bow hull", [
+        st(.00, .385, .25, .53, et=.40, eb=1.30, belt=.86),
+        st(.50, .44, .25, .52, et=.40, eb=1.30, belt=.86),
+        st(.80, .415, .26, .50, et=.40, eb=1.30, belt=.86),
+        st(1.05, .365, .28, .48, et=.40, eb=1.30, belt=.86),
+        st(1.28, .275, .31, .46, et=.40, eb=1.30, belt=.86),
+        st(1.44, .165, .345, .445, et=.40, eb=1.30, belt=.86),
+        st(1.52, .07, .37, .435, et=.40, eb=1.30, belt=.86),
+    ], f.shade, rings=10, k=5, caps=("round", "dome"), cap_size=(.02, .02), cap_rings=2)
+    kart.pair(kart.stripe, "Deck stripe", deck, .06, 1.40,
+              lambda s: (.20 - .12 * s / 1.4, .245 - .13 * s / 1.4), f.accent, rings=12, columns=2,
+              lift=.003)
+    round_lamp(kart, "Searchlight", (0.0, .60, 1.22), (0.0, .06, 1.0), .05, f, housing=f.chrome,
+               depth=.12)
+    for side, lens in ((-1.0, f.tail), (1.0, f.lamp)):
+        round_lamp(kart, "Running light", (side * .382, .545, 1.10), (side, .15, .45), .03, f,
+                   lens=lens, segments=12)
+
+    gunwale = kit.Loft([
+        st(-.74, .115, .40, .585, x=.47, et=.40, eb=.40, belt=.45),
+        st(-.45, .13, .40, .600, x=.47, et=.40, eb=.40, belt=.45),
+        st(-.10, .13, .41, .615, x=.45, et=.40, eb=.40, belt=.45),
+        st(.12, .12, .43, .630, x=.41, et=.40, eb=.40, belt=.45),
+    ])
+    kart.pair(kart.loft, "Gunwale", gunwale, f.paint, rings=6, k=4, caps=("round", "round"),
+              cap_size=(.03, .03), cap_rings=2)
+    kart.pair(kart.stripe, "Coaming", gunwale, -.70, .08, lambda s: (-.075, .015), f.shade,
+              rings=8, columns=2, lift=.004)
+
+    centre = (.60, .335, 0.0)
+    for part in (
+        kart.lathe("Pontoon", [(0.0, -.47), (.050, -.455), (.085, -.42), (.105, -.36),
+                               (.112, -.28), (.112, .20), (.104, .30)], f.shade, centre, "z", 16),
+        kart.lathe("Pontoon nose", [(.104, .30), (.080, .375), (.042, .425), (0.0, .445)],
+                   f.accent, centre, "z", 16),
+        kart.lathe("Pontoon band", [(.111, -.20), (.1155, -.195), (.1155, -.15), (.111, -.145)],
+                   f.accent, centre, "z", 16),
+    ):
+        kart.mirror(part)
+
+    bucket_seat(kart, f)
+
+    hatch = kit.Loft([
+        st(-1.19, .40, .52, .600, et=.38, eb=.30, belt=.30),
+        st(-1.05, .46, .51, .625, et=.38, eb=.30, belt=.30),
+        st(-.90, .50, .49, .650, et=.38, eb=.30, belt=.30),
+        st(-.72, .50, .47, .665, et=.38, eb=.30, belt=.30),
+    ])
+    kart.loft("Engine hatch", hatch, f.paint, rings=6, k=6, caps=("round", "round"),
+              cap_size=(.03, .03), cap_rings=3)
+    for lo in (-.15, -.035, .08):
+        kart.stripe("Hatch louvre", hatch, -1.10, -.84, lambda s, lo=lo: (lo, lo + .07), f.dark,
+                    rings=4, columns=1, lift=.003)
+    kart.pair(kart.loft, "Tail fin", kit.Loft([
+        st(0.0, .024, .72, 1.14, et=.9, eb=.9),
+        st(.19, .020, .90, 1.20, et=.9, eb=.9),
+        st(.37, .014, 1.07, 1.25, et=.9, eb=.9),
+    ], fin_frame((.42, .56, 0.0), .14)), f.accent, rings=4, k=3, caps=("none", "round"),
+        cap_size=(None, .014), cap_rings=2)
+    for side in (-1.0, 1.0):
+        tail_lamp(kart, f, "Tail lamp", (side * .30, .562, -1.228), (.12, .028, .02))
+    # The jet: a hull-toned fairing between the megaphones ends in a chrome nozzle.
+    kart.loft("Jet fairing", [
+        st(-.96, .060, .25, .40, et=.6, eb=.5),
+        st(-1.10, .082, .25, .44, et=.6, eb=.5),
+        st(-1.20, .084, .26, .45, et=.6, eb=.5),
+    ], f.shade, rings=3, k=4, caps=("round", "dome"), cap_size=(.02, .05), cap_rings=2)
+    kart.lathe("Jet nozzle", [(.072, 1.195), (.080, 1.215), (.082, 1.250), (.076, 1.268),
+                              (.060, 1.270), (.055, 1.255)], f.chrome, (0.0, .355, 0.0), "-z", 16)
+    kart.lathe("Jet bore", [(.055, 1.255), (.050, 1.215), (0.0, 1.215)], f.dark,
+               (0.0, .355, 0.0), "-z", 16)
+    megaphones(kart, f, flare=.104)
+
+    across = kit.Frame("x")
+    kart.loft("Bow foil", kit.Loft([
+        st(-.60, .050, .262, .292, x=-1.410, et=.5, eb=.5),
+        st(-.36, .066, .242, .272, x=-1.395, et=.5, eb=.5),
+        st(0.0, .072, .232, .262, x=-1.385, et=.5, eb=.5),
+        st(.36, .066, .242, .272, x=-1.395, et=.5, eb=.5),
+        st(.60, .050, .262, .292, x=-1.410, et=.5, eb=.5),
+    ], across), f.paint, rings=8, k=3, caps=("round", "round"), cap_size=(.012, .012), cap_rings=2)
+    kart.mirror(plate(kart, "Foil endplate", (.60, .29, 1.40), (.018, .11, .17), f.accent, radius=.007))
+    axles(kart, f)
+
+
+BUILDERS = {
+    "gold-rush": (build_gold_rush, "GoldRush", "#e9aa2e", "#f0d8aa"),
+    "riptide": (build_riptide, "Riptide", "#26bfc8", "#e0f4f1"),
+}
 
 
 # Legacy bodies -------------------------------------------------------------------------
