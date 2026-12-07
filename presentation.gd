@@ -504,6 +504,10 @@ const CHASE_BASE_LINE := 0.76
 const CHASE_BASE_SETBACK := 0.8
 const TUNNEL_DISTANCE := 2.35
 const TUNNEL_HEIGHT := 2.95
+# The short tunnel rig needs a wide lens, in split panes too, to keep the whole kart in view.
+const TUNNEL_FOV := 74.0
+# Up close the rear bumper sits well behind the tyres, so the tunnel frames a higher base line.
+const TUNNEL_BASE_LINE := 0.6
 const FINISH_ORBIT_TIME := 1.6
 
 
@@ -553,20 +557,21 @@ func follow(camera: Camera3D, kart_position: Vector3, heading: float, speed: flo
 	_camera_query.collision_mask = collision_mask
 	var hit := camera.get_world_3d().direct_space_state.cast_motion(_camera_query)
 	camera.global_position = pivot + _camera_query.motion * hit[0] if not hit.is_empty() else candidate
-	var lens := CHASE_FOV + CHASE_PACE_FOV * pace * (1.0 - settle) + tunnel_weight * 9.0
-	var fov := _chase_lens(lens + kick, split)
+	var lens := lerpf(CHASE_FOV + CHASE_PACE_FOV * pace * (1.0 - settle), TUNNEL_FOV + CHASE_PACE_FOV * pace,
+		tunnel_weight)
+	var narrow := lerpf(CHASE_SPLIT_LENS, 1.0, tunnel_weight) if split else 1.0
+	var fov := _chase_lens(lens + kick, narrow)
 	camera.fov = fov
 	# Pitch so the rear tyres land on the base line whatever the lens and height. Only
 	# half the boost kick is framed out, so the kart still drops back into the view.
-	var framed := tan(deg_to_rad(_chase_lens(lens + kick * 0.5, split)) * 0.5)
+	var framed := tan(deg_to_rad(_chase_lens(lens + kick * 0.5, narrow)) * 0.5)
 	var to_kart := kart_position - camera.global_position
 	var flat := Vector3(to_kart.x, 0.0, to_kart.z)
 	flat = flat.normalized() if flat.length_squared() > 0.01 else look
 	var base := kart_position - flat * CHASE_BASE_SETBACK - camera.global_position
-	var pitch := atan2(-base.y, Vector2(base.x, base.z).length()) - atan(CHASE_BASE_LINE * framed)
+	var pitch := atan2(-base.y, Vector2(base.x, base.z).length()) \
+		- atan(lerpf(CHASE_BASE_LINE, TUNNEL_BASE_LINE, tunnel_weight) * framed)
 	var aim := flat * cos(pitch) + Vector3.DOWN * sin(pitch)
-	var tunnel_aim := kart_position + (Vector3.UP * 0.70 + look * 1.65) * CourseRoute.WORLD_SCALE - camera.global_position
-	aim = aim.slerp(tunnel_aim.normalized(), tunnel_weight) if tunnel_aim.length_squared() > 0.01 else aim
 	# Roll a little into sustained turns, more while drifting.
 	var bank_target := clampf(-angle_difference(yaw, target_yaw) * (0.25 if drifting else 0.1), -0.05, 0.05)
 	var bank := lerpf(rig.get(&"bank", 0.0), bank_target, _approach(10.0, step))
@@ -581,5 +586,6 @@ func _approach(rate: float, step: float) -> float:
 	return 1.0 - exp(-rate * step)
 
 
-func _chase_lens(fov: float, split: bool) -> float:
-	return rad_to_deg(2.0 * atan(tan(deg_to_rad(fov) * 0.5) * CHASE_SPLIT_LENS)) if split else fov
+# Narrow (or keep, at 1.0) a vertical lens by scaling its half-angle tangent.
+func _chase_lens(fov: float, narrow: float) -> float:
+	return rad_to_deg(2.0 * atan(tan(deg_to_rad(fov) * 0.5) * narrow))
