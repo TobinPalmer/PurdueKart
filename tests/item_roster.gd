@@ -300,15 +300,19 @@ func _timed_items() -> void:
 	var guest := _karts[1]
 	var part := guest._wheel_rig.find_children("*", "MeshInstance3D", true, false)[0] as MeshInstance3D
 	var original := part.material_override
+	var original_overlay := part.material_overlay
 	_expect(kart.store_item("Safety Flag") and _press(0), "Activate a Star to test remote visuals")
 	guest.apply_item_timers_snapshot(kart.item_timers_snapshot())
 	guest.animate_remote(TICK)
-	_expect(part.material_override == Kart._star_material and guest._star_original_materials.size() > guest._tires.size(),
-		"Star paints the wheels and the rest of the model from the authoritative timer")
+	var sparkles := guest._shell.get_node_or_null(^"StarSparkles") as CPUParticles3D
+	_expect(part.material_overlay == Kart._star_material and part.material_override == original
+		and guest._star_original_materials.size() > guest._tires.size() and sparkles != null and sparkles.emitting,
+		"Star sheens the wheels and the rest of the model over their own livery from the authoritative timer")
 	guest.apply_item_timers_snapshot(Vector4.ZERO)
 	guest.animate_remote(TICK)
-	_expect(part.material_override == original and guest._star_original_materials.is_empty(),
-		"Star expiry restores the model's own materials")
+	_expect(part.material_overlay == original_overlay and part.material_override == original
+		and guest._star_original_materials.is_empty() and sparkles != null and not sparkles.emitting,
+		"Star expiry clears the sheen and leaves the model's own materials")
 
 
 func _charge_and_reserve() -> void:

@@ -155,29 +155,39 @@ const BOOST_SQUAT := 0.06
 const EXHAUST_TIP := Vector3(0.23, 0.402, -1.235)
 ## Visual-only item hit reactions, played from the replicated impact cue. A launching hit
 ## throws the kart up for its air time (s) and peak rise (m) while it turns whole forward
-## flips and barrel rolls, then it squashes on landing.
+## flips and barrel rolls, then it squashes on landing. The big blasts throw it highest.
 const HIT_LAUNCHES := {
-	ItemRules.KIND.STRAIGHT: Vector4(0.74, 0.72, 0.0, 1.0),
 	ItemRules.KIND.RICOCHET: Vector4(0.8, 0.85, 1.0, 0.0),
 	ItemRules.KIND.FORWARD_SEEKER: Vector4(0.8, 0.85, 1.0, 0.0),
-	ItemRules.KIND.LEADER_SEEKER: Vector4(1.0, 1.2, 1.0, 0.0),
-	ItemRules.KIND.TIMED_BLAST: Vector4(0.95, 1.1, 1.0, 0.0),
+	ItemRules.KIND.LEADER_SEEKER: Vector4(1.4, 2.6, 1.0, 0.0),
+	ItemRules.KIND.TIMED_BLAST: Vector4(1.2, 2.0, 1.0, 0.0),
 	ItemRules.KIND.RADIUS_SWEEP: Vector4(0.82, 0.85, 0.0, 1.0),
 	ItemRules.KIND.RETURN_DISC: Vector4(0.78, 0.8, 0.0, 1.0),
 }
 const HIT_LAND_TIME := 0.26
 const HIT_LAND_SQUASH := 0.16
-## A banana spins the kart through its turns, most of them in the first half, over a small hop.
-const BANANA_SPIN_TIME := 0.9
-const BANANA_SPIN_TURNS := 2.0
-const BANANA_HOP := 0.15
-const BANANA_HOP_TIME := 0.32
-## Stars circle the driver's head for DIZZY_TIME from a landing, or from partway through a spin.
-const BANANA_DIZZY_AT := 0.45
+## A spin-out hit turns the kart flat through whole turns, most of them early, over a small hop:
+## spin time (s), turns, hop (m) and hop time (s). A banana spins longest and hops highest, a
+## fireball spins the kart out a little quicker, and a lightning strike turns it once as it shrinks.
+const HIT_SPINS := {
+	ItemRules.KIND.TRAP: Vector4(0.9, 2.0, 0.30, 0.40),
+	ItemRules.KIND.STRAIGHT: Vector4(0.8, 2.0, 0.20, 0.33),
+	ItemRules.Field.LIGHTNING_HIT: Vector4(0.6, 1.0, 0.20, 0.33),
+}
+## Stars circle the driver's head for DIZZY_TIME from a landing, or from halfway through a spin.
+const SPIN_DIZZY_AT := 0.5
 const DIZZY_TIME := 0.85
+## The ring of stars circles this far over the top of the driver's head, so the lowest star points clear it as
+## they bob.
+const DIZZY_HEAD_CLEARANCE := 0.13
 
 static var _unit_sphere: SphereMesh
 static var _star_material: ShaderMaterial
+# Tori by inner and outer radius, and the steering-wheel parts every kart shares.
+static var _ring_meshes: Dictionary[Vector2, TorusMesh] = {}
+static var _wheel_grip_mesh: ArrayMesh
+static var _wheel_trim_mesh: ArrayMesh
+static var _wheel_grip_material: StandardMaterial3D
 
 var _held_item: Node3D
 var _star_original_materials: Dictionary[MeshInstance3D, Material] = {}
@@ -341,14 +351,18 @@ var _flame_boost := 0.0
 var _release_tier := 0
 var _release_window := 0.0
 var _boost_punch := 0.0
+## The item kind whose hit reaction is playing (a lightning strike is -3), or -1 for none.
 var _hit_kind := -1
 var _hit_age := 0.0
 var _hit_shell := 0
 var _hit_side := 1.0
 var _hit_launch := Vector4.ZERO
+var _hit_spin := Vector4.ZERO
 var _hit_touchdown := false
 var _dizzy: DizzyStars
 var _dizzy_time := 0.0
+## How far the ring of stars sits over the helmet joint, set from the mounted head's height.
+var _dizzy_lift := 0.38
 var _tires: Array[Node3D] = []
 var _wheel_probe := PhysicsRayQueryParameters3D.new()
 var _steering: Array[Node3D] = []
@@ -763,17 +777,19 @@ func play_finish_reaction(place: int, field: int) -> void:
 
 
 ## Plays the visual reaction to an item hit. Every peer calls this from the impact cue.
-## Shells, blasts and fire launch the kart into a tumble away from [param point]; a
-## banana spins it out over a small hop. Physics, stun timing and snapshots are unchanged.
+## Shells and blasts launch the kart into a tumble away from [param point]; a banana,
+## fireball or lightning strike spins it out over a small hop. Physics, stun timing and
+## snapshots are unchanged.
 func play_hit_reaction(kind: int, point := Vector3.INF) -> void:
 	var launch := ItemRules.causes_launch(kind)
-	if finished or not is_instance_valid(_shell) or not (launch or kind == ItemRules.KIND.TRAP):
+	if finished or not is_instance_valid(_shell) or not (launch or HIT_SPINS.has(kind)):
 		return
 	var local := to_local(point) if point.is_finite() and is_inside_tree() else Vector3.ZERO
 	# Roll away from a clear side hit. Flips always go nose first: a LAN client sees karts a
 	# little behind along the road, so only the sideways offset agrees between peers.
 	_hit_side = signf(local.x) if absf(local.x) > 0.3 else (1.0 if _grid % 2 == 0 else -1.0)
 	_hit_launch = HIT_LAUNCHES.get(kind, Vector4(0.8, 0.85, 1.0, 0.0)) if launch else Vector4.ZERO
+	_hit_spin = Vector4.ZERO if launch else HIT_SPINS[kind]
 	_hit_kind = kind
 	_hit_age = 0.0
 	_hit_shell = _shell.get_instance_id()
@@ -882,16 +898,20 @@ func _update_held_item() -> void:
 	if not is_instance_valid(_carry_socket):
 		return
 	if not is_instance_valid(_held_item) or _held_item.get_parent() != _carry_socket:
-		if item_name.is_empty() or finished:
+		if (item_name.is_empty() and plant_time <= 0.0) or finished:
 			return
 		_held_item = HeldItem.new()
 		_carry_socket.add_child(_held_item)
 	if not item_name.is_empty() and not finished:
 		# Let the socket follow the arm while the prop stays upright with the driver.
 		_held_item.global_basis = _driver.global_basis.orthonormalized().scaled_local(scale)
-	# The prop waits for the HUD reel to land on a new item, as the slot does.
-	_held_item.carry(item_name, item_charges, reserve_item_name, item_use_time, finished or item_autopilot > 0.0,
-		_shell, self if trail_item_count() > 0 else null)
+	# The prop waits for the HUD reel to land on a new item, as the slot does. A steal's ghost sets off for the
+	# robbed rival, and the kart turns see-through for the guard, leaving its skid marks and the prize solid.
+	if _held_item.carry(item_name, item_charges, reserve_item_name, item_use_time, finished or item_autopilot > 0.0,
+			_shell, self if trail_item_count() > 0 else null):
+		_held_item.haunt([_shell, _wheel_rig, _air_visual], [_skids, _carry_socket])
+	# A Track Hound's plant rides the front bumper while plant_time runs.
+	_held_item.plant(0.0 if finished else plant_time)
 
 
 static func resolve_contacts(karts: Array, impact_callback: Callable = Callable(),
@@ -1858,12 +1878,42 @@ func _oval(parent: Node3D, center: Vector3, radii: Vector3, material: Material) 
 
 
 func _ring(parent: Node3D, center: Vector3, inner: float, outer: float, material: Material) -> MeshInstance3D:
-	var mesh := TorusMesh.new()
-	mesh.inner_radius = inner
-	mesh.outer_radius = outer
-	mesh.rings = 32
-	mesh.ring_segments = 10
-	return _mesh(parent, mesh, center, material)
+	return _mesh(parent, _torus(inner, outer), center, material)
+
+
+## A shared torus, smooth enough for close-ups.
+static func _torus(inner: float, outer: float) -> TorusMesh:
+	var key := Vector2(inner, outer)
+	if not _ring_meshes.has(key):
+		var mesh := TorusMesh.new()
+		mesh.inner_radius = inner
+		mesh.outer_radius = outer
+		mesh.rings = 48
+		mesh.ring_segments = 16
+		_ring_meshes[key] = mesh
+	return _ring_meshes[key]
+
+
+## A cylinder along y, with or without end caps.
+static func _cylinder(radius: float, height: float, sides: int, capped: bool) -> CylinderMesh:
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = radius
+	mesh.bottom_radius = radius
+	mesh.height = height
+	mesh.radial_segments = sides
+	mesh.rings = 0
+	mesh.cap_top = capped
+	mesh.cap_bottom = capped
+	return mesh
+
+
+## Bakes [mesh, transform] pairs into one surface. Transforms must only rotate and move.
+static func _merge_meshes(parts: Array) -> ArrayMesh:
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for part: Array in parts:
+		surface.append_from(part[0], 0, part[1])
+	return surface.commit()
 
 
 func _round_tube(parent: Node3D, from: Vector3, to: Vector3, radius: float, material: Material) -> MeshInstance3D:
@@ -1932,7 +1982,8 @@ func _build_body(color: Color) -> void:
 	var pearl := _lacquer(color.lightened(0.52), 0.24, 0.26, 0.8)
 	var shadow := _lacquer(color.darkened(0.47), 0.22, 0.33, 0.8)
 	var graphite := _lacquer(Color("#232838"), 0.18, 0.45, 0.3)
-	var metal := _material(Color("#cbd7e5"), 0.65, 0.27)
+	# The bodies' steel-grey Chrome, which ambient light alone keeps light on tiers without reflections.
+	var metal := _material(Color("#c9cdd5"), 0.8, 0.25)
 	var cream := _material(Color("#fff3da"), 0.12, 0.35)
 	var visor := _material(Color("#162842"), 0.33, 0.19)
 	visor.clearcoat_enabled = true
@@ -1948,7 +1999,7 @@ func _build_body(color: Color) -> void:
 		_build_wheel(side, -0.81, metal, graphite, pearl)
 		_build_wheel(side, 0.82, metal, graphite, pearl)
 
-	_build_driver(paint, pearl, cream, visor, graphite, lamp)
+	_build_driver(paint, pearl, cream, visor, graphite, lamp, metal)
 	var wake := SlipstreamWake.new()
 	_shell.add_child(wake)
 	_draft_streaks.append(wake)
@@ -2050,18 +2101,42 @@ func _build_exhaust(side: float, _metal: Material, _graphite: Material, flame: M
 	jet.hide()
 	_boost_flames.append(jet)
 
-func _build_driver(paint: Material, accent: Material, cream: Material, visor: Material, suit: Material, lamp: Material) -> void:
+func _build_driver(paint: Material, accent: Material, cream: Material, visor: Material, suit: Material, lamp: Material, chrome: Material) -> void:
 	_driver_materials.assign([paint, accent, cream, visor, suit, lamp])
 	_steering_wheel = Node3D.new()
 	_steering_wheel.position = Vector3(0.0, 0.738, 0.271)
 	_steering_wheel.rotation.x = PI * 0.31
 	_shell.add_child(_steering_wheel)
-	var wheel := _ring(_steering_wheel, Vector3.ZERO, 0.124, 0.158, suit)
-	var face := _oval(wheel, Vector3.ZERO, Vector3(0.061, 0.027, 0.061), accent)
-	face.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	for side in [-1.0, 1.0]:
-		_round_tube(wheel, Vector3.ZERO, Vector3(side * 0.139, 0.0, 0.0), 0.020, suit)
+	_build_steering_wheel(paint, chrome)
 	_mount_driver()
+
+
+## A dark grip rim with a cross spoke, a paint hub disc and two paint wraps, and a chrome boss.
+## The wheel lies in its local xz plane; the driver faces -y and -z is the top of the rim.
+func _build_steering_wheel(paint: Material, chrome: Material) -> void:
+	const RIM_INNER := 0.124
+	const RIM_OUTER := 0.158
+	# Wraps sit either side of the top of the rim, clear of the hands.
+	const WRAP_ANGLE := 0.70
+	if _wheel_grip_mesh == null:
+		_wheel_grip_material = _material(Color("#3a3f4f"), 0.0, 0.55)
+		_wheel_grip_mesh = _merge_meshes([
+			[_torus(RIM_INNER, RIM_OUTER), Transform3D.IDENTITY],
+			[_cylinder(0.014, RIM_INNER + RIM_OUTER, 12, false), Transform3D(Basis(Vector3.BACK, PI * 0.5), Vector3.ZERO)],
+		])
+		var wrap := _cylinder(0.0205, 0.032, 16, true)
+		var trim: Array = [[_cylinder(0.045, 0.022, 24, true), Transform3D.IDENTITY]]
+		for side in [-1.0, 1.0]:
+			var angle: float = side * WRAP_ANGLE
+			var around := Vector3(sin(angle), 0.0, -cos(angle)) * (RIM_INNER + RIM_OUTER) * 0.5
+			var along := Vector3(cos(angle), 0.0, sin(angle))
+			trim.append([wrap, Transform3D(Basis(Quaternion(Vector3.UP, along)), around)])
+		_wheel_trim_mesh = _merge_meshes(trim)
+	_mesh(_steering_wheel, _wheel_grip_mesh, Vector3.ZERO, _wheel_grip_material)
+	var trim_part := _mesh(_steering_wheel, _wheel_trim_mesh, Vector3.ZERO, paint)
+	trim_part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var boss := _oval(_steering_wheel, Vector3.ZERO, Vector3(0.022, 0.016, 0.022), chrome)
+	boss.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 func get_driver_model() -> int:
@@ -2149,6 +2224,27 @@ func _store_rig_rest() -> void:
 	_head_turn = 0.0
 	_wheel_arm_pose = Vector3.ZERO
 	_carry_arm_pose = Vector3.ZERO
+	_dizzy_lift = _head_height() + DIZZY_HEAD_CLEARANCE
+
+
+# How far the mounted head's meshes reach above the helmet joint, in shell space.
+func _head_height() -> float:
+	var joint := _shell_space(_helmet).origin.y
+	var top := -INF
+	for child in _helmet.find_children("*", "MeshInstance3D", true, false):
+		var part := child as MeshInstance3D
+		var place := _shell_space(part)
+		var bounds := part.get_aabb()
+		for corner in 8:
+			top = maxf(top, (place * bounds.get_endpoint(corner)).y)
+	return top - joint if top > -INF else 0.25
+
+
+## The carry arm lifts only once the prop is in the hand. A new item rolls through the HUD reel first, and the
+## prop catches up with the inventory after the step, so the shown prop gates the pose rather than item_name.
+func _prop_in_hand() -> bool:
+	return (not item_name.is_empty() and not finished and not item_trailed and is_instance_valid(_held_item)
+		and _held_item.get_parent() == _carry_socket and _held_item.visible)
 
 
 func _animate_driver_arms(held: bool, steer: float, dt: float) -> void:
@@ -2162,25 +2258,30 @@ func _animate_driver_arms(held: bool, steer: float, dt: float) -> void:
 		var reach := _finish_reach()
 		match _finish_act:
 			FinishAct.CHEER:
-				# Both fists pump overhead, out of step.
-				var pump := 0.32 * sin(age * TAU * 2.2)
-				wheel_pose = wheel_pose.lerp(Vector3(-1.62 + pump, -0.38, 0.0), reach)
-				pose = pose.lerp(Vector3(-1.62 - pump, 0.38, 0.0), reach)
+				# Both fists pump up and out in a V, out of step, swung wide of the helmet.
+				var pump := 0.16 * sin(age * TAU * 2.2)
+				wheel_pose = wheel_pose.lerp(Vector3(-0.84 - pump, -1.0, 0.0), reach)
+				pose = pose.lerp(Vector3(-0.84 + pump, 1.0, 0.0), reach)
 			FinishAct.SLUMP:
 				# Hands drop off the wheel into the lap.
 				wheel_pose = wheel_pose.lerp(Vector3(0.2, 0.0, 0.0), reach)
 				pose = pose.lerp(Vector3(0.42, -0.1, 0.12), reach)
 			_:
-				pose = pose.lerp(Vector3(-1.3, 0.84, 0.36 + 0.28 * sin(age * TAU * 2.6)), reach)
+				# The raised hand waves out beside the helmet rather than over it.
+				var sway := sin(age * TAU * 2.6)
+				pose = pose.lerp(Vector3(-1.0, 1.05 + 0.15 * sway, 0.15 + 0.15 * sway), reach)
 	_wheel_arm_pose = _wheel_arm_pose.lerp(wheel_pose, response)
 	_carry_arm_pose = _carry_arm_pose.lerp(pose, response)
-	# A hit throws both arms up: flailing through a tumble, held high through a spin.
+	# A hit throws both arms up and out, wide of the helmet: flailing through a tumble, held high through a spin.
+	# The higher arm of each beat also swings further out.
 	var flail := _hit_flail()
 	var tumble := _hit_launch != Vector4.ZERO
-	var wave := sin(_hit_age * TAU * (8.0 if tumble else 6.0)) * (0.45 if tumble else 0.2)
-	var raise := -1.25 if tumble else -1.5
-	_wheel_arm.basis = _wheel_arm_rest * Basis.from_euler(_wheel_arm_pose.lerp(Vector3(raise + wave, -0.4, 0.0), flail))
-	_carry_arm.basis = _carry_arm_rest * Basis.from_euler(_carry_arm_pose.lerp(Vector3(raise - wave, 0.4, 0.0), flail))
+	var beat := sin(_hit_age * TAU * (8.0 if tumble else 6.0))
+	var wave := beat * (0.2 if tumble else 0.1)
+	var out := beat * (0.15 if tumble else 0.0)
+	var raise := -0.8 if tumble else -0.9
+	_wheel_arm.basis = _wheel_arm_rest * Basis.from_euler(_wheel_arm_pose.lerp(Vector3(raise + wave, out - 1.05, 0.0), flail))
+	_carry_arm.basis = _carry_arm_rest * Basis.from_euler(_carry_arm_pose.lerp(Vector3(raise - wave, out + 1.05, 0.0), flail))
 
 
 func _build_helmet(paint: Material, accent: Material, cream: Material, visor: Material, suit: Material, lamp: Material) -> void:
@@ -2372,24 +2473,39 @@ func _exit_tree() -> void:
 
 
 func _set_star_visual(active: bool) -> void:
+	const ShellShader := preload("res://racing/star_shell.gdshader")
+	const StarSparkles := preload("res://racing/star_sparkles.gd")
 	var already_active := not _star_original_materials.is_empty()
 	if active == already_active:
 		return
+	var sparkles: CPUParticles3D = _shell.get_node_or_null(^"StarSparkles") if is_instance_valid(_shell) else null
 	if not active:
 		for part in _star_original_materials:
-			part.material_override = _star_original_materials[part]
+			if is_instance_valid(part):
+				part.material_overlay = _star_original_materials[part]
 		_star_original_materials.clear()
+		if sparkles != null:
+			sparkles.emitting = false
 		return
 	if _star_material == null:
+		# A fast rainbow sheen laid over the kart's own materials, so the livery still reads, with a faint glow
+		# shell round it.
 		_star_material = ShaderMaterial.new()
 		_star_material.shader = StarShader
+		var shell := ShaderMaterial.new()
+		shell.shader = ShellShader
+		_star_material.next_pass = shell
 	for rig in [_shell, _wheel_rig, _air_visual]:
 		for child in rig.find_children("*", "MeshInstance3D", true, false):
 			var part := child as MeshInstance3D
 			if _skids.is_ancestor_of(part) or _carry_socket.is_ancestor_of(part):
 				continue
-			_star_original_materials[part] = part.material_override
-			part.material_override = _star_material
+			_star_original_materials[part] = part.material_overlay
+			part.material_overlay = _star_material
+	if sparkles == null:
+		sparkles = StarSparkles.new(_shell, _star_original_materials.keys())
+		_shell.add_child(sparkles)
+	sparkles.emitting = true
 
 
 func _sync_bullet_visual(dt: float) -> bool:
@@ -2457,14 +2573,14 @@ func _drift_turn(dt: float, grounded: bool, spinning: bool) -> Basis:
 # Ages the hit reaction. It owns the shell until it ends and any spin it claimed settles.
 func _advance_hit_reaction(dt: float, spinning: bool) -> bool:
 	_hit_touchdown = false
-	if _hit_kind < 0:
+	if _hit_kind == -1:
 		return false
 	if not is_instance_valid(_shell) or _shell.get_instance_id() != _hit_shell:
 		_clear_hit_reaction()
 		return false
 	var before := _hit_age
 	_hit_age += dt
-	var dizzy_at := _hit_launch.x if _hit_launch != Vector4.ZERO else BANANA_DIZZY_AT
+	var dizzy_at := _hit_launch.x if _hit_launch != Vector4.ZERO else _hit_spin.x * SPIN_DIZZY_AT
 	if before < dizzy_at and _hit_age >= dizzy_at:
 		_dizzy_time = DIZZY_TIME
 		_hit_touchdown = _hit_launch != Vector4.ZERO
@@ -2475,7 +2591,7 @@ func _advance_hit_reaction(dt: float, spinning: bool) -> bool:
 
 
 func _hit_length() -> float:
-	return _hit_launch.x + HIT_LAND_TIME if _hit_launch != Vector4.ZERO else BANANA_SPIN_TIME
+	return _hit_launch.x + HIT_LAND_TIME if _hit_launch != Vector4.ZERO else _hit_spin.x
 
 
 # The hit reaction's motion pose: pitch, yaw, roll, lift, driver pitch and driver roll.
@@ -2483,10 +2599,11 @@ func _hit_pose() -> Array:
 	if _hit_age >= _hit_length():
 		return KartMotion.NEUTRAL
 	if _hit_launch == Vector4.ZERO:
-		var u := _hit_age / BANANA_SPIN_TIME
+		var u := _hit_age / _hit_spin.x
 		var lean := sin(PI * u)
-		var hop := sin(PI * minf(_hit_age / BANANA_HOP_TIME, 1.0)) * BANANA_HOP / scale.y
-		return [0.05 * lean, _hit_side * TAU * BANANA_SPIN_TURNS * sin(u * PI * 0.5), -_hit_side * 0.12 * lean,
+		# The hop clears the same height on a kart that a strike has shrunk.
+		var hop := sin(PI * minf(_hit_age / _hit_spin.w, 1.0)) * _hit_spin.z / (scale.y * _lightning_scale)
+		return [0.05 * lean, _hit_side * TAU * _hit_spin.y * sin(u * PI * 0.5), -_hit_side * 0.12 * lean,
 			hop, -0.12 * lean, _hit_side * 0.2 * lean]
 	var air := _hit_launch.x
 	if _hit_age < air:
@@ -2504,13 +2621,13 @@ func _hit_pose() -> Array:
 
 func _hit_road_load() -> float:
 	if _hit_launch == Vector4.ZERO:
-		return smoothstep(0.6, 1.0, _hit_age / BANANA_SPIN_TIME)
+		return smoothstep(0.6, 1.0, _hit_age / _hit_spin.x)
 	return smoothstep(0.5, 1.0, (_hit_age - _hit_launch.x) / HIT_LAND_TIME)
 
 
 # The landing squash: down hard as the kart lands, then a small stretch on the rebound.
 func _hit_squash() -> float:
-	if _hit_kind < 0 or _hit_launch == Vector4.ZERO or _hit_age < _hit_launch.x:
+	if _hit_kind == -1 or _hit_launch == Vector4.ZERO or _hit_age < _hit_launch.x:
 		return 0.0
 	var v := (_hit_age - _hit_launch.x) / HIT_LAND_TIME
 	if v >= 1.0:
@@ -2520,9 +2637,9 @@ func _hit_squash() -> float:
 
 # How far a hit throws the driver's arms up, easing in and back out.
 func _hit_flail() -> float:
-	if _hit_kind < 0:
+	if _hit_kind == -1:
 		return 0.0
-	var end := _hit_launch.x + HIT_LAND_TIME * 0.5 if _hit_launch != Vector4.ZERO else BANANA_SPIN_TIME * 0.85
+	var end := _hit_launch.x + HIT_LAND_TIME * 0.5 if _hit_launch != Vector4.ZERO else _hit_spin.x * 0.85
 	return smoothstep(0.0, 0.08, _hit_age) * (1.0 - smoothstep(end - 0.22, end, _hit_age))
 
 
@@ -2544,7 +2661,7 @@ func _animate_dizzy(dt: float) -> void:
 	if not ready:
 		_dizzy = DizzyStars.new()
 		_shell.add_child(_dizzy)
-	_dizzy.drive(dt, _shell_space(_helmet).origin + Vector3.UP * 0.38, amount)
+	_dizzy.drive(dt, _shell_space(_helmet).origin + Vector3.UP * _dizzy_lift, amount)
 
 
 # The transform of a node under the shell, relative to the shell.
@@ -2663,7 +2780,7 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 	var finish_head := _finish_head()
 	_helmet.transform = Transform3D(_helmet_rest.basis * Basis.from_euler(Vector3(finish_head.x,
 		_head_turn + head_shake + finish_head.y, head_roll + finish_head.z)), _helmet_rest.origin + Vector3.UP * head_bob)
-	_animate_driver_arms(not item_name.is_empty() and not finished and not item_trailed, steer, dt)
+	_animate_driver_arms(_prop_in_hand(), steer, dt)
 	_animate_dizzy(dt)
 	_steering_wheel.rotation.y = lerpf(_steering_wheel.rotation.y, steer * -0.62, minf(dt * 12.0, 1.0))
 	for pivot in _steering:
@@ -2690,8 +2807,9 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 		effects.x = -signf(_contact_hit.x) * 0.05
 	if moving and grounded and wall_impact == 0.0 and _shoulder_load > 0.2 and age < 0.085:
 		effects.y = absf(_contact_hit.x) * _contact_hit.z
-	# A banana spin smokes the tyres through its fast turns.
-	var smoke := burnout or (moving and grounded and reacting and _hit_launch == Vector4.ZERO and _hit_age < 0.75)
+	# A spin-out smokes the tyres through its fast turns.
+	var smoke := burnout or (moving and grounded and reacting and _hit_launch == Vector4.ZERO
+		and _hit_age < _hit_spin.x * 0.83)
 	_skids.drive(dt, skid_ground, moving and grounded and drifting and absf(speed) > 6.0 and _drift_hop <= 0.0,
 		_drift_tier, spark_tint, effects if moving and grounded else Vector3.ZERO, smoke, boosting)
 

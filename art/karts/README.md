@@ -13,13 +13,13 @@ markers and the flames.
 
 | Chassis | GLB | Design | Triangles | Surfaces |
 | --- | --- | --- | --- | --- |
-| 0 | `gold-rush.glb` | Hot-rod roadster: striped wedge nose, bug-eye lamps on a tube bumper, sponson pods with race roundels, an exposed chrome-dressed engine and a split ducktail. | 9,674 | 9 |
-| 1 | `riptide.glb` | Jet-boat roadster: a paint deck over a deep-toned V hull, sponsons, swept twin fins over a louvred hatch with round tail lamps, a jet nozzle and a nose hydrofoil. | 9,335 | 9 |
-| 2 | `redline.glb` | Muscle car: a slab hood with rally stripes and twin scoops, a full-width chrome grille with round lamps, slab doors, a stock-car spoiler and bar tail lamps. | 8,476 | 9 |
-| 3 | `afterglow.glb` | Low wedge GT: a pearl splitter, shoulder lamp strips, sculpted sidepods, a louvred engine deck between haunches and a swan-neck wing over a light blade. | 9,284 | 9 |
-| 4 | `limewire.glb` | Rally buggy: a zigzag-striped snout behind a bull bar with four rally lamps, side tubs with rub strips, a chrome air cleaner and a roll hoop over a light bar. | 9,642 | 9 |
-| 5 | `silver-arrow.glb` | Golden-age streamliner: a strapped, louvred bonnet with a chrome hinge, an oval slatted grille between teardrop lamp pods, race roundels, side headers and a cut-off boat tail with a lamp bar. | 8,971 | 9 |
-| 6 | `boilermaker-xtra-special.glb` | Steam-locomotive roadster: a black enamel boiler with brass bands, a copper-capped stack, a smokebox headlamp over an 01 plate, a slatted cowcatcher, side tanks with XTRA SPECIAL maker plates and a coal tender. | 9,850 | 10 |
+| 0 | `gold-rush.glb` | Hot-rod roadster: striped wedge nose, bug-eye lamps on a tube bumper, sponson pods with race roundels, an exposed chrome-dressed engine and a split ducktail. | 9,766 | 9 |
+| 1 | `riptide.glb` | Jet-boat roadster: a paint deck over a deep-toned V hull, sponsons, swept twin fins over a louvred hatch with round tail lamps, a jet nozzle and a nose hydrofoil. | 9,427 | 9 |
+| 2 | `redline.glb` | Muscle car: a slab hood with rally stripes and twin scoops, a full-width chrome grille with round lamps, slab doors, a stock-car spoiler and bar tail lamps. | 8,568 | 9 |
+| 3 | `afterglow.glb` | Low wedge GT: a pearl splitter, shoulder lamp strips, sculpted sidepods, a louvred engine deck between haunches and a swan-neck wing over a light blade. | 9,376 | 9 |
+| 4 | `limewire.glb` | Rally buggy: a zigzag-striped snout behind a bull bar with four rally lamps, side tubs with rub strips, a chrome air cleaner and a roll hoop over a light bar. | 9,734 | 9 |
+| 5 | `silver-arrow.glb` | Golden-age streamliner: a strapped, louvred bonnet with a chrome hinge, an oval slatted grille between teardrop lamp pods, race roundels, side headers and a cut-off boat tail with a lamp bar. | 9,063 | 9 |
+| 6 | `boilermaker-xtra-special.glb` | Steam-locomotive roadster: a black enamel boiler with brass bands, a copper-capped stack, a smokebox headlamp over an 01 plate, a slatted cowcatcher, side tanks with XTRA SPECIAL maker plates and a coal tender. | 9,942 | 10 |
 
 Every body carries its race number on a cream plate, 0.26 × 0.12 m, between the tail lamps:
 Gold Rush 49, Riptide 12, Redline 70, Afterglow 77, Limewire 44, Silver Arrow 25 and Boilermaker
@@ -27,8 +27,15 @@ Gold Rush 49, Riptide 12, Redline 70, Afterglow 77, Limewire 44, Silver Arrow 25
 lenses at least 125 mm across or bars at least 300 × 60 mm, each in a dark bezel.
 
 Every body has a sculpted bucket seat with a low back, so the driver's shoulders read from the
-chase camera, and a gunmetal chassis tray with a ladder frame and axles that still reads when a
-kart flips over.
+chase camera. The seat shell is in the garage paint and 0.02 m pearl piping outlines it, so the
+back stands out against dark suits on any paint. The cushion and back pad are in the shadow tone.
+Under the seat, a gunmetal chassis tray with a ladder frame and axles still reads when a kart
+flips over.
+
+`racing/kart.gd` builds the steering wheel, which is not part of the GLBs. It has a graphite grip
+(#3a3f4f, roughness 0.55) with a cross spoke, two wraps in the garage paint either side of the
+top of the rim, a paint hub disc 45 mm in radius and a chrome boss. Every kart shares the wheel's
+meshes and its grip material, and the wheel takes three draw calls.
 
 The `KartPaint`, `KartAccent` and `KartShade` surfaces are repainted in `_mount_bodywork` with the
 garage paint, its pearl trim and its shadow tone; the colours in the files are previews. The paint
