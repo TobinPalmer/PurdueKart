@@ -5,6 +5,7 @@ const Field = preload("res://racing/item_field.gd")
 const Kart = preload("res://racing/kart.gd")
 const Rules = preload("res://racing/item_rules.gd")
 const Held := preload("res://racing/held_item.gd")
+const ItemModel := preload("res://racing/item_model.gd")
 const Kind = Field.Kind
 const TICK := 1.0 / 60.0
 const RaceWeights := preload("res://racing/race_item_weights.gd")
@@ -51,6 +52,7 @@ func _run() -> void:
 	_counterplay()
 	_steal_and_hop()
 	_item_art()
+	_track_hound()
 	for item in Catalog.ITEMS:
 		_expect(_used.has(item), "Roster entry exercised: " + item)
 		_expect(not Catalog.get_display_name(item).is_empty() and not Catalog.get_description(item).is_empty()
@@ -82,6 +84,45 @@ func _item_art() -> void:
 	held.show_item("")
 	_expect(not held.visible and held.get_child_count() == 0, "Using the last item removes the hand prop")
 	held.free()
+
+
+## A Track Hound's head lunges about PLANT_LUNGE forward within BITE_LUNGE of each bite and snaps its jaw shut as it
+## gets there. Everything follows the kart's plant_time, so a LAN guest's head bites with the host's.
+func _track_hound() -> void:
+	var body := Node3D.new()
+	root.add_child(body)
+	var held := Held.new()
+	body.add_child(held)
+	held.show_item("", 1, body)
+	held.plant(Held.PLANT_TIME - Held.BITE_EVERY)
+	var model := held._plant.get_child(0) as Node3D
+	var head := model.get_node_or_null(^"Hound") as MeshInstance3D
+	var jaw := model.get_node_or_null(^"Hound/HoundJaw") as Node3D
+	_expect(head != null and jaw != null, "A Track Hound's head has a hinged jaw")
+	if head == null or jaw == null:
+		body.free()
+		return
+	var rest := _hound_head(held, head, 0.5)
+	var early := _hound_head(held, head, 0.06)
+	_hound_head(held, head, Held.BITE_LUNGE - 0.06)
+	var open := jaw.rotation.x
+	var peak := _hound_head(held, head, Held.BITE_LUNGE)
+	var shut := jaw.rotation.x
+	var lunge := (peak - rest).z
+	_expect(lunge >= Held.PLANT_LUNGE - 0.04 and lunge <= Held.PLANT_LUNGE + 0.1 and (early - rest).z < lunge * 0.8,
+		"A Track Hound's head lunges about PLANT_LUNGE forward over BITE_LUNGE (%.2f m)" % lunge)
+	_expect(jaw.has_meta(&"driven") and open > ItemModel.JAW_OPEN * 0.5 and shut < ItemModel.JAW_OPEN * 0.1,
+		"A Track Hound's jaw hangs open into the lunge and is shut at full reach")
+	body.free()
+
+
+## Poses a Track Hound phase seconds into its second bite and returns the head's centre in the kart's space.
+func _hound_head(held: Held, head: MeshInstance3D, phase: float) -> Vector3:
+	var age := Held.BITE_EVERY * 2.0 + phase
+	held._plant_target = age
+	held._plant_age = age
+	held._animate_plant(0.0)
+	return held.get_parent().to_local(head.global_transform * head.mesh.get_aabb().get_center())
 
 
 func _ranked_pickups() -> void:
