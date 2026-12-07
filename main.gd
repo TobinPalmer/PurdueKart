@@ -435,6 +435,8 @@ var built_course := -1
 var pads: Node3D
 
 func load_course(index:int):
+	if not Campus.is_course_selectable(index):
+		index = 0
 	if built_course == index: return
 	campus.build(index)
 	var course_index := posmod(index, campus.titles.size())
@@ -500,8 +502,6 @@ func _trial_record_section() -> String:
 
 func _record_key() -> String:
 	var key := str(course)
-	if course >= Campus.NORTH_COURSE_START and course < Campus.FEATURED_COURSE_START:
-		key = "north_v2_" + key
 	return key if race_cc == EngineClass.DEFAULT_CC else "%s_%dcc" % [key, race_cc]
 
 
@@ -571,7 +571,8 @@ func start_battle(mode: int, human_count: int) -> void:
 func _start_event(index: int, human_count: int) -> void:
 	race_cc = lan.race_cc if networked and lan.is_client else selected_cc
 	race_pace = EngineClass.multiplier(race_cc)
-	course = index
+	# Retired course IDs from old saves or peers fall back to the first course.
+	course = index if Campus.is_course_selectable(index) else 0
 	players = clampi(human_count,1,2)
 	if players == 2 and not networked:
 		if _previous_frame_limit < 0:
@@ -1616,7 +1617,7 @@ func restart():
 	start_race(course,players)
 
 func host(index:int, grand_prix := false):
-	course = index
+	course = index if Campus.is_course_selectable(index) else 0
 	_host_grand_prix = grand_prix
 	networked = true
 	local_index = 0

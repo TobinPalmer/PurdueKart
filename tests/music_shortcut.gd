@@ -3,6 +3,10 @@ extends SceneTree
 func _initialize() -> void:
 	call_deferred("run")
 
+# The score eases its tempo toward the target, so it lands near the rate rather than on it.
+func near_rate(actual: float, expected: float) -> bool:
+	return absf(actual - expected) < 0.005
+
 func press_m() -> void:
 	var event := InputEventKey.new()
 	event.keycode = KEY_M
@@ -29,14 +33,14 @@ func run() -> void:
 	var playback := audio._music.get_playback_position()
 	audio.music_scene(&"final_lap")
 	await create_timer(0.65).timeout
-	var final_lap_ok := is_equal_approx(audio._music.pitch_scale, audio.FINAL_LAP_RATE) \
+	var final_lap_ok := near_rate(audio._music.pitch_scale, audio.FINAL_LAP_RATE) \
 		and audio._music.get_playback_position() > playback
 	audio.music_scene(&"paused")
 	await create_timer(0.15).timeout
-	var pause_ok := is_equal_approx(audio._music.pitch_scale, audio.FINAL_LAP_RATE)
+	var pause_ok := near_rate(audio._music.pitch_scale, audio.FINAL_LAP_RATE)
 	audio.music_scene(&"grid")
 	await create_timer(0.65).timeout
-	var reset_ok := is_equal_approx(audio._music.pitch_scale, 1.0)
+	var reset_ok := near_rate(audio._music.pitch_scale, 1.0)
 	if not editing_ok:
 		push_error("Typing a hostname must preserve music playback")
 	if not shortcut_ok:
