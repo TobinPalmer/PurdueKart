@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://covbyj3bibfht"
-path="res://.godot/imported/piranha_plant.glb-7298cfd375b4c9d62d538033247faea5.scn"
+uid="uid://chos7sty57hg6"
+path="res://.godot/imported/hound.glb-716b7b16b49453519837a5eda05d6ad8.scn"
 
 [deps]
 
-source_file="res://art/items/piranha_plant.glb"
-dest_files=["res://.godot/imported/piranha_plant.glb-7298cfd375b4c9d62d538033247faea5.scn"]
+source_file="res://art/items/hound.glb"
+dest_files=["res://.godot/imported/hound.glb-716b7b16b49453519837a5eda05d6ad8.scn"]
 
 [params]
 
