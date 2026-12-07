@@ -2630,7 +2630,8 @@ func show_grand_prix_spectator(screen: int, driver_name: String, advance_label: 
 ## shows them; clicks on its keys and its advance action still work.
 func _build_spectator_bar(screen: int, fields: Dictionary) -> Dictionary:
 	var bar := MenuKit.BottomBar.new()
-	bar.name = "SpectatorBar"
+	# One per view, so split screen's second bar keeps a name of its own.
+	bar.name = "SpectatorBar%d" % (screen + 1)
 	bar.back_enabled = false
 	bar.accept_enabled = false
 	bar.extra_button = JOY_BUTTON_A

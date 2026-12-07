@@ -223,7 +223,7 @@ func check_spectator_bar(screen: int, label: String, advance_key: Key, cycle: Pa
 	if bar == null or cue == null:
 		return
 	var pad: bool = game._using_pad[screen]
-	check(bar.name == "SpectatorBar" and bar.extra_label == label and bar.extra_key == advance_key
+	check(bar.name == "SpectatorBar%d" % (screen + 1) and bar.extra_label == label and bar.extra_key == advance_key
 		and bar.extra_button == JOY_BUTTON_A and not bar.back_enabled and not bar.accept_enabled
 		and not bar.handles_input and bar.title.is_empty() and bar.uses_pad == pad,
 		"P%d's spectator bar offers only %s on %s or A (got \"%s\")"
