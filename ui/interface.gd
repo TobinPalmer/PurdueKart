@@ -302,31 +302,73 @@ class CircuitArtwork extends Control:
 					draw_rect(Rect2(checkpoint + Vector2(col * 5 - 5, row * 5 - 5), Vector2(5, 5)), INK)
 
 
+## The incoming-shell badge beside the held item: it pops in when a shell closes on the
+## driver and keeps blinking until the threat passes, faster for the more dangerous shells.
 class ShellAlert extends Control:
 	const DANGER := Color("#ff6266")
+	## Seconds the badge takes to pop in.
+	const POP_TIME := 0.25
+	## Blinks per second and colours, indexed by ItemField.Kind (green, red and blue shells).
+	const PULSE_RATES := [2.4, 1.6, 2.4, 3.4]
+	const ACCENTS := [Color("#ff6266"), Color("#5ee06e"), Color("#ff6266"), Color("#5aa2ff")]
+	const BODIES := [Color("#4a0f1c"), Color("#0f3a1e"), Color("#4a0f1c"), Color("#0f2152")]
+	const BADGE := Color("#ffd400")
+	const BADGE_INK := Color("#231d08")
 	var kind := -1
 	var retro := false
+	var _age := 0.0
+
+	func _ready() -> void:
+		set_process(kind >= 0)
 
 	func set_kind(value: int) -> void:
 		if value == kind:
 			return
+		if kind < 0:
+			_age = 0.0
 		kind = value
 		visible = kind >= 0
+		set_process(visible)
+		queue_redraw()
+
+	func _process(delta: float) -> void:
+		_age += delta
 		queue_redraw()
 
 	func _draw() -> void:
 		if kind < 0:
 			return
-		var center := size / 2.0 - Vector2(0, 3)
-		var radius := center.x - 5.0
-		draw_circle(center + Vector2(0, 2), radius + 4.0, Color("#2a1118"), true, -1, true)
-		draw_circle(center, radius, Color("#521c2a"), true, -1, true)
-		draw_arc(center, radius, 0.0, TAU, 40, DANGER, 3.0, true)
+		var style := kind if kind < PULSE_RATES.size() else 2
+		var rate: float = PULSE_RATES[style]
+		var accent: Color = ACCENTS[style]
+		var smooth := not retro
+		var t := clampf(_age / POP_TIME, 0.0, 1.0) - 1.0
+		# Back-out ease: overshoots a little, then settles at full size.
+		var pop := 1.0 + 2.70158 * t * t * t + 1.70158 * t * t
+		draw_set_transform(size / 2.0, 0.0, Vector2.ONE * pop)
+		var radius := minf(size.x, size.y) * 0.5 - 6.0
+		var phase := fposmod(_age * rate, 1.0)
+		# A ping ring spreads out from the badge on every blink.
+		draw_arc(Vector2.ZERO, radius + 1.0 + phase * 8.0, 0.0, TAU, 40, Color(accent, 0.6 * (1.0 - phase)),
+			0.75 + 2.5 * (1.0 - phase), smooth)
+		draw_circle(Vector2(0.0, 2.5), radius + 1.5, Color(0.02, 0.0, 0.03, 0.55), true, -1.0, smooth)
+		draw_circle(Vector2.ZERO, radius, BODIES[style], true, -1.0, smooth)
+		draw_circle(Vector2.ZERO, radius * 0.8, BODIES[style].lightened(0.12), true, -1.0, smooth)
+		var blink := 0.5 + 0.5 * cos(phase * TAU)
+		draw_arc(Vector2.ZERO, radius - 1.75, 0.0, TAU, 40, accent.lerp(Color.WHITE, blink), 3.5, smooth)
 		var icon := RetroSprites.item_icon(retro, ItemField.MAP_ROLES[kind])
-		var item_size := Vector2.ONE * (radius * 1.53)
-		draw_texture_rect(icon, Rect2(center - item_size / 2.0, item_size), false)
-		var tip := Vector2(center.x, size.y - 1.0)
-		draw_colored_polygon(PackedVector2Array([tip, tip + Vector2(-6, -7), tip + Vector2(6, -7)]), DANGER)
+		var icon_size := Vector2.ONE * radius * 1.42
+		draw_texture_rect(icon, Rect2(-icon_size / 2.0, icon_size), false)
+		# A yellow "!" badge on the upper right.
+		var badge := Vector2(radius * 0.74, -radius * 0.74)
+		var badge_radius := maxf(radius * 0.36, 6.0)
+		draw_circle(badge + Vector2(0.0, 1.5), badge_radius + 1.5, Color(0.0, 0.0, 0.0, 0.45), true, -1.0, smooth)
+		draw_circle(badge, badge_radius + 1.5, BADGE_INK, true, -1.0, smooth)
+		draw_circle(badge, badge_radius, BADGE, true, -1.0, smooth)
+		var stroke := maxf(badge_radius * 0.3, 2.0)
+		draw_rect(Rect2(badge + Vector2(-stroke * 0.5, -badge_radius * 0.62), Vector2(stroke, badge_radius * 0.8)), BADGE_INK)
+		draw_circle(badge + Vector2(0.0, badge_radius * 0.48), stroke * 0.58, BADGE_INK, true, -1.0, smooth)
+		draw_set_transform(Vector2.ZERO)
 
 
 class Minimap extends Control:
@@ -1362,16 +1404,18 @@ func _build_hud(player: int, players: int, viewport: Rect2, effects: RaceEffects
 		Rect2(center - lane_height * 2.0, top + margin.y + 4.0, lane_height * 4.0, lane_height),
 		player, Vector2(0.5, 0)) as RaceHud.LaneCue
 
+	# The incoming-shell badge sits just right of the held item.
 	var shell_alert := ShellAlert.new()
 	shell_alert.retro = _retro
 	if _retro:
 		shell_alert.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	shell_alert.size = Vector2.ONE * (42 if split else 54)
-	shell_alert.position = Vector2(center - shell_alert.size.x / 2.0, bottom - margin.y - shell_alert.size.y - 4.0)
+	shell_alert.size = Vector2.ONE * (50 if split else 68)
+	shell_alert.position = Vector2(item_bounds.end.x + (8.0 if split else 12.0),
+		item_bounds.get_center().y - shell_alert.size.y / 2.0).round()
 	shell_alert.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	shell_alert.hide()
 	_content.add_child(shell_alert)
-	_anchor_race(shell_alert, player, Vector2(0.5, 1.0))
+	_anchor_race(shell_alert, player, Vector2.ZERO)
 
 	var banner := _hud_widget(RaceHud.RaceBanner.new(), viewport, player, Vector2.ZERO, true) as RaceHud.RaceBanner
 	banner.compact = split
