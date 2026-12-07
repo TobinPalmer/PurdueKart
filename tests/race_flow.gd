@@ -255,10 +255,11 @@ func run():
 	root.add_child(game)
 	await process_frame
 	check(game.state == "menu","Initial menu")
-	check(game.campus.titles.size() == 8 and game.ui._content.find_child("Course2", true, false) == null
-		and game.ui._content.find_child("Course3", true, false) != null, "A retired course never appears in the course selector")
+	check(game.campus.titles.size() == 8 and [2, 3, 4].all(func(retired: int):
+			return game.ui._content.find_child("Course%d" % retired, true, false) == null)
+		and game.ui._content.find_child("Course5", true, false) != null, "Retired courses never appear in the course selector")
 	check(Campus.prix_lineup(6, game.campus.titles.size()) == [6, 7, 5], "Indoor Cup starts on the selected course")
-	check(Campus.prix_lineup(4, game.campus.titles.size()) == [4, 3], "North Campus Cup starts on either of its two courses")
+	check(Campus.prix_lineup(4, game.campus.titles.size()).is_empty(), "A retired course cannot open a Grand Prix")
 	var last_course := game.ui._content.find_child("Course7", true, false) as Button
 	var play_mode := game.ui._content.find_child("PlayModeLabel", true, false) as Label
 	check(last_course != null and play_mode != null
@@ -531,18 +532,20 @@ func run():
 	game.open_menu()
 	check(game._championship.get_race_index() == -1 and game.ui._track == 1, "Leaving Grand Prix restores the starting course selection")
 	game.start_championship(3, 1)
-	check(game._championship.get_lineup() == [3, 4], "The North Campus Cup starts on the selected visible course")
-	check(game._record_key() == "north_v2_3", "Redesigned routes keep records separate from earlier layouts")
-	for round in 2:
+	check(game._championship.get_race_index() == -1, "A retired course ID does not start a Grand Prix")
+	game.start_championship(7, 1)
+	check(game._championship.get_lineup() == [7, 5, 6], "The Indoor Cup starts on the selected visible course")
+	check(game._record_key() == "7", "Indoor courses keep records under their course IDs")
+	for round in 3:
 		game.finish_times[0] = 150.0
 		game.end_race()
-		if round == 0:
+		if round < 2:
 			game.advance_championship()
-	check(game._championship.is_complete() and game.course == 4
-		and game._championship.get_round_results().size() == 2, "The North Campus Cup scores both visible courses")
+	check(game._championship.is_complete() and game.course == 6
+		and game._championship.get_round_results().size() == 3, "The Indoor Cup scores all three visible courses")
 	game.open_menu()
-	check(game.course == 3 and game.course_obstacles.get_child_count() == 0,
-		"Leaving the North Campus Cup restores its course and clears the service crossing")
+	check(game.course == 7 and game.course_obstacles.get_child_count() == 0,
+		"Leaving the Indoor Cup restores its course and clears the service crossing")
 	game.queue_free()
 	await create_timer(0.4).timeout
 	game = load("res://main.tscn").instantiate()
