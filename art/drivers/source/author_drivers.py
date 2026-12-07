@@ -244,8 +244,11 @@ def place_head(ch, C, scale, center):
     ch.scale_parts(scale, about=C, lift=np.asarray(center, float) - C, pivots=("Head", "Eyes"))
 
 
-def jaw(cage, C, taper=.12, depth=.35, radius=.2):
-    """Narrow a skull cage below its centre toward a softer, smaller chin."""
+def jaw(cage, C, taper=.12, depth=.35, radius=.2, chin=0.0):
+    """Narrow a skull cage below its centre toward a softer, smaller chin.
+
+    chin lifts the bottom of the skull by that fraction, shortening the lower face.
+    """
     C = np.asarray(C, float)
 
     def warp(V):
@@ -253,6 +256,7 @@ def jaw(cage, C, taper=.12, depth=.35, radius=.2):
         t = np.clip(-d[:, 1] / radius, 0, 1) ** 1.6
         out = V.copy()
         out[:, 0] = C[0] + d[:, 0] * (1 - taper * t)
+        out[:, 1] = C[1] + d[:, 1] * (1 - chin * t)
         out[:, 2] = C[2] + d[:, 2] * (1 - taper * depth * t)
         return out
 
@@ -447,6 +451,36 @@ def wrap_angle(a):
     return abs(np.arctan2(sin(a), cos(a)))
 
 
+def tip_dips(a, tips, round_=.5):
+    """Clump tips below a hairline at azimuth a: tips [(az, depth, left width, right width)].
+
+    Each clump is a lobe with convex sides ending in a soft point; neighbouring lobes
+    meet in a notch.
+    """
+    total = 0.0
+    for a0, depth, left, right in tips:
+        d = float(np.arctan2(sin(a - a0), cos(a - a0)))
+        x = abs(d) / (left if d < 0 else right)
+        if x < 1:
+            total += depth * (1 - x) * (1 + round_ * x)
+    return total
+
+
+def front_azimuths(K, focus=.45):
+    """K increasing azimuths over one turn, packed toward the face (az 0) for detailed rims."""
+    u = 2 * pi * np.arange(K) / K - pi
+    return u - focus * np.sin(u)
+
+
+def rim_coords(P, C, rim):
+    """Azimuth, elevation and shell height s (0 at rim(az), 1 at the crown) of points around C."""
+    d = np.asarray(P, float) - C
+    az = np.arctan2(d[:, 0], d[:, 2])
+    el = np.arcsin(np.clip(d[:, 1] / np.maximum(np.linalg.norm(d, axis=1), 1e-9), -1, 1))
+    rims = np.array([rim(a) for a in az])
+    return az, el, np.clip((el - rims) / (pi / 2 - rims), 0, 1)
+
+
 # ---------------------------------------------------------------------------
 # Ellis (ellis.glb), Aviation club, lightweight: a small, plucky student pilot in a
 # padded leather flying cap with ear flaps, brass goggles pushed up, a red scarf and
@@ -633,9 +667,9 @@ MARA_EYE = dict(rx=.031, ry=.046, tilt=.06, power=2.1, lid=(0.0, .0095),
 
 
 def mara_cap_rim(a):
-    """Swim-cap edge (elevation on the skull): high on the forehead, over the ears, low nape."""
+    """Swim-cap edge (elevation on the skull): across the forehead, down over the ears, low nape."""
     w = wrap_angle(a)
-    return -.0975 + .475 * cos(w) + .1225 * cos(2 * w)
+    return .45 - .9 * kit.smoothstep(.45, 1.45, w) - .05 * kit.smoothstep(1.6, pi, w)
 
 
 def mara():
@@ -646,7 +680,7 @@ def mara():
                                    ((0.0, .6, .24), .08, MARA_SKIN_LIGHT, .3)])
     skull_cage = jaw(blob(C, (.21, .2, .2), n=5, bumps=[((0, -.55, 1), .05, .45), ((.75, -.5, .55), .05, .4),
                                                         ((-.75, -.5, .55), .05, .4), ((0, .25, -1), .03, .6)]),
-                     C, taper=.13)
+                     C, taper=.16, chin=.1)
     skull = SkullMap(ch.add("Head", skull_cage, skin, "satin", 1, "skull"), C)
 
     # Face: confident eyes with a flick of lashes, strong brows, a broad nose and a
@@ -655,7 +689,7 @@ def mara():
     brows(ch, skull, .25, .02, ((-.03, .057), (-.008, .067), (.016, .071), (.04, .063)),
           (.014, .019, .017, .01), MARA_BROW, height=.008, bevel=.007)
     p, n = skull.point(0.0, -.15)
-    nose = skull_blob(skull, 0.0, -.15, (.03, .019, .017), sink=.42, n=2)
+    nose = skull_blob(skull, 0.0, -.15, (.03, .019, .0135), sink=.42, n=2)
     ch.add("Head", nose, shade(MARA_SKIN, spots=[(p + n * .03, .025, MARA_SKIN_LIGHT, .45)]), "satin", 1,
            "nose")
     grin = closed_spline([(-.046, .008), (-.022, .004), (0.0, .004), (.026, .008), (.054, .021),
@@ -678,15 +712,17 @@ def mara():
     def cap_offset(a, s):
         if s < 0:
             return -.005
-        return .007 + .006 * kit.smoothstep(0, .3, s)
+        w = wrap_angle(a)
+        steep = kit.smoothstep(.3, .8, w) * (1 - kit.smoothstep(1.3, 1.8, w))
+        return .009 + .004 * steep + .005 * kit.smoothstep(0, .3, s)
 
     cap_color = shade(MARA_CAP, vertical=(.42, .66, MARA_CAP_LOW, MARA_CAP))
     cap_geo = ch.add("Head", shell(skull, rim, cap_offset, samples=(-.06, 0.0, .08, .2, .34, .5, .66, .82),
                                    K=20), cap_color, "satin", 1, "cap")
-    drop_faces(ch, "skull", above_rim(C, rim, .12))
+    drop_faces(ch, "skull", above_rim(C, rim, .08))
     cap = SkullMap(cap_geo, C)
     cap_surface = kit.Surface(cap_geo)
-    ch.add("Head", rim_piping(skull, rim, .0075, (.0055, .0072), samples=32, K=6), cap_color, "satin", 0,
+    ch.add("Head", rim_piping(skull, rim, .0095, (.0055, .0072), samples=32, K=6), cap_color, "satin", 0,
            "cap_edge")
     p, n = cap.point(pi, .4)
     ch.add("Head", seat_blob(p, n, (.098, .086, .068), sink=.45, n=2), cap_color, "satin", 1, "cap_bun")
@@ -757,7 +793,7 @@ JUN_SKIN = "#f2caa6"
 JUN_BLUSH = "#f08a82"
 JUN_HAIR = "#25234a"
 JUN_HAIR_LIGHT = "#4a4785"
-JUN_STREAK = "#b9a2ff"
+JUN_STREAK = "#9f7cff"
 JUN_BROW = "#1d1b3a"
 JUN_COAT = "#f6f8fa"
 JUN_COAT_LOW = "#d7dde6"
@@ -777,35 +813,47 @@ JUN_EYE = dict(rx=.032, ry=.045, tilt=-.02, power=2.15, lid=(0.0, .0085), lashes
                pupil=(.0115, .0165, 0.0, .001), samples=26)
 
 
-def jun_hair_rim(a):
-    """Hairline (elevation on the skull): forehead, over the ears, nape."""
+# Hair clump tips (az, depth, left width, right width): a fringe swept toward the driver's
+# left, two clumps on each side of the bob and three at the nape.
+JUN_FRINGE = [(-.6, .13, .19, .2), (-.21, .155, .19, .21), (.19, .15, .19, .22), (.6, .12, .2, .2)]
+JUN_BOB = [(1.3, .1, .24, .22), (1.75, .09, .22, .26), (-1.3, .1, .22, .24), (-1.75, .09, .26, .22),
+           (pi - .52, .1, .26, .26), (pi, .11, .26, .26), (.52 - pi, .1, .26, .26)]
+
+
+def jun_hair_base(a):
+    """Hairline without the clump tips: forehead, down in front of the ears, the nape."""
     w = wrap_angle(a)
-    return .37 * cos(w) + .05 * cos(2 * w)
+    return .52 - .85 * kit.smoothstep(.62, 1.22, w) - .38 * kit.smoothstep(1.3, 2.6, w)
+
+
+def jun_hair_rim(a):
+    """A rounded bob with a side-swept fringe of pointed clumps."""
+    return jun_hair_base(a) - tip_dips(a, JUN_FRINGE) - tip_dips(a, JUN_BOB)
 
 
 def jun():
     ch = Character("jun", "Jun")
     C = np.array((0.0, .53, .05))
-    skin = shade(JUN_SKIN, spots=[((.1, .49, .225), .055, JUN_BLUSH, .55),
-                                  ((-.1, .49, .225), .055, JUN_BLUSH, .55)])
+    skin = shade(JUN_SKIN, spots=[((.1, .475, .225), .055, JUN_BLUSH, .55),
+                                  ((-.1, .475, .225), .055, JUN_BLUSH, .55)])
     skull_cage = jaw(blob(C, (.21, .2, .2), n=5, bumps=[((0, -.55, 1), .05, .45), ((.75, -.5, .55), .05, .4),
                                                         ((-.75, -.5, .55), .05, .4), ((0, .25, -1), .03, .6)]),
-                     C, taper=.13)
+                     C, taper=.16, chin=.1)
     skull = SkullMap(ch.add("Head", skull_cage, skin, "satin", 1, "skull"), C)
 
     # Face: bright eyes, soft brows, a button nose, a big open smile and a band-aid.
-    add_eyes(ch, skull, .25, .03, JUN_EYE)
-    brows(ch, skull, .25, .03, ((-.027, .06), (-.006, .068), (.016, .07), (.038, .064)),
+    add_eyes(ch, skull, .25, -.015, JUN_EYE)
+    brows(ch, skull, .25, -.015, ((-.027, .06), (-.006, .068), (.016, .07), (.038, .064)),
           (.01, .014, .012, .007), JUN_BROW, height=.007, bevel=.0065)
-    p, n = skull.point(0.0, -.15)
-    nose = skull_blob(skull, 0.0, -.15, (.024, .019, .016), sink=.42, n=2)
+    p, n = skull.point(0.0, -.19)
+    nose = skull_blob(skull, 0.0, -.19, (.024, .019, .0125), sink=.42, n=2)
     ch.add("Head", nose, shade(JUN_SKIN, spots=[(p + n * .03, .025, JUN_BLUSH, .35)]), "satin", 1, "nose")
     smile = closed_spline([(-.048, .012), (-.024, .006), (0.0, .005), (.024, .006), (.048, .012),
                            (.038, -.012), (.02, -.03), (0.0, -.036), (-.02, -.03), (-.038, -.012)], 44)
     upper = closed_spline([(-.034, .007), (0.0, .005), (.034, .007), (.029, -.003), (0.0, -.005),
                            (-.029, -.003)], 24)
-    mouth(ch, skull, -.37, smile, ellipse_outline(.022, .013, 20, center=(0.0, -.024)), teeth=upper)
-    frame = skull.anchor(-.44, -.12)
+    mouth(ch, skull, -.385, smile, ellipse_outline(.022, .013, 20, center=(0.0, -.024)), teeth=upper)
+    frame = skull.anchor(-.44, -.16)
     patch = ellipse_outline(.03, .011, 24, power=3.2, tilt=.35)
     geo, _ = pillow(frame, patch, height=.0022, bevel=.002, base=-.001, rings=3, cluster=1.3, center=(0, 0))
     ch.add_final("Head", geo, JUN_BANDAID, "satin", "bandaid")
@@ -813,48 +861,67 @@ def jun():
                     base=.0012, rings=2, cluster=1.2, center=(0, 0))
     ch.add_final("Head", geo, JUN_BANDAID_PAD, "satin", "bandaid_pad")
 
-    # Hair: a navy-black cap of hair, side-swept bangs with one lavender streak, a messy
-    # top bun held by a screwdriver, and a little robot clip.
+    # Hair: a rounded navy bob, one chunky shell whose clumps end in a side-swept pointed
+    # fringe, points on each side and at the nape; one fringe clump is dyed violet. A messy
+    # half-up bun with a lime scrunchie is skewered by a screwdriver, and a little robot clip
+    # sits above the left temple.
     rim = jun_hair_rim
-    hair = shade(JUN_HAIR, spots=[((.1, .72, .14), .09, JUN_HAIR_LIGHT, .45),
-                                  ((-.1, .72, .14), .09, JUN_HAIR_LIGHT, .45)])
+    sweep = .3
 
     def hair_offset(a, s):
         if s < 0:
             return -.006
-        return .011 + .03 * kit.smoothstep(0, .45, s) + .012 * max(-cos(a), 0.0) * (1 - s)
+        el = rim(a) + (pi / 2 - rim(a)) * s
+        fringe = tip_dips(a - sweep * s, JUN_FRINGE) / .15
+        bob = tip_dips(a, JUN_BOB) / .1
+        nape = kit.smoothstep(1.9, pi, wrap_angle(a))
+        hang = .03 * kit.smoothstep(.25, -.42, el) * kit.smoothstep(-.02, .12, s) * (1 - .5 * nape)
+        return (.012 + .03 * kit.smoothstep(0, .45, s) + .01 * max(-cos(a), 0.0) * (1 - s) + hang
+                + (.013 * fringe + .009 * bob) * (1 - s) ** 2)
 
-    hair_geo = ch.add("Head", shell(skull, rim, hair_offset, samples=(-.06, 0.0, .1, .25, .45, .65, .85), K=20),
-                      hair, "satin", 1, "hair")
-    drop_faces(ch, "skull", above_rim(C, rim, .12))
+    hair_shade = shade(JUN_HAIR, spots=[((.1, .72, .14), .09, JUN_HAIR_LIGHT, .45),
+                                        ((-.1, .72, .14), .09, JUN_HAIR_LIGHT, .45)])
+    streak = kit.rgb(JUN_STREAK)
+
+    def hair(P):
+        out = hair_shade(P)
+        az, _el, h = rim_coords(P, C, rim)
+        t = np.clip(1.6 * np.exp(-((az - .19 - sweep * h) / .12) ** 4), 0, 1) * (1 - kit.smoothstep(.2, .45, h))
+        t = t * (np.abs(az) < .7)
+        return out * (1 - t[:, None]) + streak * t[:, None]
+
+    hair_geo = ch.add("Head", shell(skull, rim, hair_offset, samples=(-.04, 0.0, .06, .15, .3, .5, .75),
+                                    az=front_azimuths(48, .35)), hair, "satin", 1, "hair")
+    drop_faces(ch, "skull", above_rim(C, jun_hair_base, .12))
     top = SkullMap(hair_geo, C)
-    for path, width, thickness, color in (
-            ([(.22, 1.0), (.14, .7), (.02, .5), (-.08, .4)], .062, .021, hair),
-            ([(.04, 1.05), (-.06, .74), (-.18, .53), (-.27, .41)], .05, .02, JUN_STREAK),
-            ([(-.14, 1.0), (-.27, .72), (-.39, .5), (-.45, .35)], .054, .02, hair),
-            ([(.42, .95), (.37, .68), (.28, .5), (.21, .42)], .052, .02, hair)):
-        lock(ch, skull, path, width=width, thickness=thickness, curl=.02, color=color)
-    lock(ch, skull, [(.6, .55), (.69, .25), (.71, -.02), (.69, -.2)], width=.046, thickness=.019, curl=.012,
-         color=hair, mirror=True)
-    lock(ch, skull, [(pi, -.1), (pi, -.3), (pi, -.44)], width=.05, thickness=.019, curl=.016, color=hair)
-    lock(ch, skull, [(2.72, -.08), (2.74, -.27), (2.78, -.4)], width=.046, thickness=.018, curl=.016, color=hair,
-         mirror=True)
-    lock(ch, skull, [(2.2, .0), (2.24, -.18), (2.3, -.3)], width=.044, thickness=.018, curl=.014, color=hair,
-         mirror=True)
-    p, n = top.point(pi, .92)
-    bun_radii = (.1, .084, .09)
-    ch.add("Head", seat_blob(p, n, bun_radii, sink=.32, n=2, bumps=[((1, .3, .2), .1, .55), ((-1, .5, .4), .08, .5),
+    p, n = top.point(pi, .85)
+    bun_radii = (.068, .062, .066)
+    ch.add("Head", seat_blob(p, n, bun_radii, sink=.16, n=2, bumps=[((1, .3, .2), .1, .55), ((-1, .5, .4), .08, .5),
                                                                     ((0, 1, -.3), .06, .6)]),
-           hair, "satin", 1, "bun")
-    B = p + n * bun_radii[2] * .36
-    ch.add("Head", kit.tube(np.array([B + (-.13, -.014, .01), B + (.1, .034, -.022)]),
-                            np.tile((.0062, .0062), (2, 1)), K=6, dome=1), JUN_STEEL, "metal", 0, "screwdriver")
-    handle = np.array([B + (.095, .033, -.021), B + (.128, .04, -.026), B + (.162, .047, -.031)])
-    ch.add("Head", kit.tube(handle, np.array(((.015, .015), (.019, .019), (.017, .017))), K=8, dome=1),
-           JUN_HANDLE, "gloss", 1, "screwdriver_handle")
-    ch.add("Head", blob(B + (.17, .049, -.032), (.013, .018, .018), n=1), JUN_HANDLE_END, "gloss", 1,
+           hair_shade, "satin", 1, "bun")
+    # Scrunchie: a puffy, gathered lime ring sitting on the hair round the base of the bun.
+    z = norm(n)
+    x = norm(np.cross(UP, z)) if abs(z[1]) < .97 else np.array((1.0, 0.0, 0.0))
+    y = np.cross(z, x)
+    th = 2 * pi * np.arange(40) / 40
+    loop = p + z * .009 + np.outer(.062 * np.cos(th), x) + np.outer(.062 * np.sin(th), y)
+    puff = .0185 + .0026 * np.cos(10 * th)
+    ch.add("Head", closed_tube(loop, np.column_stack((puff, puff * 1.08)), K=8,
+                               normals=np.tile(z, (len(loop), 1))), JUN_LIME, "satin", 0, "scrunchie")
+    # Screwdriver through the bun: steel tip out one side, the handle out the other.
+    B = p + n * bun_radii[2] * .68
+    d = norm(np.array((.85, .42, -.32)))
+    ch.add("Head", kit.tube(np.array([B - d * .145, B + d * .085]), np.tile((.0052, .0052), (2, 1)), K=6, dome=1),
+           JUN_STEEL, "metal", 0, "screwdriver")
+    ch.add("Head", squash(seat_blob(B - d * .147, -d, (.0068, .0068, .0065), sink=.5, n=1), B - d * .147, -d,
+                          1.5, .5), JUN_STEEL, "metal", 0, "screwdriver")
+    handle = np.array([B + d * s for s in (.074, .082, .092, .108, .122, .132)])
+    grip = np.array((.0075, .0108, .0122, .0124, .0119, .0108))
+    ch.add("Head", kit.tube(handle, np.column_stack((grip, grip)), K=10, dome=1), JUN_HANDLE, "gloss", 0,
+           "screwdriver_handle")
+    ch.add("Head", seat_blob(B + d * .134, d, (.0102, .0102, .006), sink=.2, n=1), JUN_HANDLE_END, "gloss", 1,
            "screwdriver_end")
-    p, n = top.point(.98, .42)
+    p, n = top.point(.92, .5)
     ch.add("Head", seat_blob(p, n, (.026, .022, .011), sink=.2, n=1), JUN_LIME, "gloss", 1, "clip")
     frame = PlaneFrame(kit.Surface(ch.parts[-1].geo), p + n * .02, n)
     for dx in (-.009, .009):
@@ -915,6 +982,17 @@ def jun():
                "cord")
         ch.add("Body", blob(cord[-1] + (0.0, -.008, .001), (.0058, .009, .0058), n=1), JUN_LIME, "gloss", 1,
                "cord_tip")
+
+    # Robotics club patch on the back of the coat, where the chase camera sees it: a lime gear.
+    frame = PlaneFrame(body, np.array((0.0, .28, -.3)), np.array((0.0, .15, -1.0)))
+    th = 2 * pi * np.arange(64) / 64
+    r = .037 + .0075 * np.tanh(3.5 * np.sin(8 * th))
+    geo, _ = pillow(frame, np.column_stack((r * np.cos(th), r * np.sin(th))), height=.0032, bevel=.0022,
+                    base=-.001, rings=2, cluster=1.2, center=(0, 0))
+    ch.add_final("Body", geo, JUN_LIME, "satin", "patch")
+    geo, _ = pillow(frame, ellipse_outline(.0135, .0135, 20), height=.0046, bevel=.0012, base=.0028, rings=1,
+                    cluster=1.0, center=(0, 0))
+    ch.add_final("Body", geo, JUN_HOODIE, "matte", "patch_hub")
 
     seated_legs(ch, JUN_JEANS, JUN_LIME, sole=JUN_SOLE, hip=.08, knee=(.095, .115, .22), foot=(.09, .03, .35),
                 radii=(.066, .057, .048), shoe_radii=(.053, .046, .08), hip_y=.035, samples=4, K=6)

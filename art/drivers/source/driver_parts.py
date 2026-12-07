@@ -420,12 +420,14 @@ def eye_layers(frame, spec, mirror=False):
 # Caps, hair shells and visors
 
 
-def shell(skull, rim, offset, samples=(-.06, 0.0, .08, .22, .4, .6, .8), K=24, pole_offset=None):
+def shell(skull, rim, offset, samples=(-.06, 0.0, .08, .22, .4, .6, .8), K=24, pole_offset=None, az=None):
     """Open cage hugging a skull above rim(az) (elevation); offset(az, s) metres off the skull.
 
     s runs from 0 at the rim to 1 at the crown; negative samples tuck a lip into the skull.
+    az optionally gives the ring azimuths (increasing, one turn) to sample detailed rims
+    more densely than K evenly spaced columns would.
     """
-    az = 2 * pi * np.arange(K) / K
+    az = 2 * pi * np.arange(K) / K if az is None else np.asarray(az, float)
     rims = np.array([rim(a) for a in az])
     rings = []
     for s in samples:
