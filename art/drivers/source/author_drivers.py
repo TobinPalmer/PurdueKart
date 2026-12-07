@@ -375,9 +375,13 @@ def closed_tube(points, radii, K=12, normals=None):
     return kit.Geo(V, F)
 
 
-def rim_piping(skull, rim, lift, radii, samples=64, K=8):
-    """Closed roll following a shell's rim line (fleece edges, piping), as a cage."""
-    az = 2 * pi * np.arange(samples) / samples
+def rim_piping(skull, rim, lift, radii, samples=64, K=8, az=None):
+    """Closed roll following a shell's rim line (fleece edges, piping), as a cage.
+
+    az: optional increasing azimuths over one turn (e.g. front_azimuths) instead of
+    `samples` even steps.
+    """
+    az = 2 * pi * np.arange(samples) / samples if az is None else np.asarray(az, float)
     P, N = skull.points(az, [rim(a) for a in az], lift)
     return closed_tube(P, radii, K, normals=N)
 
@@ -493,9 +497,10 @@ def rim_coords(P, C, rim):
 ELLIS_SKIN = "#f6c6a0"
 ELLIS_BLUSH = "#f28a78"
 ELLIS_FRECKLE = "#c9774f"
-ELLIS_HAIR = "#d3602a"
-ELLIS_HAIR_LIGHT = "#ef8a4a"
-ELLIS_BROW = "#a3471d"
+ELLIS_HAIR = "#b84e22"
+ELLIS_HAIR_LIGHT = "#e9783c"
+ELLIS_HAIR_DARK = "#86351a"
+ELLIS_BROW = "#7a3216"
 ELLIS_LEATHER = "#8a5634"
 ELLIS_LEATHER_LIGHT = "#b07a4c"
 ELLIS_BRASS = "#dba94a"
@@ -520,9 +525,33 @@ ELLIS_EYE = dict(rx=.031, ry=.052, tilt=-.04, power=2.1, lid=(0.0, .0078), lashe
 
 
 def ellis_cap_rim(a):
-    """Flying-cap edge (elevation on the skull): above the brows, low ear flaps, low nape."""
+    """Flying-cap edge (elevation on the skull): low ear flaps and nape, and a front pushed
+    back off the forehead (the flat-topped bump over |az| < .5) so the fringe shows between
+    the fleece and the brows."""
     w = wrap_angle(a)
-    return -.13 + .54 * cos(w) + .12 * cos(2 * w) - .46 * exp(-((w - 1.65) / .36) ** 4)
+    return (-.13 + .54 * cos(w) + .12 * cos(2 * w) - .46 * exp(-((w - 1.65) / .36) ** 4)
+            + .13 * exp(-(w / .5) ** 4))
+
+
+# Fringe clumps under the cap (az, depth, left width, right width): a broad centre lock
+# and a shorter one at each temple, meeting in notches. Round tips (tip_dips round_ 1)
+# make them read as chunky locks rather than points.
+ELLIS_FRINGE = [(0.0, .2, .15, .14), (.27, .075, .1, .08), (-.27, .075, .08, .1)]
+
+
+def ellis_clumps(a):
+    return tip_dips(a, ELLIS_FRINGE, 1.0)
+
+
+def ellis_hair_base(a):
+    """Hairline without the clumps: a little below the cap edge across the forehead and
+    tucked up under the cap everywhere else."""
+    front = 1 - kit.smoothstep(.34, .5, wrap_angle(a))
+    return ellis_cap_rim(a) - .1 * front + .03 * (1 - front)
+
+
+def ellis_fringe_rim(a):
+    return ellis_hair_base(a) - ellis_clumps(a)
 
 
 def ellis():
@@ -537,7 +566,7 @@ def ellis():
 
     # Face: big warm eyes, short brows, a button nose, an open grin and freckles.
     add_eyes(ch, skull, .25, .03, ELLIS_EYE)
-    brows(ch, skull, .25, .03, ((-.028, .064), (-.006, .073), (.018, .075), (.04, .067)),
+    brows(ch, skull, .25, .03, ((-.028, .058), (-.006, .066), (.018, .068), (.04, .061)),
           (.012, .016, .014, .007), ELLIS_BROW, height=.0075, tube=True)
     p, n = skull.point(0.0, -.15)
     nose = skull_blob(skull, 0.0, -.15, (.026, .02, .0145), sink=.42, n=2)
@@ -549,19 +578,45 @@ def ellis():
     mouth(ch, skull, -.37, grin, ellipse_outline(.021, .012, 20, center=(0.0, -.022)), teeth=upper)
     freckles(ch, skull, [(.46, -.2), (.55, -.18), (.5, -.27)], ELLIS_FRECKLE)
 
-    # Hair: three chunky copper locks swept out from under the cap and two sideburns.
-    hair = shade(ELLIS_HAIR, spots=[((.05, .66, .26), .07, ELLIS_HAIR_LIGHT, .55)])
-    for path, width, thickness in (([(.02, .66), (.1, .53), (.2, .45)], .05, .018),
-                                   ([(-.1, .65), (-.15, .55), (-.21, .49)], .04, .016),
-                                   ([(.26, .62), (.31, .53), (.355, .48)], .034, .015)):
-        lock(ch, skull, path, width=width, thickness=thickness, curl=.012, color=hair, tip=.3, power=2.4,
-             samples=7)
-    lock(ch, skull, [(.58, .42), (.63, .29), (.67, .18)], width=.034, thickness=.014, curl=.01,
-         color=hair, mirror=True, tip=.25, power=2.2, samples=7)
+    # Hair: a copper fringe shell under the cap whose edge splits into three chunky locks
+    # (a broad centre one and one at each temple) clear of the brows, thickest at the tips,
+    # darker in the notches between them and thinning where it slides under the fleece.
+    # Everything the cap hides is dropped.
+    rim = ellis_cap_rim
+    fringe_rim = ellis_fringe_rim
+
+    def fringe_offset(a, s):
+        if s < 0:
+            return -.006
+        el = fringe_rim(a) + (pi / 2 - fringe_rim(a)) * s
+        puff = min(ellis_clumps(a) / .07, 1.0)
+        under = kit.smoothstep(rim(a) - .1, rim(a) - .04, el)
+        return (.013 + .011 * puff) * (1 - under) + .004 * under
+
+    hair_shade = shade(ELLIS_HAIR, spots=[(skull.point(az, el, .02)[0], .04, ELLIS_HAIR_LIGHT, .6)
+                                          for az, el in ((0.0, .47), (-.27, .5), (.27, .5))])
+    groove = kit.rgb(ELLIS_HAIR_DARK)
+
+    def hair(P):
+        az, el, _s = rim_coords(P, C, rim)
+        lobe = np.clip(np.array([ellis_clumps(a) for a in az]) / .06, 0, 1)
+        shadow = kit.smoothstep(-.12, -.07, el - np.array([rim(a) for a in az]))
+        t = np.clip(.5 * (1 - lobe) + .3 * shadow, 0, .65)[:, None]
+        return hair_shade(P) * (1 - t) + groove * t
+
+    columns = np.concatenate(([-2.6, -1.9, -1.25, -.88, -.66], np.linspace(-.52, .52, 23),
+                              [.66, .88, 1.25, 1.9, 2.6, pi]))
+    ch.add("Head", shell(skull, fringe_rim, fringe_offset, samples=(-.02, 0.0, .06, .14, .26), az=columns),
+           hair, "satin", 1, "hair")
+
+    def tucked(V):
+        az, el, _s = rim_coords(V, C, rim)
+        return (np.abs(az) > .6) | (el > np.array([rim(a) for a in az]) - .03)
+
+    drop_faces(ch, "hair", tucked)
 
     # Flying cap: padded chocolate leather with fleece edging, ear flaps, brass snaps and
     # goggles pushed up on the crown.
-    rim = ellis_cap_rim
 
     def cap_offset(a, s):
         if s < 0:
@@ -578,12 +633,15 @@ def ellis():
     cap = SkullMap(cap_geo, C)
     cap_surface = kit.Surface(cap_geo)
     fleece = shade(ELLIS_FLEECE, vertical=(.35, .6, ELLIS_FLEECE_LOW, ELLIS_FLEECE))
-    ch.add("Head", rim_piping(skull, rim, .012, (.0125, .0155)), fleece, "matte", 0, "cap_fleece")
+    # The fleece roll is sampled densest across the face, where its arch over the fringe
+    # is seen up close; the collar and scarf hide most of it at the back.
+    ch.add("Head", rim_piping(skull, rim, .012, (.0125, .0155), az=front_azimuths(44, .45)), fleece, "matte", 0,
+           "cap_fleece")
     for side in (1.0, -1.0):
         p, n = cap.point(side * 1.65, -.56)
         ch.add("Head", seat_blob(p, n, (.02, .02, .008), sink=.25, n=1), ELLIS_BRASS, "metal", 1, "snap")
-    goggles(ch, cap, .5, .8, rim=ELLIS_BRASS, lens=ELLIS_LENS, strap=ELLIS_STRAP, radius=.052, depth=.024,
-            tilt=.3, strap_el=lambda a: .8 - .5 * (1 - cos(a)) / 2, strap_width=.022)
+    goggles(ch, cap, .5, .87, rim=ELLIS_BRASS, lens=ELLIS_LENS, strap=ELLIS_STRAP, radius=.052, depth=.024,
+            tilt=.3, strap_el=lambda a: .87 - .57 * (1 - cos(a)) / 2, strap_width=.022)
 
     # Flight jacket: sage body with a ribbed waistband, zip, chest patch and fleece collar.
     rows = [(-.005, .1, .088, -.03), (.03, .155, .136, -.022), (.09, .176, .152, -.01), (.16, .18, .156, 0.0),
@@ -594,7 +652,7 @@ def ellis():
                       ["matte", "matte"], 1, "torso")
     body = kit.Surface(body_geo)
     trim_tube(ch, "Body", body, [(0.0, .04, .12), (0.0, .16, .16), (0.0, .28, .13), (0.0, .35, .09)],
-              (.004, .0055), ELLIS_BRASS, finish="metal", samples=8, name="zip", K=6, dome=1)
+              (.004, .0055), ELLIS_BRASS, finish="metal", samples=6, name="zip", K=6, dome=1)
     frame = PlaneFrame(body, np.array((.085, .26, .2)), np.array((.45, .1, 1.0)))
     geo, _ = pillow(frame, ellipse_outline(.031, .031, 24), height=.003, bevel=.003, base=-.001, rings=2,
                     cluster=1.4, center=(0.0, 0.0))
@@ -603,31 +661,33 @@ def ellis():
                     (.006, .008, .009, .008, .006), height=.0048, bevel=.003, base=.002, across=2,
                     samples=9)
     ch.add_final("Body", geo, "#f7f4ea", "satin", "patch_wing")
-    # Loops are sampled coarsely for the budget and grown to match the smoothed size of
-    # the finer loops they replace (10 -> 8 and 11 -> 9 samples).
-    collar = kit.catmull(neck_loop(.383, .1159, .1035, -.014, start=.62, rise=.035), 8)
-    radii = np.column_stack((np.full(len(collar), .033), np.full(len(collar), .046)))
-    ch.add("Body", kit.tube(collar, radii, K=8, dome=1), shade(ELLIS_FLEECE, vertical=(.36, .42, ELLIS_FLEECE_LOW,
-                                                                                     ELLIS_FLEECE)),
-           "matte", 1, "collar")
+    # The fleece collar and the scarf loop are closed rings of 8 control points (the
+    # collar runs unbroken under the scarf), grown a little for the shrink of one smoothing
+    # pass.
+    def neck_ring(y, rx, rz, cz, rise, samples=8):
+        az = 2 * pi * np.arange(samples) / samples
+        return np.column_stack((np.sin(az) * rx, y + rise * (1 - np.cos(az)) / 2, np.cos(az) * rz + cz))
+
+    ch.add("Body", closed_tube(neck_ring(.383, .1173, .1047, -.014, .035), (.033, .046), K=8),
+           shade(ELLIS_FLEECE, vertical=(.36, .42, ELLIS_FLEECE_LOW, ELLIS_FLEECE)), "matte", 1, "collar")
 
     # Scarf: a loop round the neck, a knot at the front left, one tail down the chest and
     # one blown back over the left shoulder. The loop sits outside the thick neck.
     scarf = shade(ELLIS_SCARF, vertical=(.3, .46, ELLIS_SCARF_LOW, ELLIS_SCARF))
-    loop = kit.catmull(neck_loop(.432, .1107, .1044, -.004, start=-.25, rise=.012), 9)
-    radii = np.column_stack((np.full(len(loop), .028), np.full(len(loop), .034)))
-    ch.add("Body", kit.tube(loop, radii, K=8, dome=1), scarf, "matte", 1, "scarf")
+    ch.add("Body", closed_tube(neck_ring(.432, .1093, .1031, -.004, .012), (.028, .034), K=8), scarf, "matte", 1,
+           "scarf")
     ch.add("Body", blob((.05, .415, .112), (.038, .033, .03), n=2), scarf, "matte", 1, "scarf")
-    tails = [[(.058, .405, .118), (.066, .35, .12), (.072, .29, .126), (.078, .25, .124)],
-             [(.075, .43, .092), (.13, .455, .03), (.16, .44, -.07), (.185, .4, -.15), (.22, .35, -.245)]]
-    for points, width in zip(tails, (.042, .045)):
-        P = kit.catmull(np.array(points, float), 8)
-        normals = norm(P - np.array((0.0, .3, -.02)))
-        if points[0][2] > .08:
-            normals = np.tile((0.0, .15, 1.0), (len(P), 1))
-        W = np.linspace(width, width * .82, len(P))
-        radii = np.column_stack((np.full(len(P), .0075), W))
-        ch.add("Body", kit.tube(P, radii, K=8, normals=normals, dome=1), scarf, "matte", 0, "scarf_tail")
+    # Tails are smoothed ribbons tapering .055 -> .035. The front one hangs down the chest
+    # facing forward; the back one drapes over the shoulder and blows out behind it,
+    # twisting until its broad face points back at the chase camera.
+    front = kit.catmull(np.array([(.058, .405, .126), (.066, .35, .13), (.072, .29, .134), (.078, .25, .132)]), 5)
+    back = kit.catmull(np.array([(.075, .43, .092), (.13, .458, .03), (.175, .445, -.05), (.225, .41, -.1),
+                                 (.285, .365, -.125)]), 5)
+    u = kit.smoothstep(.25, .85, np.linspace(0, 1, len(back)))[:, None]
+    for P, normals in ((front, np.tile((0.0, .15, 1.0), (len(front), 1))),
+                       (back, norm((1 - u) * np.array((0.0, 1.0, .2)) + u * np.array((.15, .25, -1.0))))):
+        radii = np.column_stack((np.full(len(P), .008), np.linspace(.055, .035, len(P))))
+        ch.add("Body", kit.tube(P, radii, K=8, normals=normals, dome=1), scarf, "matte", 1, "scarf_tail")
 
     seated_legs(ch, ELLIS_PANTS, ELLIS_BOOT, hip=.075, knee=(.09, .11, .21), foot=(.085, .03, .34),
                 radii=(.06, .052, .044), shoe_radii=(.05, .045, .075), hip_y=.035)
@@ -649,8 +709,6 @@ def ellis():
 MARA_SKIN = "#8f5638"
 MARA_SKIN_LIGHT = "#a86a4a"
 MARA_BLUSH = "#c45a49"
-MARA_HAIR = "#3a2216"
-MARA_HAIR_LIGHT = "#6b4430"
 MARA_BROW = "#1e0f0a"
 MARA_CAP = "#19b5c8"
 MARA_CAP_LOW = "#0f8aa1"
@@ -682,7 +740,8 @@ def mara():
     C = np.array((0.0, .53, .05))
     skin = shade(MARA_SKIN, spots=[((.1, .49, .225), .055, MARA_BLUSH, .45),
                                    ((-.1, .49, .225), .055, MARA_BLUSH, .45),
-                                   ((0.0, .6, .24), .08, MARA_SKIN_LIGHT, .3)])
+                                   ((0.0, .6, .24), .08, MARA_SKIN_LIGHT, .3),
+                                   ((0.0, .36, .15), .08, MARA_SKIN_LIGHT, .35)])
     skull_cage = jaw(blob(C, (.21, .2, .2), n=5, bumps=[((0, -.55, 1), .05, .45), ((.75, -.5, .55), .05, .4),
                                                         ((-.75, -.5, .55), .05, .4), ((0, .25, -1), .03, .6)]),
                      C, taper=.22, chin=.14)
@@ -703,11 +762,6 @@ def mara():
                            (-.028, -.004)], 24)
     mouth(ch, skull, -.37, grin, ellipse_outline(.019, .011, 20, center=(.004, -.019)), teeth=upper)
 
-    # Hair: one dark curl escaping the cap on the forehead.
-    hair = shade(MARA_HAIR, spots=[((0.0, .62, .2), .1, MARA_HAIR_LIGHT, .4)])
-    lock(ch, skull, [(-.1, .53), (-.18, .44), (-.13, .37)], width=.027, thickness=.012, curl=.013,
-         color=hair)
-
     # Swim cap: glossy aqua with a rolled edge, a bun pushing it up at the back, a white
     # racing stripe, wave logos on the sides and pink goggles pushed up.
     rim = mara_cap_rim
@@ -721,13 +775,13 @@ def mara():
 
     cap_color = shade(MARA_CAP, vertical=(.42, .66, MARA_CAP_LOW, MARA_CAP))
     cap_geo = ch.add("Head", shell(skull, rim, cap_offset, samples=(-.06, 0.0, .1, .25, .45, .7), K=28),
-                     cap_color, "satin", 1, "cap")
+                     cap_color, "gloss", 1, "cap")
     drop_faces(ch, "skull", above_rim(C, rim, .08))
     cap = SkullMap(cap_geo, C)
     cap_surface = kit.Surface(cap_geo)
-    ch.add("Head", rim_piping(skull, rim, .0095, (.0055, .0072)), cap_color, "satin", 0, "cap_edge")
+    ch.add("Head", rim_piping(skull, rim, .0095, (.0055, .0072)), cap_color, "gloss", 0, "cap_edge")
     p, n = cap.point(pi, .4)
-    ch.add("Head", seat_blob(p, n, (.098, .086, .068), sink=.45, n=3), cap_color, "satin", 1, "cap_bun")
+    ch.add("Head", seat_blob(p, n, (.098, .086, .068), sink=.45, n=3), cap_color, "gloss", 1, "cap_bun")
     t = np.linspace(.6, pi - .95, 13)
     P, _ = arc_points(cap, [np.array((0.0, sin(v), cos(v))) for v in t])
     band(ch, "Head", cap_surface, P, .016, .0024, MARA_STRIPE, finish="gloss", samples=16, K=8, lift=.0012,
@@ -979,15 +1033,17 @@ def jun():
         ch.add_final("Body", geo, "#1f2a2e", "eye", "pin_eye")
     hood = shade(JUN_HOODIE, vertical=(.38, .5, JUN_HOODIE_LOW, JUN_HOODIE))
     loop = kit.catmull(np.array([(.062, .417, .084), (.105, .455, .03), (.1, .481, -.055), (0.0, .52, -.095),
-                                 (-.1, .481, -.055), (-.105, .455, .03), (-.062, .417, .084)]), 10)
+                                 (-.1, .481, -.055), (-.105, .455, .03), (-.062, .417, .084)]), 8)
     thick = .017 + .019 * (1 - np.linspace(-1, 1, len(loop)) ** 2)
     ch.add("Body", kit.tube(loop, np.column_stack((thick, thick * 1.3)), K=8, dome=1), hood, "matte", 1, "hood")
     ch.add("Body", blob((0.0, .45, -.13), (.112, .07, .056), n=2, bumps=[((0, 1, -.4), .1, .5)]), hood, "matte",
            1, "hood")
     for side in (1.0, -1.0):
-        cord = kit.catmull(np.array([(side * .03, .43, .074), (side * .034, .38, .104), (side * .034, .33, .128)]), 6)
-        ch.add("Body", kit.tube(cord, np.tile((.0042, .0042), (len(cord), 1)), K=6, dome=1), JUN_COAT, "satin", 0,
-               "cord")
+        # Smoothed cord: a short first segment hides the flat top cap (and its subdivision
+        # taper) inside the coat, then one straight run to a rounded end in the lime tip.
+        cord = np.array([(side * .028, .446, .054), (side * .03, .428, .08), (side * .034, .33, .13)])
+        ch.add("Body", kit.tube(cord, np.tile((.0046, .0046), (len(cord), 1)), K=8, ends=(False, True), dome=1),
+               JUN_COAT, "satin", 1, "cord")
         ch.add("Body", blob(cord[-1] + (0.0, -.008, .001), (.0058, .009, .0058), n=1), JUN_LIME, "gloss", 1,
                "cord_tip")
 
