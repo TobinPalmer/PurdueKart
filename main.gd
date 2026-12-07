@@ -503,6 +503,10 @@ func open_menu():
 		load_course(course)
 		pads.show()
 		add_view()
+		# Character models load in the background while the menu is up. Headless runs, such as
+		# the tests, load each one when a kart first needs it.
+		if DisplayServer.get_name() != "headless":
+			DriverRoster.warm()
 	ui.set_course_previews(campus.course_previews())
 	ui.show_menu(campus.titles)
 	audio.engine(0,false)

@@ -21,8 +21,13 @@ func _run() -> void:
 	if DriverRoster.SLUGS.size() != DriverRoster.TOTAL:
 		push_error("Every driver ID needs a model slug")
 		failures += 1
+	# The menu warms the cast models on worker threads; a kart then takes the loaded scene.
+	DriverRoster.warm()
 	for driver in DriverRoster.TOTAL:
 		var model := DriverRoster.model_for(driver)
+		if DriverRoster.model_for(driver) != model:
+			push_error("Driver %d must reuse its loaded model" % driver)
+			failures += 1
 		var driver_name := DriverRoster.name_for(driver)
 		var slug: String = DriverRoster.SLUGS[driver] if driver < DriverRoster.SLUGS.size() else ""
 		# A built-in driver may still be procedural, but every other driver has a scene.
