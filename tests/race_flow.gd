@@ -5,6 +5,7 @@ const Campus := preload("res://map/campus.gd")
 const CourseRoute := preload("res://map/course_route.gd")
 const RaceHud := preload("res://ui/race_hud.gd")
 const ResultsBoard := preload("res://ui/results_board.gd")
+const DriverRoster := preload("res://racing/driver_roster.gd")
 
 var game
 var failures := 0
@@ -285,6 +286,67 @@ func check_start_lights_countdown() -> void:
 	check(seen == [1, 2, 3, 4] and game.state == "race",
 		"Start lights count up red with 3-2-1 and turn green at GO (saw %s)" % [seen])
 
+## The highest point of node's visible meshes on camera's screen, in view pixels.
+func screen_top(camera: Camera3D, node: Node3D) -> float:
+	var top := INF
+	var visuals: Array[Node] = node.find_children("*", "MeshInstance3D", true, false)
+	if node is MeshInstance3D:
+		visuals.append(node)
+	for visual: Node in visuals:
+		var instance := visual as MeshInstance3D
+		if not instance.is_visible_in_tree() or instance.mesh == null:
+			continue
+		var points := PackedVector3Array()
+		for surface in instance.mesh.get_surface_count():
+			var arrays := instance.mesh.surface_get_arrays(surface)
+			if arrays.size() > Mesh.ARRAY_VERTEX and arrays[Mesh.ARRAY_VERTEX] is PackedVector3Array:
+				points.append_array(arrays[Mesh.ARRAY_VERTEX])
+		if points.is_empty():
+			var box := instance.get_aabb()
+			for corner in 8:
+				points.append(box.get_endpoint(corner))
+		for point in points:
+			var world := instance.global_transform * point
+			if not camera.is_position_behind(world):
+				top = minf(top, camera.unproject_position(world).y)
+	return top
+
+## Like MK8D's numbers, which sit above the kart, the countdown keeps the chase camera's
+## driver in view: a digit at the top of its pop and GO! at the end of its zoom stay big,
+## centred and inside the view, and end above the tallest driver's helmet on the grid.
+## The camera keeps its framing top to bottom whatever the window's shape, so the countdown
+## is measured on a 16:9 view, the tightest case: wider views keep the HUD's height and
+## taller ones give it more room.
+func check_count_clears_heads(label: String) -> void:
+	var height: float = game.ui.SIZE.y / game.cameras.size()
+	for screen in game.cameras.size():
+		var camera: Camera3D = game.cameras[screen]
+		var view := camera.get_viewport().get_visible_rect().size
+		var banner: RaceHud.RaceBanner = game.ui._hud[screen].banner
+		var shown := banner.size
+		banner.size = Vector2(shown.x, height)
+		var digit := banner.count_bounds("3")
+		var go := banner.count_bounds("GO!")
+		banner.size = shown
+		var reach := maxf(digit.end.y, go.end.y) / height
+		var kart = game.karts[game._view_kart(screen)]
+		var original: int = kart.get_driver_model()
+		var highest := INF
+		var tallest := -1
+		for model in DriverRoster.TOTAL:
+			kart.set_driver_model(model)
+			game.update_camera(screen, 1.0)
+			var top := screen_top(camera, kart._helmet) / view.y
+			if top < highest:
+				highest = top
+				tallest = model
+		kart.set_driver_model(original)
+		game.update_camera(screen, 1.0)
+		check(banner.size.y > 0.0 and minf(digit.position.y, go.position.y) >= 0.0 and digit.size.y >= height * 0.3
+			and absf(digit.get_center().x - banner.size.x * 0.5) < 1.0 and reach < highest,
+			"%s view %d keeps the countdown big and above every driver's head (count %.3f to %.3f, helmet %d from %.3f)"
+			% [label, screen, minf(digit.position.y, go.position.y) / height, reach, tallest, highest])
+
 func check_brake_drift_controls() -> void:
 	game.start_race(0, 1)
 	var pads: Array[int] = [9]
@@ -428,6 +490,7 @@ func run():
 			key(KEY_R, false)
 			key(KEY_BACKSPACE, false)
 		check(game.karts.size()==12 and game.cameras.size()==2,"Twelve racers on the split-screen grid")
+		check_count_clears_heads("Split-screen track %d" % track)
 		var skills := {}
 		for kart in game.karts.slice(2):
 			skills[kart.bot_skill] = true
@@ -494,6 +557,7 @@ func run():
 		check(Engine.max_fps == 0, "Returning to the menu restores the unlimited frame rate")
 	game.start_race(0,1)
 	check(game.cameras.size()==1,"Solo view")
+	check_count_clears_heads("Solo")
 	var solo_pads: Array[int] = [9]
 	game._assign_pads(solo_pads)
 	trigger(9, 0.75)

@@ -90,6 +90,8 @@ void fragment() {
 
 ## Shared drawing helpers for the HUD widgets.
 class Ink:
+	## The most ease_back reaches on its way to 1, about 58% of the way in.
+	const BACK_PEAK := 1.1
 	static var _shader: Shader
 
 	static func gradient_material(top: Color, bottom: Color) -> ShaderMaterial:
@@ -1245,10 +1247,22 @@ class PlaceBadge extends HudWidget:
 ## pause notice and short notes. Every announcement has an exit.
 class RaceBanner extends HudWidget:
 	enum Kind { NONE, NOTE, COUNT, GO, PAUSED, FINAL_LAP, FINISH }
+	## The countdown sits above the chase camera's driver, the way MK8D's numbers sit above
+	## the kart. Digits and GO! centre on this fraction of the view's height; the tallest
+	## driver's helmet tops out at 49% of a solo view and 38% of a split pane.
+	const COUNT_LINE := 0.25
+	const COUNT_LINE_COMPACT := 0.19
+	## Digit sizes. A digit pops up to COUNT_PEAK, overshooting it by Ink.BACK_PEAK on the way.
+	const COUNT_PIXELS := 300
+	const COUNT_PIXELS_COMPACT := 112
+	const COUNT_PEAK := 1.15
 	const COUNT_POP := 0.12
 	const COUNT_SETTLE := 0.06
 	const COUNT_HOLD := 0.6
 	const COUNT_EXIT := 0.15
+	## GO! is wider than a digit and zooms past one; at GO_PEAK it still ends above the helmet.
+	const GO_PIXELS := 280
+	const GO_PIXELS_COMPACT := 106
 	const GO_TIME := 0.7
 	const GO_FADE := 0.45
 	## GO! slams up to full size first, then keeps zooming out while it fades.
@@ -1273,6 +1287,12 @@ class RaceBanner extends HudWidget:
 	const NOTE_TIME := 1.6
 	const CLEAR_TIME := 0.15
 	const STREAKS := [0.18, 0.34, 0.5, 0.66, 0.82]
+	## Announcement text has its baseline TEXT_DROP of its size below its centre. Capitals and
+	## digits rise up to TEXT_CAP above the baseline, the span of the fill gradient, and round
+	## glyphs dip TEXT_DIP below it.
+	const TEXT_DROP := 0.355
+	const TEXT_CAP := 0.74
+	const TEXT_DIP := 0.012
 
 	## Split-screen panes use smaller announcements.
 	var compact := false
@@ -1340,10 +1360,9 @@ class RaceBanner extends HudWidget:
 		_leaving = -1.0
 		match kind:
 			Kind.COUNT:
-				_pixels = 170 if compact else 340
+				_pixels = count_pixels()
 			Kind.GO:
-				# Wider than a digit at 300 px and zooming to 390 px, so GO! out-sizes the count.
-				_pixels = 150 if compact else 300
+				_pixels = count_pixels(true)
 			Kind.FINAL_LAP:
 				_pixels = 46 if compact else 72
 			Kind.FINISH:
@@ -1374,6 +1393,39 @@ class RaceBanner extends HudWidget:
 		_leaving = -1.0
 		set_process(false)
 		queue_redraw()
+
+	## The size of the countdown's digits, or of GO!, in this view.
+	func count_pixels(go := false) -> int:
+		if go:
+			return GO_PIXELS_COMPACT if compact else GO_PIXELS
+		return COUNT_PIXELS_COMPACT if compact else COUNT_PIXELS
+
+	## Where the countdown's digits and GO! are centred, above the chase camera's driver.
+	func count_center() -> Vector2:
+		return size * Vector2(0.5, COUNT_LINE_COMPACT if compact else COUNT_LINE)
+
+	## The box a countdown digit, or GO! when value is not a number, covers at its biggest,
+	## rims and drop shadow included: a digit at the top of its pop, GO! at the end of its
+	## zoom. Across, it spans the text's advance and its rims.
+	func count_bounds(value := "3") -> Rect2:
+		var go := not value.is_valid_int()
+		var pixels := count_pixels(go)
+		var rims := _count_rims(go, pixels)
+		var grow := GO_PEAK if go else COUNT_PEAK * Ink.BACK_PEAK
+		var width := float(pixels)
+		var display := face_for(value, pixels)
+		if display != null:
+			width = display.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x
+		var top := pixels * (TEXT_DROP - TEXT_CAP) - rims.y
+		var bottom := pixels * (TEXT_DROP + TEXT_DIP) + rims.y + rims.z
+		var half := width * 0.5 + rims.y
+		return Rect2(count_center() + Vector2(-half, top) * grow, Vector2(half * 2.0, bottom - top) * grow)
+
+	## A countdown digit's or GO!'s white rim, dark rim and drop shadow, in pixels.
+	static func _count_rims(go: bool, pixels: float) -> Vector3:
+		if go:
+			return Vector3(8.0, 12.0, 7.0) * (pixels / 250.0)
+		return Vector3(10.0, 14.0, 8.0) * (pixels / 340.0)
 
 	## The face for the current announcement. In the retro skin the countdown digits and
 	## small notes keep the display font; GO!, FINAL LAP, FINISH! and PAUSED stay pixel.
@@ -1461,8 +1513,9 @@ class RaceBanner extends HudWidget:
 			return
 		var pixels := roundi(_pixels * render)
 		var width := _width * render
-		var baseline := center.y + pixels * 0.355
-		Ink.set_ranges(_gradient, Vector2(baseline - pixels * 0.74, baseline), Vector2(baseline - pixels * 0.74, baseline))
+		var baseline := center.y + pixels * TEXT_DROP
+		var cap := baseline - pixels * TEXT_CAP
+		Ink.set_ranges(_gradient, Vector2(cap, baseline), Vector2(cap, baseline))
 		var shrink := scale_now / render
 		draw_set_transform_matrix(Transform2D(angle, shrink, 0.0, center) * Transform2D(0.0, -center))
 		var white := Ink.stroke(white_px * render)
@@ -1479,16 +1532,15 @@ class RaceBanner extends HudWidget:
 		var grow := 1.0
 		var alpha := exit
 		if t < COUNT_POP:
-			grow = lerpf(0.0, 1.15, Ink.ease_back(t / COUNT_POP))
+			grow = lerpf(0.0, COUNT_PEAK, Ink.ease_back(t / COUNT_POP))
 		elif t < COUNT_POP + COUNT_SETTLE:
-			grow = lerpf(1.15, 1.0, Ink.ease_out((t - COUNT_POP) / COUNT_SETTLE))
+			grow = lerpf(COUNT_PEAK, 1.0, Ink.ease_out((t - COUNT_POP) / COUNT_SETTLE))
 		elif t >= COUNT_POP + COUNT_SETTLE + COUNT_HOLD:
 			var u := Ink.ease_in((t - COUNT_POP - COUNT_SETTLE - COUNT_HOLD) / COUNT_EXIT)
 			grow = lerpf(1.0, 0.6, u)
 			alpha *= 1.0 - u
-		var k := _pixels / 340.0
-		_draw_text(display, size * Vector2(0.5, 0.4), Vector2.ONE * grow, 0.0, alpha, KEY_FILL,
-			10.0 * k, 14.0 * k, 8.0 * k)
+		var rims := _count_rims(false, _pixels)
+		_draw_text(display, count_center(), Vector2.ONE * grow, 0.0, alpha, KEY_FILL, rims.x, rims.y, rims.z)
 
 	func _draw_go(display: Font, exit: float) -> void:
 		var u := _time / GO_TIME
@@ -1496,7 +1548,7 @@ class RaceBanner extends HudWidget:
 		if _time >= GO_POP:
 			grow = lerpf(1.0, GO_PEAK, Ink.ease_out((_time - GO_POP) / (GO_TIME - GO_POP)))
 		var alpha := (1.0 - smoothstep(GO_TIME - GO_FADE, GO_TIME, _time)) * exit
-		var center := size * Vector2(0.5, 0.4)
+		var center := count_center()
 		var k := _pixels / 250.0
 		var reach := _pixels * grow
 		var smooth := not retro
@@ -1507,7 +1559,8 @@ class RaceBanner extends HudWidget:
 			var color := Color(1.0, 1.0, 0.75, 0.85 * alpha) if index % 2 == 0 else Color(0.6, 1.0, 0.5, 0.7 * alpha)
 			draw_line(center + direction * inner, center + direction * outer, color,
 				maxf(2.0, 7.0 * k * (1.0 - u * 0.6)), smooth)
-		_draw_text(display, center, Vector2.ONE * grow, 0.0, alpha, KEY_FILL, 8.0 * k, 12.0 * k, 7.0 * k, 1.3)
+		var rims := _count_rims(true, _pixels)
+		_draw_text(display, center, Vector2.ONE * grow, 0.0, alpha, KEY_FILL, rims.x, rims.y, rims.z, 1.3)
 
 	func _draw_final_lap(display: Font) -> void:
 		var t := _time
