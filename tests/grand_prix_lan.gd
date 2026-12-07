@@ -23,6 +23,10 @@ var _game
 
 
 func _initialize() -> void:
+	# Headless runs are otherwise uncapped. Under load, Godot's audio mixer thread has crashed
+	# reading playback bus details that the main thread had already freed, and an idle uncapped
+	# loop replaces those details far more often than the game does. Run at a normal frame rate.
+	Engine.max_fps = 60
 	_run.call_deferred()
 
 
