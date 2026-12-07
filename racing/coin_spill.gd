@@ -43,16 +43,17 @@ class Spill:
 
 ## What watch() last saw of one kart.
 class Sighting:
+	var kart_id := 0
 	var coins := 0
 	var stagger := 0.0
 	var onset := -INF
 	var dropped := 0
 	var dropped_at := -INF
-	var last_pass := 0
 
 
-static var _sightings := {}
-static var _pass := 0
+## What watch() last saw of each kart, by its place in the race's kart list, which the
+## race keeps in a fixed order.
+static var _sightings: Array[Sighting] = []
 static var _coin_mesh: Mesh
 
 var _spills: Array[Spill] = []
@@ -75,35 +76,37 @@ func _ready() -> void:
 
 ## Call each frame or tick with every kart in the race. Spills coins from a kart that
 ## lost some to a hit since the last call. [param now] is a clock in seconds; the
-## engine's by default.
+## engine's by default. A kart whose coins hold steady while it is not reeling is
+## passed over at a glance.
 static func watch(karts: Array, now := -1.0) -> void:
-	if now < 0.0:
-		now = Time.get_ticks_usec() * 0.000001
-	_pass += 1
-	for kart in karts:
+	if _sightings.size() != karts.size():
+		_sightings.resize(karts.size())
+	for i in karts.size():
+		var kart = karts[i]
 		if not is_instance_valid(kart):
 			continue
-		var id: int = kart.get_instance_id()
-		var seen: Sighting = _sightings.get(id)
-		if seen == null:
+		var coins: int = kart.coins
+		var stagger: float = kart.item_stagger
+		var seen := _sightings[i]
+		if seen == null or seen.kart_id != kart.get_instance_id():
+			# A kart seen for the first time, or a new race's kart in an old one's place.
 			seen = Sighting.new()
-			_sightings[id] = seen
+			seen.kart_id = kart.get_instance_id()
+			_sightings[i] = seen
+		elif coins == seen.coins and stagger <= 0.0 and seen.stagger <= 0.0 and seen.dropped == 0:
+			continue
 		elif not kart.battle_mode:
-			_compare(seen, kart, now)
-		seen.coins = kart.coins
-		seen.stagger = kart.item_stagger
-		seen.last_pass = _pass
-	if _sightings.size() > karts.size():
-		for id in _sightings.keys():
-			if _sightings[id].last_pass != _pass:
-				_sightings.erase(id)
+			if now < 0.0:
+				now = Time.get_ticks_usec() * 0.000001
+			_compare(seen, kart, coins, stagger, now)
+		seen.coins = coins
+		seen.stagger = stagger
 
 
-static func _compare(seen: Sighting, kart: Node3D, now: float) -> void:
-	var stagger: float = kart.item_stagger
+static func _compare(seen: Sighting, kart: Node3D, coins: int, stagger: float, now: float) -> void:
 	if stagger > 0.0 and (seen.stagger <= 0.0 or stagger > seen.stagger + ONSET_JUMP):
 		seen.onset = now
-	var lost: int = seen.coins - kart.coins
+	var lost := seen.coins - coins
 	if lost > 0 and lost <= COIN_LOSS:
 		seen.dropped = lost
 		seen.dropped_at = now
