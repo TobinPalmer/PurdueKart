@@ -2528,6 +2528,8 @@ const ResultsBoard := preload("res://ui/results_board.gd")
 ## The results rows fill a column on the right of the 1280x720 frame; the local
 ## places show large on the left, over the race that keeps running behind.
 const RESULTS_COLUMN := Vector2(700, 528)
+## The rank numerals stand just left of the rows; the board starts here.
+const RESULTS_NUMERAL_X := RESULTS_COLUMN.x - 70.0
 ## Twelve 34 px plates with 4 px gaps fit without scrolling.
 const RESULTS_ROW_TOP := 112.0
 const RESULTS_ROW_SPACE := 456.0
@@ -2936,7 +2938,7 @@ func _results_numeral(place: int, top: float, height: float) -> ResultsBoard.Ran
 	var numeral := ResultsBoard.RankNumeral.new()
 	_skin_hud_widget(numeral)
 	numeral.pixels = roundi(height * 0.8)
-	numeral.position = Vector2(RESULTS_COLUMN.x - 70.0, top - 3.0)
+	numeral.position = Vector2(RESULTS_NUMERAL_X, top - 3.0)
 	numeral.size = Vector2(62, height + 6.0)
 	_content.add_child(numeral)
 	numeral.set_place(place)
@@ -2997,8 +2999,11 @@ func _results_row(entry: Dictionary, top: float, height: float) -> Dictionary:
 func _results_places(locals: Array[Dictionary], handoff: Array[Dictionary], split_views := true) -> void:
 	var compact := locals.size() > 1
 	if compact and split_views:
-		# Both race views stay on screen, so keep their split visible under the board.
-		_rect(_content, Rect2(-SIZE.x * 2.0, SIZE.y * 0.5 - 1.0, SIZE.x * 5.0, 2.0), Color(0, 0, 0, 0.55))
+		# Both race views stay on screen, so mark their split across the place column. It
+		# stops short of the board, which would otherwise show the line through a row.
+		var divider := _rect(_content, Rect2(40.0, SIZE.y * 0.5 - 1.0, RESULTS_NUMERAL_X - 56.0, 2.0),
+			Color(0, 0, 0, 0.55))
+		divider.name = "SplitDivider"
 	for index in locals.size():
 		var entry := locals[index]
 		var place := int(entry.get("place", 0))

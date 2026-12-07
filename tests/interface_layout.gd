@@ -7,6 +7,8 @@ const Presentation := preload("res://presentation.gd")
 const DriverRoster := preload("res://racing/driver_roster.gd")
 const KartCatalog := preload("res://racing/kart_catalog.gd")
 const MenuKit := preload("res://ui/menu_kit.gd")
+const RaceHud := preload("res://ui/race_hud.gd")
+const ResultsBoard := preload("res://ui/results_board.gd")
 const SIZES := [Vector2i(1280, 720), Vector2i(2560, 1080), Vector2i(1080, 2340)]
 ## Long enough for the results guide bar to fade in and start taking presses.
 const RESULTS_BAR_WAIT := 1.1
@@ -150,6 +152,7 @@ func _run() -> void:
 
 	await _check_results_bar(viewport, ui)
 	await _check_grand_prix_results_escape(viewport, ui)
+	await _check_split_results_divider(viewport, ui)
 	await _check_retro_skin(viewport, ui)
 	viewport.queue_free()
 	await process_frame
@@ -381,6 +384,38 @@ func _check_grand_prix_results_escape(viewport: SubViewport, ui: CanvasLayer) ->
 	await create_timer(RESULTS_BAR_WAIT).timeout
 	_key_press(viewport, KEY_ESCAPE)
 	_check(menus[0] == 1, "Esc on the Grand Prix final standings asks for the menu once")
+
+
+## Two local players' results mark the split between their race views beside the board,
+## never across its rows, with one player's place on each side of it.
+func _check_split_results_divider(viewport: SubViewport, ui: CanvasLayer) -> void:
+	viewport.size = SIZES[0]
+	await process_frame
+	var rows: Array = []
+	for index in 12:
+		var row := {"place": index + 1, "name": "Driver %d" % (index + 1), "value": "2:%02d.000" % (10 + index)}
+		if index == 2 or index == 6:
+			# Row 7 sits under the middle of the frame, where the split runs.
+			var player := 0 if index == 2 else 1
+			row.merge({"local": true, "player": player, "screen": player})
+		rows.append(row)
+	ui.show_results(rows)
+	await create_timer(RESULTS_BAR_WAIT).timeout
+	var divider := ui._content.get_node_or_null("SplitDivider") as Control
+	_check(divider != null, "split-screen results mark the split between the race views")
+	if divider == null:
+		return
+	var line := _bounds(divider)
+	var rows_crossed := 0
+	var badges: Array[Rect2] = []
+	for control: Control in ui._content.find_children("*", "Control", true, false):
+		if control is ResultsBoard.RowPlate or control is ResultsBoard.RankNumeral:
+			rows_crossed += int(line.intersects(_bounds(control)))
+		elif control is RaceHud.PlaceBadge:
+			badges.append(_bounds(control))
+	_check(rows_crossed == 0, "the split-screen divider stays off the results rows")
+	_check(badges.size() == 2 and badges[0].end.y <= line.position.y and badges[1].position.y >= line.end.y,
+		"split-screen results show P1's place above the divider and P2's below")
 
 
 func _key_press(viewport: SubViewport, key: Key) -> void:
