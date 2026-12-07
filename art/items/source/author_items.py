@@ -1115,22 +1115,49 @@ def coin():
     return m
 
 
-def boo():
-    """An original sheet ghost: round crown, scalloped hem and stubby arms. No face."""
-    white = paint("#f7f8ff", GLOSS)
-    under = paint("#d9def5", GLOSS)
-    profile = [(0.0, -0.22), (0.18, -0.235), (0.29, -0.275), (0.315, -0.30), (0.335, -0.27), (0.345, -0.18),
-               (0.35, -0.06), (0.338, 0.06), (0.30, 0.17), (0.232, 0.26), (0.13, 0.322), (0.0, 0.342)]
-    m = lathe(profile, lambda p, key, a: under if key[0] < 3 else white, 40)
-    for i, (x, y, z) in enumerate(m.verts):
-        if y < -0.16:
-            hem = smooth(-0.16, -0.27, y) * (0.5 + 0.5 * math.cos(5.0 * math.atan2(x, z)))
-            m.verts[i] = (x, y - 0.06 * hem, z)
-    for side in (-1.0, 1.0):
-        # Stubby arms reach forward so no view reads them as a face.
-        m.extend(ellipsoid((side * 0.29, -0.07, 0.16), (0.075, 0.065, 0.17), white, 16, 8,
-                           R('Y', side * 25.0) @ R('X', 12.0)))
-    return m
+# The Decoy Pennant's cloth leaves its staff at PENNANT_ROOT and runs PENNANT_LENGTH toward the tail, level and
+# swept PENNANT_SWEEP degrees back from +X. racing/item_ghost.gdshader waves it about the same root, axis and
+# length (cloth_root, cloth_axis, cloth_length), so change them together.
+PENNANT_ROOT = (-0.30, 0.0, 0.17)
+PENNANT_LENGTH = 0.70
+PENNANT_SWEEP = 30.0
+
+
+def pennant():
+    """The Decoy Pennant: a see-through lavender pennant with a pointed tail on a short gold staff.
+
+    The cloth runs out from the staff sideways and a little back, so it shows its face from the chase camera
+    both in the hand and in flight. It draws with racing/item_ghost.gdshader, where vertex alpha 1 marks the solid
+    staff and any lower alpha marks the cloth, which waves and lets the backdrop through. The staff comes
+    first in the mesh so the see-through cloth draws over it.
+    """
+    gold = paint("#f2cc5a", GLOSS)
+    gold_deep = paint("#c9941e", GLOSS)
+    sleeve = paint("#f1e9ff", 0.5)
+    lavender = paint("#c3a9ff", 0.5)
+    deep = paint("#9b7cf2", 0.5)
+    m = tube([(0.0, -0.40, 0.0), (0.0, 0.37, 0.0)], [0.025, 0.025], gold, sides=10, cap0=1.8, cap1=None)
+    m.extend(ellipsoid((0.0, 0.405, 0.0), (0.046, 0.046, 0.046), gold, 14, 7))
+    for y in (0.36, -0.045):
+        m.extend(torus((0.0, y, 0.0), 0.03, 0.012, gold_deep, R('X', 90.0), 12, 6))
+    shape = rounded_polygon([(0.0, 0.36), (0.36, 0.265), (PENNANT_LENGTH, 0.12), (0.32, 0.03), (0.0, -0.04)],
+                            [0.01, 0.0, 0.012, 0.0, 0.01])
+
+    def cloth_paint(p, key, a):
+        # A pale sleeve along the staff, then lavender deepening toward the tail.
+        return blend(blend(sleeve, lavender, smooth(0.07, 0.13, p.x)), deep, smooth(0.42, PENNANT_LENGTH, p.x))
+
+    cloth = inflate(shape, 0.011, 0.02, cloth_paint, spacing=0.034)
+    # The tail is too sharp for an inner row, so near its point the front and the back share whole triangles.
+    # Blender rejects a face that repeats another's corners, so each repeat gets corners of its own.
+    seen = set()
+    for n, face in enumerate(cloth.faces):
+        if frozenset(face) in seen:
+            cloth.faces[n] = tuple(cloth.vert(cloth.verts[i], cloth.aux[i]) for i in face)
+        else:
+            seen.add(frozenset(face))
+    m.extend(cloth.transformed(R('Y', PENNANT_SWEEP)))
+    return m.transformed(T(*PENNANT_ROOT))
 
 
 def feather():
@@ -1225,7 +1252,7 @@ PROPS = {
     "super_horn": super_horn,
     "crazy_eight": crazy_eight,
     "coin": coin,
-    "boo": boo,
+    "pennant": pennant,
     "feather": feather,
     "grip": grip,
     "slipstream": slipstream,

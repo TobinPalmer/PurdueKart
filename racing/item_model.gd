@@ -29,7 +29,7 @@ const PROPS := {
 	Role.SWEEP: &"super_horn",
 	Role.KIT: &"crazy_eight",
 	Role.TOKEN: &"coin",
-	Role.STEAL: &"boo",
+	Role.STEAL: &"pennant",
 	Role.HOP: &"feather",
 }
 ## The eight items a Pit Kit hands out, circling its emblem in the same order.
