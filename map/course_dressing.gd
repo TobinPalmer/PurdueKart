@@ -689,15 +689,27 @@ func _wall_hit(s: float, side: float) -> Dictionary:
 	# Walls inside the corridor belong to buildings the route passes through.
 	if best.is_empty() or nearest < width - 0.6:
 		return {}
-	# A PurdueMap export shown on this course replaces the facade of the buildings
-	# it covers, and dressing behind one of its walls would be buried in it.
-	if _campus._export_covered.has(best.building) \
-			or (_campus._exports and _campus._exports.crosses(origin + out * width, best.point)):
-		return {}
 	var layout: Array = _campus._layout["buildings"][best.building]
 	best.eave = float(ContextArchitecture.EAVES.get(best.building, layout[0]))
 	best.road = _road_top(s)
 	best.graded = _graded(s)
+	# A PurdueMap export shown on this course replaces the facade of the buildings it
+	# covers. Dressing for a covered wall hangs on the export's own wall where that
+	# stands near the facade line, and dressing for any wall needs no export standing in
+	# front of it, judged from the dressing's top down to banner height.
+	var near := origin + out * minf(width, nearest - 0.6)
+	var covered: bool = _campus._export_covered.has(best.building)
+	if covered or (_campus._exports and _campus._exports.crosses(near, best.point)):
+		var top := minf(float(best.road) + 6.0, float(best.eave) - 0.45)
+		var heights := PackedFloat32Array([top])
+		for drop: float in [1.0, 2.0]:
+			if top - drop >= float(best.road) + 2.6:
+				heights.append(top - drop)
+		var wall: Variant = _campus._exports.wall_point(near, best.point, heights, covered)
+		if wall == null:
+			return {}
+		best.point = wall
+		best.lateral = origin.distance_to(wall)
 	return best
 
 

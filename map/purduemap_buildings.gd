@@ -46,6 +46,11 @@ const GRADE_OFFSET := -0.1
 ## bounds grown by REACH touch it. Larger clearances test every ring.
 const CELL := 16.0
 const REACH := 8.0
+## How far, in game units, an export's surface may stand in front of the point dressing
+## hangs from before the dressing would be buried in it, and how far behind a facade
+## line an export's replacing wall may stand and still carry that facade's dressing.
+const WALL_BURY := 0.4
+const WALL_SETBACK := 1.0
 
 static var _manifest: Dictionary
 
@@ -64,6 +69,10 @@ var _nodes: Array[Node3D] = []
 var _shown: Array[bool] = []
 ## Old landmark copies kept for the courses that skip their replacement, by building.
 var _old_landmarks: Dictionary[int, Array] = {}
+## The node the exports are mounted under, whose space is campus-local game units,
+## and each export's triangle meshes, indexed the first time a wall test needs them.
+var _parent: Node3D
+var _triangles: Dictionary[int, Array] = {}
 
 
 ## The parsed manifest, read once.
@@ -180,6 +189,7 @@ func mount(parent: Node3D, materials: Dictionary) -> void:
 	holder.scale = Vector3.ONE * _scale
 	holder.position.y = GRADE_OFFSET
 	parent.add_child(holder)
+	_parent = parent
 	var tinted := {}
 	for index in buildings.size():
 		var entry := buildings[index]
@@ -302,15 +312,57 @@ func clear_of(point: Vector2, clearance: float) -> bool:
 func crosses(from: Vector2, to: Vector2) -> bool:
 	var bounds := Rect2(from, Vector2.ZERO).expand(to)
 	for i in _rings.size():
-		if not _shown[_ring_owner[i]] or not _ring_bounds[i].intersects(bounds, true):
-			continue
-		var outline := _rings[i]
-		if Geometry2D.is_point_in_polygon(from, outline) or Geometry2D.is_point_in_polygon(to, outline):
+		if _shown[_ring_owner[i]] and _ring_bounds[i].intersects(bounds, true) and _touches(_rings[i], from, to):
 			return true
-		for k in outline.size():
-			if Geometry2D.segment_intersects_segment(from, to, outline[k], outline[(k + 1) % outline.size()]) != null:
-				return true
 	return false
+
+
+## Where dressing for the facade line at `wall` should hang, probing straight out from
+## `near` (campus-local game units, in front of the line) at the given heights, the
+## first being the height it hangs from. Where no export `replaced` the facade, that
+## is `wall` itself unless a shown export stands in front of it. Where one did, it is
+## the export's own wall at the first height, in front of the line or up to
+## WALL_SETBACK behind it, so the dressing is neither left floating nor buried, and
+## the export must not stand further forward below it. Returns null where dressing
+## has no such place. Footprint rings take in eaves and cornices at every height, so
+## this tests the export's triangles.
+func wall_point(near: Vector2, wall: Vector2, heights: PackedFloat32Array, replaced: bool) -> Variant:
+	var direction := near.direction_to(wall)
+	var end := wall + direction * (WALL_SETBACK if replaced else 0.0)
+	var hang := near.distance_to(wall)
+	for k in heights.size():
+		var height := heights[k]
+		var surface := surface_distance(Vector3(near.x, height, near.y), Vector3(end.x, height, end.y))
+		if k == 0 and replaced:
+			if surface == INF:
+				return null
+			hang = surface
+		elif surface < hang - WALL_BURY:
+			return null
+	return near + direction * hang
+
+
+## Distance from `from` towards `to`, campus-local game units, to the first surface of a
+## shown export on the segment between them, or INF where the segment meets none.
+## Only exports whose footprint the segment touches have their triangles indexed.
+func surface_distance(from: Vector3, to: Vector3) -> float:
+	var start := Vector2(from.x, from.z)
+	var end := Vector2(to.x, to.z)
+	var bounds := Rect2(start, Vector2.ZERO).expand(end)
+	var nearest := INF
+	var tested := {}
+	for i in _rings.size():
+		var index := _ring_owner[i]
+		if tested.has(index) or not _shown[index] or not _ring_bounds[i].intersects(bounds, true) \
+				or not _touches(_rings[i], start, end):
+			continue
+		tested[index] = true
+		for part: Array in _triangles_of(index):
+			var into: Transform3D = part[0]
+			var hit := (part[1] as TriangleMesh).intersect_segment(into * from, into * to)
+			if not hit.is_empty():
+				nearest = minf(nearest, from.distance_to(into.affine_inverse() * Vector3(hit.position)))
+	return nearest
 
 
 ## Footprint rings of the shown exports in campus-local game units.
@@ -326,8 +378,37 @@ func _shows(index: int, course: int) -> bool:
 	return _nodes[index] != null and shown_on(String(buildings[index].id), course)
 
 
+## The triangle meshes of an export's surfaces, each paired with the transform from
+## campus-local game units into its mesh space. Built once, on first use.
+func _triangles_of(index: int) -> Array:
+	if _triangles.has(index):
+		return _triangles[index]
+	var parts := []
+	for object: MeshInstance3D in _nodes[index].find_children("*", "MeshInstance3D", true, false):
+		var triangles: TriangleMesh = object.mesh.generate_triangle_mesh() if object.mesh else null
+		if not triangles:
+			continue
+		var xform := Transform3D.IDENTITY
+		var node: Node = object
+		while node and node != _parent:
+			xform = (node as Node3D).transform * xform
+			node = node.get_parent()
+		parts.append([xform.affine_inverse(), triangles])
+	_triangles[index] = parts
+	return parts
+
+
 static func _cell(point: Vector2) -> Vector2i:
 	return Vector2i(floori(point.x / CELL), floori(point.y / CELL))
+
+
+static func _touches(outline: PackedVector2Array, from: Vector2, to: Vector2) -> bool:
+	if Geometry2D.is_point_in_polygon(from, outline) or Geometry2D.is_point_in_polygon(to, outline):
+		return true
+	for k in outline.size():
+		if Geometry2D.segment_intersects_segment(from, to, outline[k], outline[(k + 1) % outline.size()]) != null:
+			return true
+	return false
 
 
 func _index_of(id: String) -> int:
