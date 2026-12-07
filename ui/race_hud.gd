@@ -655,7 +655,8 @@ class ItemRing extends HudWidget:
 		var spacing := side * 1.12
 		var limit := inner * 0.94
 		var stretch := Vector2(side, side * lerpf(1.0, 1.15, blur))
-		var alpha := lerpf(1.0, 0.7, blur)
+		# Icons stay nearly opaque at full speed so they read on the dark disc.
+		var alpha := lerpf(1.0, 0.9, blur)
 		var reach := limit / spacing + 1.0
 		var first := maxi(0, floori(travel.x - reach))
 		var last := mini(_reel.size() - 1, ceili(travel.x + reach))
@@ -668,11 +669,6 @@ class ItemRing extends HudWidget:
 				continue
 			var at := center + Vector2(0.0, y)
 			_draw_clipped(_reel[index], at, stretch, top, bottom, Color(1.0, 1.0, 1.0, fade * alpha))
-			if blur > 0.0:
-				var ghost := Color(1.0, 1.0, 1.0, fade * 0.3 * blur)
-				var shift := Vector2(0.0, spacing * 0.14 * blur)
-				_draw_clipped(_reel[index], at - shift, stretch, top, bottom, ghost)
-				_draw_clipped(_reel[index], at + shift, stretch, top, bottom, ghost)
 
 	func _draw_clipped(icon: Texture2D, at: Vector2, extent: Vector2, top: float, bottom: float, tint: Color) -> void:
 		if icon == null:
