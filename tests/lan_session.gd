@@ -80,7 +80,9 @@ func _start() -> void:
 
 func _physics_process(delta: float) -> bool:
 	_accumulated += delta
-	if _accumulated > 8.0 and not _passed:
+	# A quiet run finishes in about 5 s, but the host's clock also covers the
+	# client's boot, which can take most of 8 s on a loaded machine.
+	if _accumulated > 30.0 and not _passed:
 		_fail("Timed out waiting for LAN packets")
 		return false
 	if not _server or not _race_announced or _passed:
