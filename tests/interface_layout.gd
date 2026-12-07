@@ -514,10 +514,12 @@ func _check_garage_names() -> void:
 			pick.free()
 
 
-## The garage frame marks more rows above and below with flat chevrons, a yellow face of 32 x 9
-## in an outline of 40 x 12, each with its base on the frame's edge. At the pulse's peak the up
-## chevron's outline, soft edge and all, stays at least 3 px clear of the ink of the name on the
-## row above, on every row of every column in both skins.
+## The garage frame marks more rows above and below with flat chevrons, each shape based on the
+## frame's edge: in the default skin a pale 60 x 12 face over a darker-gold underside spreading
+## 3 px past each base corner, under the down chevron at most 4 px deeper and under the up one
+## sharing its tip; in Retro Arcade a yellow face of 32 x 9 in an outline of 40 x 12. At the
+## pulse's peak the up chevron's outermost shape, soft edge and all, stays at least 3 px clear of
+## the ink of the name on the row above, on every row of every column in both skins.
 func _check_garage_chevrons(ui: CanvasLayer) -> void:
 	ui._choose_players(1)
 	ui._show_drivers(0)
@@ -525,23 +527,31 @@ func _check_garage_chevrons(ui: CanvasLayer) -> void:
 	var setup: Control = ui._overlay.get_node("RacerSelect")
 	var highlight: Control = setup.get("_highlight")
 	var font := MenuKit.Pen.font(800)
+	var up_shapes := Garage.Highlight.chevron_shapes(false, -1.0)
+	var down_shapes := Garage.Highlight.chevron_shapes(false, 1.0)
+	var face := Garage.Highlight.CHEVRON
+	_check(up_shapes.size() == 2 and down_shapes.size() == 2 and up_shapes[1] == face and down_shapes[1] == face
+		and is_equal_approx(up_shapes[0].x - face.x, 6.0) and is_equal_approx(down_shapes[0].x - face.x, 6.0)
+		and is_equal_approx(up_shapes[0].y, face.y) and down_shapes[0].y > face.y and down_shapes[0].y - face.y <= 4.0
+		and Garage.Highlight.CHEVRON_UNDERSIDE.is_equal_approx(Color("#c9a800", 0.5)),
+		"the garage chevrons lie on a #c9a800 underside at half opacity, %s up and %s down, under a %s face"
+			% [up_shapes[0], down_shapes[0], face])
 	for snap: bool in [false, true]:
 		# Retro Arcade fills chevrons without antialiasing; otherwise the soft edge reaches under
 		# 2 px past the chevron's outermost shape.
 		var soft := 0.0 if snap else 2.0
-		var shapes := Garage.Highlight.chevron_shapes(snap)
 		for column: Garage.Column in setup.get("_columns"):
 			var frame := Garage.Highlight.pulsed(Garage.Highlight.frame_for(column), 1.0 + MenuKit.PULSE_SCALE, snap)
 			for direction: float in [-1.0, 1.0]:
 				var edge := frame.position.y if direction < 0.0 else frame.end.y
-				for shape: Vector2 in shapes:
+				for shape: Vector2 in Garage.Highlight.chevron_shapes(snap, direction):
 					var bounds := _polygon_bounds(Garage.Highlight.chevron(frame, direction, shape))
 					var base := bounds.end.y if direction < 0.0 else bounds.position.y
 					_check(bounds.size.is_equal_approx(shape) and is_equal_approx(base, edge)
 						and is_equal_approx(bounds.get_center().x, frame.get_center().x),
 						"the %s garage chevron is %s based at y %.1f, not %s on the frame's edge at %.1f"
 						% ["up" if direction < 0.0 else "down", bounds.size, base, shape, edge])
-			var tip := Garage.Highlight.chevron(frame, -1.0, shapes[0])[2].y - soft
+			var tip := Garage.Highlight.chevron(frame, -1.0, Garage.Highlight.chevron_shapes(snap, -1.0)[0])[2].y - soft
 			for row in range(1, column.picks.size()):
 				column.centre_on(row, false)
 				var above := column.picks[row - 1]

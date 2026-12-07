@@ -490,6 +490,11 @@ class Highlight extends Control:
 	## frame: wide, flat and pale yellow with no outline, as in MK8D.
 	const CHEVRON := Vector2(60.0, 12.0)
 	const CHEVRON_FACE := Color("#fff3a0")
+	## A soft darker-gold underside under each face, lit from above: on the same base and wider,
+	## so it edges the lower slopes, and under the down chevron deeper too, showing below the tip
+	## as a thickness. It sets the pale faces off the light grid.
+	const CHEVRON_UNDERSIDE := Color("#c9a800", 0.5)
+	const UNDERSIDE_GROW := Vector2(6.0, 4.0)
 	## Retro Arcade's chevron instead: a small yellow face in an ink outline, both based on the edge.
 	const RETRO_CHEVRON := Vector2(32.0, 9.0)
 	const RETRO_CHEVRON_OUTLINE := Vector2(40.0, 12.0)
@@ -538,11 +543,12 @@ class Highlight extends Control:
 		var scaled := Rect2(rect.get_center() - rect.size * pulse * 0.5, rect.size * pulse)
 		return Rect2(scaled.position.round(), scaled.size.round()) if snap else scaled
 
-	## The shapes a skin's chevron is drawn from, outermost first.
-	static func chevron_shapes(snap: bool) -> Array[Vector2]:
+	## The shapes a skin's chevron pointing up (direction -1) or down (direction 1) is drawn from,
+	## outermost first: Retro Arcade's outline and face, or the underside and face otherwise.
+	static func chevron_shapes(snap: bool, direction: float) -> Array[Vector2]:
 		if snap:
 			return [RETRO_CHEVRON_OUTLINE, RETRO_CHEVRON]
-		return [CHEVRON]
+		return [CHEVRON + Vector2(UNDERSIDE_GROW.x, UNDERSIDE_GROW.y if direction > 0.0 else 0.0), CHEVRON]
 
 	## A flat chevron of the given width and height, with its base on the frame's top edge pointing
 	## up (direction -1) or on its bottom edge pointing down (direction 1).
@@ -567,8 +573,11 @@ class Highlight extends Control:
 			MenuKit.Pen.stroke(self, rect.grow(4.0), 20.0, Color(MenuKit.YELLOW, 0.3 * _alpha), 6.0)
 			MenuKit.Pen.stroke(self, rect, 16.0, yellow, 7.0)
 			MenuKit.Pen.stroke(self, rect.grow(-4.0), 12.5, Color(MenuKit.YELLOW_DEEP, 0.85 * _alpha), 1.5)
+			var under := Color(CHEVRON_UNDERSIDE, CHEVRON_UNDERSIDE.a * _alpha)
 			for direction in directions:
-				_chevron(chevron(rect, direction, CHEVRON), Color(CHEVRON_FACE, _alpha))
+				var shapes := chevron_shapes(false, direction)
+				_chevron(chevron(rect, direction, shapes[0]), under)
+				_chevron(chevron(rect, direction, shapes[1]), Color(CHEVRON_FACE, _alpha))
 			return
 		# Outlines go under the frame and faces over it, so each face runs into the frame's yellow.
 		for direction in directions:
