@@ -4,7 +4,7 @@ render_mode cull_disabled;
 // instance color is the field. INSTANCE_CUSTOM.rgb carries the linear trim and
 // .a the shape * 8 plus a phase below 8. Shapes: 0 banner, 1 pennant,
 // 2 swallowtail, 3 wall panel, 4 poster, 5 board, 6 lit board, 7 artwork,
-// 8 lane board. The first three sway; the rest hang still.
+// 8 lane board, 9 race screen. The first three sway; the rest hang still.
 
 uniform float glow_energy = 1.0;
 
@@ -100,6 +100,38 @@ void fragment() {
 		ink = mix(field, trim, max(chevron, band));
 		ink = mix(ink, mix(vec3(0.07), vec3(0.94, 0.91, 0.85), checker), ends);
 		roughness = 0.5;
+	} else if (kind == 9) {
+		// Race broadcast: sky over a stand, grass and a winding track with karts
+		// looping on TIME, a scrolling ticker in the field color and a trim badge.
+		float horizon = 0.4 + 0.025 * sin(p.x * 9.0 + phase);
+		ink = mix(vec3(0.42, 0.66, 0.92), vec3(0.82, 0.9, 0.98), clamp(p.y / horizon, 0.0, 1.0));
+		float stand = box(p, vec2(0.0, horizon - 0.11), vec2(1.0, horizon)) * step(0.22, fract(p.x * 5.0 + phase));
+		vec3 seats = mix(trim, vec3(0.92, 0.9, 0.86), step(0.55, cell(floor(vec2(p.x * 60.0, p.y * 40.0)))));
+		ink = mix(ink, seats, stand);
+		float ground = step(horizon, p.y);
+		ink = mix(ink, vec3(0.27, 0.56, 0.24) * (0.9 + 0.1 * step(0.5, fract(p.x * 7.0))), ground);
+		float lane_y = 0.66 + 0.09 * sin(p.x * 6.2832 + 0.6);
+		float d = abs(p.y - lane_y);
+		ink = mix(ink, vec3(0.36, 0.37, 0.4), step(d, 0.065) * ground);
+		ink = mix(ink, vec3(0.96), step(0.065, d) * step(d, 0.082) * ground);
+		for (int i = 0; i < 4; i++) {
+			float kx = fract(TIME * 0.07 + phase * 0.13 + float(i) * 0.19);
+			float ky = 0.66 + 0.09 * sin(kx * 6.2832 + 0.6) + (float(i % 2) - 0.5) * 0.05;
+			vec2 k = (p - vec2(kx, ky)) * vec2(aspect, 1.0);
+			vec3 paint = i == 0 ? vec3(0.95, 0.74, 0.22) : (i == 1 ? vec3(0.9, 0.2, 0.16)
+				: (i == 2 ? vec3(0.2, 0.42, 0.92) : vec3(0.22, 0.78, 0.32)));
+			ink = mix(ink, paint, box(k, vec2(-0.075, -0.032), vec2(0.075, 0.032)));
+			ink = mix(ink, vec3(0.08), box(k, vec2(-0.02, -0.07), vec2(0.03, -0.032)));
+		}
+		float ticker = step(0.87, p.y);
+		float words = box(p, vec2(0.0, 0.9), vec2(1.0, 0.96))
+			* step(0.35, cell(vec2(floor((p.x + TIME * 0.05) * 30.0), phase)));
+		ink = mix(ink, field, ticker);
+		ink = mix(ink, vec3(0.97, 0.95, 0.9), words * 0.9);
+		ink = mix(ink, trim, box(p, vec2(0.03, 0.05), vec2(0.2, 0.15)));
+		ink = mix(ink, vec3(0.06), box(p, vec2(0.05, 0.08), vec2(0.18, 0.12)) * step(0.5, fract(p.x * 30.0)));
+		glow = 0.9;
+		roughness = 0.3;
 	} else {
 		// Original abstract artwork in the field and trim colors.
 		vec2 q = floor(p * vec2(3.0 + floor(phase), 4.0));
