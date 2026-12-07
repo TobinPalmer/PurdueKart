@@ -2362,24 +2362,39 @@ func _exit_tree() -> void:
 
 
 func _set_star_visual(active: bool) -> void:
+	const ShellShader := preload("res://racing/star_shell.gdshader")
+	const StarSparkles := preload("res://racing/star_sparkles.gd")
 	var already_active := not _star_original_materials.is_empty()
 	if active == already_active:
 		return
+	var sparkles: CPUParticles3D = _shell.get_node_or_null(^"StarSparkles") if is_instance_valid(_shell) else null
 	if not active:
 		for part in _star_original_materials:
-			part.material_override = _star_original_materials[part]
+			if is_instance_valid(part):
+				part.material_overlay = _star_original_materials[part]
 		_star_original_materials.clear()
+		if sparkles != null:
+			sparkles.emitting = false
 		return
 	if _star_material == null:
+		# A fast rainbow sheen laid over the kart's own materials, so the livery still reads, with a faint glow
+		# shell round it.
 		_star_material = ShaderMaterial.new()
 		_star_material.shader = StarShader
+		var shell := ShaderMaterial.new()
+		shell.shader = ShellShader
+		_star_material.next_pass = shell
 	for rig in [_shell, _wheel_rig, _air_visual]:
 		for child in rig.find_children("*", "MeshInstance3D", true, false):
 			var part := child as MeshInstance3D
 			if _skids.is_ancestor_of(part) or _carry_socket.is_ancestor_of(part):
 				continue
-			_star_original_materials[part] = part.material_override
-			part.material_override = _star_material
+			_star_original_materials[part] = part.material_overlay
+			part.material_overlay = _star_material
+	if sparkles == null:
+		sparkles = StarSparkles.new(_shell, _star_original_materials.keys())
+		_shell.add_child(sparkles)
+	sparkles.emitting = true
 
 
 func _sync_bullet_visual(dt: float) -> bool:
