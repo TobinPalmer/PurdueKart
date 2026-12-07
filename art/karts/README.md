@@ -26,12 +26,16 @@ chase camera, and a gunmetal chassis tray with a ladder frame and axles that sti
 kart flips over.
 
 The `KartPaint`, `KartAccent` and `KartShade` surfaces are repainted in `_mount_bodywork` with the
-garage paint, its pearl trim and its shadow tone; the colours in the files are previews. Stripes
-and roundels put a `KartAccent` core inside a `KartShade` outline, so they still read on light
-paints, where the trim comes out close to the paint. The fixed finishes are Chrome, Gunmetal,
-Satin Black, Headlamp Lens and Tail Lamp Lens. Boilermaker uses Black Enamel, Brass, Copper and
-Warm Lamp Lens in place of Chrome, Satin Black and Headlamp Lens. Its 01 and XTRA SPECIAL plates
-are the only lettering on the karts, meshed from Blender's built-in text font (Bfont).
+garage paint, its pearl trim and its shadow tone; the colours in the files are previews. The paint
+is lacquered: metallic 0.3 and roughness 0.35 under a full clear coat of roughness 0.05, with a
+soft rim light. The trim and shadow tone carry a 0.8 coat. Godot's glTF import keeps no clear
+coat, so `_build_body` sets these finishes and the coats in the files only preview them in
+Blender. Stripes and roundels put a `KartAccent` core inside a `KartShade` outline, so they still
+read on light paints, where the trim comes out close to the paint. The fixed finishes are Chrome,
+Gunmetal, Satin Black, Headlamp Lens and Tail Lamp Lens, which glows at emission strength 3 so the
+tail lamps read from the chase camera. Boilermaker uses Black Enamel, Brass, Copper and Warm Lamp
+Lens in place of Chrome, Satin Black and Headlamp Lens. Its 01 and XTRA SPECIAL plates are the only
+lettering on the karts, meshed from Blender's built-in text font (Bfont).
 
 ## Wheels
 

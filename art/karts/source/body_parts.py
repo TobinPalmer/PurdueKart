@@ -36,19 +36,20 @@ class Finish:
     """The material surfaces of one body.
 
     KartPaint, KartAccent and KartShade are repainted by kart.gd (_mount_bodywork) with the
-    garage paint, its pearl trim and its shadow tone; the colours here are previews.
+    garage paint, its pearl trim and its shadow tone; the colours here are previews. Their
+    lacquer matches kart.gd, although Godot's glTF import keeps no clear coat.
     """
 
     def __init__(self, name, paint, accent=None):
-        self.paint = kit.material(f"KartPaint_{name}", paint, .12, .24, coat=.62)
-        self.accent = kit.material(f"KartAccent_{name}", accent or lighter(paint, .52), .24, .26)
-        self.shade = kit.material(f"KartShade_{name}", darker(paint, .47), .22, .33)
+        self.paint = kit.material(f"KartPaint_{name}", paint, .30, .35, coat=1.0)
+        self.accent = kit.material(f"KartAccent_{name}", accent or lighter(paint, .52), .24, .26, coat=.8)
+        self.shade = kit.material(f"KartShade_{name}", darker(paint, .47), .22, .33, coat=.8)
         self.dark = kit.material("Satin Black", "#24272e", .30, .45)
         # The chassis and its underside: a mid grey that still reads when a kart flips over.
         self.under = kit.material("Gunmetal", "#505660", .35, .52)
         self.chrome = kit.material("Chrome", "#e3e7ec", 1.0, .14)
         self.lamp = kit.material("Headlamp Lens", "#c8edff", 0.0, .18, emission=.7)
-        self.tail = kit.material("Tail Lamp Lens", "#ff4a42", 0.0, .28, emission=1.4)
+        self.tail = kit.material("Tail Lamp Lens", "#ff4a42", 0.0, .28, emission=3.0)
 
 
 def lean_frame(lean, origin):
