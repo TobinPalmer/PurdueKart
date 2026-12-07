@@ -22,5 +22,7 @@ void fragment() {
 	ROUGHNESS = 0.45;
 	SPECULAR = 0.35;
 	EMISSION = tint * lift + rim_tint * rim * rim_glow;
-	ALPHA = clamp(body_alpha + rim_alpha * rim, 0.0, 1.0);
+	// ALPHA starts at 1 - GeometryInstance3D.transparency, so the near-camera fade still
+	// thins the ghost.
+	ALPHA *= clamp(body_alpha + rim_alpha * rim, 0.0, 1.0);
 }
