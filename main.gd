@@ -1665,7 +1665,7 @@ func _show_trial_results() -> void:
 			var delta := _trial_ghost.split_delta(index, _trial_splits[index])
 			if is_finite(delta):
 				row.detail = Interface.format_trial_delta(delta)
-				row.tone = "" if absf(delta) < 0.005 else ("ahead" if delta < 0.0 else "behind")
+				row.tone = "" if Interface.is_trial_even(delta) else ("ahead" if delta < 0.0 else "behind")
 		rows.append(row)
 	ui.show_trial_results(rows)
 

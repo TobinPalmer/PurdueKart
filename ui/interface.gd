@@ -1971,16 +1971,23 @@ const RESULTS_BEHIND := Color("#ff5a5a")
 func show_results(rows: Array) -> void:
 	_show_results(rows, "RACE RESULTS  ·  %dcc" % _race_cc, _results_course(), "RACE AGAIN  →")
 
+## A Time Trial gap to the best run as a signed race time: "−0:00.456" ahead of it,
+## "+0:01.234" behind.
 static func format_trial_delta(delta: float) -> String:
-	if absf(delta) < 0.005:
-		return "EVEN WITH BEST"
-	return "%.2f s %s" % [absf(delta), "AHEAD" if delta < 0.0 else "BEHIND"]
+	if is_trial_even(delta):
+		return "±" + format_race_time(0.0)
+	return ("−" if delta < 0.0 else "+") + format_race_time(absf(delta))
+
+
+## Whether a Time Trial gap rounds to no gap at all at the race clock's precision.
+static func is_trial_even(delta: float) -> bool:
+	return roundi(absf(delta) * 1000.0) == 0
 
 
 func show_trial_split(delta: float) -> void:
 	if _hud.is_empty() or not is_finite(delta):
 		return
-	_hud[0].time.show_split(format_trial_delta(delta), delta < 0.005)
+	_hud[0].time.show_split(format_trial_delta(delta), delta < 0.0 or is_trial_even(delta))
 
 
 func show_trial_results(rows: Array) -> void:
