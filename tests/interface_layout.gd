@@ -78,6 +78,8 @@ func _run() -> void:
 	handling.pressed.emit()
 	_check_focus(viewport, ui._overlay, "handling")
 	_check_controls_fit(viewport, ui._overlay, "handling")
+	_check_overlay_clear_of_bar(ui, "handling")
+	_check_dialog_chrome(ui, "handling")
 	_check(ui._content.focus_behavior_recursive == Control.FOCUS_BEHAVIOR_DISABLED,
 		"modal disables focus below it")
 	_check(ui._content.mouse_behavior_recursive == Control.MOUSE_BEHAVIOR_DISABLED,
@@ -88,7 +90,10 @@ func _run() -> void:
 	for dialog: Callable in [ui._show_graphics.bind(false), ui._show_controls, ui._join_dialog,
 			ui.show_network_status.bind("Waiting for a driver")]:
 		dialog.call()
-		_check_focus(viewport, ui._overlay, "secondary menu")
+		var dialog_name := "%s dialog" % ui._overlay_title
+		_check_focus(viewport, ui._overlay, dialog_name)
+		_check_overlay_clear_of_bar(ui, dialog_name)
+		_check_dialog_chrome(ui, dialog_name)
 		ui.hide_pause()
 	ui._show_controls()
 	_check_controls_fit(viewport, ui._overlay, "controls")
@@ -154,6 +159,13 @@ func _run() -> void:
 							"player %d HUD corners overlap at %s" % [player + 1, resolution])
 		ui.show_pause()
 		_check_focus(viewport, ui._overlay, "pause")
+		_check_overlay_clear_of_bar(ui, "pause")
+		_check_dialog_chrome(ui, "pause")
+		# Split screen pauses in Player 1's view and leaves Player 2's race in sight.
+		var sheet := ui._overlay.get_node_or_null("Sheet") as Control
+		var first_view := Rect2(Vector2.ZERO, Vector2(viewport.size) / Vector2(1, players))
+		_check(sheet != null and first_view.grow(0.5).encloses(_bounds(sheet)),
+			"the %d-player pause lies outside Player 1's view" % players)
 		ui._show_handling(true)
 		ui._close_handling()
 		_check(viewport.gui_get_focus_owner().name == "PauseHandling", "pause keeps focus when returning from handling")
@@ -857,6 +869,16 @@ func _check_clear_of_bar(ui: CanvasLayer, name: String) -> void:
 	for control: Control in ui._content.find_children("*", "Control", true, false):
 		if control.is_visible_in_tree() and control.focus_mode != Control.FOCUS_NONE:
 			_check(_bounds(control).end.y <= bar_top + 0.5, "%s control %s sits under the guide bar" % [name, control.name])
+
+
+## A dialog names itself in the guide bar, whose Back and OK plates answer it, so its sheet repeats
+## no Back, OK or Done button. A failed connection keeps its OK in the sheet.
+func _check_dialog_chrome(ui: CanvasLayer, name: String) -> void:
+	_check(ui._menu_bar.visible and not ui._menu_bar.title.is_empty() and ui._menu_bar.title == ui._overlay_title,
+		"%s titles the guide bar" % name)
+	for button: BaseButton in ui._overlay.find_children("*", "BaseButton", true, false):
+		var label := str(button.get("text")).strip_edges().to_lower()
+		_check(label not in ["back", "ok", "done"], "%s repeats the guide bar's %s in its sheet" % [name, label])
 
 
 ## Dialog controls stay above the guide bar too, counting only the part a clipping parent shows,
