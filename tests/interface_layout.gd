@@ -12,6 +12,7 @@ const Garage := preload("res://ui/menu_garage.gd")
 const RacerSelect := preload("res://ui/racer_select.gd")
 const RaceHud := preload("res://ui/race_hud.gd")
 const ResultsBoard := preload("res://ui/results_board.gd")
+const DriverPortraits := preload("res://ui/driver_portraits.gd")
 const SIZES := [Vector2i(1280, 720), Vector2i(2560, 1080), Vector2i(1080, 2340)]
 ## Long enough for the results guide bar to fade in and start taking presses.
 const RESULTS_BAR_WAIT := 1.1
@@ -183,6 +184,7 @@ func _run() -> void:
 
 	await _check_results_bar(viewport, ui)
 	await _check_grand_prix_results_escape(viewport, ui)
+	await _check_standings_points_only(ui)
 	await _check_split_results_divider(viewport, ui)
 	await _check_results_record_once(viewport, ui)
 	await _check_trial_best(ui)
@@ -200,9 +202,11 @@ func _run() -> void:
 	_check_finish_glide()
 	_check_count_fills_second()
 	_check_count_opens_race(ui)
+	_check_count_sizes(ui)
 	_check_minimap_dots(ui)
 	_check_lightning_flash(ui)
 	await _check_results_chips(viewport, ui)
+	await _check_driver_portraits(viewport, ui)
 	await _check_retro_numbers(viewport, ui)
 	await _check_results_heading(viewport, ui)
 	viewport.queue_free()
@@ -690,6 +694,33 @@ func _check_count_opens_race(ui: CanvasLayer) -> void:
 				"player %d countdown digit draws in the race page, not lifted to z %d" % [player + 1, digit.z_index])
 
 
+## Like MK8D's, a split pane's countdown stands about a third of the pane: a "3" whose
+## capitals rise 105 to 115 px in a 360 px pane, popping and zooming clear of the divider
+## above it. Solo digits are about a quarter of the view and settle lower, their tops at
+## least 14% down the view, so more of the start gantry's name shows above them.
+func _check_count_sizes(ui: CanvasLayer) -> void:
+	for players: int in [1, 2]:
+		ui.show_race(players)
+		var height: float = Interface.SIZE.y / players
+		for player in players:
+			var banner: RaceHud.RaceBanner = ui._hud[player].banner
+			var shown := banner.size
+			banner.size = Vector2(Interface.SIZE.x, height)
+			var cap := banner.count_pixels() * RaceHud.RaceBanner.TEXT_CAP
+			var settled := banner.count_center().y + banner.count_pixels() \
+				* (RaceHud.RaceBanner.TEXT_DROP - RaceHud.RaceBanner.TEXT_CAP)
+			var top := minf(banner.count_bounds("3").position.y, banner.count_bounds("GO!").position.y)
+			banner.size = shown
+			if players > 1:
+				_check(cap >= 105.0 and cap <= 115.0 and top >= 2.0,
+					"player %d's split countdown stands 105-115 px clear of the divider, not %.0f px from %.1f px"
+					% [player + 1, cap, top])
+			else:
+				_check(cap >= height * 0.24 and cap <= height * 0.27 and settled >= height * 0.14 and top >= 0.0,
+					"the solo countdown stands a quarter of the view under the gantry name, not %.0f px from %.0f px"
+					% [cap, settled])
+
+
 ## The course map draws computer drivers as 6 px dots (5 px on a split map) inside a dark
 ## rim, so they show on the light ribbon, and this player's own marker stays the largest.
 func _check_minimap_dots(ui: CanvasLayer) -> void:
@@ -725,7 +756,8 @@ func _check_lightning_flash(ui: CanvasLayer) -> void:
 
 
 ## Results row chips letter at 14 px or more and stay inside their white ring: "P1" and
-## "P2" on a split-screen board, and each other driver's initial.
+## "P2" on a split-screen board, as a tag on a portrait or on the chip, and the initial of
+## a driver without a portrait.
 func _check_results_chips(viewport: SubViewport, ui: CanvasLayer) -> void:
 	viewport.size = SIZES[0]
 	ui.show_results([
@@ -748,6 +780,149 @@ func _check_results_chips(viewport: SubViewport, ui: CanvasLayer) -> void:
 				2.0 * plate.chip_radius()])
 	chips.sort()
 	_check(", ".join(chips) == "P1, P2, R", "split-screen results chips read P1, P2 and an initial, not %s" % [chips])
+
+
+## Results rows, Grand Prix standings, split-screen rows, the spectator bar and the garage's
+## Driver column show each driver's portrait from the atlas, drawn with mipmaps, in place of
+## the monogram chip or helmet. A name outside the roster, or a driver whose atlas cell is
+## empty or missing, keeps the monogram.
+func _check_driver_portraits(viewport: SubViewport, ui: CanvasLayer) -> void:
+	viewport.size = SIZES[0]
+	for driver in DriverRoster.TOTAL:
+		_check(DriverPortraits.driver_named(DriverRoster.name_for(driver)) == driver,
+			"the portrait lookup finds %s by name" % DriverRoster.name_for(driver))
+	_check(DriverPortraits.driver_named("Rowan") == -1 and not DriverPortraits.has_portrait(-1)
+		and not DriverPortraits.has_portrait(DriverRoster.TOTAL), "names and ids outside the roster have no portrait")
+	var atlas := Image.load_from_file(ProjectSettings.globalize_path(DriverPortraits.ATLAS_PATH))
+	var blank := DriverPortraits.blank_cells(atlas)
+	for driver in DriverRoster.TOTAL:
+		_check(DriverPortraits.has_portrait(driver) != blank.has(driver),
+			"%s's portrait shows exactly when the atlas cell holds one" % DriverRoster.name_for(driver))
+	var emptied := atlas.duplicate() as Image
+	emptied.fill_rect(Rect2i(DriverPortraits.region_for(3)), Color.TRANSPARENT)
+	var cropped := atlas.get_region(Rect2i(0, 0, atlas.get_width(), DriverPortraits.CELL * 3))
+	_check(DriverPortraits.blank_cells(emptied).has(3) and not DriverPortraits.blank_cells(emptied).has(4),
+		"an empty atlas cell counts as a missing portrait")
+	_check(DriverPortraits.blank_cells(cropped) == PackedInt32Array(range(DriverPortraits.COLUMNS * 3, DriverRoster.TOTAL)),
+		"cells past the atlas's edge count as missing portraits")
+
+	var pete := DriverRoster.name_for(DriverRoster.PETE)
+	var rival := DriverRoster.name_for(5)
+	var rows: Array = [
+		{"place": 1, "name": pete, "value": "2:10.645", "local": true, "player": 0, "screen": 0,
+			"tint": Color("#d84a3a")},
+		{"place": 2, "name": rival, "value": "2:11.002", "tint": Color("#3a7bd8")},
+		{"place": 3, "name": "Rowan", "value": "2:12.310", "tint": Color("#3ad86a")}]
+	ui.show_results(rows)
+	await process_frame
+	var plates := _row_plates(ui)
+	_check_row_portrait(plates.get(pete), DriverRoster.PETE, "", "the solo results row")
+	_check_row_portrait(plates.get(rival), 5, "", "a rival's results row")
+	var stranger: ResultsBoard.RowPlate = plates.get("Rowan")
+	_check(stranger != null and not stranger.has_portrait() and stranger.chip_text == "R",
+		"a results row outside the roster keeps its initial chip")
+
+	DriverPortraits.Cells._blank[5] = true
+	ui.show_results(rows)
+	await process_frame
+	var missing: ResultsBoard.RowPlate = _row_plates(ui).get(rival)
+	_check(missing != null and not missing.has_portrait() and missing.chip_text == rival.left(1).to_upper(),
+		"a driver whose atlas cell is empty keeps the initial chip")
+	DriverPortraits.Cells._blank.erase(5)
+
+	ui.show_results([rows[0], rows[1], rows[2].merged({"local": true, "player": 1, "screen": 1})])
+	await process_frame
+	_check_row_portrait(_row_plates(ui).get(pete), DriverRoster.PETE, "P1", "the split-screen results row")
+
+	var standings: Array[Dictionary] = [
+		{"name": pete, "points": 25, "round_points": 15, "round_place": 1, "rank": 1, "finish": "2:15.555",
+			"local": true, "player": 0, "screen": 0},
+		{"name": rival, "points": 22, "round_points": 12, "round_place": 2, "rank": 2, "finish": "2:15.905"},
+		{"name": "Guest", "character": 7, "points": 10, "round_points": 10, "round_place": 3, "rank": 3,
+			"finish": "2:16.204"}]
+	ui.show_championship_results(standings, 1, 4, "Union Run", "")
+	await process_frame
+	plates = _row_plates(ui)
+	_check_row_portrait(plates.get(pete), DriverRoster.PETE, "", "the Grand Prix standings row")
+	_check_row_portrait(plates.get(rival), 5, "", "a rival's Grand Prix standings row")
+	_check_row_portrait(plates.get("Guest"), 7, "", "a standings row that names its driver id")
+
+	ui.show_race(1)
+	ui.show_grand_prix_spectator(0, "CPU · " + rival, "Next Race", PackedStringArray(["A", "D"]), KEY_ENTER, false, 1)
+	await process_frame
+	var cue: ResultsBoard.SpectatorCue = ui._hud[0].spectator.cue
+	_check(cue.portrait.visible and _shows_portrait(cue.portrait, 5),
+		"the spectator bar shows the followed driver's portrait")
+	var plate_top := ResultsBoard.SpectatorCue.PLATE_TOP
+	var plate_bottom := plate_top + ResultsBoard.SpectatorCue.PLATE_HEIGHT
+	_check(cue._label_box.position.x >= cue.portrait.get_rect().end.x and cue.portrait.size == Vector2(32, 32)
+		and cue.portrait.position.y >= plate_top and cue.portrait.get_rect().end.y <= plate_bottom,
+		"the spectator portrait, 32 px, sits on the cue's plate left of the name")
+	ui.show_grand_prix_spectator(0, "CPU · Rowan", "Next Race", PackedStringArray(["A", "D"]), KEY_ENTER, false, 2)
+	await process_frame
+	_check(not cue.portrait.visible and cue.portrait.texture == null,
+		"the spectator bar drops the portrait for a driver without one")
+
+	ui._choose_players(1)
+	ui._show_drivers(0)
+	await process_frame
+	var setup: Control = ui._overlay.get_node("RacerSelect")
+	var shown := 0
+	for column: Garage.Column in setup.get("_columns"):
+		for pick: Garage.Pick in column.picks:
+			if pick.kind != Garage.DRIVER:
+				_check(pick.portrait == null, "the garage's %s pick has no portrait" % pick.caption)
+				continue
+			shown += int(_shows_portrait(pick.portrait, pick.id))
+			_check(pick.portrait != null and pick.portrait.get_rect().end.y <= pick.caption_box().position.y + 1.0
+				and pick.portrait.position.y >= 0.0, "the garage portrait of %s sits over its name" % pick.caption)
+	_check(shown == DriverRoster.TOTAL, "the garage's Driver column shows all %d portraits, not %d"
+		% [DriverRoster.TOTAL, shown])
+	ui.hide_pause()
+
+
+## The results rows on screen by the name they show.
+func _row_plates(ui: CanvasLayer) -> Dictionary:
+	var plates := {}
+	for node: Node in ui._content.find_children("*", "Control", true, false):
+		var plate := node as ResultsBoard.RowPlate
+		if plate == null or plate.is_queued_for_deletion():
+			continue
+		var labels := plate.find_children("*", "Label", true, false)
+		if not labels.is_empty():
+			plates[(labels[0] as Label).text] = plate
+	return plates
+
+
+## Whether portrait shows driver's cell of the atlas, drawn with mipmaps.
+func _shows_portrait(portrait: DriverPortraits.Portrait, driver: int) -> bool:
+	return (portrait != null and portrait.driver == driver and portrait.texture is AtlasTexture
+		and portrait.texture.atlas != null and portrait.texture.region == DriverPortraits.region_for(driver)
+		and portrait.texture_filter == CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS)
+
+
+## A results row shows driver's portrait, tagged tag, with no chip behind it, its name to
+## the right and its head short of the row above.
+func _check_row_portrait(plate: ResultsBoard.RowPlate, driver: int, tag: String, name: String) -> void:
+	if plate == null:
+		_check(false, "%s is missing" % name)
+		return
+	_check(plate.has_portrait() and _shows_portrait(plate.portrait, driver),
+		"%s shows %s's portrait" % [name, DriverRoster.name_for(driver)])
+	_check(plate.chip_text == tag and plate.portrait.tag == tag, "%s tags its portrait \"%s\", not \"%s\""
+		% [name, tag, plate.portrait.tag])
+	var corner := plate.portrait.tag_box()
+	_check(tag.is_empty() or (plate.portrait.tag_pixels >= 14 and corner.position.y >= plate.portrait.size.y * 0.5
+		and corner.end.x <= plate.portrait.size.x), "%s letters its \"%s\" tag at 14 px or more in the portrait's lower corner"
+		% [name, tag])
+	var side := plate.portrait.size
+	_check(side.x == side.y and side.x >= 34.0 and side.x <= 40.0, "%s draws a 34-40 px portrait, not %s" % [name, side])
+	var line := plate.find_children("*", "HBoxContainer", false, false)
+	_check(not line.is_empty() and (line[0] as Control).position.x >= plate.portrait.get_rect().end.x,
+		"%s starts its name right of the portrait" % name)
+	var gap := Interface.RESULTS_ROW_STEP - Interface.RESULTS_ROW_HEIGHT
+	_check(plate.portrait.position.y > -gap and plate.portrait.get_rect().end.y <= plate.size.y + 1.0,
+		"%s keeps the portrait off the row above" % name)
 
 
 ## Retro Arcade letters numbers in the HUD's Nunito: Pixelify's 5 reads as an S and its C
@@ -792,7 +967,7 @@ func _check_retro_numbers(viewport: SubViewport, ui: CanvasLayer) -> void:
 	await process_frame
 	_check_retro_labels(ui, "retro race results")
 	var numerals := 0
-	var chips := 0
+	var marks := 0
 	for node: Node in ui._content.find_children("*", "Control", true, false):
 		var numeral := node as ResultsBoard.RankNumeral
 		if numeral != null and not numeral._text.is_empty():
@@ -800,13 +975,18 @@ func _check_retro_numbers(viewport: SubViewport, ui: CanvasLayer) -> void:
 			_check(numeral.retro and is_equal_approx(numeral._width, _width_in(numeral.font, numeral._text, numeral.pixels)),
 				"the retro results place %s letters in Nunito, not Pixelify" % numeral._text)
 		var plate := node as ResultsBoard.RowPlate
-		if plate != null and not plate.chip_text.is_empty():
-			chips += 1
+		if plate == null or (not plate.has_portrait() and plate.chip_text.is_empty()):
+			continue
+		marks += 1
+		if not plate.chip_text.is_empty():
 			_check(plate.retro and is_equal_approx(plate._chip_width,
 				_width_in(plate.font, plate.chip_text, plate._chip_pixels)),
 				"the retro results chip \"%s\" letters in Nunito, not Pixelify" % plate.chip_text)
-	_check(numerals == 2 and chips == 2, "retro race results show two place numerals and two chips, not %d and %d"
-		% [numerals, chips])
+		if plate.has_portrait():
+			_check(plate.portrait.retro and plate.portrait.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS,
+				"the retro results portrait samples the nearest mipmap texel")
+	_check(numerals == 2 and marks == 2,
+		"retro race results show two place numerals and two portraits or chips, not %d and %d" % [numerals, marks])
 
 	var standings: Array[Dictionary] = [
 		{"name": "Purdue Pete", "points": 25, "round_points": 15, "round_place": 1, "rank": 1,
@@ -962,6 +1142,40 @@ func _check_grand_prix_results_escape(viewport: SubViewport, ui: CanvasLayer) ->
 	await create_timer(RESULTS_BAR_WAIT).timeout
 	_key_press(viewport, KEY_ESCAPE)
 	_check(menus[0] == 1, "Esc on the Grand Prix final standings asks for the menu once")
+
+
+## Grand Prix standings open in this race's finishing order with each driver's time. As
+## the field slides into the new standings the times fade, since they would no longer read
+## in order, and the totals stand alone, as in MK8D.
+func _check_standings_points_only(ui: CanvasLayer) -> void:
+	var entries: Array[Dictionary] = [
+		{"name": "Driver A", "points": 40, "round_points": 12, "round_place": 2, "rank": 1,
+			"finish": "1:37.887", "local": true, "player": 0, "screen": 0},
+		{"name": "Driver B", "points": 33, "round_points": 15, "round_place": 1, "rank": 2, "finish": "1:35.147"},
+		{"name": "Driver C", "points": 20, "round_points": 10, "round_place": 3, "rank": 3, "finish": "1:39.010"}]
+	ui.show_championship_results(entries, 2, 4, "Union Run", "")
+	await process_frame
+	var times: Array[Label] = []
+	for label: Label in ui._content.find_children("FinishTime", "Label", true, false):
+		if not label.is_queued_for_deletion():
+			times.append(label)
+	_check(times.size() == entries.size() and times.all(func(label: Label) -> bool: return label.modulate.a > 0.99),
+		"the standings open with all %d race times shown, not %d" % [entries.size(), times.size()])
+	await create_timer(Interface.STANDINGS_RESORT - 0.3).timeout
+	_check(times.all(func(label: Label) -> bool: return label.modulate.a > 0.99),
+		"the race times stay until the standings re-sort")
+	await create_timer(0.3 + Interface.STANDINGS_TIME_FADE + 0.15).timeout
+	_check(times.all(func(label: Label) -> bool: return label.modulate.a < 0.01),
+		"the race times have faded once the standings re-sort")
+	var plates := _row_plates(ui)
+	for entry: Dictionary in entries:
+		var plate: ResultsBoard.RowPlate = plates.get(entry.name)
+		var total := ""
+		if plate != null:
+			for label: Label in plate.find_children("*", "Label", true, false):
+				if label.text == str(entry.points) and label.modulate.a > 0.99 and label.is_visible_in_tree():
+					total = label.text
+		_check(total == str(entry.points), "%s's re-sorted standings row shows %d points" % [entry.name, entry.points])
 
 
 ## Two local players' results mark the split between their race views beside the board,

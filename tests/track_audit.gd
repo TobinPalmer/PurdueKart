@@ -24,6 +24,8 @@ func run() -> void:
 	game.graphics_path = ""
 	game.handling_path = ""
 	game.drivers_path = ""
+	# Every kart is a CPU here, so a round must not end at the players' finish.
+	game.prix_ends_with_players = false
 	root.add_child(game)
 	game.set_physics_process(false)
 	var cc := args[2].to_int() if args.size() == 3 else EngineClass.DEFAULT_CC

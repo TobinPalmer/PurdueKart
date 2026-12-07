@@ -1,8 +1,9 @@
 extends SceneTree
 
 ## Run with godot --headless --path . --script tests/item_roulette.gd.
-## An item box's prize can't be used, thrown or trailed until its roulette lands. Presses during the reel are
-## dropped, a button held as it lands only trails the item, and the reserve stepping up is ready at once.
+## An item box's prize, or an item stolen from a rival, can't be used, thrown or trailed until its roulette
+## lands. Presses during the reel are dropped, a button held as it lands trails a trailable item until it is let
+## go, and the reserve stepping up is ready at once.
 
 const STEP := 1.0 / 60.0
 const Kart := preload("res://racing/kart.gd")
@@ -139,13 +140,23 @@ func _check_race_loop() -> void:
 		"A hold that lasts until the roulette lands trails the item without using it")
 	_key(KEY_U, false)
 	game._physics_process(STEP)
-	_check(not player.item_trailed and _uses == 0 and player.item_name == "Marker"
-		and game.item_field.presentation_snapshot().is_empty(),
-		"Letting go of a hold from the roulette keeps the item in hand")
+	_check(not player.item_trailed and _uses == 1 and player.item_name.is_empty()
+		and not game.item_field.presentation_snapshot().is_empty(),
+		"Letting go of a hold from the roulette throws the trailed item, as from any trail")
+
+	_ready_player(game)
+	_box_item(player, "Turbo")
+	_key(KEY_U, true)
+	_frames(game, reel + 1)
+	_check(_uses == 0 and player.item_name == "Turbo" and not player.item_trailed and player.boost_time == 0.0,
+		"A hold through the roulette doesn't use an item that can't trail")
+	_key(KEY_U, false)
+	game._physics_process(STEP)
+	_check(_uses == 0 and player.item_name == "Turbo", "Letting go of that hold doesn't use it either")
 	_tap(KEY_U)
 	game._physics_process(STEP)
-	_check(_uses == 1 and player.item_name.is_empty() and not game.item_field.presentation_snapshot().is_empty(),
-		"A fresh press after the roulette uses the trailable item")
+	_check(_uses == 1 and player.item_name.is_empty() and player.boost_time > 0.0,
+		"A fresh press uses the item that couldn't trail")
 
 	_ready_player(game)
 	_box_item(player, "Marker")
@@ -174,6 +185,47 @@ func _check_race_loop() -> void:
 	_tap(KEY_U)
 	game._physics_process(STEP)
 	_check(_uses == 2 and player.item_name.is_empty(), "The reserve that stepped up works at once")
+
+	_ready_player(game)
+	player.store_item("Turbo")
+	_check(player.give_item() and not player.reserve_item_name.is_empty() and game.audio._ready_at[0] > game.audio._time,
+		"A box prize for the reserve sets the reel ticking")
+	game._physics_process(STEP)
+	_tap(KEY_U)
+	game._physics_process(STEP)
+	_check(_uses == 1 and player.reserve_item_name.is_empty() and game.audio._ready_at[0] >= 0.0
+		and game.audio._ready_at[0] <= game.audio._time,
+		"The reserve stepping into the hand lands its reel sound as the HUD slides it in")
+
+	_ready_player(game)
+	var rival: Kart = game.karts[1]
+	rival.item_name = "Marker"
+	rival.item_charges = 1
+	rival.reserve_item_name = ""
+	rival.item_guard = 0.0
+	player.store_item("Decoy Pennant")
+	_tap(KEY_U)
+	game._physics_process(STEP)
+	_check(_uses == 1 and player.item_name == "Marker" and rival.item_name.is_empty()
+		and player.item_roulette > 0.0, "A stolen item rolls into the hand through the roulette")
+	_key(KEY_U, true)
+	# Well past the steal's short cooldown, but before the reel lands.
+	_frames(game, ceili(0.8 / STEP))
+	_check(not player.item_trailed and player.item_name == "Marker" and game.item_field.presentation_snapshot().is_empty(),
+		"Holding Use Item while a stolen item's roulette rolls trails nothing")
+	_key(KEY_U, false)
+	_tap(KEY_U)
+	game._physics_process(STEP)
+	_check(_uses == 1 and player.item_name == "Marker" and player.item_roulette > 0.0
+		and game.item_field.presentation_snapshot().is_empty(), "A press while a stolen item's roulette rolls does nothing")
+	_key(KEY_U, true)
+	_frames(game, reel - ceili(0.8 / STEP))
+	_check(player.item_roulette == 0.0 and player.item_trailed and _uses == 1,
+		"A hold through a stolen item's landing trails it, as for a box prize")
+	_key(KEY_U, false)
+	game._physics_process(STEP)
+	_check(_uses == 2 and player.item_name.is_empty() and not game.item_field.presentation_snapshot().is_empty(),
+		"A stolen item works once its roulette lands")
 
 	_ready_player(game)
 	_box_item(player, "Turbo")
