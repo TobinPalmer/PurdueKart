@@ -175,8 +175,12 @@ class RaceEffects extends Control:
 	const SOOT_TRACE := 0.3
 	## Fastest the drips run, in fractions of their full length per second.
 	const SOOT_DRIP_RATE := 0.6
-	## Seconds a lightning strike whites out the view.
-	const FLASH_TIME := 0.25
+	## A lightning strike flashes the view a cool white for FLASH_TIME seconds. Like MK8D's,
+	## the flash is brief and never blanks the frame: at most FLASH_PEAK opaque, so the course
+	## still shows through it, which also keeps it gentle on photosensitive players.
+	const FLASH_TIME := 0.15
+	const FLASH_PEAK := 0.5
+	const FLASH_TINT := Color(0.84, 0.9, 1.0)
 	var obscured := 0.0
 	var _burst := -1.0
 	var _lap_flash := 0.0
@@ -230,6 +234,13 @@ class RaceEffects extends Control:
 			_soot_opacity = 1.0
 		set_process(true)
 
+	## The lightning flash with left seconds of it to go: brightest as the strike lands, then
+	## easing out to nothing.
+	static func flash_color(left: float) -> Color:
+		var color := FLASH_TINT
+		color.a = FLASH_PEAK * smoothstep(0.0, FLASH_TIME, left)
+		return color
+
 	## How strongly the ink shows with left seconds of soot to go.
 	static func soot_opacity(left: float) -> float:
 		if left <= SOOT_TRACE_TIME:
@@ -265,8 +276,7 @@ class RaceEffects extends Control:
 
 	func _draw() -> void:
 		if _flash > 0.0:
-			# Full white for the first third, then a quick fall-off.
-			draw_rect(Rect2(Vector2.ZERO, size), Color(1.0, 1.0, 0.97, 0.82 * minf(1.0, _flash / (FLASH_TIME * 0.67))))
+			draw_rect(Rect2(Vector2.ZERO, size), flash_color(_flash))
 		if _lap_flash > 0.0:
 			var travel := smoothstep(0.0, 1.0, 1.0 - _lap_flash)
 			var fade := sin(PI * pow(_lap_flash, 0.62))
@@ -2164,7 +2174,7 @@ func show_boost_lane(player: int, cue: Vector2i) -> void:
 		_hud[player].lane_panel.set_cue(cue.x, cue.y)
 
 
-## A lightning strike on this player's kart whites out their view for a moment.
+## A lightning strike on this player's kart flashes their view for a moment.
 func flash_lightning(player: int) -> void:
 	if player >= 0 and player < _hud.size():
 		(_hud[player].effects as RaceEffects).flash()

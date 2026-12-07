@@ -171,6 +171,7 @@ func _run() -> void:
 	_check_finish_opaque()
 	_check_count_opens_race(ui)
 	_check_minimap_dots(ui)
+	_check_lightning_flash(ui)
 	await _check_results_chips(viewport, ui)
 	await _check_retro_numbers(viewport, ui)
 	viewport.queue_free()
@@ -406,6 +407,26 @@ func _check_minimap_dots(ui: CanvasLayer) -> void:
 				"player %d of %d draws %.0f px rival dots, not %.1f" % [player + 1, players, dot, minimap.rival_radius()])
 			_check(minimap.local_radius() > minimap.rival_radius() + 0.8 * minimap._badge_unit(),
 				"player %d of %d keeps their own map marker larger than any rival's" % [player + 1, players])
+
+
+## A lightning strike flashes only the struck player's view, and like MK8D's flash it never
+## blanks the frame: a cool white at most half opaque as it lands, fading out within 0.15 s.
+func _check_lightning_flash(ui: CanvasLayer) -> void:
+	var landing := Interface.RaceEffects.flash_color(Interface.RaceEffects.FLASH_TIME)
+	_check(landing.a >= 0.3 and landing.a <= 0.5 and landing.b > landing.r,
+		"a lightning flash lands a cool white at most half opaque, not %s" % landing)
+	var last := landing.a
+	var fading := true
+	for step in range(1, 16):
+		var alpha := Interface.RaceEffects.flash_color(Interface.RaceEffects.FLASH_TIME - 0.01 * step).a
+		fading = fading and alpha <= last
+		last = alpha
+	_check(fading and is_zero_approx(last), "a lightning flash only fades once it lands and is gone 0.15 s later")
+	ui.show_race(2)
+	ui.flash_lightning(1)
+	var struck := ui._hud[1].effects as Interface.RaceEffects
+	var spared := ui._hud[0].effects as Interface.RaceEffects
+	_check(struck._flash > 0.0 and spared._flash == 0.0, "a lightning strike flashes only the struck player's view")
 
 
 ## Results row chips letter at 14 px or more and stay inside their white ring: "P1" and
