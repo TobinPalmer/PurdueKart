@@ -180,6 +180,19 @@ const DIZZY_TIME := 0.85
 ## The ring of stars circles this far over the top of the driver's head, so the lowest star points clear it as
 ## they bob.
 const DIZZY_HEAD_CLEARANCE := 0.13
+## Pennant Survival flies one pennant per shield left, on a whip mast behind the seat and opposite the carry arm.
+const PENNANTS := 3
+const PENNANT_MAST := Vector3(-0.17, 0.62, -0.72)
+const PENNANT_MAST_HEIGHT := 1.18
+const PENNANT_HEIGHTS: Array[float] = [0.82, 0.96, 1.10]
+const PENNANT_LENGTH := 0.30
+const PENNANT_ROOT := 0.12
+## Pennants stream back and out from the mast, so the chase camera sees their faces rather than their edges.
+const PENNANT_SWEEP := 0.9
+const PENNANT_TEAR_TIME := 0.6
+## Hoist band tones: each paint takes whichever stands out more from it.
+const PENNANT_DARK := Color("#232838")
+const PENNANT_LIGHT := Color("#fff3da")
 
 static var _unit_sphere: SphereMesh
 static var _star_material: ShaderMaterial
@@ -188,6 +201,10 @@ static var _ring_meshes: Dictionary[Vector2, TorusMesh] = {}
 static var _wheel_grip_mesh: ArrayMesh
 static var _wheel_trim_mesh: ArrayMesh
 static var _wheel_grip_material: StandardMaterial3D
+# Pennant cloth by paint, with the mast and the cloth material every kart shares.
+static var _pennant_meshes: Dictionary[Color, ArrayMesh] = {}
+static var _pennant_mast_mesh: ArrayMesh
+static var _pennant_cloth: StandardMaterial3D
 
 var _held_item: Node3D
 var _star_original_materials: Dictionary[MeshInstance3D, Material] = {}
@@ -318,6 +335,9 @@ var _head_turn := 0.0
 var _wheel_arm_pose := Vector3.ZERO
 var _carry_arm_pose := Vector3.ZERO
 var _steering_wheel: Node3D
+var _pennant_mast: MeshInstance3D
+var _pennant_flags: MultiMeshInstance3D
+var _pennant_count := 0
 var _visual_heading := 0.0
 var _visual_age := 0.0
 var _visual_airborne := false
@@ -478,6 +498,7 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, _body_
 	_recovery_progress = -1.5 - floorf(grid * 0.5) * 3.6
 	progress = _recovery_progress
 	_place_on_route(progress, _bot_offset)
+	_pennant_count = 0
 	_build_body(color)
 
 
@@ -2003,6 +2024,9 @@ func _build_body(color: Color) -> void:
 	var wake := SlipstreamWake.new()
 	_shell.add_child(wake)
 	_draft_streaks.append(wake)
+	# A new body flies the pennants the old one had, on a mast of its own.
+	if _pennant_count > 0:
+		set_pennants(_pennant_count)
 
 
 func _mount_bodywork(paint: Material, trim: Material, shade: Material) -> void:
@@ -2137,6 +2161,145 @@ func _build_steering_wheel(paint: Material, chrome: Material) -> void:
 	trim_part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var boss := _oval(_steering_wheel, Vector3.ZERO, Vector3(0.022, 0.016, 0.022), chrome)
 	boss.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+## Flies count pennants, 0 to PENNANTS. A lost pennant tears off and blows away, and the last takes the mast down.
+func set_pennants(count: int) -> void:
+	count = clampi(count, 0, PENNANTS)
+	if not is_instance_valid(_pennant_flags) or _pennant_mast.get_parent() != _shell:
+		# A rebuilt body drops its rig, and the old pennants leave with the old shell.
+		_pennant_count = 0
+		if count == 0 or not is_instance_valid(_shell):
+			return
+		_build_pennants()
+	for i in range(count, _pennant_count):
+		_tear_pennant(i)
+	_pennant_count = count
+	_pennant_flags.multimesh.visible_instance_count = count
+	_pennant_mast.visible = count > 0
+	_flutter_pennants()
+
+
+func get_pennants() -> int:
+	return _pennant_count
+
+
+## The mast and its pennants make two draws, and neither casts a shadow.
+func _build_pennants() -> void:
+	if _pennant_mast_mesh == null:
+		var mast := CylinderMesh.new()
+		mast.top_radius = 0.006
+		mast.bottom_radius = 0.011
+		mast.height = PENNANT_MAST_HEIGHT
+		mast.radial_segments = 8
+		mast.rings = 0
+		mast.cap_top = false
+		mast.cap_bottom = false
+		var tip := SphereMesh.new()
+		tip.radius = 0.02
+		tip.height = 0.04
+		tip.radial_segments = 10
+		tip.rings = 5
+		_pennant_mast_mesh = _merge_meshes([
+			[mast, Transform3D(Basis.IDENTITY, Vector3.UP * PENNANT_MAST_HEIGHT * 0.5)],
+			[tip, Transform3D(Basis.IDENTITY, Vector3.UP * PENNANT_MAST_HEIGHT)],
+			[_cylinder(0.022, 0.07, 12, true), Transform3D(Basis.IDENTITY, Vector3.UP * 0.035)],
+		])
+		_pennant_cloth = _material(Color.WHITE, 0.0, 0.7)
+		_pennant_cloth.vertex_color_use_as_albedo = true
+		_pennant_cloth.vertex_color_is_srgb = true
+	_pennant_mast = _mesh(_shell, _pennant_mast_mesh, PENNANT_MAST, _driver_materials[1])
+	_pennant_mast.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var flags := MultiMesh.new()
+	flags.transform_format = MultiMesh.TRANSFORM_3D
+	flags.mesh = _pennant_cloth_mesh(_chassis_color)
+	flags.instance_count = PENNANTS
+	_pennant_flags = MultiMeshInstance3D.new()
+	_pennant_flags.multimesh = flags
+	_pennant_flags.material_override = _pennant_cloth
+	_pennant_flags.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_pennant_mast.add_child(_pennant_flags)
+
+
+## A pennant tapering from its root on the mast to a point along -z, with a ripple baked in. Its hoist band is
+## PENNANT_DARK or PENNANT_LIGHT, whichever stands out more from the paint, so every paint flies two clear tones.
+## Two sheets of opposite winding make it double-sided.
+static func _pennant_cloth_mesh(paint: Color) -> ArrayMesh:
+	if _pennant_meshes.has(paint):
+		return _pennant_meshes[paint]
+	const SEGMENTS := 4
+	var band := PENNANT_DARK if _contrast(paint, PENNANT_DARK) >= _contrast(paint, PENNANT_LIGHT) else PENNANT_LIGHT
+	var top := PackedVector3Array()
+	var bottom := PackedVector3Array()
+	var normals := PackedVector3Array()
+	for s in SEGMENTS + 1:
+		var u := float(s) / SEGMENTS
+		var wave := 1.4 * PI * u
+		var half := PENNANT_ROOT * 0.5 * (1.0 - u)
+		var middle := Vector3(0.03 * sin(wave) * u, -0.02 * u * u, -PENNANT_LENGTH * u)
+		top.append(middle + Vector3.UP * half)
+		bottom.append(middle + Vector3.DOWN * half)
+		normals.append(Vector3(PENNANT_LENGTH, 0.0, 0.03 * (sin(wave) + wave * cos(wave))).normalized())
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for side in [1.0, -1.0]:
+		for s in SEGMENTS:
+			surface.set_color(band if s == 0 else paint)
+			# Front faces wind clockwise as seen from the side their normal faces.
+			var corners := [[top[s], s], [top[s + 1], s + 1], [bottom[s], s]]
+			if s + 1 < SEGMENTS:
+				corners.append_array([[bottom[s], s], [top[s + 1], s + 1], [bottom[s + 1], s + 1]])
+			if side < 0.0:
+				corners.reverse()
+			for corner: Array in corners:
+				surface.set_normal(normals[corner[1]] * side)
+				surface.add_vertex(corner[0])
+	_pennant_meshes[paint] = surface.commit()
+	return _pennant_meshes[paint]
+
+
+## WCAG contrast ratio between two sRGB colours.
+static func _contrast(a: Color, b: Color) -> float:
+	var first := a.srgb_to_linear().get_luminance() + 0.05
+	var second := b.srgb_to_linear().get_luminance() + 0.05
+	return maxf(first, second) / minf(first, second)
+
+
+func _flutter_pennants() -> void:
+	if _pennant_count == 0 or not is_instance_valid(_pennant_flags):
+		return
+	for i in _pennant_count:
+		_pennant_flags.multimesh.set_instance_transform(i, _pennant_pose(i))
+
+
+## Pennants stream back and out, droop when the kart is slow and flutter faster with speed.
+func _pennant_pose(index: int) -> Transform3D:
+	var pace := clampf(absf(speed) / TOP_SPEED, 0.0, 1.0)
+	var swing := 0.15 * sin(TAU * 1.4 * _visual_age + 2.1 * index) \
+		+ 0.22 * pace * sin(TAU * 5.5 * _visual_age + 0.8 * index)
+	var turn := Basis(Vector3.UP, PENNANT_SWEEP + swing) * Basis(Vector3.RIGHT, -0.35 * (1.0 - pace))
+	return Transform3D(turn, Vector3.UP * PENNANT_HEIGHTS[index])
+
+
+## A lost shield's pennant spins up and back off the kart and fades out. It flies in the world, so it outlives
+## a knocked-out kart, which hides at once.
+func _tear_pennant(index: int) -> void:
+	var world := get_parent() as Node3D
+	if world == null or not is_inside_tree():
+		return
+	var flyer := MeshInstance3D.new()
+	flyer.mesh = _pennant_flags.multimesh.mesh
+	flyer.material_override = _pennant_cloth
+	flyer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	world.add_child(flyer)
+	flyer.global_transform = _pennant_flags.global_transform * _pennant_pose(index)
+	var away := _planar_velocity() * 0.3 + Vector3.UP * 1.5 - global_basis.z.normalized() * 1.5
+	var tween := flyer.create_tween().set_parallel()
+	tween.tween_property(flyer, ^"global_position", flyer.global_position + away, PENNANT_TEAR_TIME) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tween.tween_property(flyer, ^"rotation:y", flyer.rotation.y + TAU * 2.0, PENNANT_TEAR_TIME)
+	tween.tween_property(flyer, ^"transparency", 1.0, PENNANT_TEAR_TIME).set_ease(Tween.EASE_IN)
+	tween.chain().tween_callback(flyer.queue_free)
 
 
 func get_driver_model() -> int:
@@ -2799,6 +2962,7 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 		_wheel_rig.position += lift
 	var boosting := moving and boost_time > 0.0
 	_animate_boost(dt, boosting)
+	_flutter_pennants()
 	var spark_tint := _tier_tint(_drift_tier)
 	var effects := Vector3(shoulder_side * _shoulder_load, wall_impact, _landing_load if landed else 0.0)
 	if _hit_touchdown:
