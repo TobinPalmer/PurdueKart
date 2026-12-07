@@ -180,6 +180,9 @@ class RankNumeral extends RaceHud.HudWidget:
 ## One results row: a slanted glass plate, gold for a local player, with a colour chip
 ## at its left end. The interface lays the row's labels out on top of it.
 class RowPlate extends RaceHud.HudWidget:
+	## The chip's lettering never drops below this, so "P1" and "P2" stay readable on a
+	## 34 px row.
+	const CHIP_TEXT_MIN := 14
 	static var _glass: StyleBoxFlat
 	static var _gold: StyleBoxFlat
 	var highlighted := false
@@ -218,7 +221,7 @@ class RowPlate extends RaceHud.HudWidget:
 		_measure()
 
 	func _measure() -> void:
-		_chip_pixels = roundi(chip_radius() * (1.15 if chip_text.length() < 2 else 0.86))
+		_chip_pixels = maxi(CHIP_TEXT_MIN, roundi(chip_radius() * (1.15 if chip_text.length() < 2 else 0.86)))
 		var display := active_font()
 		_chip_width = display.get_string_size(chip_text, HORIZONTAL_ALIGNMENT_LEFT, -1, _chip_pixels).x if display else 0.0
 		queue_redraw()

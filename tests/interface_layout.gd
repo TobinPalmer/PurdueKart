@@ -154,6 +154,7 @@ func _run() -> void:
 	_check_finish_opaque()
 	_check_count_opens_race(ui)
 	_check_minimap_dots(ui)
+	await _check_results_chips(viewport, ui)
 	viewport.queue_free()
 	await process_frame
 	if _failures == 0:
@@ -383,6 +384,32 @@ func _check_minimap_dots(ui: CanvasLayer) -> void:
 				"player %d of %d draws %.0f px rival dots, not %.1f" % [player + 1, players, dot, minimap.rival_radius()])
 			_check(minimap.local_radius() > minimap.rival_radius() + 0.8 * minimap._badge_unit(),
 				"player %d of %d keeps their own map marker larger than any rival's" % [player + 1, players])
+
+
+## Results row chips letter at 14 px or more and stay inside their white ring: "P1" and
+## "P2" on a split-screen board, and each other driver's initial.
+func _check_results_chips(viewport: SubViewport, ui: CanvasLayer) -> void:
+	viewport.size = SIZES[0]
+	ui.show_results([
+		{"place": 1, "name": "Purdue Pete", "value": "2:10.645", "local": true, "player": 0, "screen": 0,
+			"tint": Color("#d84a3a")},
+		{"place": 2, "name": "Rowan", "value": "2:11.002", "tint": Color("#3a7bd8")},
+		{"place": 3, "name": "Juniper", "value": "2:12.310", "local": true, "player": 1, "screen": 1,
+			"tint": Color("#3ad86a")}])
+	await process_frame
+	var chips: Array[String] = []
+	for node: Node in ui._content.find_children("*", "Control", true, false):
+		var plate := node as ResultsBoard.RowPlate
+		if plate == null or plate.chip_text.is_empty():
+			continue
+		chips.append(plate.chip_text)
+		_check(plate._chip_pixels >= 14,
+			"the \"%s\" results chip letters at 14 px or more, not %d" % [plate.chip_text, plate._chip_pixels])
+		_check(plate._chip_width <= 2.0 * plate.chip_radius(),
+			"the \"%s\" results chip text fits its chip: %.1f px in %.1f" % [plate.chip_text, plate._chip_width,
+				2.0 * plate.chip_radius()])
+	chips.sort()
+	_check(", ".join(chips) == "P1, P2, R", "split-screen results chips read P1, P2 and an initial, not %s" % [chips])
 
 
 ## The results answer the menu kit's guide bar rather than focused buttons: Menu on Esc,
