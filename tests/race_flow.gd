@@ -261,15 +261,27 @@ func run():
 	root.add_child(game)
 	await process_frame
 	check(game.state == "menu","Initial menu")
-	check(game.campus.titles.size() == 8 and [2, 3, 4].all(func(retired: int):
-			return game.ui._content.find_child("Course%d" % retired, true, false) == null)
-		and game.ui._content.find_child("Course5", true, false) != null, "Retired courses never appear in the course selector")
+	game.ui._show_courses("vs")
+	await create_timer(0.6).timeout
+	var listed := []
+	var bar_top: float = game.ui._menu_bar.get_global_rect().position.y
+	var screen := Rect2(Vector2.ZERO, root.get_visible_rect().size).grow(1.0)
+	var cards_fit := true
+	for cup in game.ui.CUP_NAMES.size():
+		game.ui._show_cup(cup, false)
+		for course in game.campus.titles.size():
+			var card := game.ui._content.find_child("Course%d" % course, true, false) as Control
+			if card:
+				listed.append(course)
+				var bounds := card.get_global_rect()
+				cards_fit = cards_fit and screen.encloses(bounds) and bounds.end.y <= bar_top
+	listed.sort()
+	check(game.campus.titles.size() == 8 and listed == [0, 1, 5, 6, 7], "Retired courses never appear in the course selector")
 	check(Campus.prix_lineup(6, game.campus.titles.size()) == [6, 7, 5], "Indoor Cup starts on the selected course")
 	check(Campus.prix_lineup(4, game.campus.titles.size()).is_empty(), "A retired course cannot open a Grand Prix")
-	var last_course := game.ui._content.find_child("Course7", true, false) as Button
-	var play_mode := game.ui._content.find_child("PlayModeLabel", true, false) as Label
-	check(last_course != null and play_mode != null
-		and last_course.get_global_rect().end.y < play_mode.get_global_rect().position.y, "Course buttons fit above Play Mode")
+	check(cards_fit, "Course cards fit on screen above the guide bar")
+	game.ui._menu_go("title")
+	await create_timer(0.6).timeout
 	var quality := preload("res://presentation.gd").Quality
 	var pixel_preset := quality.KYLE
 	check(game.graphics_quality == pixel_preset and game.ui._graphics_quality == pixel_preset,

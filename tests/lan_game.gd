@@ -198,6 +198,10 @@ func _host() -> void:
 	if not host_kart.store_item("Safety Flag") or not ItemRules.release(_game.item_field, _game.karts, 0, _game._apply_item_hit):
 		_fail("The host could not activate a Super Star for the remote visual check")
 		return
+	# The star's boost would drive the idle host into the guest or a wall while the
+	# guest checks its two staged contacts. Keep only the star timer the guest looks for.
+	host_kart.boost_time = 0.0
+	host_kart.speed = 0.0
 	guest_kart.apply_track_boost()
 	guest_kart._coin_loss_timer = 2.0 # The earlier wall impact owns this fixture's coin loss.
 	_game._apply_item_hit(0, 1, 1.8, 0.58, ItemField.LIGHTNING_HIT)
@@ -209,6 +213,12 @@ func _host() -> void:
 	if not _game.audio.recoveries.is_empty():
 		_fail("Guest recovery played on the host")
 		return
+	# Park the guest behind the Pace Car's start. The rocket shoves every unfinished
+	# rival it reaches, so a late client acknowledgement would add a third contact.
+	guest_kart.progress = -70.0
+	guest_kart._place_on_route(guest_kart.progress, 0.0)
+	guest_kart.speed = 0.0
+	guest_kart.boost_time = 0.0
 	host_kart.progress = -45.0
 	host_kart._place_on_route(host_kart.progress, 0.0)
 	if not host_kart.store_item("Pace Car") or not ItemRules.release(_game.item_field, _game.karts, 0, _game._apply_item_hit):
