@@ -8,6 +8,7 @@ const Role = preload("res://racing/item_catalog.gd").Role
 const GHOST_SHADER := preload("res://racing/item_ghost.gdshader")
 const SPARK_SHADER := preload("res://racing/item_spark.gdshader")
 const SHADOW_SHADER := preload("res://racing/item_shadow.gdshader")
+const GLINT_SHADER := preload("res://racing/item_glint.gdshader")
 const PROPS := {
 	Role.BOOST: &"mushroom",
 	Role.BOOST_RELAY: &"mushroom_golden",
@@ -35,6 +36,17 @@ const PROPS := {
 const KIT_RING: Array[StringName] = [&"banana", &"shell_green", &"mushroom", &"shell_red", &"coin", &"bob_omb",
 	&"blooper", &"star"]
 const FUSE_TIP := Vector3(0.10, 0.525, -0.02)
+## Small props that must read at a glance from the chase camera carry a stronger rim and glow from inside.
+const BRIGHT_PROPS: Array[StringName] = [&"star", &"fire_flower", &"blooper"]
+## Gold props catch the light: the centre and radius of the ball their glints twinkle in.
+const GOLD_GLINTS := {
+	&"mushroom_golden": [Vector3(0.0, 0.12, 0.0), 0.34],
+	&"coin": [Vector3.ZERO, 0.26],
+}
+## About six white glints a second, each open for a quarter of a second.
+const GLINT_RATE := 6.0
+const GLINT_TIME := 0.25
+const GLINT_SIZE := 0.45
 ## Props draw on their own render layer, so the contact shadows under thrown items skip them.
 const PROP_LAYER := 1 << 10
 ## The height of the box a contact shadow projects through. It sits mostly below the item's resting point.
@@ -42,6 +54,7 @@ const SHADOW_DEPTH := 0.5
 static var _meshes: Dictionary[StringName, Mesh] = {}
 static var _materials: Dictionary[StringName, Material] = {}
 static var _quad: QuadMesh
+static var _glint_quad: QuadMesh
 static var _shadow_plane: PlaneMesh
 static var _shadow_fade: GradientTexture2D
 
@@ -59,6 +72,8 @@ static func mount(parent: Node3D, role: int, at: Vector3 = Vector3.ZERO, size :=
 	if not PROPS.has(role):
 		return model
 	var prop := _prop(model, PROPS[role], &"ghost" if role == Role.STEAL else &"props")
+	if GOLD_GLINTS.has(PROPS[role]):
+		_glints(model, PROPS[role])
 	match role:
 		Role.RETURN_THROW:
 			# A thrown disc lies flat; a held one stands up to show its face, apex high.
@@ -156,7 +171,7 @@ static func _prop(model: Node3D, slug: StringName, finish: StringName = &"props"
 	var part := MeshInstance3D.new()
 	part.name = String(slug).to_pascal_case()
 	part.mesh = prop_mesh(slug)
-	part.material_override = _material(finish)
+	part.material_override = _material(&"bright" if finish == &"props" and slug in BRIGHT_PROPS else finish)
 	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	part.layers = PROP_LAYER
 	model.add_child(part)
@@ -179,6 +194,32 @@ static func _flare(model: Node3D, finish: StringName, at: Vector3, width: float)
 	return flare
 
 
+## White four-point glints that twinkle over a gold prop. Each particle lives two glints' length and shines
+## in the first (see item_glint.gdshader), so the emitter keeps both the rate and the length.
+static func _glints(model: Node3D, slug: StringName) -> CPUParticles3D:
+	if _glint_quad == null:
+		_glint_quad = QuadMesh.new()
+		_glint_quad.size = Vector2.ONE * GLINT_SIZE
+	var glints := CPUParticles3D.new()
+	glints.name = &"Glints"
+	glints.mesh = _glint_quad
+	glints.material_override = _material(&"glint")
+	glints.amount = roundi(GLINT_RATE * GLINT_TIME * 2.0)
+	glints.lifetime = GLINT_TIME * 2.0
+	# Glints come at uneven moments rather than on a beat.
+	glints.randomness = 0.6
+	glints.position = GOLD_GLINTS[slug][0]
+	glints.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	glints.emission_sphere_radius = GOLD_GLINTS[slug][1]
+	glints.gravity = Vector3.ZERO
+	glints.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# The shader draws each glint a little nearer the camera than the particle.
+	glints.extra_cull_margin = GLINT_SIZE
+	glints.layers = PROP_LAYER
+	model.add_child(glints)
+	return glints
+
+
 static func _material(finish: StringName) -> Material:
 	if _materials.has(finish):
 		return _materials[finish]
@@ -188,9 +229,14 @@ static func _material(finish: StringName) -> Material:
 			material = ItemFinish.make_props()
 			material.set_shader_parameter(&"flap_rate", 6.0)
 			material.set_shader_parameter(&"flap_angle", 0.32)
+		&"bright":
+			material = ItemFinish.make_props(0.6, 0.4)
 		&"ghost":
 			material = ShaderMaterial.new()
 			material.shader = GHOST_SHADER
+		&"glint":
+			material = ShaderMaterial.new()
+			material.shader = GLINT_SHADER
 		&"fuse":
 			material = ShaderMaterial.new()
 			material.shader = SPARK_SHADER

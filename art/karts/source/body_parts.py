@@ -8,10 +8,13 @@ the boost jets behind each exhaust tip.
 
 The chrome megaphones end exactly at TIP, where kart.gd starts the boost jets and places an
 ExhaustTip marker, so each body bakes its exhausts into its own mesh.
-"""
-from math import cos, sin
 
-from mathutils import Vector
+Every kart carries its race number on a cream plate at the tail; karts that share a body
+share its number.
+"""
+from math import cos, pi, sin
+
+from mathutils import Matrix, Vector
 
 import kit
 from kit import station as st
@@ -19,6 +22,11 @@ from kit import station as st
 # Exhaust tip on the +x side in kart space. kart.gd mirrors it for the second jet.
 TIP = Vector((.23, .402, -1.235))
 FRONT_AXLE, REAR_AXLE, AXLE_Y, TRACK = .82, -.81, .326, .79
+
+# Blender-space rotation for lettering that faces rearward, reading left to right from behind.
+FACING_BACK = Matrix.Rotation(pi, 3, "Z") @ Matrix.Rotation(pi / 2, 3, "X")
+# Bfont figures centred on their origin sit this far above it, as a fraction of their size.
+FIGURE_RISE = .041
 
 
 def darker(code, amount):
@@ -51,6 +59,8 @@ class Finish:
         self.chrome = kit.material("Chrome", "#c9cdd5", .80, .25)
         self.lamp = kit.material("Headlamp Lens", "#c8edff", 0.0, .18, emission=.7)
         self.tail = kit.material("Tail Lamp Lens", "#ff4a42", 0.0, .28, emission=3.0)
+        # Race number plates stay cream on every paint; their figures are in the dark finish.
+        self.cream = kit.material("Plate Cream", "#fff3da", 0.0, .40)
 
 
 def lean_frame(lean, origin):
@@ -209,9 +219,70 @@ def valance(kart, f, front=-1.0, rear=-1.27, width=.10, top=.43):
 
 
 def tail_lamp(kart, f, name, centre, size, housing=None):
-    """A rounded rectangular tail lamp sitting proud of a housing, facing rearward."""
+    """A rounded rectangular tail lamp sitting proud of a housing, facing rearward.
+
+    The housing frames the lens with a dark border at least 1.5 cm wide.
+    """
     x, y, z = centre
     w, h, d = size
-    return [plate(kart, f"{name} housing", (x, y, z + .012), (w + .03, h + .026, d + .02),
+    return [plate(kart, f"{name} housing", (x, y, z + .012), (w + .03, h + .03, d + .02),
                   housing or f.dark, radius=.008),
             plate(kart, f"{name} lens", (x, y, z - .004), (w, h, d), f.tail, radius=.006)]
+
+
+def number_plate(kart, f, centre, number, size=(.26, .12), depth=.012, figures=.12, k=3):
+    """A cream race plate facing rearward, its number in dark figures 1 mm proud of it."""
+    x, y, z = centre
+    w, h = size
+    # The rounded edge may take at most the plate's depth less a 4 mm flat band.
+    radius = min(.008, depth * .5 - .002)
+    return [plate(kart, "Number plate", centre, (w, h, depth), f.cream, radius=radius, k=k),
+            kart.text("Number plate figures", number,
+                      (x, y - FIGURE_RISE * figures, z - depth * .5 - .001), figures, f.dark,
+                      basis=FACING_BACK, resolution=2)]
+
+
+def flank_figures(kart, f, loft, s, b, number, size, lift=.0075):
+    """A race number standing upright on both flanks of a side loft (default frame).
+
+    The figures lie in the panel's tangent plane at (s, b) on the +x flank, lifted clear of
+    the inlays there, and read front to back on each side; the -x copy is built rather
+    than mirrored so that it does not read backwards.
+    """
+    def surface(s, b):
+        sec = loft.section(s)
+        return Vector((sec.v["x"] + sec.side_at(b), b, s))
+
+    p = surface(s, b)
+    normal = (surface(s + .002, b) - surface(s - .002, b)).cross(
+        surface(s, b + .002) - surface(s, b - .002))
+    if normal.x < 0.0:
+        normal = -normal
+    normal.normalize()
+    parts = []
+    for side in (1.0, -1.0):
+        n = Vector((normal.x * side, normal.y, normal.z))
+        up = Vector((0.0, 1.0, 0.0))
+        up = (up - n * up.dot(n)).normalized()
+        right = up.cross(n)
+        centre = Vector((p.x * side, p.y, p.z)) + n * lift - up * (FIGURE_RISE * size)
+        basis = Matrix((kit.to_blender(right), kit.to_blender(up), kit.to_blender(n))).transposed()
+        parts.append(kart.text("Flank figures", number, tuple(centre), size, f.dark, basis=basis,
+                               resolution=2))
+    return parts
+
+
+def race_roundel(kart, f, loft, s, b, number, ring=.090, disc=.064, figures=.085):
+    """A shadow-toned ring round a pearl disc pressed onto both flanks of a side loft, with
+    the race number standing on the disc."""
+    def edges(r):
+        def at(t):
+            h = max(r * r - (t - s) ** 2, 0.0) ** .5
+            return b - h, b + h
+        return at
+
+    parts = list(kart.pair(kart.stripe, "Roundel ring", loft, s - ring + .002, s + ring - .002,
+                           edges(ring), f.shade, rings=12, columns=2, side="side", lift=.003))
+    parts += kart.pair(kart.stripe, "Roundel", loft, s - disc + .001, s + disc - .001, edges(disc),
+                       f.accent, rings=10, columns=2, side="side", lift=.0055)
+    return parts + flank_figures(kart, f, loft, s, b, number, figures)

@@ -112,6 +112,23 @@ func _run() -> void:
 	_check(first.get_node(first.focus_neighbor_left) == second
 		and second.get_node(second.focus_neighbor_right) == first, "racer tabs wrap in player order")
 	_check_focus(viewport, ui._overlay, "racer setup")
+	var pick := viewport.gui_get_focus_owner()
+	_check(pick != null and ui._menu_bar.title == str(pick.get("caption")), "racer setup titles the guide bar with the focused pick")
+	for resolution in SIZES:
+		viewport.size = resolution
+		await process_frame
+		await process_frame
+		_check_focus(viewport, ui._overlay, "racer setup")
+		_check_overlay_clear_of_bar(ui, "racer setup")
+	viewport.size = SIZES[0]
+	await process_frame
+	ui._menu_bar.accept_pressed.emit()
+	await process_frame
+	_check(_racer_setup_open(ui) and setup.get("_slot") == 1, "OK on Player 1's racer setup passes it to Player 2")
+	_check_focus(viewport, ui._overlay, "player 2 racer setup")
+	ui._menu_bar.back_pressed.emit()
+	await process_frame
+	_check(_racer_setup_open(ui) and setup.get("_slot") == 0, "Back on Player 2's racer setup returns to Player 1")
 	ui.hide_pause()
 
 	var hud_sizes := SIZES.duplicate()
@@ -155,6 +172,7 @@ func _run() -> void:
 	await _check_split_results_divider(viewport, ui)
 	await _check_results_record_once(viewport, ui)
 	_check_item_use_settles_reel(ui)
+	await _check_results_text_floors(viewport, ui)
 	await _check_retro_skin(viewport, ui)
 	viewport.queue_free()
 	await process_frame
@@ -259,10 +277,13 @@ func _walk(ui: CanvasLayer, names: Array) -> void:
 		await process_frame
 
 
+## Confirms racer setup with the guide bar's OK, once for each player in split screen.
 func _finish_racer_setup(ui: CanvasLayer) -> void:
-	if _racer_setup_open(ui):
-		_press(ui._overlay.find_child("RacerSetupDone", true, false) as BaseButton)
-	await process_frame
+	for player in 2:
+		if _racer_setup_open(ui):
+			_check(ui._menu_bar.visible, "racer setup shows the guide bar")
+			ui._menu_bar.accept_pressed.emit()
+		await process_frame
 
 
 func _racer_setup_open(ui: CanvasLayer) -> bool:
@@ -298,6 +319,7 @@ func _check_retro_skin(viewport: SubViewport, ui: CanvasLayer) -> void:
 	ui._show_drivers(0)
 	await process_frame
 	_check_focus(viewport, ui._overlay, "retro racer setup")
+	_check_overlay_clear_of_bar(ui, "retro racer setup")
 	ui.hide_pause()
 
 	ui.show_race(2)
@@ -465,6 +487,70 @@ func _check_item_use_settles_reel(ui: CanvasLayer) -> void:
 	_check(ring.rolling(), "a Turbo Relay that arrives in use still rolls in")
 
 
+## Results text stays legible at 1280×720: nothing on a solo board under 18 px but its
+## tags (16 px), nothing in split screen under 16 px, and a Title Case caption at 20 px
+## over the header plate. Times still to come dim no further than 70%.
+func _check_results_text_floors(viewport: SubViewport, ui: CanvasLayer) -> void:
+	viewport.size = SIZES[0]
+	ui.set_selected_track(0)
+	var course := str(ui._titles[0]) if not ui._titles.is_empty() else ""
+	_check(not course.is_empty() and course != course.to_upper(), "the first course has a Title Case name")
+	var cc := "%dcc" % ui._race_cc
+	var driver := {"place": 1, "name": "Purdue Pete", "value": "2:10.645", "local": true, "player": 0, "screen": 0,
+		"tag": "RECORD"}
+	var rival := {"place": 2, "name": "Rowan", "value": "2:11.002", "detail": "+0:00.357", "tone": "behind"}
+	var racing := {"place": 3, "name": "Pace Car", "value": "--:--.---", "muted": true}
+	ui.show_results([driver, rival, racing])
+	await _check_results_text(ui, 18, cc, "solo race results")
+
+	var second := {"place": 4, "name": "Juniper", "value": "--:--.---", "muted": true, "local": true, "player": 1,
+		"screen": 1, "detail": "Lap 2/3"}
+	ui.show_results([driver, rival, racing, second])
+	await _check_results_text(ui, 16, cc, "split-screen race results")
+
+	var entries: Array[Dictionary] = [
+		{"name": "Purdue Pete", "points": 15, "round_points": 15, "round_place": 1, "rank": 1,
+			"finish": "2:10.645", "local": true, "player": 0, "screen": 0},
+		{"name": "Rowan", "points": 12, "round_points": 12, "round_place": 2, "rank": 2, "finish": "2:11.002"}]
+	ui.show_championship_results(entries, 1, 2, "Union Run", "")
+	await _check_results_text(ui, 18, "Race 1/2 · " + course, "Grand Prix round results")
+	_check(is_instance_valid(ui._results_bar) and ui._results_bar.title == "Next: Union Run",
+		"Grand Prix round results name the next course as \"Next: Union Run\"")
+	ui.show_championship_results(entries, 2, 2, "", "Purdue Pete takes the cup on race wins.")
+	await _check_results_text(ui, 18, "Final Standings", "Grand Prix final standings")
+
+	ui.show_trial_results([{"name": "TIME", "value": "2:10.645", "local": true, "tag": "RECORD"},
+		{"name": "LAP 1", "value": "0:43.120", "detail": "−0:00.250", "tone": "ahead"},
+		{"name": "PERSONAL BEST", "value": "2:11.000"}])
+	await _check_results_text(ui, 18, "Time Trial · " + cc, "time trial results")
+	ui.show_battle_results([{"place": 1, "name": "Purdue Pete", "value": "3 PTS", "local": true}],
+		"Pennant Survival")
+	await _check_results_text(ui, 18, "Pennant Survival", "battle results")
+
+
+## Every label on the results page is at least floor_pixels, or 16 on a tag, the header
+## caption reads caption at 20 px, and every "--:--.---" shows at 70% or more.
+func _check_results_text(ui: CanvasLayer, floor_pixels: int, caption: String, name: String) -> void:
+	# The board, its places and the guide bar have all played in by now.
+	await create_timer(RESULTS_BAR_WAIT).timeout
+	var small: Array[String] = []
+	var faint: Array[String] = []
+	var captions := 0
+	for label: Label in ui._content.find_children("*", "Label", true, false):
+		if not label.is_visible_in_tree() or label.text.is_empty():
+			continue
+		var pixels := label.get_theme_font_size("font_size")
+		if pixels < (16 if label.get_parent() is PanelContainer else floor_pixels):
+			small.append("\"%s\" %d px" % [label.text, pixels])
+		if label.text == caption and pixels == 20:
+			captions += 1
+		if label.text == "--:--.---" and label.modulate.a < 0.7 - 0.001:
+			faint.append("%.2f" % label.modulate.a)
+	_check(small.is_empty(), "%s letter everything at %d px or more: %s" % [name, floor_pixels, ", ".join(small)])
+	_check(captions == 1, "%s caption the header \"%s\" at 20 px" % [name, caption])
+	_check(faint.is_empty(), "%s show --:--.--- at 70%% or more, not %s" % [name, ", ".join(faint)])
+
+
 func _key_press(viewport: SubViewport, key: Key) -> void:
 	var event := InputEventKey.new()
 	event.keycode = key
@@ -509,6 +595,27 @@ func _check_clear_of_bar(ui: CanvasLayer, name: String) -> void:
 	for control: Control in ui._content.find_children("*", "Control", true, false):
 		if control.is_visible_in_tree() and control.focus_mode != Control.FOCUS_NONE:
 			_check(_bounds(control).end.y <= bar_top + 0.5, "%s control %s sits under the guide bar" % [name, control.name])
+
+
+## Dialog controls stay above the guide bar too, counting only the part a clipping parent shows,
+## so rows scrolled out of a list are ignored.
+func _check_overlay_clear_of_bar(ui: CanvasLayer, name: String) -> void:
+	_check(ui._menu_bar.visible, "%s shows the guide bar" % name)
+	# Siblings draw and take clicks in tree order: the page, then the dialog, then the guide bar.
+	_check(ui._overlay.get_index() > ui._content.get_index(), "%s draws above the page it covers" % name)
+	_check(ui._menu_bar.get_index() > ui._overlay.get_index(), "%s keeps the guide bar clickable" % name)
+	var bar_top := _bounds(ui._menu_bar).position.y
+	for control: Control in ui._overlay.find_children("*", "Control", true, false):
+		if not control.is_visible_in_tree() or control.focus_mode == Control.FOCUS_NONE:
+			continue
+		var shown := _bounds(control)
+		var parent := control.get_parent_control()
+		while parent != null and shown.has_area():
+			if parent.clip_contents:
+				shown = shown.intersection(_bounds(parent))
+			parent = parent.get_parent_control()
+		if shown.has_area():
+			_check(shown.end.y <= bar_top + 0.5, "%s control %s sits under the guide bar" % [name, control.name])
 
 
 func _check(condition: bool, message: String) -> void:

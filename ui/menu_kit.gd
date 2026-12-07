@@ -21,6 +21,9 @@ const PLATE := Color(0.13, 0.13, 0.16, 0.96)
 const RETRO_INK := Color("#0a0f1e")
 const RETRO_PAPER := Color("#f4f0d8")
 const BAR_HEIGHT := 52.0
+## PixelifySans draws its letters on an 11 px grid and only reads cleanly from 33 px, three
+## screen pixels to each font pixel. Smaller retro text falls back to Nunito.
+const RETRO_PIXELS := 33
 const FOCUS_TIME := 0.12
 const PULSE_TIME := 0.8
 const PULSE_SCALE := 0.04
@@ -53,6 +56,7 @@ static func colors_for(palette: String) -> Array:
 ## Fonts, rounded shapes and outlined labels shared by the kit's controls.
 class Pen:
 	static var _fonts := {}
+	static var _digit := RegEx.create_from_string("[0-9]")
 
 	## Nunito at a weight from 200 to 1000. Nunito is a variable font; its axis key is "weight".
 	static func font(weight := 800, italic := false) -> FontVariation:
@@ -65,11 +69,13 @@ class Pen:
 			_fonts[key] = made
 		return _fonts[key]
 
+	## PixelifySans at its regular weight. Bolder weights close the one-pixel gaps in letters such
+	## as c and B, so "Back" starts to read as "Baok".
 	static func pixel_font() -> FontVariation:
 		if not _fonts.has("pixel"):
 			var made := FontVariation.new()
 			made.base_font = PIXEL_FONT
-			made.variation_opentype = {"weight": 700}
+			made.variation_opentype = {"weight": 400}
 			made.fallbacks = [SYMBOLS]
 			_fonts["pixel"] = made
 		return _fonts["pixel"]
@@ -155,6 +161,10 @@ class Pen:
 			width = font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
 		var baseline := box.position.y + (box.size.y + font.get_ascent(size) - font.get_descent(size)) * 0.5
 		var x := box.position.x + rim + (room - width) * align
+		if font == _fonts.get("pixel"):
+			# Whole-pixel placement keeps the pixel font's squares crisp instead of smearing an edge.
+			x = roundf(x)
+			baseline = roundf(baseline)
 		var dark := RaceHud.Ink.stroke(rim) if rim > 0.0 else 0
 		var drop := Vector2(0.0, maxf(1.0, size * 0.06)) if rim > 0.0 else Vector2.ZERO
 		RaceHud.Ink.layered(canvas, font, Vector2(x, baseline), text, size, fill_color, dark, 0, drop, alpha)
@@ -162,6 +172,21 @@ class Pen:
 
 	static func text_width(font: Font, text: String, pixels: int) -> float:
 		return font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x
+
+	## Whether PixelifySans can carry text. It draws its 5 almost like an S, so "50cc" would read as
+	## "S0cc"; text with numbers uses Nunito instead.
+	static func pixel_reads(text: String) -> bool:
+		return _digit.search(text) == null
+
+	## Text for the Retro Arcade skin: PixelifySans at RETRO_PIXELS when the text is meant to be
+	## large and fits the box, and heavy Nunito at the requested size otherwise.
+	static func retro_label(canvas: CanvasItem, text: String, box: Rect2, pixels: int, fill_color := Color.WHITE,
+			rim := 0.0, align := 0.5) -> float:
+		var pixel := pixel_font()
+		if pixels >= 24 and box.size.y >= 28.0 and pixel_reads(text) \
+				and text_width(pixel, text, RETRO_PIXELS) <= box.size.x - rim * 2.0:
+			return label(canvas, pixel, text, box, RETRO_PIXELS, fill_color, rim, align)
+		return label(canvas, font(900), text, box, pixels, fill_color, rim, align)
 
 
 ## Pictograms for tiles, drawn around a centre c at scale s (the shape spans about 2s).
@@ -430,8 +455,8 @@ class Icon:
 		for row in 3:
 			_box(canvas, c, s, -0.05, -0.08 + row * 0.22, 0.1, 0.12, 0.02, ink)
 
-	## An arched atrium window, for the indoor cup.
-	static func _atrium(canvas: CanvasItem, c: Vector2, s: float, white: Color, accent: Color, ink: Color) -> void:
+	## An arched atrium window of tall glass panes under a fanlight, for the indoor cup.
+	static func _atrium(canvas: CanvasItem, c: Vector2, s: float, white: Color, accent: Color, _ink: Color) -> void:
 		var arch := PackedVector2Array([c + Vector2(-0.58, 0.66) * s])
 		for step in 17:
 			var angle := PI + PI * step / 16.0
@@ -444,11 +469,17 @@ class Icon:
 			pane.append(c + Vector2(cos(angle) * 0.44, -0.08 + sin(angle) * 0.44) * s)
 		pane.append(c + Vector2(0.44, 0.54) * s)
 		canvas.draw_colored_polygon(pane, accent)
-		_line(canvas, c, s, [0.0, -0.52, 0.0, 0.54], 0.07, white)
-		_line(canvas, c, s, [-0.44, 0.12, 0.44, 0.12], 0.07, white)
-		_line(canvas, c, s, [-0.31, -0.39, 0.0, -0.08, 0.31, -0.39], 0.06, white)
+		# A transom, three tall panes below it and fanlight spokes above.
+		_line(canvas, c, s, [-0.44, -0.08, 0.44, -0.08], 0.07, white)
+		_line(canvas, c, s, [-0.15, -0.08, -0.15, 0.54], 0.06, white)
+		_line(canvas, c, s, [0.15, -0.08, 0.15, 0.54], 0.06, white)
+		_line(canvas, c, s, [-0.15, -0.08, -0.3, -0.4], 0.05, white)
+		_line(canvas, c, s, [0.15, -0.08, 0.3, -0.4], 0.05, white)
+		# Glints so the panes read as glass.
+		var glint := Color(white, white.a * 0.6)
+		_line(canvas, c, s, [-0.37, 0.26, -0.23, 0.06], 0.045, glint)
+		_line(canvas, c, s, [-0.07, 0.26, 0.07, 0.06], 0.045, glint)
 		_box(canvas, c, s, -0.7, 0.62, 1.4, 0.14, 0.03, white)
-		_disc(canvas, c, s, 0.0, -0.08, 0.08, ink)
 
 
 ## A big rounded menu tile. The Button text stays set for accessibility and lookups but is drawn
@@ -467,6 +498,9 @@ class Tile extends Button:
 	## Shows a check for the current choice.
 	var marked := false
 	var retro := false
+	## Pointing at the tile focuses it. Pickers that equip on focus turn this off so that moving
+	## the mouse across them does not change the selection.
+	var hover_focus := true
 
 	func _init() -> void:
 		focus_mode = Control.FOCUS_ALL
@@ -507,7 +541,7 @@ class Tile extends Button:
 		return clampf(size.y * 0.21, 34.0, 52.0)
 
 	func _on_hover() -> void:
-		if not disabled and focus_mode != Control.FOCUS_NONE:
+		if hover_focus and not disabled and focus_mode != Control.FOCUS_NONE:
 			grab_focus()
 		queue_redraw()
 
@@ -661,18 +695,16 @@ class Tile extends Button:
 		RaceHud.Ink.pixel_plate(self, box, RETRO_INK, step)
 		RaceHud.Ink.pixel_plate(self, box.grow(-step), YELLOW if lit else RETRO_PAPER, step)
 		RaceHud.Ink.pixel_plate(self, box.grow(-step * 2.0), face, step)
-		var font := Pen.pixel_font()
 		var ink := RETRO_INK if look == Look.ROW else Color.WHITE
 		var inner := box.grow(-step * 4.0)
 		match look:
 			Look.ROW:
 				var room := inner.size.x
 				if not detail.is_empty():
-					room -= Pen.text_width(font, detail, label_pixels) + 10.0
-					Pen.label(self, font, detail, inner, label_pixels, detail_color, 0.0, 1.0)
+					room -= Pen.retro_label(self, detail, inner, label_pixels, detail_color, 0.0, 1.0) + 10.0
 				if marked:
 					draw_rect(Rect2(inner.position.x + room - 14.0, inner.get_center().y - 6.0, 12.0, 12.0), Color("#22b34a"))
-				Pen.label(self, font, caption, Rect2(inner.position, Vector2(room - 18.0, inner.size.y)), label_pixels,
+				Pen.retro_label(self, caption, Rect2(inner.position, Vector2(room - 18.0, inner.size.y)), label_pixels,
 					ink, 0.0, 0.5 if detail.is_empty() and not marked else 0.0)
 			Look.CARD:
 				var art := art_rect()
@@ -680,14 +712,14 @@ class Tile extends Button:
 				var paper := Rect2(art.position.x, art.end.y, art.size.x, size.y - art.end.y - step * 2.0)
 				draw_rect(paper, RETRO_PAPER)
 				draw_rect(Rect2(paper.position, Vector2(paper.size.x, step * 0.5)), RETRO_INK)
-				Pen.label(self, font, caption, paper, label_pixels, RETRO_INK, 0.0)
+				Pen.retro_label(self, caption, paper, label_pixels, RETRO_INK, 0.0)
 			Look.WIDE:
 				var left := inner.position.x
 				if not icon_key.is_empty():
 					Icon.draw(self, icon_key, Vector2(inner.position.x + inner.size.y * 0.5, inner.get_center().y),
 						inner.size.y * 0.32, icon_value, YELLOW, colors[1], true)
 					left += inner.size.y + 4.0
-				Pen.label(self, font, caption, Rect2(left, inner.position.y, inner.end.x - left, inner.size.y),
+				Pen.retro_label(self, caption, Rect2(left, inner.position.y, inner.end.x - left, inner.size.y),
 					label_pixels, ink, 0.0, 0.0)
 			_:
 				var band := clampf(label_pixels * 1.6, inner.size.y * 0.22, inner.size.y * 0.4)
@@ -696,7 +728,7 @@ class Tile extends Button:
 					Icon.draw(self, icon_key, art.get_center(), minf(art.size.x, art.size.y) * 0.34, icon_value, YELLOW,
 						colors[1], true)
 				if look != Look.CUP:
-					Pen.label(self, font, caption, Rect2(inner.position.x, art.end.y, inner.size.x, band), label_pixels,
+					Pen.retro_label(self, caption, Rect2(inner.position.x, art.end.y, inner.size.x, band), label_pixels,
 						ink, 0.0)
 		if marked and look != Look.ROW:
 			draw_rect(Rect2(box.end.x - 22.0, box.position.y + 10.0, 12.0, 12.0), Color("#22b34a"))
@@ -743,12 +775,16 @@ class Badge extends Control:
 		else:
 			draw_colored_polygon(PackedVector2Array([Vector2.ZERO, Vector2(size.x - cut, 0.0), Vector2(size.x, size.y),
 				Vector2(0.0, size.y)]), Color.WHITE)
-		var font := Pen.pixel_font() if retro else Pen.font(800)
-		Pen.label(self, font, caption, Rect2(8.0, 1.0, size.x - cut - 6.0, size.y), roundi(size.y * 0.66), INK, 0.0, 0.0)
+		var box := Rect2(8.0, 1.0, size.x - cut - 6.0, size.y)
+		if retro:
+			Pen.retro_label(self, caption, box, roundi(size.y * 0.66), INK, 0.0, 0.0)
+		else:
+			Pen.label(self, Pen.font(800), caption, box, roundi(size.y * 0.66), INK, 0.0, 0.0)
 
 
 ## The yellow corner brackets that glide to whichever control has focus inside a container
-## marked with the "kit_cursor" meta.
+## marked with the "kit_cursor" meta. The nearest marked ancestor decides, so a part of a page
+## that draws its own focus can opt out with the meta set to false.
 class Cursor extends Control:
 	const GAP := 7.0
 	const THICK := 5.0
@@ -791,7 +827,7 @@ class Cursor extends Control:
 		var node: Node = control
 		while node != null and node != get_parent():
 			if node.has_meta("kit_cursor"):
-				return true
+				return node.get_meta("kit_cursor") == true
 			node = node.get_parent()
 		return false
 
@@ -846,6 +882,8 @@ class BottomBar extends Control:
 	signal back_pressed
 	signal accept_pressed
 	signal extra_pressed
+	## Widest an action label may draw before it would be squeezed.
+	const LABEL_ROOM := 320.0
 	var title := "":
 		set(value):
 			if title != value:
@@ -967,6 +1005,14 @@ class BottomBar extends Control:
 	func _font(weight: int, italic := false) -> Font:
 		return Pen.pixel_font() if retro else Pen.font(weight, italic)
 
+	## The font and size for an action label. In Retro Arcade the pixel font draws only at
+	## RETRO_PIXELS, where its letters keep their gaps; a label with numbers, or one too long for its
+	## plate at that size, uses heavy Nunito at the standard size instead.
+	func _label_style(text: String, pixels: int) -> Array:
+		if retro and Pen.pixel_reads(text) and Pen.text_width(Pen.pixel_font(), text, RETRO_PIXELS) <= LABEL_ROOM:
+			return [Pen.pixel_font(), RETRO_PIXELS]
+		return [Pen.font(900), pixels]
+
 	func _draw() -> void:
 		var band := Rect2(Vector2.ZERO, size)
 		var row := Rect2(0.0, 0.0, size.x, BAR_HEIGHT)
@@ -976,7 +1022,6 @@ class BottomBar extends Control:
 		else:
 			draw_rect(band, BAR)
 			draw_rect(Rect2(0.0, 0.0, size.x, 2.0), Color(1.0, 1.0, 1.0, 0.16))
-		var label_font := _font(900)
 		var plate_top := 6.0
 		var plate_height := BAR_HEIGHT - 12.0
 		var mid := plate_top + plate_height * 0.5
@@ -987,7 +1032,8 @@ class BottomBar extends Control:
 		var left_end := inset_left
 		if back_enabled:
 			var glyph := "B" if uses_pad else "Esc"
-			var width := 18.0 + 30.0 + Pen.text_width(label_font, back_label, 21) + 10.0 + _glyph_width(glyph) + 22.0
+			var style := _label_style(back_label, 21)
+			var width := 18.0 + 30.0 + Pen.text_width(style[0], back_label, style[1]) + 10.0 + _glyph_width(glyph) + 22.0
 			left_end = inset_left + width
 			_left = Rect2(0.0, plate_top - 4.0, left_end + slant, plate_height + 8.0)
 			_plate(PackedVector2Array([Vector2(-4.0, plate_top), Vector2(left_end + slant, plate_top),
@@ -995,7 +1041,8 @@ class BottomBar extends Control:
 			var x := inset_left + 18.0
 			_arrow(Vector2(x, mid), 11.0)
 			x += 30.0
-			x += Pen.label(self, label_font, back_label, Rect2(x, plate_top, 320.0, plate_height), 21, YELLOW, 0.0, 0.0)
+			x += Pen.label(self, style[0], back_label, Rect2(x, plate_top, LABEL_ROOM, plate_height), style[1], YELLOW,
+				0.0, 0.0)
 			_glyph(Vector2(x + 10.0, mid), glyph)
 		var actions: Array[Array] = []
 		if not extra_label.is_empty():
@@ -1006,7 +1053,8 @@ class BottomBar extends Control:
 		if not actions.is_empty():
 			var width := 18.0
 			for action in actions:
-				width += _glyph_width(action[0]) + 10.0 + Pen.text_width(label_font, action[1], 23) + 22.0
+				var style := _label_style(action[1], 23)
+				width += _glyph_width(action[0]) + 10.0 + Pen.text_width(style[0], action[1], style[1]) + 22.0
 			right_start = size.x - inset_right - width
 			_plate(PackedVector2Array([Vector2(right_start, plate_top), Vector2(size.x + 4.0, plate_top),
 				Vector2(size.x + 4.0, plate_top + plate_height), Vector2(right_start - slant, plate_top + plate_height)]))
@@ -1016,7 +1064,9 @@ class BottomBar extends Control:
 				var start := x
 				_glyph(Vector2(x, mid), action[0])
 				x += _glyph_width(action[0]) + 10.0
-				x += Pen.label(self, label_font, action[1], Rect2(x, plate_top, 320.0, plate_height), 23, YELLOW, 0.0, 0.0)
+				var style := _label_style(action[1], 23)
+				x += Pen.label(self, style[0], action[1], Rect2(x, plate_top, LABEL_ROOM, plate_height), style[1],
+					YELLOW, 0.0, 0.0)
 				x += 22.0
 				# The first action's hit area takes in the slanted edge; the last runs off the bar.
 				var from := right_start - slant if index == 0 else start - 11.0
@@ -1030,7 +1080,14 @@ class BottomBar extends Control:
 		_checkers(right_start - slant - 8.0, -1.0, row)
 		if not title.is_empty():
 			var room := Rect2(left_end + slant + 24.0, 0.0, right_start - left_end - slant * 2.0 - 48.0, BAR_HEIGHT)
-			Pen.label(self, _font(900, true), title, room, 25, Color.WHITE, 0.0 if retro else 2.0)
+			var title_font := _font(900, true)
+			var title_pixels := RETRO_PIXELS if retro else 25
+			# A title too long for the pixel font at its legible size, or one with numbers, switches to Nunito.
+			var too_wide := Pen.text_width(title_font, title, title_pixels) > room.size.x
+			if retro and (too_wide or not Pen.pixel_reads(title)):
+				title_font = Pen.font(900, true)
+				title_pixels = 25
+			Pen.label(self, title_font, title, room, title_pixels, Color.WHITE, 0.0 if retro else 2.0)
 
 	func _plate(points: PackedVector2Array) -> void:
 		draw_colored_polygon(points, RETRO_INK if retro else PLATE)
@@ -1088,7 +1145,7 @@ class BottomBar extends Control:
 	func _glyph_width(key: String) -> float:
 		if uses_pad and key.length() <= 1:
 			return 28.0
-		return maxf(26.0, Pen.text_width(_font(900), key, 14) + 18.0)
+		return maxf(26.0, Pen.text_width(Pen.font(900), key, 14) + 18.0)
 
 	## A face button on a controller, or a key cap for keyboard players; at is the left-centre point.
 	func _glyph(at: Vector2, key: String) -> void:
@@ -1105,7 +1162,7 @@ class BottomBar extends Control:
 				var pill := Rect2(at - Vector2(0.0, 13.0), Vector2(width, 26.0))
 				Pen.fill(self, pill, 13.0, Color(0.06, 0.06, 0.08))
 				Pen.stroke(self, pill.grow(-1.25), 11.75, YELLOW, 2.5)
-			Pen.label(self, _font(900), key, Rect2(at - Vector2(0.0, 13.0), Vector2(width, 26.0)),
+			Pen.label(self, Pen.font(900), key, Rect2(at - Vector2(0.0, 13.0), Vector2(width, 26.0)),
 				17 if key.length() <= 1 else 13, YELLOW, 0.0)
 			return
 		var cap := Rect2(at - Vector2(0.0, 13.0), Vector2(width, 26.0))
@@ -1115,7 +1172,8 @@ class BottomBar extends Control:
 		else:
 			Pen.fill(self, Rect2(cap.position + Vector2(0.0, 3.0), cap.size), 6.0, Color("#8f97b0"))
 			Pen.fill(self, cap, 6.0, Color("#f3f4f9"))
-		Pen.label(self, _font(900), key, cap, 14, INK, 0.0)
+		# Key names stay in Nunito: the pixel font is too small to read at key-cap size.
+		Pen.label(self, Pen.font(900), key, cap, 14, INK, 0.0)
 
 
 ## The menu backdrop: the shader gradient with drifting emblems. It crossfades to purple for

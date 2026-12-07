@@ -14,7 +14,7 @@ The original campus characters are built procedurally from Python:
   maps each slug to its GLB.
 - [driver_kit.py](source/driver_kit.py) is the mesh kit. It provides subdivision
   cages (blobs, tubes, lathes, and torsos), vertex-colour shading, baked ambient
-  occlusion, the five shared finishes, and GLB export with the rig.
+  occlusion, the shared finishes, and GLB export with the rig.
 - [driver_parts.py](source/driver_parts.py) adds parts that sit on those meshes:
   eyes, mouths, raised decals, hair and cap shells, and fists on the wheel.
 
@@ -32,8 +32,9 @@ blender --background --factory-startup --python art/drivers/source/author_driver
   part's bounds.
 
 Each build prints its triangle count per joint and the finishes it uses. Keep a
-driver at or below 14,200 triangles and five materials. The models use vertex
-colours only and no textures.
+driver at or below 14,200 triangles and six materials (five finishes plus skin).
+The meshes carry vertex colours and no UVs. The only image texture is the knit
+normal map described below.
 
 The joints pivot where the body bends. `Head` sits at the top of the neck,
 inside the skull, at about (0, 0.55–0.60, 0) depending on the build, and the neck
@@ -47,11 +48,24 @@ Godot imports each GLB that `author_drivers.py` builds with
 [driver_import.gd](driver_import.gd), which its `.glb.import` file names in
 `import_script/path`. The earlier models still import without it. The script puts each
 surface on the matching shared material in [materials](materials)
-(`driver_matte`, `driver_satin`, `driver_gloss`, `driver_metal`, and
-`driver_eye`). Those materials take their colour from the vertex colours, which
-Godot's glTF importer otherwise leaves off for the first surface of a mesh. When
-you add a driver, set `import_script/path` in its new `.import` file and import
-again.
+(`driver_matte`, `driver_satin`, `driver_gloss`, `driver_metal`, `driver_eye`,
+and `driver_skin`). Those materials take their colour from the vertex colours,
+which Godot's glTF importer otherwise leaves off for the first surface of a mesh.
+When you add a driver, set `import_script/path` in its new `.import` file and
+import again.
+
+`driver_skin` covers the skull, nose, ears, neck, and bare hands. It adds a soft
+rim and light subsurface scattering in skin mode, which only the Forward+
+renderer draws, so the baked occlusion on those parts stays light. `driver_matte`
+covers cloth. It projects [driver_knit_normal.png](materials/driver_knit_normal.png)
+triplanar in each mesh's local space at 60 tiles per metre with a normal scale of
+0.3, so sleeves, scarves, and hoods read as knit up close.
+[knit_normal.py](source/knit_normal.py) generates the tile and needs Python 3 with
+numpy and Pillow:
+
+```sh
+python3 art/drivers/source/knit_normal.py
+```
 
 ## Transition
 
@@ -68,8 +82,8 @@ The roster is moving to `author_drivers.py` one character at a time:
 blender --background --python art/drivers/source/author_roster.py
 ```
 
-The models and their materials were made for this project. They have no external
-asset dependencies.
+The models, their materials, and the knit normal map were made for this project.
+They have no external asset dependencies.
 
 ## Purdue Pete
 
