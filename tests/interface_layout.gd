@@ -191,20 +191,23 @@ func _run() -> void:
 		_check_focus(viewport, ui._overlay, "pause")
 		_check_overlay_clear_of_bar(ui, "pause")
 		_check_dialog_chrome(ui, "pause")
-		# Split screen pauses in Player 1's view and leaves Player 2's race in sight.
-		var sheet := ui._overlay.get_node_or_null("Sheet") as Control
+		# Split screen pauses in Player 1's view, guide bar and scrim with it, and leaves Player 2's
+		# race and HUD in sight.
 		var first_view := Rect2(Vector2.ZERO, Vector2(viewport.size) / Vector2(1, players))
-		_check(sheet != null and first_view.grow(0.5).encloses(_bounds(sheet)),
-			"the %d-player pause lies outside Player 1's view" % players)
+		var first_only: Array[int] = [0]
+		var no_view: Array[int] = []
+		_check_pause_view(ui, first_view, "the %d-player pause" % players)
 		await create_timer(Interface.DIALOG_FADE_IN + 0.1).timeout
-		_check_hud_covered(ui, true, "the %d-player pause" % players)
+		_check_hud_covered(ui, first_only, "the %d-player pause" % players)
 		ui._show_handling(true)
 		ui._close_handling()
 		_check(viewport.gui_get_focus_owner().name == "PauseHandling", "pause keeps focus when returning from handling")
-		_check_hud_covered(ui, true, "the %d-player pause back from Handling" % players)
+		_check_pause_view(ui, first_view, "the %d-player pause back from Handling" % players)
+		await create_timer(Interface.DIALOG_FADE_OUT + 0.1).timeout
+		_check_hud_covered(ui, first_only, "the %d-player pause back from Handling" % players)
 		ui.hide_pause()
 		await create_timer(Interface.DIALOG_FADE_OUT + 0.1).timeout
-		_check_hud_covered(ui, false, "the %d-player pause closes" % players)
+		_check_hud_covered(ui, no_view, "the %d-player pause closes" % players)
 
 	await _check_results_bar(viewport, ui)
 	await _check_grand_prix_results_escape(viewport, ui)
@@ -1690,26 +1693,50 @@ func _check_overlay_clear_of_bar(ui: CanvasLayer, name: String) -> void:
 			_check(shown.end.y <= bar_top + 0.5, "%s control %s sits under the guide bar" % [name, control.name])
 
 
-## While a dialog is open over the race, every view's HUD is hidden, the coins and laps and the
-## place under the guide bar among them; once the dialog closes, it all shows again. The cover
-## rides on self_modulate, so it never fights the reveal and finish fades on modulate.
-func _check_hud_covered(ui: CanvasLayer, covered: bool, name: String) -> void:
+## A pause keeps to Player 1's view: its sheet at full size, its guide bar along the foot of the
+## view and its scrim over the whole view and nothing more, so a split screen leaves Player 2's view
+## clear.
+func _check_pause_view(ui: CanvasLayer, view: Rect2, name: String) -> void:
+	var sheet := ui._overlay.get_node_or_null("Sheet") as Control
+	_check(sheet != null and view.grow(0.5).encloses(_bounds(sheet)), "%s lies outside Player 1's view" % name)
+	if (ui.get_viewport() as SubViewport).size == Vector2i(1280, 720):
+		_check(is_equal_approx(ui._overlay.scale.x, 1.0), "%s shrinks its sheet to %.3f at 1280x720"
+			% [name, ui._overlay.scale.x])
+	var bar := _bounds(ui._menu_bar)
+	_check(view.grow(0.5).encloses(bar) and absf(bar.end.y - view.end.y) <= 0.5
+		and absf(bar.size.x - view.size.x) <= 0.5,
+		"%s keeps its guide bar %s along the foot of Player 1's view %s" % [name, bar, view])
+	var scrim := ui._overlay.get_node_or_null("Scrim") as Control
+	_check(scrim != null and _bounds(scrim).grow(0.5).encloses(view) and view.grow(0.5).encloses(_bounds(scrim)),
+		"%s dims Player 1's view and nothing more" % name)
+
+
+## While a dialog is open over the race, the HUD of each view under it is hidden, the coins and
+## laps and the place under the guide bar among them, and any other view keeps its HUD in sight,
+## clear of the bar; once the dialog closes, it all shows again. The cover rides on
+## self_modulate, so it never fights the reveal and finish fades on modulate.
+func _check_hud_covered(ui: CanvasLayer, covered: Array[int], name: String) -> void:
 	var wrong: Array[String] = []
 	var bar := _bounds(ui._menu_bar)
 	var under_bar := 0
 	for view in ui._hud.size():
 		var fields: Dictionary = ui._hud[view]
+		var hidden: bool = view in covered
 		for key: String in ["item", "reserve", "strip", "place", "time", "lane_panel", "shell_alert", "minimap",
 				"banner"]:
 			var widget: Control = fields[key]
 			var alpha := widget.self_modulate.a
-			if (alpha > 0.01) if covered else (alpha < 0.99):
+			if (alpha > 0.01) if hidden else (alpha < 0.99):
 				wrong.append("P%d %s at α %.2f" % [view + 1, key, alpha])
-			if covered and key in ["strip", "place"] and _bounds(widget).intersects(bar):
+			if covered.is_empty() or not _bounds(widget).grow(-0.5).intersects(bar):
+				continue
+			if hidden and key in ["strip", "place"]:
 				under_bar += 1
-	if covered:
+			elif not hidden and widget.is_visible_in_tree():
+				wrong.append("P%d %s under the guide bar" % [view + 1, key])
+	if not covered.is_empty():
 		_check(ui._menu_bar.visible and under_bar > 0, "%s shows the guide bar over the HUD it hides" % name)
-		_check(wrong.is_empty(), "the race HUD shows under %s: %s" % [name, ", ".join(wrong)])
+		_check(wrong.is_empty(), "the race HUD shows wrongly under %s: %s" % [name, ", ".join(wrong)])
 	else:
 		_check(wrong.is_empty(), "the race HUD stays hidden after %s: %s" % [name, ", ".join(wrong)])
 

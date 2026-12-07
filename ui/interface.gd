@@ -98,7 +98,8 @@ var _content: Control
 var _backdrop: Rect2
 var _overlay: Control
 var _modal_bounds: Rect2
-## The part of the screen a framed dialog centres in, as fractions of the visible area.
+## The part of the screen a framed dialog centres in, as fractions of the visible area. Its scrim and
+## the guide bar stay inside it too.
 var _modal_view := Rect2(0.0, 0.0, 1.0, 1.0)
 var _modal_framed := true
 ## A closed dialog that is still fading out. It takes no focus or clicks.
@@ -116,8 +117,9 @@ var _race_players := 0
 var _previous_focus: Control
 var _banners: Array[Control] = []
 var _hud: Array[Dictionary] = []
-## True while a dialog over the race hides its HUD, and the fade that hides or shows it again.
-var _hud_covered := false
+## The view of the dialog over the race, as fractions of the visible area, whose players' HUD it
+## hides, or nothing while no dialog is open; and the fade that hides or shows the HUD again.
+var _hud_cover := Rect2()
 var _hud_cover_tween: Tween
 var _track := 0
 var _players := 1
@@ -779,7 +781,7 @@ func _resize() -> void:
 		_layout_race(safe)
 	_layout_fps_counter(safe)
 	_layout_menu_kit(safe)
-	_cover_race_hud(_page == "race" and is_instance_valid(_overlay))
+	_cover_race_hud(_modal_view if _page == "race" and is_instance_valid(_overlay) else Rect2())
 	if _page == "menu" and _portrait_menu != portrait and not is_instance_valid(_overlay):
 		var focused := get_viewport().gui_get_focus_owner()
 		_render_menu(str(focused.name) if focused else "")
@@ -793,30 +795,37 @@ func _layout_modal(safe: Rect2, portrait: bool) -> void:
 			ratio = maxf(0.1, minf(padded.x / _modal_bounds.size.x, padded.y / _modal_bounds.size.y))
 		_place_overlay(safe.get_center(), ratio)
 		return
-	# A dialog sheet centres in its view, inside the safe area and clear of the guide bar. Portrait
-	# screens show it larger, at the scale of the portrait menu pages, when it fits.
-	var view := Rect2(_backdrop.position + _backdrop.size * _modal_view.position, _backdrop.size * _modal_view.size)
+	# A dialog sheet centres in its view, inside the safe area and clear of the guide bar along the
+	# bottom of the same view. Portrait screens show it larger, at the scale of the portrait menu
+	# pages, when it fits.
+	var view := _modal_view_rect()
 	var room := view.intersection(safe)
 	if not room.has_area():
 		room = safe
-	room.size.y = minf(room.end.y, minf(safe.end.y, _backdrop.end.y) - MenuKit.BAR_HEIGHT) - room.position.y
+	room.size.y = minf(room.end.y, minf(safe.end.y, view.end.y) - MenuKit.BAR_HEIGHT) - room.position.y
 	room = room.grow(-16.0)
 	var target := safe.size.x / PORTRAIT_SIZE.x if portrait else 1.0
 	var fit := minf(room.size.x / _modal_bounds.size.x, room.size.y / _modal_bounds.size.y)
 	_place_overlay(room.get_center(), maxf(0.1, minf(target, fit)))
 
 
-## Scales the open dialog about its bounds, centres it on center and stretches its shade over the
-## whole visible area.
+## The open dialog's view in screen units: the whole visible area, or one player's view.
+func _modal_view_rect() -> Rect2:
+	return Rect2(_backdrop.position + _backdrop.size * _modal_view.position, _backdrop.size * _modal_view.size)
+
+
+## Scales the open dialog about its bounds, centres it on center and stretches its shade over its
+## view, which is the whole visible area unless a split-screen pause keeps to one player's view.
 func _place_overlay(center: Vector2, ratio: float) -> void:
 	_overlay.scale = Vector2.ONE * ratio
 	# Whole-pixel placement keeps the pixel plates and text edges crisp.
 	_overlay.position = (center - _modal_bounds.get_center() * ratio).round()
+	var view := _modal_view_rect()
 	for layer: String in ["Shade", "Scrim"]:
 		var cover := _overlay.get_node_or_null(layer) as Control
 		if cover:
-			cover.position = (_backdrop.position - _overlay.position) / ratio
-			cover.size = _backdrop.size / ratio
+			cover.position = (view.position - _overlay.position) / ratio
+			cover.size = view.size / ratio
 
 
 func _resize_backdrop(node: ColorRect) -> void:
@@ -991,7 +1000,7 @@ func _clear(page: String) -> void:
 	_banners.clear()
 	_race_anchors.clear()
 	_hud.clear()
-	_hud_covered = false
+	_hud_cover = Rect2()
 	_hud_cover_tween = null
 	_minimaps.clear()
 	_page = page
@@ -1049,7 +1058,8 @@ func _apply_menu_skin() -> void:
 		_menu_bar.set_retro(_retro)
 
 
-## Stretches the backdrop over the visible area and pins the guide bar to the bottom of the safe area.
+## Stretches the backdrop over the visible area and pins the guide bar to the bottom of the safe area,
+## or of the open dialog's view when a split-screen pause keeps to Player 1's view.
 func _layout_menu_kit(safe: Rect2) -> void:
 	if not is_instance_valid(_menu_backdrop):
 		return
@@ -1059,7 +1069,7 @@ func _layout_menu_kit(safe: Rect2) -> void:
 	_menu_backdrop.size = _backdrop.size
 	_menu_backdrop.visible = _page == "menu"
 	_menu_cursor.size = _screen.size
-	_menu_bar.fit(_backdrop, safe_frame)
+	_menu_bar.fit(_modal_view_rect() if is_instance_valid(_overlay) else _backdrop, safe_frame)
 	_sync_menu_bar()
 
 
@@ -1952,32 +1962,39 @@ func _anchor_race(node: Control, player: int, anchor: Vector2, fill_view := fals
 		"node": node, "player": player, "anchor": anchor,
 		"position": node.position, "fill_view": fill_view,
 	})
-	if _hud_covered:
+	if _covers_view(_hud_cover, player):
 		# Built while a dialog is open, such as a spectator bar during an online race.
 		for item in _race_hud_items(node):
 			item.self_modulate.a = 0.0
 
 
-## While a dialog is open over the race, the race HUD fades out with the dialog's shade, so no
-## corner widget shows under the guide bar, and it fades back in as the dialog closes. The cover
+## While a dialog is open over the race, the HUD of each view under the dialog fades out with its
+## shade, so no corner widget shows under the guide bar, and it fades back in as the dialog closes.
+## A split-screen pause keeps to Player 1's view, so Player 2's view keeps its HUD in sight. view
+## is the dialog's, as fractions of the visible area, or nothing while no dialog is open. The cover
 ## rides on self_modulate, apart from the reveal, fade and finish tweens that drive modulate.
 ## The views' screen effects and the split divider stay, under the dialog's scrim.
-func _cover_race_hud(covered: bool) -> void:
-	if covered == _hud_covered:
+func _cover_race_hud(view: Rect2) -> void:
+	if view == _hud_cover:
 		return
-	_hud_covered = covered
+	_hud_cover = view
 	if _hud_cover_tween:
 		_hud_cover_tween.kill()
 	_hud_cover_tween = null
 	var items: Array[CanvasItem] = []
+	var hidden: Array[bool] = []
 	for entry in _race_anchors:
 		if is_instance_valid(entry.node):
-			items.append_array(_race_hud_items(entry.node))
+			var covered := _covers_view(view, entry.player)
+			for item in _race_hud_items(entry.node):
+				items.append(item)
+				hidden.append(covered)
 	if items.is_empty():
 		return
 	_hud_cover_tween = _content.create_tween().set_parallel().set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
-	for item in items:
-		_hud_cover_tween.tween_property(item, "self_modulate:a", 0.0 if covered else 1.0,
+	for index in items.size():
+		var covered: bool = hidden[index]
+		_hud_cover_tween.tween_property(items[index], "self_modulate:a", 0.0 if covered else 1.0,
 			DIALOG_FADE_IN if covered else DIALOG_FADE_OUT)
 
 
@@ -1990,6 +2007,12 @@ func _race_hud_items(node: Control) -> Array[CanvasItem]:
 	for child in node.find_children("*", "CanvasItem", true, false):
 		items.append(child as CanvasItem)
 	return items
+
+
+## Whether a dialog in view, as fractions of the visible area, lies over player's race view.
+func _covers_view(view: Rect2, player: int) -> bool:
+	var share := 1.0 / maxi(1, _race_players)
+	return view.has_area() and view.intersects(Rect2(0.0, player * share, 1.0, share))
 
 
 func _layout_race(safe: Rect2) -> void:
@@ -2538,8 +2561,9 @@ func show_pause(focus_name := "") -> void:
 	var online := _local_index >= 0
 	var split := _race_players > 1
 	var width := 360.0 if split else 400.0
-	var row := 44.0 if split else 52.0
-	var gap := 8.0 if split else 12.0
+	# The split sheet fits at full size in Player 1's half of a 720-line screen, above its guide bar.
+	var row := 42.0 if split else 52.0
+	var gap := 6.0 if split else 12.0
 	var pad := 20.0 if split else 28.0
 	var pixels := 21 if split else 24
 	var entries := [["PauseContinue", "Continue", _resume]]
@@ -2550,7 +2574,8 @@ func show_pause(focus_name := "") -> void:
 	entries.append(["PauseQuit", "Leave Race" if online else "Quit", _menu])
 	var height := pad * 2.0 + entries.size() * row + (entries.size() - 1) * gap
 	var sheet := Rect2(((SIZE - Vector2(width, height)) * 0.5).round(), Vector2(width, height))
-	# Split screen pauses in Player 1's view at the top and leaves Player 2's view of the race clear.
+	# Split screen pauses in Player 1's view at the top, guide bar and scrim with it, and leaves
+	# Player 2's view of the race clear, its HUD still in sight.
 	var view := Rect2(0.0, 0.0, 1.0, 1.0 / _race_players) if split else Rect2(0.0, 0.0, 1.0, 1.0)
 	_modal("Online Race" if online else "Paused", _resume, sheet, true, view)
 	var rows := []
