@@ -41,6 +41,8 @@ const LAUNCH_BOG_TIME := 0.42
 const LAUNCH_THROTTLE := 0.5
 const PRIX_RACE_LIMIT := 240.0
 const PRIX_FIRST_FINISH_WINDOW := 45.0
+## A LAN Grand Prix round shows its clock, in warning red, for its last PRIX_CLOCK_TIME seconds.
+const PRIX_CLOCK_TIME := 10
 ## Seconds a local driver's finish plays out on track (FINISH!, the place
 ## numeral and the victory lap) before results or the spectator camera take over.
 const FINISH_HOLD := 3.2
@@ -1011,7 +1013,7 @@ func _show_spectator(screen: int, owner: int) -> int:
 	var label := ""
 	if not lan.is_client:
 		var final := _championship.get_race_index() + 1 == _championship.get_lineup().size()
-		label = "Final Results" if final else "Next Race"
+		label = "Results" if final else "Next Race"
 	# A solo view also takes the arrow keys and Enter, so its guide bar shows those.
 	var keys: Array = DRIVER_KEYS[screen]
 	var single_view := screen == 0 and cameras.size() == 1
@@ -1020,7 +1022,8 @@ func _show_spectator(screen: int, owner: int) -> int:
 	var advance_key: Key = KEY_ENTER
 	if not single_view:
 		advance_key = keys[5]
-	var driver_name: String = ("P%d · " % (target + 1) if target < players else "CPU · ") + _driver_name(target)
+	# A human keeps their player tag; a CPU driver goes by name alone.
+	var driver_name: String = ("P%d · " % (target + 1) if target < players else "") + _driver_name(target)
 	ui.show_grand_prix_spectator(screen, driver_name, label, cycle, advance_key, _using_pad[screen], target)
 	return target
 
@@ -1087,9 +1090,10 @@ func refresh_hud():
 		if state == "race" and not watching and not _rear_views[screen] and not client_overlay:
 			lane_cue = course_obstacles.upcoming_lane(kart, elapsed * race_pace)
 		ui.show_boost_lane(screen, lane_cue)
-		if cup_round >= 0:
+		# Offline the round ends with its players, so only a LAN round shows the clock, for its last seconds.
+		if cup_round >= 0 and networked:
 			var remaining := ceili(_grand_prix_deadline() - elapsed)
-			if remaining <= 45 or watching:
+			if remaining <= PRIX_CLOCK_TIME:
 				ui.show_grand_prix_clock(screen, maxi(0, remaining))
 		var warning := -1
 		if not watching:

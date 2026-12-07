@@ -253,7 +253,8 @@ func has_label_text(node: Node, needle: String) -> bool:
 
 ## LAN drivers still follow the race after their own finish; tests/grand_prix_lan.gd plays that
 ## over sockets. This runs main.gd as the LAN host's single view without them, on the cup's last
-## round: the other player comes first while still racing, and a pad's A opens the final results.
+## round: the other player comes first while still racing, the round's clock shows only for its
+## last seconds, and a pad's A opens the results.
 func check_lan_spectator() -> void:
 	check(game.state == "grid" and game._championship.get_race_index() + 1 == game._championship.get_lineup().size(),
 		"The second grid is the cup's final round")
@@ -269,13 +270,19 @@ func check_lan_spectator() -> void:
 	game.karts[2].progress = 60.0
 	game.refresh_hud()
 	check(game._spectator_targets[0] == 1, "A finished LAN driver follows the other player while they race")
-	check_spectator_bar(0, "Final Results", KEY_ENTER, PackedStringArray(["Left", "Right"]), "P2 · ")
+	check_spectator_bar(0, "Results", KEY_ENTER, PackedStringArray(["Left", "Right"]), "P2 · ")
+	var clock = game.ui._hud[0].time
+	check(not clock.visible, "A LAN round's clock stays hidden while %.0f s remain" % (game._grand_prix_deadline() - game.elapsed))
+	game.elapsed = game._grand_prix_deadline() - 8.0
+	game.refresh_hud()
+	check(clock.visible and clock.warning, "A LAN round's clock shows in warning red for its last %d s" % game.PRIX_CLOCK_TIME)
 	game.ui.spectator_cycle_requested.emit(0, 1)
 	var target: int = game._spectator_targets[0]
 	check(target == 2 and game.ui._minimaps[0].local_index == target
 		and game.cameras[0].is_position_in_frustum(game.karts[target].position + Vector3.UP),
 		"Changing the followed kart switches the camera and minimap together")
-	check(game.ui._hud[0].spectator.cue.text.begins_with("CPU · "), "The spectator cue names the newly followed CPU")
+	var cue_text: String = game.ui._hud[0].spectator.cue.text
+	check(cue_text == game._driver_name(target), "The spectator cue names the newly followed CPU by name alone (got \"%s\")" % cue_text)
 	var press := InputEventJoypadButton.new()
 	press.device = 9
 	press.button_index = JOY_BUTTON_A
@@ -680,10 +687,10 @@ func run():
 		"An offline finish starts no Grand Prix clock")
 	game.elapsed = 136.0
 	check(not game._grand_prix_finished(), "Offline, the first finish doesn't cut the other player's round short")
-	game.elapsed = game.PRIX_RACE_LIMIT / game.race_pace - 30.0
+	game.elapsed = game.PRIX_RACE_LIMIT / game.race_pace - 5.0
 	game.refresh_hud()
-	check(not game._grand_prix_finished() and game.ui._hud[0].time.visible and game.ui._hud[1].time.visible,
-		"The Grand Prix clock shows for the last 45 seconds of the race time limit")
+	check(not game._grand_prix_finished() and not game.ui._hud[0].time.visible and not game.ui._hud[1].time.visible,
+		"An offline round's race time limit stays a silent cap, with no clock even in its last seconds")
 	game.elapsed = game.PRIX_RACE_LIMIT / game.race_pace
 	check(game._grand_prix_finished(), "The race time limit still closes an offline round")
 	# The second driver finished 3.5 s ago, so both finishes have played out.
