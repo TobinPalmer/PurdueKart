@@ -102,7 +102,6 @@ var _overlay: Control
 var _modal_bounds: Rect2
 var _cancel_dialog: Callable
 var _curtain: ColorRect
-var _page_surface: Control
 var _portrait_menu := false
 var _race_anchors: Array[Dictionary] = []
 var _race_players := 0
@@ -150,6 +149,18 @@ var _menu_cursor: MenuKit.Cursor
 var _menu_bar: MenuKit.BottomBar
 var _menu_title := ""
 var _overlay_title := ""
+var _menu_page := "title"
+var _menu_stack: Array[String] = []
+var _menu_event := "vs"
+var _menu_focus := {}
+var _menu_slide := 0
+var _menu_cup := 0
+var _shown_cup := -1
+var _menu_battle_mode := 0
+var _racer_flow := false
+var _menu_tiles: Array[Control] = []
+var _cup_tiles: Array[MenuKit.Tile] = []
+var _course_panel: Panel
 
 
 class RaceEffects extends Control:
@@ -291,24 +302,28 @@ func _effects(parent: Control, region: Rect2) -> RaceEffects:
 class CircuitArtwork extends Control:
 	var route: Array = []
 	var retro := false
+	## Draws only the route, as a white road on whatever card sits behind it.
+	var plain := false
 
 	func _draw() -> void:
 		var tile := Rect2(Vector2.ZERO, size)
-		var grid := Color("#426884") if retro else Color("#d6c698")
-		draw_rect(tile, Color("#162b47") if retro else Color("#ecdfb4"))
-		for x in range(0, int(size.x), 17):
-			for y in range(0, int(size.y), 17):
-				if retro:
-					draw_rect(Rect2(x + 6, y + 6, 2, 2), grid)
-				else:
-					draw_circle(Vector2(x + 6, y + 6), 1.25, grid, true, -1.0, true)
+		if not plain:
+			var grid := Color("#426884") if retro else Color("#d6c698")
+			draw_rect(tile, Color("#162b47") if retro else Color("#ecdfb4"))
+			for x in range(0, int(size.x), 17):
+				for y in range(0, int(size.y), 17):
+					if retro:
+						draw_rect(Rect2(x + 6, y + 6, 2, 2), grid)
+					else:
+						draw_circle(Vector2(x + 6, y + 6), 1.25, grid, true, -1.0, true)
 		if route.size() < 3:
 			return
 		var bounds := Rect2(Vector2(route[0][0], route[0][1]), Vector2.ZERO)
 		for sample in route:
 			bounds = bounds.expand(Vector2(sample[0], sample[1]))
-		var fit := minf((size.x - 78.0) / maxf(bounds.size.x, 1.0),
-			(size.y - 50.0) / maxf(bounds.size.y, 1.0))
+		var margin := Vector2(48.0, 40.0) if plain else Vector2(78.0, 50.0)
+		var fit := minf((size.x - margin.x) / maxf(bounds.size.x, 1.0),
+			(size.y - margin.y) / maxf(bounds.size.y, 1.0))
 		var path := PackedVector2Array()
 		for sample in route:
 			var point := Vector2(sample[0], sample[1])
@@ -317,10 +332,15 @@ class CircuitArtwork extends Control:
 		var shadow := path.duplicate()
 		for i in shadow.size():
 			shadow[i] += Vector2(0, 4)
-		draw_polyline(shadow, Color("#060e23") if retro else Color("#ad9c70"), 15, not retro)
-		draw_polyline(path, Color("#0a172a") if retro else Color("#192d26"), 18, not retro)
-		draw_polyline(path, Color("#315b77") if retro else Color("#4c6d5c"), 12, not retro)
-		draw_polyline(path, Color("#81e9f0") if retro else Color("#fff4c0"), 2 if retro else 1.5, not retro)
+		if plain:
+			draw_polyline(shadow, Color(0.0, 0.0, 0.1, 0.28), 14, not retro)
+			draw_polyline(path, Color("#0a0f1e") if retro else MenuKit.INK, 14, not retro)
+			draw_polyline(path, Color("#f4f0d8") if retro else Color.WHITE, 9, not retro)
+		else:
+			draw_polyline(shadow, Color("#060e23") if retro else Color("#ad9c70"), 15, not retro)
+			draw_polyline(path, Color("#0a172a") if retro else Color("#192d26"), 18, not retro)
+			draw_polyline(path, Color("#315b77") if retro else Color("#4c6d5c"), 12, not retro)
+			draw_polyline(path, Color("#81e9f0") if retro else Color("#fff4c0"), 2 if retro else 1.5, not retro)
 		var checkpoint := path[0]
 		if retro:
 			draw_rect(Rect2(checkpoint - Vector2.ONE * 12, Vector2.ONE * 24), INK)
@@ -930,12 +950,25 @@ func _button(parent: Control, value: String, bounds: Rect2, action: Callable, em
 
 func _clear(page: String) -> void:
 	var previous_page := _page
+	var slide := _menu_slide if page == "menu" and previous_page == "menu" else 0
+	_menu_slide = 0
 	if is_instance_valid(_overlay):
 		_overlay.hide()
 		_overlay.queue_free()
 	if is_instance_valid(_content):
-		_content.hide()
-		_content.queue_free()
+		if slide != 0:
+			# The old menu page slides away under the new one and frees itself.
+			var focused := get_viewport().gui_get_focus_owner()
+			if focused and _content.is_ancestor_of(focused):
+				focused.release_focus()
+			_content.name = "OutgoingPage"
+			_content.remove_meta("kit_cursor")
+			_content.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
+			_content.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_DISABLED
+			MenuKit.Motion.page_out(_content, slide)
+		else:
+			_content.hide()
+			_content.queue_free()
 	_overlay = null
 	_cancel_dialog = Callable()
 	_previous_focus = null
@@ -954,6 +987,8 @@ func _clear(page: String) -> void:
 	if page == "menu":
 		# Menu pages sit on the kit backdrop, and the bracket cursor follows their focus.
 		_content.set_meta("kit_cursor", true)
+		if slide != 0:
+			MenuKit.Motion.page_in(_content, slide)
 	elif page != "race":
 		var background := _rect(_content, _backdrop, INK)
 		background.name = "Background"
@@ -1023,7 +1058,7 @@ func _sync_menu_bar() -> void:
 
 
 func _menu_can_go_back() -> bool:
-	return false
+	return not _menu_stack.is_empty()
 
 
 ## Back from the guide bar, Escape or a controller's B button.
@@ -1031,6 +1066,8 @@ func _go_back() -> void:
 	if is_instance_valid(_overlay):
 		if _cancel_dialog.is_valid():
 			_cancel_dialog.call()
+	elif _page == "menu":
+		_menu_back()
 
 
 ## OK on the guide bar presses whichever control has focus.
@@ -1049,193 +1086,546 @@ func _logo(parent: Control, x: float, y: float) -> void:
 				_rect(parent, Rect2(x + col * 7 - row * 3, y + row * 7, 7, 7), GOLD)
 
 
+## Cups group the selectable courses on course select; a Grand Prix races a whole cup.
+const CUP_NAMES := ["CAMPUS CUP", "INDOOR CUP"]
+const CUP_ICONS := ["campus", "indoor"]
+const CUP_PALETTES := ["teal", "orange"]
+const CARD_PALETTES := ["blue", "green", "orange", "pink", "teal", "purple", "red", "navy"]
+## Guide bar titles for the event being set up.
+const EVENT_TITLES := {"gp": "Grand Prix", "vs": "VS Race", "tt": "Time Trial", "battle": "Battle",
+	"host": "Host Race", "host_gp": "Host Grand Prix", "join": "Join"}
+const BATTLE_NAMES := ["Pennant Survival", "Checkpoint Sprint", "Token Rally"]
+const BATTLE_DETAILS := ["Land hits and protect your shields", "Cross gates in order to score",
+	"Collect gold tokens before time runs out"]
+## Palette and icon for each battle mode tile.
+const BATTLE_LOOKS := [["red", "pennant"], ["teal", "checkpoint"], ["yellow", "token"]]
+const ENGINE_PALETTES := ["green", "teal", "orange", "red", "purple"]
+## The Controls panel: action, Player 1 keys, Player 2 keys and controller.
+const CONTROL_ROWS := [
+	["Accelerate / brake", "W / S", "Up / Down", "RT / LT"],
+	["Steer", "A / D", "Left / Right", "Left stick"],
+	["Drift", "Space", "Shift", "A"],
+	["Use item", "U", "Enter", "X"],
+	["Look behind", "C", "/", "LB"],
+	["Air trick", "Space or Q", "Shift or Ctrl", "RB"],
+	["Pause", "Escape", "Escape", "Start"],
+]
+
+
 func show_menu(titles: Array) -> void:
 	_local_index = -1
 	_titles = titles.duplicate()
 	_track = clampi(_track, 0, maxi(0, _titles.size() - 1))
 	if not Campus.is_course_selectable(_track):
 		_track = 0
-	_render_menu()
+	# Returning from a race keeps the page and its history, so the next race is a press away.
+	_racer_flow = false
+	if _menu_page == "course":
+		_menu_cup = _cup_of(_track)
+	_render_menu("" if _menu_page == "course" else str(_menu_focus.get(_menu_page, "")), true)
 
 
-func _render_menu(focus_name := "") -> void:
+## Builds the current menu page. entering pops the tiles in, as does sliding from another page.
+func _render_menu(focus_name := "", entering := false) -> void:
 	_portrait_menu = _safe_viewport().size.aspect() < 0.98
+	var slid := _menu_slide != 0 and _page == "menu"
 	_clear("menu")
-	_page_surface = Control.new()
-	_page_surface.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_content.add_child(_page_surface)
-	_page_surface.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var frame := _screen.size
-	var outer := 36.0 if _portrait_menu else 52.0
-	_build_menu_header(frame, outer)
-	var left := Control.new()
-	left.position = Vector2(outer, 90)
-	left.size = Vector2(568, 549)
-	left.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_page_surface.add_child(left)
-	var campus := _text(left, "CAMPUS", Rect2(0, 0, 258, 94), 78, PAPER, _heading_font)
-	var circuit := _text(left, "CIRCUIT", Rect2(246, 0, 305, 94), 78, GOLD, _heading_font)
-	circuit.set_meta("heading_position", 246.0)
-	circuit.set_meta("retro_heading_position", 267.0)
-	for title in [campus, circuit]:
-		title.set_meta("retro_heading_pixels", 68)
-		_set_display_heading(title)
-		title.add_theme_color_override("font_shadow_color", Color("#102119"))
-		title.add_theme_constant_override("shadow_offset_x", 2)
-		title.add_theme_constant_override("shadow_offset_y", 5)
-	_text(left, "Choose a course", Rect2(0, 104, 568, 29), 22, PAPER, _heading_font)
-	var course_grid := GridContainer.new()
-	course_grid.columns = 2
-	course_grid.position = Vector2(0, 141)
-	course_grid.size.x = 568
-	course_grid.add_theme_constant_override("h_separation", 8)
-	course_grid.add_theme_constant_override("v_separation", 6)
-	left.add_child(course_grid)
-	var courses := range(_titles.size()).filter(Campus.is_course_selectable)
-	for course: int in courses:
-		var selected := course == _track
-		var prefix := "✓  " if selected else ""
-		var choice := _button(course_grid, prefix + str(_titles[course]), Rect2(), _choose_track.bind(course), selected)
-		choice.name = "Course%d" % course
-		choice.custom_minimum_size = Vector2(280, 41)
-		choice.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		for state in ["normal", "hover", "pressed"]:
-			var style := _flat_style(choice, state).duplicate() as StyleBoxFlat
-			style.content_margin_left = 13
-			_install_style(choice, state, style)
-		choice.accessibility_name = "%s, selected" % _titles[course] if selected else str(_titles[course])
-
-	var mode_y := 155.0 + maxi(2, ceili(courses.size() / 2.0)) * 47.0
-	_text(left, "Play mode", Rect2(0, mode_y, 568, 27), 22, PAPER, _heading_font).name = "PlayModeLabel"
-	var modes := _menu_row(left, Vector2(0, mode_y + 34))
-	var mode_ids := [1, 2, 0]
-	var mode_names := ["Solo", "Split screen", "LAN"]
-	for index in mode_ids.size():
-		var option := _menu_action(modes, mode_names[index], 47, _choose_players.bind(mode_ids[index]),
-			_players == mode_ids[index])
-		option.name = "Players%d" % mode_ids[index]
-		option.accessibility_name = "%s, selected" % mode_names[index] if _players == mode_ids[index] else mode_names[index]
-	var launch := _build_launch_row(left, mode_y + 109)
-	_build_course_ticket(frame, outer)
-	_build_menu_footer(frame, outer)
-
-	var focus_target := _content.find_child(focus_name, true, false) as Button if not focus_name.is_empty() else launch
-	if focus_target == null or focus_target.disabled:
-		focus_target = _content.find_child("Players%d" % _players, true, false) as Button
-	if focus_target:
-		focus_target.grab_focus()
+	_menu_tiles.clear()
+	_cup_tiles.clear()
+	_course_panel = null
+	_shown_cup = -1
+	var fallback: Control
+	match _menu_page:
+		"options":
+			fallback = _build_menu_options()
+		"mode":
+			fallback = _build_menu_modes()
+		"lan":
+			fallback = _build_menu_lan()
+		"engine":
+			fallback = _build_menu_engines()
+		"course":
+			fallback = _build_menu_courses()
+		"battle":
+			fallback = _build_menu_battles()
+		_:
+			_menu_page = "title"
+			_menu_stack.clear()
+			fallback = _build_menu_title()
+	_menu_backdrop.set_purple(_menu_page == "course", slid)
+	_menu_title = _menu_page_title()
+	var target: Control = null
+	if not focus_name.is_empty():
+		target = _content.find_child(focus_name, true, false) as Control
+	if not _can_focus(target):
+		target = fallback
+	if _can_focus(target):
+		target.grab_focus()
+	if entering or slid:
+		MenuKit.Motion.pop_in(_menu_tiles, 0.05 if slid else 0.0)
+	_sync_menu_bar()
 
 
-func _build_menu_header(frame: Vector2, outer: float) -> void:
-	var header := HBoxContainer.new()
-	header.position = Vector2(outer, 23)
-	header.size = Vector2(frame.x - outer * 2, 45)
-	header.add_theme_constant_override("separation", 12)
-	_page_surface.add_child(header)
-	var brand := Control.new()
-	brand.custom_minimum_size = Vector2(232, 45)
-	header.add_child(brand)
-	_logo(brand, 2, 13)
-	_text(brand, "Purdue  /  West Lafayette", Rect2(41, 0, 205, 45), 16, PAPER)
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header.add_child(spacer)
-	var handling := _button(header, "Handling", Rect2(), _show_handling.bind(false))
-	handling.name = "MenuHandling"
-	handling.custom_minimum_size = Vector2(126, 45)
-	var graphics := _button(header, "Graphics", Rect2(), _show_graphics.bind(false))
-	graphics.name = "MenuGraphics"
-	graphics.custom_minimum_size = Vector2(126, 45)
-	_rect(_page_surface, Rect2(outer, 81, frame.x - outer * 2, 1), FRAME)
+func _menu_page_title() -> String:
+	match _menu_page:
+		"options":
+			return "Options"
+		"mode":
+			return "Split Screen" if _players == 2 else "Solo"
+		"lan":
+			return "LAN"
+		"engine":
+			return EVENT_TITLES.get(_menu_event, "")
+		"course":
+			return CUP_NAMES[_menu_cup]
+		"battle":
+			return "Battle"
+	return "Campus Circuit"
 
 
-func _menu_row(parent: Control, origin: Vector2) -> HBoxContainer:
-	var row := HBoxContainer.new()
-	row.position = origin
-	row.size.x = 568
-	row.add_theme_constant_override("separation", 8)
-	parent.add_child(row)
-	return row
+## Opens a menu page. The title page and pages already behind this one count as going back.
+func _menu_go(page: String) -> void:
+	_remember_menu_focus()
+	var backwards := page == "title" or _menu_stack.has(page)
+	var direction := 0 if page == _menu_page else (-1 if backwards else 1)
+	if page == "title":
+		_menu_stack.clear()
+	elif _menu_stack.has(page):
+		_menu_stack.resize(_menu_stack.find(page))
+	elif page != _menu_page:
+		_menu_stack.append(_menu_page)
+	_open_menu_page(page, direction)
 
 
-func _menu_action(row: HBoxContainer, title: String, height: int, action: Callable, selected := false) -> Button:
-	var button := _button(row, title, Rect2(), action, selected)
-	button.custom_minimum_size.y = height
-	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	return button
+## Back one page, from the guide bar, Escape or a controller's B button.
+func _menu_back() -> void:
+	if _menu_stack.is_empty():
+		return
+	_remember_menu_focus()
+	var leaving := _menu_page
+	var previous: String = _menu_stack.pop_back()
+	_open_menu_page(previous, -1)
+	if leaving == "course" and previous == "engine":
+		# Racer setup sits between the engine class and the course, so Back reopens it.
+		_show_drivers(0, true)
 
 
-func _build_launch_row(left: Control, y: float) -> Button:
-	var row := _menu_row(left, Vector2(0, y))
-	var launch: Button
-	if _players == 0:
-		launch = _menu_action(row, "Host race", 59, _host, true)
-		_menu_action(row, "Host Grand Prix", 59, _grand_prix_menu).disabled = _titles.size() < 2
-		_menu_action(row, "Join by address", 59, _join_dialog)
-	else:
-		launch = _menu_action(row, "Start race  →", 59, _start, true)
-		if _players == 1:
-			_menu_action(row, "Time trial", 59, _start_trial).disabled = _titles.is_empty()
-		_menu_action(row, "Grand Prix", 59, _grand_prix_menu).disabled = _titles.size() < 2
-	launch.disabled = _titles.is_empty()
-	launch.name = "Launch"
-	return launch
+func _open_menu_page(page: String, direction: int) -> void:
+	_menu_slide = direction
+	_menu_page = page
+	if page == "course":
+		_menu_cup = _cup_of(_track)
+	_render_menu("" if page == "course" else str(_menu_focus.get(page, "")))
 
 
-func _build_course_ticket(frame: Vector2, outer: float) -> void:
-	var right := Control.new()
-	right.position = Vector2(outer, 667) if _portrait_menu else Vector2(frame.x - outer - 568, 101)
-	right.size = Vector2(568, 534)
-	right.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_page_surface.add_child(right)
-	var ticket_bounds := Rect2(0, 0, 568, 421)
-	var ticket := _box(right, ticket_bounds, MAP_PAPER, Color("#252e22"))
-	var paper_style := _flat_style(ticket, "panel")
-	paper_style.set_border_width_all(3)
-	paper_style.set_corner_radius_all(19)
-	paper_style.shadow_color = Color("#101c14")
-	paper_style.shadow_size = 3
-	paper_style.shadow_offset = Vector2(0, 5)
-	_text(ticket, "COURSE MAP", Rect2(23, 21, 322, 26), 16, Color("#42574a"))
-	var course_name := str(_titles[_track]) if not _titles.is_empty() else "No courses available"
-	var title := _text(ticket, course_name, Rect2(20, 49, 462, 58), 46, INK, _heading_font)
-	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	var laps := _box(ticket, Rect2(470, 24, 74, 62), GOLD, Color("#b7762b"))
-	var lap_label := _text(laps, "3 LAPS", Rect2(3, 0, 68, 62), 20, INK, _heading_font)
-	lap_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var artwork := CircuitArtwork.new()
-	artwork.retro = _retro
-	artwork.position = Vector2(20, 114)
-	artwork.size = Vector2(528, 281)
-	artwork.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	if _track < _routes.size():
-		artwork.route = _routes[_track]
-	ticket.add_child(artwork)
-	var options := _menu_row(right, Vector2(0, 449))
-	_menu_action(options, "%dcc engine" % _selected_cc, 51, _show_engine_classes).name = "EngineClass"
-	_menu_action(options, "Customize racer", 51, _show_drivers.bind(0)).name = "CustomizeRacer"
-	if _players == 1 or _players == 2:
-		_menu_action(options, "Battle modes", 51, _battle_menu).name = "BattleModes"
+func _remember_menu_focus() -> void:
+	var focused := get_viewport().gui_get_focus_owner()
+	if focused and is_instance_valid(_content) and _content.is_ancestor_of(focused):
+		_menu_focus[_menu_page] = str(focused.name)
 
 
-func _build_menu_footer(frame: Vector2, outer: float) -> void:
-	var y := 1196.0 if _portrait_menu else 606.0
-	var width := frame.x - outer * 2
-	var footer := _box(_page_surface, Rect2(outer, y, width, 48 if not _portrait_menu else 62), GLASS)
-	var p1 := "WASD or Arrows  Drive     Space  Drift     U  Use / hold item     C  Look back"
-	var p2 := "Arrows  Drive     Shift  Drift     Enter  Use / hold item     /  Look back"
-	var hint := p1
-	if _players > 1:
-		hint = "P1   " + p1.replace(" or Arrows", "")
+func _can_focus(control: Control) -> bool:
+	return is_instance_valid(control) and control.focus_mode != Control.FOCUS_NONE and control.is_visible_in_tree() \
+		and not _tile_disabled(control)
+
+
+func _tile_disabled(control: Control) -> bool:
+	return control is BaseButton and (control as BaseButton).disabled
+
+
+func _menu_frame() -> Vector2:
+	return PORTRAIT_SIZE if _portrait_menu else SIZE
+
+
+## Cells for count tiles in rows of columns, centred in the space above the guide bar. extra
+## reserves room under the rows.
+func _tile_cells(count: int, tile: Vector2, gap: float, columns: int, extra := 0.0) -> Array[Rect2]:
+	var frame := _menu_frame()
+	var rows := ceili(count / float(columns))
+	var height := rows * tile.y + (rows - 1) * gap + extra
+	var top := maxf(24.0, (frame.y - MenuKit.BAR_HEIGHT - height) * 0.5)
+	var cells: Array[Rect2] = []
+	for index in count:
+		var row := floori(index / float(columns))
+		var in_row := mini(columns, count - row * columns)
+		var left := (frame.x - in_row * tile.x - (in_row - 1) * gap) * 0.5
+		cells.append(Rect2(Vector2(left + (index - row * columns) * (tile.x + gap), top + row * (tile.y + gap)), tile))
+	return cells
+
+
+func _tile_rows(tiles: Array, columns: int) -> Array:
+	var rows := []
+	for index in tiles.size():
+		if index % columns == 0:
+			rows.append([])
+		rows[-1].append(tiles[index])
+	return rows
+
+
+func _menu_tile(id: String, title: String, bounds: Rect2, action: Callable, look: MenuKit.Tile.Look,
+		palette: String, icon := "", parent: Control = null) -> MenuKit.Tile:
+	var tile := MenuKit.Tile.new().setup(title, look, palette, icon)
+	tile.name = id
+	tile.position = bounds.position
+	tile.size = bounds.size
+	tile.set_retro(_retro)
+	tile.pressed.connect(action)
+	(parent if parent else _content).add_child(tile)
+	_menu_tiles.append(tile)
+	return tile
+
+
+## Lays out a page of big tiles. Each entry is [name, title, palette, icon, action], with an
+## optional enabled flag.
+func _place_tiles(entries: Array, tile: Vector2, gap: float, columns: int, label_pixels: int, extra := 0.0) -> Array:
+	var cells := _tile_cells(entries.size(), tile, gap, columns, extra)
+	var tiles := []
+	for index in entries.size():
+		var entry: Array = entries[index]
+		var made := _menu_tile(entry[0], entry[1], cells[index], entry[4], MenuKit.Tile.Look.TILE, entry[2], entry[3])
+		made.label_pixels = label_pixels
+		made.disabled = entry.size() > 5 and not entry[5]
+		tiles.append(made)
+	return tiles
+
+
+func _first_enabled(tiles: Array) -> Control:
+	for tile: Control in tiles:
+		if not _tile_disabled(tile):
+			return tile
+	return null
+
+
+## Wires focus across rows of tiles. Left and right wrap within a row; up and down move to the
+## nearest tile in the next row, wrapping from the bottom row to the top. Disabled tiles are skipped.
+func _link_tiles(rows: Array) -> void:
+	var live := []
+	for row: Array in rows:
+		var usable := []
+		for tile: Control in row:
+			if _tile_disabled(tile):
+				tile.focus_mode = Control.FOCUS_NONE
+			else:
+				usable.append(tile)
+		if not usable.is_empty():
+			live.append(usable)
+	for r in live.size():
+		var row: Array = live[r]
+		var above: Array = live[posmod(r - 1, live.size())]
+		var below: Array = live[(r + 1) % live.size()]
+		for i in row.size():
+			var tile: Control = row[i]
+			tile.focus_neighbor_left = tile.get_path_to(row[posmod(i - 1, row.size())])
+			tile.focus_neighbor_right = tile.get_path_to(row[(i + 1) % row.size()])
+			tile.focus_neighbor_top = tile.get_path_to(_nearest_tile(tile, above))
+			tile.focus_neighbor_bottom = tile.get_path_to(_nearest_tile(tile, below))
+
+
+func _nearest_tile(from: Control, row: Array) -> Control:
+	var x := from.get_global_rect().get_center().x
+	var best: Control = row[0]
+	for tile: Control in row:
+		if absf(tile.get_global_rect().get_center().x - x) < absf(best.get_global_rect().get_center().x - x):
+			best = tile
+	return best
+
+
+func _build_menu_title() -> Control:
+	var entries := [
+		["Players1", "Solo", "red", "solo", _choose_players.bind(1)],
+		["Players2", "Split Screen", "green", "split", _choose_players.bind(2)],
+		["Players0", "LAN", "purple", "lan", _choose_players.bind(0)],
+	]
+	var columns := 1 if _portrait_menu else 3
+	var gap := 28.0 if _portrait_menu else 44.0
+	var options_size := Vector2(520, 96) if _portrait_menu else Vector2(360, 86)
+	var tiles: Array
 	if _portrait_menu:
-		_text(footer, hint, Rect2(12, 4, width - 24, 25), 15, PAPER)
-		var second := "P2   " + p2 if _players > 1 else ("Same local network  ·  UDP 24680" if _players == 0 else "M  Toggle music")
-		_text(footer, second, Rect2(12, 32, width - 24, 25), 15, MUTED)
+		tiles = _place_tiles(entries, Vector2(520, 250), 28, columns, 34, gap + options_size.y)
 	else:
-		_text(footer, hint, Rect2(15, 0, 565, 48), 15, PAPER)
-		var second := "P2   " + p2 if _players > 1 else ("Same local network  ·  UDP 24680" if _players == 0 else "M  Toggle music")
-		var note := _text(footer, second, Rect2(572, 0, width - 587, 48), 15, MUTED)
-		note.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		tiles = _place_tiles(entries, Vector2(320, 360), 36, columns, 38, gap + options_size.y)
+	var last: Control = tiles[-1]
+	var options := _menu_tile("MenuOptions", "Options",
+		Rect2(Vector2((_menu_frame().x - options_size.x) * 0.5, last.position.y + last.size.y + gap), options_size),
+		_menu_go.bind("options"), MenuKit.Tile.Look.WIDE, "steel", "options")
+	options.label_pixels = 30
+	var rows := _tile_rows(tiles, columns)
+	rows.append([options])
+	_link_tiles(rows)
+	return _content.find_child("Players%d" % _players, false, false) as Control
+
+
+func _build_menu_options() -> Control:
+	var entries := [
+		["MenuHandling", "Handling", "teal", "handling", _show_handling.bind(false)],
+		["MenuGraphics", "Graphics", "blue", "graphics", _show_graphics.bind(false)],
+		["MenuControls", "Controls", "orange", "controls", _show_controls],
+	]
+	var columns := 1 if _portrait_menu else 3
+	var tiles := _place_tiles(entries, Vector2(520, 240) if _portrait_menu else Vector2(300, 320),
+		28 if _portrait_menu else 36, columns, 34)
+	_link_tiles(_tile_rows(tiles, columns))
+	return _first_enabled(tiles)
+
+
+func _build_menu_modes() -> Control:
+	var entries := [
+		["ModeGrandPrix", "Grand Prix", "red", "grand_prix", _choose_event.bind("gp"), _titles.size() >= 2],
+		["ModeVersus", "VS Race", "orange", "versus", _choose_event.bind("vs"), not _titles.is_empty()],
+	]
+	if _players == 1:
+		entries.append(["ModeTrial", "Time Trial", "teal", "time_trial", _choose_event.bind("tt"), not _titles.is_empty()])
+	entries.append(["BattleModes", "Battle", "purple", "battle", _battle_menu])
+	var columns := 2 if _portrait_menu else entries.size()
+	var tiles := _place_tiles(entries, Vector2(260, 300) if _portrait_menu else Vector2(260, 340), 28, columns, 32)
+	_link_tiles(_tile_rows(tiles, columns))
+	return _first_enabled(tiles)
+
+
+func _build_menu_lan() -> Control:
+	var entries := [
+		["HostRace", "Host Race", "blue", "host", _choose_event.bind("host"), not _titles.is_empty()],
+		["HostGrandPrix", "Host Grand Prix", "pink", "host_gp", _choose_event.bind("host_gp"), _titles.size() >= 2],
+		["JoinLan", "Join", "green", "join", _choose_join],
+	]
+	var columns := 1 if _portrait_menu else 3
+	var tiles := _place_tiles(entries, Vector2(520, 250) if _portrait_menu else Vector2(320, 360),
+		28 if _portrait_menu else 36, columns, 34)
+	_link_tiles(_tile_rows(tiles, columns))
+	return _first_enabled(tiles)
+
+
+func _build_menu_engines() -> Control:
+	var classes: Array = EngineClass.PACE.keys()
+	var cells := _tile_cells(classes.size(), Vector2(520, 96) if _portrait_menu else Vector2(460, 78),
+		20 if _portrait_menu else 16, 1)
+	var tiles := []
+	var current: Control = null
+	for index in classes.size():
+		var cc: int = classes[index]
+		var tile := _menu_tile("EngineCC%d" % cc, "%dcc" % cc, cells[index], _pick_engine_class.bind(cc),
+			MenuKit.Tile.Look.WIDE, ENGINE_PALETTES[index % ENGINE_PALETTES.size()], "gauge")
+		tile.icon_value = index / float(maxi(1, classes.size() - 1))
+		tile.label_pixels = 34
+		tile.marked = cc == _selected_cc
+		tile.tooltip_text = "%d%% speed" % roundi(EngineClass.multiplier(cc) * 100.0)
+		tiles.append(tile)
+		if tile.marked:
+			current = tile
+	_link_tiles(_tile_rows(tiles, 1))
+	return current if current else _first_enabled(tiles)
+
+
+func _build_menu_battles() -> Control:
+	var entries := []
+	for mode in BATTLE_NAMES.size():
+		entries.append(["BattleMode%d" % mode, BATTLE_NAMES[mode], BATTLE_LOOKS[mode][0], BATTLE_LOOKS[mode][1],
+			_choose_battle_mode.bind(mode)])
+	var columns := 1 if _portrait_menu else 3
+	var tiles := _place_tiles(entries, Vector2(520, 250) if _portrait_menu else Vector2(320, 360),
+		28 if _portrait_menu else 36, columns, 32)
+	for mode in tiles.size():
+		var tile: MenuKit.Tile = tiles[mode]
+		tile.detail = BATTLE_DETAILS[mode]
+		tile.tooltip_text = BATTLE_DETAILS[mode]
+	_link_tiles(_tile_rows(tiles, columns))
+	return _content.find_child("BattleMode%d" % _menu_battle_mode, false, false) as Control
+
+
+## Course select: a row of cups over a glass panel holding the focused cup's course cards.
+func _build_menu_courses() -> Control:
+	var frame := _menu_frame()
+	var cups: Array[int] = []
+	var most := 1
+	for cup in CUP_NAMES.size():
+		var courses := _cup_courses(cup)
+		if not courses.is_empty():
+			cups.append(cup)
+			most = maxi(most, ceili(courses.size() / float(_course_columns())))
+	if cups.is_empty():
+		return null
+	if not cups.has(_menu_cup):
+		_menu_cup = cups[0]
+	var cup_size := Vector2.ONE * (150.0 if _portrait_menu else 170.0)
+	var cup_gap := 40.0 if _portrait_menu else 48.0
+	var card := _course_card_size()
+	var panel_size := Vector2(592.0 if _portrait_menu else 1102.0, 48.0 + most * card.y + (most - 1) * 24.0)
+	var top := maxf(24.0, (frame.y - MenuKit.BAR_HEIGHT - cup_size.y - 32.0 - panel_size.y) * 0.5)
+	var row_width := cups.size() * cup_size.x + (cups.size() - 1) * cup_gap
+	var cup_row := []
+	_cup_tiles.resize(CUP_NAMES.size())
+	for index in cups.size():
+		var cup := cups[index]
+		var bounds := Rect2(Vector2((frame.x - row_width) * 0.5 + index * (cup_size.x + cup_gap), top), cup_size)
+		var tile := _menu_tile("Cup%d" % cup, CUP_NAMES[cup], bounds, _press_cup.bind(cup), MenuKit.Tile.Look.CUP,
+			CUP_PALETTES[cup], CUP_ICONS[cup])
+		tile.tooltip_text = CUP_NAMES[cup]
+		tile.focus_entered.connect(_show_cup.bind(cup))
+		_cup_tiles[cup] = tile
+		cup_row.append(tile)
+	_link_tiles([cup_row])
+	_course_panel = Panel.new()
+	_course_panel.name = "CoursePanel"
+	_course_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_course_panel.position = Vector2((frame.x - panel_size.x) * 0.5, top + cup_size.y + 32.0)
+	_course_panel.size = panel_size
+	_install_style(_course_panel, "panel", MenuKit.Styles.glass())
+	_content.add_child(_course_panel)
+	_show_cup(_menu_cup, false)
+	if _is_prix():
+		return _cup_tiles[_menu_cup]
+	return _course_target()
+
+
+func _is_prix() -> bool:
+	return _menu_event == "gp" or _menu_event == "host_gp"
+
+
+func _cup_of(course: int) -> int:
+	return 1 if course >= Campus.FEATURED_COURSE_START else 0
+
+
+func _cup_courses(cup: int) -> Array[int]:
+	var courses: Array[int] = []
+	for course in _titles.size():
+		if Campus.is_course_selectable(course) and _cup_of(course) == cup:
+			courses.append(course)
+	return courses
+
+
+func _course_columns() -> int:
+	return 2 if _portrait_menu else 3
+
+
+func _course_card_size() -> Vector2:
+	return Vector2(264, 224) if _portrait_menu else Vector2(330, 270)
+
+
+## Fills the course panel with one cup's courses and names the cup in the guide bar. In a Grand
+## Prix the cards only preview the cup; the cup itself starts the series.
+func _show_cup(cup: int, animate := true) -> void:
+	if cup == _shown_cup or not is_instance_valid(_course_panel):
+		return
+	for child in _course_panel.get_children():
+		_menu_tiles.erase(child)
+		_course_panel.remove_child(child)
+		child.queue_free()
+	_menu_cup = cup
+	_shown_cup = cup
+	_menu_title = CUP_NAMES[cup]
+	for other: MenuKit.Tile in _cup_tiles:
+		if other:
+			other.marked = other.name == "Cup%d" % cup
+			other.queue_redraw()
+	_sync_menu_bar()
+	var courses := _cup_courses(cup)
+	var columns := _course_columns()
+	var card := _course_card_size()
+	var gap := 24.0
+	var rows := ceili(courses.size() / float(columns))
+	var top := (_course_panel.size.y - rows * card.y - (rows - 1) * gap) * 0.5
+	var cards := []
+	for index in courses.size():
+		var course := courses[index]
+		var row := floori(index / float(columns))
+		var in_row := mini(columns, courses.size() - row * columns)
+		var left := (_course_panel.size.x - in_row * card.x - (in_row - 1) * gap) * 0.5
+		var bounds := Rect2(Vector2(left + (index - row * columns) * (card.x + gap), top + row * (card.y + gap)), card)
+		var tile := _menu_tile("Course%d" % course, str(_titles[course]), bounds, _press_course.bind(course),
+			MenuKit.Tile.Look.CARD, CARD_PALETTES[course % CARD_PALETTES.size()], "", _course_panel)
+		tile.label_pixels = 22 if _portrait_menu else 24
+		if _is_prix():
+			tile.focus_mode = Control.FOCUS_NONE
+			tile.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_dress_course_card(tile, course)
+		cards.append(tile)
+	if cards.is_empty():
+		return
+	if not _is_prix():
+		var card_rows := _tile_rows(cards, columns)
+		_link_tiles(card_rows)
+		var cup_tile: MenuKit.Tile = _cup_tiles[cup] if cup < _cup_tiles.size() else null
+		if cup_tile:
+			for tile: Control in card_rows[0]:
+				tile.focus_neighbor_top = tile.get_path_to(cup_tile)
+			for tile: Control in card_rows[-1]:
+				tile.focus_neighbor_bottom = tile.get_path_to(cup_tile)
+		var target := _course_target()
+		for other: MenuKit.Tile in _cup_tiles:
+			if other and target:
+				other.focus_neighbor_top = other.get_path_to(target)
+				other.focus_neighbor_bottom = other.get_path_to(target)
+	if animate:
+		MenuKit.Motion.pop_in(cards)
+
+
+## Puts the route drawing, the lap tab and, for the current course, a check on a course card.
+func _dress_course_card(card: MenuKit.Tile, course: int) -> void:
+	var art := card.art_rect()
+	var route := CircuitArtwork.new()
+	route.name = "Route"
+	route.plain = true
+	route.retro = _retro
+	route.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	route.position = art.position
+	route.size = art.size
+	if course < _routes.size():
+		route.route = _routes[course]
+	card.add_child(route)
+	var laps := MenuKit.Badge.new()
+	laps.name = "Laps"
+	laps.kind = MenuKit.Badge.Kind.TAB
+	laps.caption = "%d Laps" % Kart.RACE_LAPS
+	laps.retro = _retro
+	laps.position = Vector2(art.position.x, art.end.y - 30.0)
+	laps.size = Vector2(104, 28)
+	card.add_child(laps)
+	if course == _track and not _is_prix():
+		var check := MenuKit.Badge.new()
+		check.name = "Check"
+		check.kind = MenuKit.Badge.Kind.CHECK
+		check.retro = _retro
+		check.position = Vector2(art.end.x - 36.0, art.position.y + 6.0)
+		check.size = Vector2(30, 30)
+		card.add_child(check)
+
+
+## The card for the selected course in the open cup, or the cup's first card.
+func _course_target() -> Control:
+	if not is_instance_valid(_course_panel):
+		return null
+	var card := _course_panel.get_node_or_null("Course%d" % _track) as Control
+	if card:
+		return card
+	for child in _course_panel.get_children():
+		if child is MenuKit.Tile:
+			return child
+	return null
+
+
+func _press_cup(cup: int) -> void:
+	_show_cup(cup)
+	if _is_prix():
+		var courses := _cup_courses(cup)
+		if not courses.is_empty():
+			_press_course(courses[0])
+		return
+	var target := _course_target()
+	if _can_focus(target):
+		target.grab_focus()
+
+
+func _press_course(course: int) -> void:
+	set_selected_track(course)
+	match _menu_event:
+		"gp", "host_gp":
+			_start_championship()
+		"tt":
+			_start_trial()
+		"host":
+			_host()
+		_:
+			_start()
 
 
 func set_selected_engine_class(cc: int) -> void:
@@ -1247,35 +1637,46 @@ func set_race_engine_class(cc: int) -> void:
 
 
 func _show_engine_classes() -> void:
-	_modal("ENGINE CLASS", hide_pause, Rect2(395, 105, 490, 510))
-	for index in EngineClass.PACE.size():
-		var cc: int = EngineClass.PACE.keys()[index]
-		var label := "%dcc   ·   %d%% speed" % [cc, roundi(EngineClass.multiplier(cc) * 100.0)]
-		var option := _button(_overlay, label, Rect2(430, 203 + 60 * index, 420, 46),
-			_pick_engine_class.bind(cc), cc == _selected_cc)
-		if cc == _selected_cc:
-			option.grab_focus()
-	_button(_overlay, "BACK", Rect2(680, 537, 170, 40), hide_pause)
+	_menu_go("engine")
 
 
+## Picks an engine class. On the engine page it also moves on to racer setup.
 func _pick_engine_class(cc: int) -> void:
 	engine_class_requested.emit(cc)
-	hide_pause()
-	_render_menu("EngineClass")
+	if _page != "menu" or _menu_page != "engine" or is_instance_valid(_overlay):
+		return
+	for tile in _menu_tiles:
+		var engine := tile as MenuKit.Tile
+		if engine:
+			engine.marked = engine.name == "EngineCC%d" % _selected_cc
+			engine.queue_redraw()
+	_show_drivers(0, true)
 
 
 func set_selected_track(course: int) -> void:
 	_track = clampi(course, 0, maxi(0, _titles.size() - 1))
 
 
-func _choose_track(course: int) -> void:
-	set_selected_track(course)
-	_render_menu("Course%d" % course)
-
-
 func _choose_players(players: int) -> void:
 	_players = players
-	_render_menu("Players%d" % players)
+	_menu_stack.assign(["title"])
+	_menu_focus["title"] = "Players%d" % players
+	_open_menu_page("mode" if players > 0 else "lan", 1)
+
+
+func _choose_event(event: String) -> void:
+	_menu_event = event
+	_menu_go("engine")
+
+
+func _choose_join() -> void:
+	_menu_event = "join"
+	_show_drivers(0, true)
+
+
+func _show_courses(event: String) -> void:
+	_menu_event = event
+	_menu_go("course")
 
 
 func set_racer_selection(drivers: PackedInt32Array, chassis: PackedInt32Array, paints: PackedInt32Array) -> void:
@@ -1284,9 +1685,32 @@ func set_racer_selection(drivers: PackedInt32Array, chassis: PackedInt32Array, p
 	_selected_paints = paints.duplicate()
 
 
-func _show_drivers(slot: int) -> void:
+## Opens racer setup. flow makes its Done button continue the event being set up.
+func _show_drivers(slot: int, flow := false) -> void:
 	RacerSelect.new().populate(self, slot)
+	_racer_flow = flow
 	_sync_menu_bar()
+
+
+## Done on racer setup: inside the menu flow it continues to the course, battle or address.
+func _racer_done() -> void:
+	var proceed := _racer_flow and _page == "menu"
+	_racer_flow = false
+	hide_pause()
+	if not proceed:
+		return
+	match _menu_event:
+		"battle":
+			_launch_battle(_menu_battle_mode)
+		"join":
+			_join_dialog()
+		_:
+			_menu_go("course")
+
+
+func _close_racer_select() -> void:
+	_racer_flow = false
+	hide_pause()
 
 
 func _start() -> void:
@@ -1296,18 +1720,7 @@ func _start_trial() -> void:
 	time_trial_requested.emit(_track)
 
 func _grand_prix_menu() -> void:
-	_modal("GRAND PRIX", hide_pause)
-	_text(_overlay, "RACE ORDER", Rect2(420, 257, 440, 22), 15, MUTED, _label_font)
-	var lineup := PackedStringArray()
-	for course in Campus.prix_lineup(_track, _titles.size()):
-		lineup.append("%d.  %s" % [lineup.size() + 1, _titles[course]])
-	var courses := _text(_overlay, "\n".join(lineup), Rect2(420, 282, 440, 78), 21, PAPER, _heading_font)
-	courses.vertical_alignment = VERTICAL_ALIGNMENT_TOP
-	_text(_overlay, "3 laps per race · 12 to 1 points by finish order", Rect2(420, 374, 440, 34), 17, MUTED)
-	var start := _button(_overlay, "HOST GRAND PRIX" if _players == 0 else "START GRAND PRIX",
-		Rect2(419, 453, 270, 52), _start_championship, true)
-	_button(_overlay, "BACK", Rect2(700, 453, 161, 52), hide_pause)
-	start.grab_focus()
+	_show_courses("host_gp" if _players == 0 else "gp")
 
 
 func _start_championship() -> void:
@@ -1323,23 +1736,43 @@ func _host() -> void:
 
 
 func _battle_menu() -> void:
-	_modal("", hide_pause)
-	_text(_overlay, "BATTLE MODES", Rect2(417, 177, 446, 44), 42, GOLD, _heading_font)
-	_text(_overlay, BattleArena.TITLE, Rect2(417, 220, 446, 23), 16, MUTED)
-	var titles := ["Pennant Survival", "Checkpoint Sprint", "Token Rally"]
-	var details := ["Land hits and protect your shields", "Cross gates in order to score", "Collect gold tokens before time runs out"]
-	for mode in titles.size():
-		var y := 245 + mode * 70
-		var button := _button(_overlay, titles[mode], Rect2(417, y, 446, 39), _launch_battle.bind(mode), mode == 0)
-		_text(_overlay, details[mode], Rect2(422, y + 38, 435, 22), 15, MUTED)
-		if mode == 0:
-			button.grab_focus()
-	_button(_overlay, "BACK", Rect2(417, 455, 446, 42), hide_pause)
+	_menu_event = "battle"
+	_menu_go("battle")
+
+
+func _choose_battle_mode(mode: int) -> void:
+	_menu_battle_mode = mode
+	_menu_event = "battle"
+	_show_drivers(0, true)
 
 
 func _launch_battle(mode: int) -> void:
 	hide_pause()
 	battle_requested.emit(mode, _players)
+
+
+## The controls reference under Options, with the music shortcut.
+func _show_controls() -> void:
+	_modal("Controls", hide_pause, Rect2(176, 70, 928, 540))
+	var font: Font = MenuKit.Pen.pixel_font() if _retro else MenuKit.Pen.font(800)
+	var columns := [[216.0, 300.0], [520.0, 170.0], [700.0, 170.0], [880.0, 190.0]]
+	var headings := ["", "Player 1", "Player 2", "Controller"]
+	for column in columns.size():
+		_text(_overlay, headings[column], Rect2(columns[column][0], 166, columns[column][1], 30), 16, MUTED, font)
+	for row in CONTROL_ROWS.size():
+		for column in columns.size():
+			_text(_overlay, CONTROL_ROWS[row][column], Rect2(columns[column][0], 202 + row * 40, columns[column][1], 36),
+				19, PAPER if column == 0 else GOLD, font)
+	_text(_overlay, "M toggles music. Arrow keys also drive in Solo and LAN.", Rect2(216, 488, 860, 30), 16, MUTED, font)
+	var done := MenuKit.Tile.new().setup("OK", MenuKit.Tile.Look.ROW)
+	done.name = "ControlsDone"
+	done.position = Vector2(904, 548)
+	done.size = Vector2(160, 44)
+	done.label_pixels = 22
+	done.set_retro(_retro)
+	done.pressed.connect(hide_pause)
+	_overlay.add_child(done)
+	done.grab_focus()
 
 
 func _join_dialog() -> void:
@@ -1870,12 +2303,16 @@ func _input(event: InputEvent) -> void:
 			_process(0.0)
 		get_viewport().set_input_as_handled()
 		return
-	if not _cancel_dialog.is_valid():
-		return
 	var controller_back: bool = event is InputEventJoypadButton and event.button_index == JOY_BUTTON_B and event.pressed
-	if event.is_action_pressed("ui_cancel") or controller_back:
+	if not (event.is_action_pressed("ui_cancel") or controller_back):
+		return
+	if _cancel_dialog.is_valid():
 		get_viewport().set_input_as_handled()
 		_cancel_dialog.call()
+	elif _page == "menu" and not is_instance_valid(_overlay) and _menu_can_go_back():
+		# Escape or B steps back one menu page.
+		get_viewport().set_input_as_handled()
+		_menu_back()
 
 
 func _modal(title: String, cancel := Callable(), bounds := Rect2(384, 156, 512, 408)) -> void:
