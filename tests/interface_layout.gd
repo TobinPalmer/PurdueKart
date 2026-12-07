@@ -159,6 +159,7 @@ func _run() -> void:
 	await _check_item_slot(viewport, ui)
 	await _check_retro_skin(viewport, ui)
 	await _check_retro_spectator_cue(viewport, ui)
+	_check_finish_opaque()
 	viewport.queue_free()
 	await process_frame
 	if _failures == 0:
@@ -342,6 +343,18 @@ func _check_retro_spectator_cue(viewport: SubViewport, ui: CanvasLayer) -> void:
 		"the retro spectator cue keeps Pixelify from %d px up" % ResultsBoard.SpectatorCue.PIXEL_FONT_MIN)
 	ui.set_graphics_quality(Presentation.Quality.BALANCED, {}, {}, false)
 	_check(not cue.retro, "a standard preset takes the spectator cue out of Retro Arcade")
+
+
+## FINISH! drops in fully opaque from its first frame: its strokes and shadow seen through a
+## see-through fill read as a second, ghosted FINISH!. It still fades out once it has landed.
+func _check_finish_opaque() -> void:
+	var fade_from: float = RaceHud.RaceBanner.FINISH_IN + RaceHud.RaceBanner.FINISH_HOLD
+	for t: float in [0.0, 1.0 / 60.0, 0.05, RaceHud.RaceBanner.FINISH_IN, fade_from]:
+		_check(RaceHud.RaceBanner.finish_alpha(t) == 1.0,
+			"FINISH! is fully opaque %.3f s in, not %.2f" % [t, RaceHud.RaceBanner.finish_alpha(t)])
+	_check(is_equal_approx(RaceHud.RaceBanner.finish_alpha(fade_from + RaceHud.RaceBanner.FINISH_FADE * 0.5), 0.5)
+		and is_zero_approx(RaceHud.RaceBanner.finish_alpha(fade_from + RaceHud.RaceBanner.FINISH_FADE)),
+		"FINISH! fades out over its last %.1f s" % RaceHud.RaceBanner.FINISH_FADE)
 
 
 ## The results answer the menu kit's guide bar rather than focused buttons: Menu on Esc,

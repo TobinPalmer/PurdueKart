@@ -1539,11 +1539,15 @@ class RaceBanner extends HudWidget:
 		var k := _pixels / 72.0
 		_draw_text(display, center, Vector2(stretch, 1.0), 0.0, 1.0, KEY_FILL, 2.5 * k, 5.0 * k, 3.5 * k)
 
+	## FINISH!'s opacity t seconds into it. It drops in fully opaque, because its strokes and
+	## drop shadow seen through a see-through fill read as a second, ghosted FINISH!.
+	static func finish_alpha(t: float) -> float:
+		return clampf(1.0 - (t - FINISH_IN - FINISH_HOLD) / FINISH_FADE, 0.0, 1.0)
+
 	func _draw_finish(display: Font) -> void:
 		var t := _time
 		var grow := 1.0
 		var angle := 0.0
-		var alpha := 1.0
 		var center := size * Vector2(0.5, 0.3)
 		var k := _pixels / 150.0
 		if t < FINISH_IN:
@@ -1551,17 +1555,14 @@ class RaceBanner extends HudWidget:
 			var u := t / FINISH_IN
 			grow = lerpf(FINISH_FROM, 1.0, u * u)
 			angle = lerpf(deg_to_rad(-8.0), 0.0, u * u)
-			alpha = minf(1.0, t / 0.08)
 		else:
 			var landed := t - FINISH_IN
 			if landed < FINISH_IMPACT:
 				var v := landed / FINISH_IMPACT
 				grow = 1.0 - 0.09 * sin(v * TAU) * (1.0 - v)
 				center += Vector2(sin(landed * 97.0), cos(landed * 83.0)) * 6.0 * k * (1.0 - v)
-			if t >= FINISH_IN + FINISH_HOLD:
-				alpha = 1.0 - (t - FINISH_IN - FINISH_HOLD) / FINISH_FADE
 			_draw_landing(size * Vector2(0.5, 0.3), landed, k)
-		_draw_text(display, center, Vector2.ONE * grow, angle, alpha, KEY_FILL,
+		_draw_text(display, center, Vector2.ONE * grow, angle, finish_alpha(t), KEY_FILL,
 			6.0 * k, 9.0 * k, 5.0 * k)
 
 	## The ring and confetti thrown out when FINISH! lands. Every piece follows a fixed path
