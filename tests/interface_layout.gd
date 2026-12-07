@@ -184,6 +184,7 @@ func _run() -> void:
 
 	await _check_results_bar(viewport, ui)
 	await _check_grand_prix_results_escape(viewport, ui)
+	await _check_standings_points_only(ui)
 	await _check_split_results_divider(viewport, ui)
 	await _check_results_record_once(viewport, ui)
 	await _check_trial_best(ui)
@@ -1113,6 +1114,40 @@ func _check_grand_prix_results_escape(viewport: SubViewport, ui: CanvasLayer) ->
 	await create_timer(RESULTS_BAR_WAIT).timeout
 	_key_press(viewport, KEY_ESCAPE)
 	_check(menus[0] == 1, "Esc on the Grand Prix final standings asks for the menu once")
+
+
+## Grand Prix standings open in this race's finishing order with each driver's time. As
+## the field slides into the new standings the times fade, since they would no longer read
+## in order, and the totals stand alone, as in MK8D.
+func _check_standings_points_only(ui: CanvasLayer) -> void:
+	var entries: Array[Dictionary] = [
+		{"name": "Driver A", "points": 40, "round_points": 12, "round_place": 2, "rank": 1,
+			"finish": "1:37.887", "local": true, "player": 0, "screen": 0},
+		{"name": "Driver B", "points": 33, "round_points": 15, "round_place": 1, "rank": 2, "finish": "1:35.147"},
+		{"name": "Driver C", "points": 20, "round_points": 10, "round_place": 3, "rank": 3, "finish": "1:39.010"}]
+	ui.show_championship_results(entries, 2, 4, "Union Run", "")
+	await process_frame
+	var times: Array[Label] = []
+	for label: Label in ui._content.find_children("FinishTime", "Label", true, false):
+		if not label.is_queued_for_deletion():
+			times.append(label)
+	_check(times.size() == entries.size() and times.all(func(label: Label) -> bool: return label.modulate.a > 0.99),
+		"the standings open with all %d race times shown, not %d" % [entries.size(), times.size()])
+	await create_timer(Interface.STANDINGS_RESORT - 0.3).timeout
+	_check(times.all(func(label: Label) -> bool: return label.modulate.a > 0.99),
+		"the race times stay until the standings re-sort")
+	await create_timer(0.3 + Interface.STANDINGS_TIME_FADE + 0.15).timeout
+	_check(times.all(func(label: Label) -> bool: return label.modulate.a < 0.01),
+		"the race times have faded once the standings re-sort")
+	var plates := _row_plates(ui)
+	for entry: Dictionary in entries:
+		var plate: ResultsBoard.RowPlate = plates.get(entry.name)
+		var total := ""
+		if plate != null:
+			for label: Label in plate.find_children("*", "Label", true, false):
+				if label.text == str(entry.points) and label.modulate.a > 0.99 and label.is_visible_in_tree():
+					total = label.text
+		_check(total == str(entry.points), "%s's re-sorted standings row shows %d points" % [entry.name, entry.points])
 
 
 ## Two local players' results mark the split between their race views beside the board,

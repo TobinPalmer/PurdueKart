@@ -2937,6 +2937,12 @@ func _shift_race_anchor(node: Control, delta: Vector2) -> void:
 	node.position += delta
 
 
+## When the standings slide from this race's finishing order into the new totals.
+const STANDINGS_RESORT := 2.4
+## How long the race times take to fade as the re-sort starts, leaving points alone.
+const STANDINGS_TIME_FADE := 0.2
+
+
 func show_championship_results(entries: Array[Dictionary], round_number: int, round_count: int,
 		next_course: String, tie_note: String, cup_title := "") -> void:
 	var final := next_course.is_empty()
@@ -2998,14 +3004,20 @@ func show_championship_results(entries: Array[Dictionary], round_number: int, ro
 			tween.tween_property(pill, "modulate:a", 1.0, 0.12).set_delay(1.1 + 0.03 * slot)
 			tween.tween_property(pill, "scale", Vector2.ONE, 0.32).set_delay(1.1 + 0.03 * slot) \
 				.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-			tween.tween_property(pill, "modulate:a", 0.0, 0.25).set_delay(2.4)
+			tween.tween_property(pill, "modulate:a", 0.0, 0.25).set_delay(STANDINGS_RESORT)
+		var finish: Label = parts.detail
+		if finish:
+			# MK8D's standings show points alone: the race times, which stay in finishing
+			# order, fade as the field slides into the new standings.
+			finish.name = "FinishTime"
+			tween.tween_property(finish, "modulate:a", 0.0, STANDINGS_TIME_FADE).set_delay(STANDINGS_RESORT)
 		tween.tween_method(func(value: float) -> void: total.text = str(roundi(value)),
 			float(points - gained), float(points), 0.7).set_delay(1.45 + 0.03 * slot) \
 			.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 		if slot != index:
 			# Drivers moving up pass over the ones dropping back.
 			plate.z_index = 1 if index < slot else 0
-			tween.tween_property(plate, "position:y", _results_top(index, step), 0.45).set_delay(2.4) \
+			tween.tween_property(plate, "position:y", _results_top(index, step), 0.45).set_delay(STANDINGS_RESORT) \
 				.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
 	if final and count > 0:
 		_results_champion(entries[0], tie_note)
@@ -3251,17 +3263,18 @@ func _results_row(entry: Dictionary, top: float, height: float) -> Dictionary:
 		pill = _results_pill(line, tag, ResultsBoard.HIGHLIGHT_INK if local else ResultsBoard.GOLD,
 			ResultsBoard.HIGHLIGHT if local else ResultsBoard.HIGHLIGHT_INK)
 	var detail := str(entry.get("detail", ""))
+	var detail_label: Label = null
 	if not detail.is_empty():
 		var tone := str(entry.get("tone", ""))
 		var shade := RESULTS_AHEAD if tone == "ahead" else (RESULTS_BEHIND if tone == "behind" else Color(ink, 0.72))
-		_results_label(line, detail, Rect2(), 18, shade, true)
+		detail_label = _results_label(line, detail, Rect2(), 18, shade, true)
 	var value := _results_label(line, str(entry.get("value", "")), Rect2(), 21, ink, true)
 	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	value.custom_minimum_size.x = 118.0
 	if entry.get("muted", false):
 		# A driver still on track has a projected time or "--:--.---", dimmed but readable.
 		value.modulate.a = RESULTS_MUTED_ALPHA
-	return {"plate": plate, "value": value, "tag": pill}
+	return {"plate": plate, "value": value, "tag": pill, "detail": detail_label}
 
 
 ## The local players' places, large on the left. A numeral that was on screen at the
