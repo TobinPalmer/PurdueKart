@@ -70,11 +70,11 @@ python3 art/drivers/source/knit_normal.py
 ## Character models
 
 Each driver ID has a slug in `SLUGS` in
-[driver_roster.gd](../../racing/driver_roster.gd), such as `mario` or
-`donkey_kong`. When `art/drivers/mk/<slug>.glb` exists, that driver races in it.
+[driver_roster.gd](../../racing/driver_roster.gd), such as `nova` or
+`big_rivet`. When `art/drivers/cast/<slug>.glb` exists, that driver races in it.
 Until then the driver keeps the earlier model listed in `MODELS`, or the
 procedural driver built in `racing/kart.gd` for the six built-in IDs. A new
-character model only needs its GLB and `.glb.import` file in `art/drivers/mk/`,
+character model only needs its GLB and `.glb.import` file in `art/drivers/cast/`,
 with `import_script/path` set as described above, and the same `DriverRig`
 joints as the rest of the cast.
 
