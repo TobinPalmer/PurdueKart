@@ -662,6 +662,50 @@ class Character:
             if part.vertex_colors is not None:
                 part.vertex_colors = part.vertex_colors[used]
 
+    def scale_parts(self, factor, about, lift=(0.0, 0.0, 0.0), pivots=None, names=None):
+        """Scale the selected parts about a point, then move them by `lift`.
+
+        Parts are selected by pivot and/or part name (None matches all). Lets a character
+        be authored at a common size and then pushed to its own chibi proportion. Callable
+        colours keep sampling their authored positions. When selecting whole pivots, the
+        Eyes node and extra nodes parented to them follow.
+        """
+        about = np.asarray(about, float)
+        factor = np.broadcast_to(np.asarray(factor, float), (3,))
+        lift = np.asarray(lift, float)
+
+        def moved(P):
+            return about + (np.asarray(P, float) - about) * factor + lift
+
+        def authored(spec):
+            if not callable(spec):
+                return spec
+            return lambda P: spec(about + (np.asarray(P, float) - lift - about) / factor)
+
+        for part in self.parts:
+            if (pivots is None or part.pivot in pivots) and (names is None or part.name in names):
+                part.geo = Geo(moved(part.geo.V), part.geo.F, part.geo.tags)
+                part.colors = [authored(c) for c in part.colors]
+        if names is not None or pivots is None:
+            return
+        if self.eyes_center is not None and "Eyes" in pivots:
+            self.eyes_center = moved(self.eyes_center)
+        for name, (parent, point) in list(self.extra_nodes.items()):
+            if parent in pivots:
+                self.extra_nodes[name] = (parent, moved(point))
+
+    def scale_pivots(self, factor, pivots=("Head", "Eyes"), about=None, lift=(0.0, 0.0, 0.0)):
+        """Scale every part on `pivots` about a point (default: the Head pivot), then lift."""
+        self.scale_parts(factor, self.head if about is None else about, lift, pivots=pivots)
+
+    def bounds(self, name, pivot=None):
+        """Axis-aligned bounds (min, max) of every part called `name`."""
+        V = [p.geo.V for p in self.parts if p.name == name and (pivot is None or p.pivot == pivot)]
+        if not V:
+            return None
+        V = np.vstack(V)
+        return V.min(0), V.max(0)
+
     def triangles(self):
         return sum(p.geo.triangles() for p in self.parts)
 
@@ -769,13 +813,17 @@ def shared_materials():
         shader.inputs["Base Color"].default_value = (1, 1, 1, 1)
         shader.inputs["Roughness"].default_value = spec["roughness"]
         shader.inputs["Metallic"].default_value = spec["metallic"]
-        attribute = tree.nodes.new("ShaderNodeVertexColor")
+        attribute = next((n for n in tree.nodes if n.bl_idname == "ShaderNodeVertexColor"), None)
+        attribute = attribute or tree.nodes.new("ShaderNodeVertexColor")
         attribute.layer_name = "Color"
         attribute.location = (-320, 260)
         tree.links.new(attribute.outputs["Color"], shader.inputs["Base Color"])
         mat.diffuse_color = (.8, .8, .8, 1)
         mat.roughness = spec["roughness"]
         mat.metallic = spec["metallic"]
+        # Every part is a closed or outward-facing shell, so ship single-sided materials.
+        mat.use_backface_culling = True
+        mat.use_fake_user = True
         materials[name] = mat
     return materials
 
