@@ -722,14 +722,19 @@ class Kart:
             faces = [tuple(reversed(face)) for face in faces]
         return self.add(name, verts, faces, mat, sharp=sharp)
 
-    def text(self, name, label, center, size, mat, basis=None, depth=.0, spacing=1.08):
+    def text(self, name, label, center, size, mat, basis=None, depth=.0, spacing=1.08,
+             resolution=3):
+        """Filled lettering; basis is a Blender-space rotation matrix for the text plane.
+
+        Small lettering reads fine at resolution 1 or 2 for a fraction of the triangles.
+        """
         curve = bpy.data.curves.new(name, "FONT")
         curve.body = label
         curve.size = size
         curve.align_x = "CENTER"
         curve.align_y = "CENTER"
         curve.space_character = spacing
-        curve.resolution_u = 3
+        curve.resolution_u = resolution
         curve.extrude = depth
         obj = bpy.data.objects.new(name, curve)
         self.collection.objects.link(obj)
