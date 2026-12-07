@@ -53,6 +53,8 @@ const LANE_BOOST := [Vector2(115, -1.5), Vector2(205, 1.45)]
 var _route: PackedVector3Array
 var _widths: PackedFloat32Array
 var _batches: Dictionary
+## Unit-box frames of every placed part, so later dressing can keep clear.
+var placed: Array[Transform3D] = []
 
 
 static func remap(course: int, index: int) -> int:
@@ -104,7 +106,7 @@ static func extend(course: int, route: PackedVector3Array) -> PackedVector3Array
 	return result
 
 
-static func decorate(parent: Node3D, course: int, route: PackedVector3Array, widths: PackedFloat32Array) -> void:
+static func decorate(parent: Node3D, course: int, route: PackedVector3Array, widths: PackedFloat32Array) -> Node3D:
 	var extension := new()
 	extension.name = "Boiler loading yards" if course == 0 else "Lantern garden loop"
 	parent.add_child(extension)
@@ -115,6 +117,7 @@ static func decorate(parent: Node3D, course: int, route: PackedVector3Array, wid
 	else:
 		extension._build_lantern_garden()
 	extension._flush_batches()
+	return extension
 
 
 func _frame(index: int) -> Transform3D:
@@ -139,6 +142,7 @@ func _box(material: StandardMaterial3D, at: Vector3, size: Vector3, basis := Bas
 	if not _batches.has(material):
 		_batches[material] = []
 	_batches[material].append(Transform3D(basis * Basis.from_scale(size), at))
+	placed.append(Transform3D(basis * Basis.from_scale(size), at))
 
 
 func _beam(material: StandardMaterial3D, a: Vector3, b: Vector3, depth: float) -> void:
@@ -178,6 +182,7 @@ func _cylinder(material: StandardMaterial3D, at: Vector3, radius: float, height:
 	part.position = at
 	if turned:
 		part.rotation.x = PI * 0.5
+	placed.append(part.transform * Transform3D(Basis.from_scale(Vector3(radius * 2.0, height, radius * 2.0)), Vector3.ZERO))
 
 
 func _sign(text: String, frame: Transform3D, y: float, backing: StandardMaterial3D, sign_color: Color) -> void:
