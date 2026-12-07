@@ -453,7 +453,8 @@ func load_course(index:int):
 		pads.queue_free()
 	pads = Pickups.new()
 	world.add_child(pads)
-	pads.build(campus.route, campus.pickup_fractions)
+	pads.build(campus.route, campus.pickup_fractions, campus.route_widths)
+	pads.set_karts(karts)
 	spectators.build(campus.route, index, course_index < Campus.FEATURED_COURSE_START)
 
 func open_menu():
