@@ -76,7 +76,7 @@ Press **M** to toggle the soundtrack. Press **F3** to toggle the frame-rate coun
 
 Open **Handling** from **Options** or the pause screen to adjust steering speed, drift turn speed, and how much speed you retain in a slide. Each setting runs from 60% to 140% and saves on your device. Steering at the new 100% feels like the former 80%. In LAN play, the host applies each driver’s settings to their own kart.
 
-Racer setup lists the 18-racer roster. Split screen saves a separate choice for Player 2. A LAN guest chooses their driver after selecting **Join**, before entering the host's address.
+Racer setup lists the 19-racer roster. Split screen saves a separate choice for Player 2. A LAN guest chooses their driver after selecting **Join**, before entering the host's address.
 
 ## Courses and coins
 
