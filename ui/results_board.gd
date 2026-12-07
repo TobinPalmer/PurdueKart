@@ -2,10 +2,12 @@ extends RefCounted
 ## Results screen pieces drawn in the race HUD's language: a translucent shade over
 ## the stopped race, rank numerals in the place colours, glass result rows with a
 ## colour chip, slanted header plates (red and checkered for Grand Prix standings)
-## and a gold trophy for the champion. The interface keeps all text in ordinary
-## Label nodes laid over these pieces, so checks and screen readers still find it.
+## and a gold trophy for the champion, plus the key glyphs and small pictograms on the
+## Grand Prix spectator card. The interface keeps all text in ordinary Label nodes
+## laid over these pieces, so checks and screen readers still find it.
 
 const RaceHud := preload("res://ui/race_hud.gd")
+const MenuKit := preload("res://ui/menu_kit.gd")
 const Ink := RaceHud.Ink
 
 const SHADE := Color("#060b20")
@@ -434,3 +436,233 @@ class Trophy extends RaceHud.HudWidget:
 			draw_set_transform(_twinkle_spots[index], phase * 0.8, Vector2.ONE * (3.0 + 7.0 * glow) * _scale)
 			draw_colored_polygon(_twinkle, Color(1, 1, 0.92, glow))
 		draw_set_transform(Vector2.ZERO)
+
+
+## A key cap or controller button in the menu kit's guide bar style, naming the control
+## that works a button. "Left" and "Right" draw arrow keys, or a D-pad with that arm lit
+## on a controller, and an optional chevron before or after the glyph points the way the
+## button moves. It sizes itself, so a container can lay it out beside a label.
+class KeyGlyph extends RaceHud.HudWidget:
+	const CAP := Color("#f3f4f9")
+	const CAP_EDGE := Color("#8f97b0")
+	const FACE := Color(0.06, 0.06, 0.08)
+	const RETRO_EDGE := Color("#8d8a78")
+	## The guide bar draws its glyphs 26 pixels tall; other heights scale from it.
+	const DESIGN_HEIGHT := 26.0
+	## Height of the key cap or button in pixels.
+	var cap_height := DESIGN_HEIGHT:
+		set(value):
+			cap_height = value
+			_measure()
+	## -1 adds a chevron pointing left before the glyph, 1 one pointing right after it.
+	var chevron := 0:
+		set(value):
+			chevron = value
+			_measure()
+	var key := ""
+	var pad := false
+	var _glyph_width := 0.0
+	var _chevron_width := 0.0
+
+	## Shows a key name such as "U", "Enter" or "Left", or with use_pad a controller
+	## button such as "X", "SQUARE" or a D-pad direction.
+	func set_key(value: String, use_pad: bool) -> void:
+		if value == key and use_pad == pad:
+			return
+		key = value
+		pad = use_pad
+		accessibility_name = value
+		_measure()
+
+	func _skin_changed() -> void:
+		_measure()
+
+	func _face() -> Font:
+		return MenuKit.Pen.pixel_font() if retro else MenuKit.Pen.font(900)
+
+	## -1 or 1 for the arrow keys and D-pad directions, otherwise 0.
+	func _direction() -> int:
+		match key:
+			"Left", "←":
+				return -1
+			"Right", "→":
+				return 1
+		return 0
+
+	## Controller buttons with a single mark are round; longer names get a pill.
+	func _round_button() -> bool:
+		return key.length() <= 1 or key == "SQUARE"
+
+	func _measure() -> void:
+		var s := cap_height / DESIGN_HEIGHT
+		if key.is_empty():
+			_glyph_width = 0.0
+		elif _direction() != 0:
+			_glyph_width = (28.0 if pad else 26.0) * s
+		elif pad and _round_button():
+			_glyph_width = 28.0 * s
+		else:
+			_glyph_width = maxf(26.0, MenuKit.Pen.text_width(_face(), key, 13 if pad else 14) + 18.0) * s
+		_chevron_width = 12.0 * s if chevron != 0 else 0.0
+		custom_minimum_size = Vector2(ceilf(_glyph_width + _chevron_width), ceilf(cap_height + 3.0 * s))
+		queue_redraw()
+
+	func _draw() -> void:
+		if key.is_empty():
+			return
+		var s := cap_height / DESIGN_HEIGHT
+		var total := _glyph_width + _chevron_width
+		var left := roundf((size.x - total) * 0.5)
+		# Centre the cap and its drop edge together.
+		var middle := roundf(size.y * 0.5 - 1.5 * s)
+		if chevron != 0:
+			_draw_chevron(Vector2(left + 1.5 * s if chevron < 0 else left + total - 1.5 * s, middle), s)
+		var box := Rect2(left + (_chevron_width if chevron < 0 else 0.0), middle - cap_height * 0.5, _glyph_width,
+			cap_height)
+		if pad:
+			_draw_button(box, s)
+		else:
+			_draw_cap(box, s)
+
+	func _draw_chevron(tip: Vector2, s: float) -> void:
+		var back := -chevron * 6.0 * s
+		var points := PackedVector2Array([tip + Vector2(back, -6.0 * s), tip, tip + Vector2(back, 6.0 * s)])
+		var width := maxf(2.0, roundf(2.6 * s)) if retro else 2.6 * s
+		draw_set_transform(Vector2(0.0, maxf(1.0, roundf(1.5 * s))))
+		draw_polyline(points, Color(RaceHud.OUTLINE, 0.6), width, not retro)
+		draw_set_transform(Vector2.ZERO)
+		draw_polyline(points, Color.WHITE, width, not retro)
+
+	func _draw_cap(box: Rect2, s: float) -> void:
+		if retro:
+			var edge := roundf(4.0 * s)
+			draw_rect(box, MenuKit.RETRO_PAPER)
+			draw_rect(Rect2(box.position.x, box.end.y - edge, box.size.x, edge), RETRO_EDGE)
+		else:
+			MenuKit.Pen.fill(self, Rect2(box.position + Vector2(0.0, 3.0 * s), box.size), 6.0 * s, CAP_EDGE)
+			MenuKit.Pen.fill(self, box, 6.0 * s, CAP)
+		var direction := _direction()
+		if direction != 0:
+			_draw_arrow(box.get_center(), direction, 5.0 * s, MenuKit.INK)
+			return
+		MenuKit.Pen.label(self, _face(), key, box, roundi(14 * s), MenuKit.INK, 0.0)
+
+	func _draw_button(box: Rect2, s: float) -> void:
+		var center := box.get_center()
+		var direction := _direction()
+		if direction != 0:
+			_draw_dpad(center, direction, s)
+			return
+		if retro:
+			draw_rect(Rect2(box.position.x, center.y - 12.0 * s, box.size.x, 24.0 * s), MenuKit.YELLOW)
+			draw_rect(Rect2(box.position.x + 3.0 * s, center.y - 9.0 * s, box.size.x - 6.0 * s, 18.0 * s),
+				MenuKit.RETRO_INK)
+		elif _round_button():
+			draw_circle(center, 13.5 * s, FACE, true, -1.0, true)
+			draw_arc(center, 12.0 * s, 0.0, TAU, 40, MenuKit.YELLOW, 2.5 * s, true)
+		else:
+			MenuKit.Pen.fill(self, box, 13.0 * s, FACE)
+			MenuKit.Pen.stroke(self, box.grow(-1.25 * s), 11.75 * s, MenuKit.YELLOW, 2.5 * s)
+		if key == "SQUARE":
+			# The PlayStation face button carries a square, not a letter.
+			var half := roundf(4.5 * s)
+			draw_rect(Rect2(center - Vector2(half, half), Vector2(half, half) * 2.0), MenuKit.YELLOW, false,
+				maxf(1.5, 2.0 * s), not retro)
+			return
+		MenuKit.Pen.label(self, _face(), key, box, roundi((17 if key.length() <= 1 else 13) * s), MenuKit.YELLOW, 0.0)
+
+	## A solid arrow centred on center, pointing left for -1 and right for 1.
+	func _draw_arrow(center: Vector2, direction: int, half: float, color: Color) -> void:
+		var tip := center + Vector2(direction * half * 1.1, 0.0)
+		var back := -direction * half
+		var points := PackedVector2Array([tip, tip + Vector2(back * 1.2, -half), tip + Vector2(back * 1.2, -half * 0.45),
+			tip + Vector2(back * 2.2, -half * 0.45), tip + Vector2(back * 2.2, half * 0.45),
+			tip + Vector2(back * 1.2, half * 0.45), tip + Vector2(back * 1.2, half)])
+		draw_colored_polygon(points, color)
+		if not retro:
+			points.append(points[0])
+			draw_polyline(points, color, 1.0, true)
+
+	## A D-pad with the arm for direction lit.
+	func _draw_dpad(center: Vector2, direction: int, s: float) -> void:
+		var arm := roundf(4.5 * s)
+		var reach := roundf(12.5 * s)
+		var cross := PackedVector2Array([Vector2(-arm, -reach), Vector2(arm, -reach), Vector2(arm, -arm),
+			Vector2(reach, -arm), Vector2(reach, arm), Vector2(arm, arm), Vector2(arm, reach), Vector2(-arm, reach),
+			Vector2(-arm, arm), Vector2(-reach, arm), Vector2(-reach, -arm), Vector2(-arm, -arm)])
+		var lit := Rect2(Vector2(-reach if direction < 0 else arm, -arm), Vector2(reach - arm, arm * 2.0))
+		draw_set_transform(center + Vector2(0.0, maxf(1.0, roundf(2.0 * s))))
+		draw_colored_polygon(cross, RETRO_DROP if retro else Color(0.0, 0.0, 0.0, 0.35))
+		draw_set_transform(center)
+		draw_colored_polygon(cross, MenuKit.RETRO_INK if retro else FACE)
+		draw_rect(lit, MenuKit.YELLOW)
+		var outline := cross.duplicate()
+		outline.append(cross[0])
+		draw_polyline(outline, MenuKit.YELLOW, maxf(1.0, roundf(2.0 * s)) if retro else 2.0 * s, not retro)
+		draw_set_transform(Vector2.ZERO)
+
+
+## A small pictogram on the spectator card: an eye beside the driver being followed, or
+## a chequered flag beside your own finish time. It draws to fit its rect.
+class CardIcon extends RaceHud.HudWidget:
+	enum Kind { EYE, FLAG }
+	var kind := Kind.EYE:
+		set(value):
+			kind = value
+			queue_redraw()
+	## The colour of the eye's iris.
+	var tint := Color.WHITE:
+		set(value):
+			tint = value
+			queue_redraw()
+
+	func _draw() -> void:
+		var s := minf(size.x, size.y) * 0.5
+		if s < 2.0:
+			return
+		var center := (size * 0.5).round()
+		var drop := Vector2(0.0, maxf(1.0, roundf(s * 0.12)))
+		if kind == Kind.EYE:
+			_draw_eye(center, s, drop)
+		else:
+			_draw_flag(center, s, drop)
+
+	func _draw_eye(center: Vector2, s: float, drop: Vector2) -> void:
+		var lens := PackedVector2Array()
+		for index in 17:
+			var t := index / 16.0
+			lens.append(center + Vector2(lerpf(-1.0, 1.0, t), -0.62 * sin(PI * t)) * s * 0.92)
+		for index in range(15, 0, -1):
+			var t := index / 16.0
+			lens.append(center + Vector2(lerpf(-1.0, 1.0, t), 0.62 * sin(PI * t)) * s * 0.92)
+		draw_set_transform(drop)
+		draw_colored_polygon(lens, Color(0.0, 0.0, 0.0, 0.35))
+		draw_set_transform(Vector2.ZERO)
+		draw_colored_polygon(lens, Color.WHITE)
+		var iris := s * 0.4
+		draw_circle(center, iris, tint, true, -1.0, not retro)
+		draw_circle(center, iris * 0.48, RaceHud.OUTLINE, true, -1.0, not retro)
+		draw_circle(center + Vector2(-0.3, -0.34) * iris, iris * 0.26, Color.WHITE, true, -1.0, not retro)
+		lens.append(lens[0])
+		draw_polyline(lens, RaceHud.OUTLINE, maxf(1.5, s * 0.16), not retro)
+
+	func _draw_flag(center: Vector2, s: float, drop: Vector2) -> void:
+		var cloth := Rect2((center + Vector2(-0.56, -0.86) * s).round(), (Vector2(1.48, 0.96) * s).round())
+		var cell := cloth.size / Vector2(4.0, 3.0)
+		var ink := maxf(1.5, roundf(s * 0.14))
+		var pole_top := center + Vector2(-0.72, -0.9) * s
+		var pole_foot := center + Vector2(-0.72, 0.94) * s
+		var pole := maxf(2.0, s * 0.16)
+		var shadow := Color(0.0, 0.0, 0.0, 0.35)
+		draw_set_transform(drop)
+		draw_rect(cloth.grow(ink), shadow)
+		draw_line(pole_top, pole_foot, shadow, pole + ink * 2.0, not retro)
+		draw_set_transform(Vector2.ZERO)
+		draw_line(pole_top, pole_foot, RaceHud.OUTLINE, pole + ink * 2.0, not retro)
+		draw_line(pole_top, pole_foot, Color.WHITE, pole, not retro)
+		draw_rect(cloth.grow(ink), RaceHud.OUTLINE)
+		for row in 3:
+			for column in 4:
+				if (row + column) % 2 == 0:
+					draw_rect(Rect2(cloth.position + cell * Vector2(column, row), cell), Color.WHITE)
+		draw_rect(cloth, Color(1.0, 1.0, 1.0, 0.85), false, maxf(1.0, roundf(s * 0.08)), not retro)

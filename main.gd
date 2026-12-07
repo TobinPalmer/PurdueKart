@@ -962,17 +962,18 @@ func _show_spectator(screen: int, owner: int) -> int:
 		_spectator_targets[screen] = target
 		update_camera(screen, 1.0)
 	var label := ""
-	var hint := "A / D" if screen == 0 else "← / →"
-	if _using_pad[screen]:
-		hint = "D-PAD"
 	if not lan.is_client:
 		var final := _championship.get_race_index() + 1 == _championship.get_lineup().size()
-		label = "FINAL RESULTS" if final else "NEXT RACE"
+		label = "Results" if final else "Next Race"
+	# The card's buttons show what works them: previous, next and moving on.
+	var glyphs: PackedStringArray
+	if _using_pad[screen]:
+		glyphs = PackedStringArray(["Left", "Right", _pad_item_label(Input.get_joy_name(driver_pads[screen]))])
+	else:
 		var keys: Array = DRIVER_KEYS[screen]
-		var action := _pad_item_label(Input.get_joy_name(driver_pads[screen])) if _using_pad[screen] else OS.get_keycode_string(keys[5])
-		hint += "  ·  " + action
-	var driver_name: String = ("P%d  ·  " % (target + 1) if target < players else "CPU  ·  ") + _driver_name(target)
-	ui.show_grand_prix_spectator(screen, driver_name, finish_times[owner], label, hint, target)
+		glyphs = PackedStringArray([OS.get_keycode_string(keys[2]), OS.get_keycode_string(keys[3]),
+			OS.get_keycode_string(keys[5])])
+	ui.show_grand_prix_spectator(screen, _driver_name(target), finish_times[owner], label, glyphs, _using_pad[screen], target)
 	return target
 
 func ranks_ahead(a:int, b:int) -> bool:

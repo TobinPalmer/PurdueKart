@@ -2149,8 +2149,10 @@ func show_grand_prix_clock(player: int, remaining: int) -> void:
 	clock.warning = remaining <= 10
 
 
+## glyphs names the keys or buttons for the previous driver, the next driver and moving
+## on, as KeyGlyph.set_key takes them; pad shows them as controller buttons.
 func show_grand_prix_spectator(screen: int, driver_name: String, finish_time: float,
-		advance_label: String, controls_hint: String, target: int) -> void:
+		advance_label: String, glyphs: PackedStringArray, pad: bool, target: int) -> void:
 	if screen < 0 or screen >= _hud.size():
 		return
 	var fields := _hud[screen]
@@ -2168,25 +2170,30 @@ func show_grand_prix_spectator(screen: int, driver_name: String, finish_time: fl
 		_end_finish_flourish(fields, 0.0)
 	var view: Dictionary = fields.spectator
 	view.driver.text = driver_name
-	view.finish.text = "YOUR FINISH  ·  " + format_race_time(finish_time)
-	view.hint.text = controls_hint
-	view.advance.text = advance_label
+	view.finish.text = format_race_time(finish_time)
+	if view.advance_label.text != advance_label:
+		view.advance_label.text = advance_label
+		view.advance.accessibility_name = advance_label
 	view.advance.visible = not advance_label.is_empty()
+	var keys: Array = view.glyphs
+	for index in mini(keys.size(), glyphs.size()):
+		keys[index].set_key(glyphs[index], pad)
 	if _minimaps[screen].local_index != target:
 		_minimaps[screen].local_index = target
 		_minimaps[screen].queue_redraw()
 
 
 ## The glass card a finished Grand Prix driver watches the rest of the round from, in
-## the results board's style: the driver being followed, your finish, the controls,
-## and buttons to switch drivers or move on. Split views get a smaller card.
+## the results board's style: an eye by the driver being followed, a flag by your own
+## finish time, and buttons to switch drivers or move on, each showing the key or
+## controller button that works it. Split views get a smaller card.
 func _build_grand_prix_spectator(screen: int, origin: Vector2, tint: Color) -> Dictionary:
 	var k := 0.8 if _hud[screen].get("split", false) else 1.0
 	var panel := Panel.new()
 	panel.name = "GrandPrixSpectator"
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel.position = origin
-	panel.size = (Vector2(436, 108) * k).round()
+	panel.size = (Vector2(436, 92) * k).round()
 	var glass := ResultsBoard.Styles.plate(ResultsBoard.GLASS, ResultsBoard.GLASS_RIM, ResultsBoard.GLASS_BASE, 10)
 	glass.skew = Vector2(SPECTATOR_SLANT, 0.0)
 	glass.shadow_size = 1
@@ -2196,31 +2203,64 @@ func _build_grand_prix_spectator(screen: int, origin: Vector2, tint: Color) -> D
 	_layout_race(_safe_viewport())
 	var accent := Panel.new()
 	accent.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	accent.position = (Vector2(16, 16) * k).round()
-	accent.size = (Vector2(5, 76) * k).round()
+	accent.position = (Vector2(16, 14) * k).round()
+	accent.size = (Vector2(5, 64) * k).round()
 	var bar := ResultsBoard.Styles.plate(tint, tint.lightened(0.45), tint.darkened(0.5), 3)
 	bar.skew = Vector2(SPECTATOR_SLANT, 0.0)
 	_install_style(accent, "panel", bar)
 	panel.add_child(accent)
-	_results_label(panel, "SPECTATING", _spectator_rect(30, 9, 200, 18, k), roundi(13 * k), tint.lightened(0.2))
-	var driver := _results_label(panel, "", _spectator_rect(30, 25, 290, 36, k), roundi(25 * k), Color.WHITE)
+	var eye := _spectator_icon(panel, ResultsBoard.CardIcon.Kind.EYE, _spectator_rect(30, 15, 26, 26, k))
+	eye.tint = tint.lightened(0.2)
+	var driver := _results_label(panel, "", _spectator_rect(62, 10, 244, 36, k), roundi(25 * k), Color.WHITE)
 	driver.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	var finish := _results_label(panel, "", _spectator_rect(28, 61, 236, 20, k), roundi(15 * k), ResultsBoard.GOLD, true)
-	var hint := _text(panel, "", _spectator_rect(26, 81, 236, 20, k), roundi(12 * k), Color(1, 1, 1, 0.62), _label_font)
-	hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	var prev := _glass_button(panel, "‹", _spectator_rect(334, 14, 40, 38, k), spectator_cycle_requested.emit.bind(screen, -1),
-		false, roundi(26 * k))
-	var next := _glass_button(panel, "›", _spectator_rect(382, 14, 40, 38, k), spectator_cycle_requested.emit.bind(screen, 1),
-		false, roundi(26 * k))
+	_spectator_icon(panel, ResultsBoard.CardIcon.Kind.FLAG, _spectator_rect(31, 52, 24, 24, k))
+	var finish := _results_label(panel, "", _spectator_rect(60, 50, 196, 28, k), roundi(18 * k), ResultsBoard.GOLD, true)
+	var prev := _glass_button(panel, "", _spectator_rect(312, 12, 52, 36, k), spectator_cycle_requested.emit.bind(screen, -1))
+	var next := _glass_button(panel, "", _spectator_rect(370, 12, 52, 36, k), spectator_cycle_requested.emit.bind(screen, 1))
 	prev.tooltip_text = "Previous driver"
 	next.tooltip_text = "Next driver"
-	var advance := _glass_button(panel, "", _spectator_rect(262, 62, 160, 34, k), championship_advance_requested.emit,
-		true, roundi(15 * k))
+	var glyphs: Array[ResultsBoard.KeyGlyph] = []
+	for button: Button in [prev, next]:
+		button.accessibility_name = button.tooltip_text
+		var glyph := _spectator_glyph(button, k, -1 if button == prev else 1)
+		glyph.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		glyphs.append(glyph)
+	var advance := _glass_button(panel, "", _spectator_rect(262, 52, 160, 32, k), championship_advance_requested.emit, true)
+	# The key and the label sit together in the middle of the button.
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", roundi(6 * k))
+	advance.add_child(row)
+	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	glyphs.append(_spectator_glyph(row, k, 0))
+	var advance_label := _text(row, "", Rect2(), roundi(15 * k), ResultsBoard.HIGHLIGHT_INK,
+		_retro_display_font if _retro else _display_font)
 	for button: Button in [prev, next, advance]:
 		button.focus_mode = Control.FOCUS_NONE
 	panel.modulate.a = 0.0
 	panel.create_tween().tween_property(panel, "modulate:a", 1.0, 0.3)
-	return {"driver": driver, "finish": finish, "hint": hint, "advance": advance}
+	return {"driver": driver, "finish": finish, "advance": advance, "advance_label": advance_label, "glyphs": glyphs}
+
+
+func _spectator_icon(panel: Control, kind: ResultsBoard.CardIcon.Kind, bounds: Rect2) -> ResultsBoard.CardIcon:
+	var icon := ResultsBoard.CardIcon.new()
+	_skin_hud_widget(icon)
+	icon.kind = kind
+	icon.position = bounds.position
+	icon.size = bounds.size
+	panel.add_child(icon)
+	return icon
+
+
+## A key glyph for a spectator card button; chevron points it back (-1) or on (1).
+func _spectator_glyph(parent: Control, k: float, chevron: int) -> ResultsBoard.KeyGlyph:
+	var glyph := ResultsBoard.KeyGlyph.new()
+	_skin_hud_widget(glyph)
+	glyph.cap_height = roundf(22.0 * k)
+	glyph.chevron = chevron
+	parent.add_child(glyph)
+	return glyph
 
 
 const SPECTATOR_SLANT := 0.1

@@ -4,6 +4,7 @@ const InteriorRoutes := preload("res://map/interiors/interior_routes.gd")
 const Campus := preload("res://map/campus.gd")
 const CourseRoute := preload("res://map/course_route.gd")
 const RaceHud := preload("res://ui/race_hud.gd")
+const Interface := preload("res://ui/interface.gd")
 
 var game
 var failures := 0
@@ -243,6 +244,25 @@ func check_brake_drift_controls() -> void:
 	key(KEY_C, false)
 	game.open_menu()
 
+## The solo spectator card names the followed driver, shows the player's own time alone
+## and labels its buttons with the keys that work them.
+func check_spectator_card() -> void:
+	var view: Dictionary = game.ui._hud[0].get("spectator", {})
+	var glyphs: Array = view.get("glyphs", [])
+	var target: int = game._spectator_targets[0]
+	check(not view.is_empty() and view.driver.text == game._driver_name(target) and not "·" in view.driver.text
+		and view.finish.text == Interface.format_race_time(game.finish_times[0])
+		and view.advance_label.text == "Next Race" and view.advance.visible,
+		"The spectator card shows the followed driver's name and the player's own finish time")
+	# A controller attached to the test machine takes over the glyphs.
+	var pad: bool = game._using_pad[0]
+	var expected := PackedStringArray(["A", "D", "U"])
+	if pad:
+		expected = PackedStringArray(["Left", "Right", game._pad_item_label(Input.get_joy_name(game.driver_pads[0]))])
+	check(glyphs.size() == 3 and glyphs[0].key == expected[0] and glyphs[1].key == expected[1]
+		and glyphs[2].key == expected[2] and glyphs[0].pad == pad and glyphs[0].chevron == -1 and glyphs[1].chevron == 1,
+		"The spectator card's buttons show the keys that switch drivers and move on")
+
 func run():
 	var original_frame_limit := Engine.max_fps
 	Engine.max_fps = 0
@@ -479,6 +499,7 @@ func run():
 	game.refresh_hud()
 	check(game.state == "race" and game.finish_times.size() == 1 and game._spectator_targets[0] > 0,
 		"Solo Grand Prix follows another kart once the player's finish has played out")
+	check_spectator_card()
 	var first_target: int = game._spectator_targets[0]
 	game.ui.spectator_cycle_requested.emit(0, 1)
 	var new_target: int = game._spectator_targets[0]
