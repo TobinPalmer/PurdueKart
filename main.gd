@@ -1742,7 +1742,7 @@ func _race_music_scene() -> StringName:
 
 func _lap_feedback(screen: int, old_lap: int, kart) -> void:
 	if kart.finished:
-		ui.announce(screen, Interface.Announcement.FINISH)
+		_start_finish_view(screen, local_index if networked else screen)
 	elif old_lap < kart.lap:
 		if kart.lap == Kart.RACE_LAPS:
 			ui.announce(screen, Interface.Announcement.FINAL_LAP)
@@ -1753,3 +1753,12 @@ func _lap_feedback(screen: int, old_lap: int, kart) -> void:
 		else:
 			# The lap counter pulses on the HUD, so a new lap only needs its chime.
 			audio.cue(&"lap")
+
+
+## A local driver (race slot `_slot`, shown on view `screen`) just crossed the line.
+## This runs once, at the start of their FINISH_HOLD: the HUD slams FINISH! and the
+## place numeral moves to centre while the kart drives on under autopilot, then the
+## results follow. The MK-style finish camera hooks in here, for example
+## presentation.finish_view(cameras[screen], race_place(_slot)).
+func _start_finish_view(screen: int, _slot: int) -> void:
+	ui.announce(screen, Interface.Announcement.FINISH)
