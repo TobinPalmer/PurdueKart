@@ -623,6 +623,9 @@ class Character:
         self.pivots = {}
         # Parts that receive baked occlusion but do not cast it (see bake_occlusion).
         self.ao_cast_skip = {"nose"}
+        # Per-part occlusion strength (the rest use bake_occlusion's default): skin stays
+        # light so faces and necks do not go muddy.
+        self.ao_strength = {"skull": .3, "nose": .3, "ear": .3, "neck": .3}
 
     def add(self, pivot, cage, colors, finishes="satin", levels=1, name="part", creases=None):
         """Smooth a cage and store it. colors/finishes: one entry or a list indexed by tag."""
@@ -768,11 +771,12 @@ class Character:
             parts = [p for p in self.parts if p.pivot == pivot]
             if not parts:
                 continue
-            V, F, colors, finish_names = [], [], [], []
+            V, F, colors, finish_names, strengths = [], [], [], [], []
             offset = 0
             for part in parts:
                 geo = part.geo
                 V.append(geo.V)
+                strengths.append(np.full(len(geo.V), self.ao_strength.get(part.name, np.nan)))
                 for fi, f in enumerate(geo.F):
                     F.append([i + offset for i in f])
                     tag = int(geo.tags[fi])
@@ -789,7 +793,7 @@ class Character:
             V = np.vstack(V)
             corner_colors = np.vstack(colors)
             if ao is not None:
-                shade = ao(pivot, V, F)
+                shade = ao(pivot, V, F, np.concatenate(strengths))
                 corner_colors = corner_colors * (shade if shade.ndim == 2 else shade[:, None])
             local = V - points[pivot]
             me = bpy.data.meshes.new(f"{pivot}Geometry")
@@ -876,7 +880,7 @@ def bake_occlusion(character, strength=.45, rays=14, distance=.09, skip=("Eyes",
     dirs = norm(rng.normal(size=(rays, 3)))
     tint = np.asarray(tint, float)
 
-    def ao(pivot, V, F):
+    def ao(pivot, V, F, strengths=None):
         if pivot in skip:
             return np.ones((sum(len(f) for f in F), 3))
         geo = Geo(V, F)
@@ -896,7 +900,10 @@ def bake_occlusion(character, strength=.45, rays=14, distance=.09, skip=("Eyes",
                     hits += cosine * (1 - hit[3] / distance) ** .5
                 weight += cosine
             occlusion[i] = hits / max(weight, 1e-6)
-        dark = strength * np.clip(occlusion * 1.4, 0, 1)
+        if strengths is None:
+            strengths = np.full(len(V), strength)
+        strengths = np.where(np.isnan(strengths), strength, strengths)
+        dark = strengths * np.clip(occlusion * 1.4, 0, 1)
         shade = np.clip(1 - dark[:, None] * tint, 0, 1)
         return np.concatenate([shade[list(f)] for f in F])
 
