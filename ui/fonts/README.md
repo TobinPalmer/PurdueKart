@@ -1,3 +1,5 @@
 `NotoSansSymbols2-UI.ttf` is a subset of [Noto Sans Symbols 2](https://github.com/notofonts/symbols), licensed under the [SIL Open Font License 1.1](NotoSansSymbols2-OFL.txt). It contains the selection checkmark and the two boost-lane arrows. Its line metrics are adjusted to fit the game’s existing UI fonts.
 
 `PixelifySans.ttf` is [Pixelify Sans](https://github.com/eifetx/Pixelify-Sans) by Stefie Justprince, licensed under the [SIL Open Font License 1.1](PixelifySans-OFL.txt). Retro Arcade uses it for titles and large race readouts.
+
+`Nunito.ttf` and `Nunito-Italic.ttf` are the variable-weight (`wght` 200–1000) upright and italic files of [Nunito](https://github.com/googlefonts/nunito) by The Nunito Project Authors (Vernon Adams, Cyreal and Jacques Le Bailly), taken unmodified from [Google Fonts](https://github.com/google/fonts/tree/main/ofl/nunito) (`Nunito[wght].ttf` and `Nunito-Italic[wght].ttf`). They are licensed under the [SIL Open Font License 1.1](Nunito-OFL.txt). The race HUD, countdown, banners and results use the heavy italic weights for numerals and display text.
