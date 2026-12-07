@@ -47,6 +47,7 @@ const ItemCatalog := preload("res://racing/item_catalog.gd")
 const RetroSprites := preload("res://ui/retro_sprites.gd")
 const RetroSurface := preload("res://ui/retro_surface.gd")
 const RaceHud := preload("res://ui/race_hud.gd")
+const MenuKit := preload("res://ui/menu_kit.gd")
 ## Race announcement kinds for announce(), from least to most important.
 const Announcement := RaceHud.RaceBanner.Kind
 const GraphicsQuality := preload("res://presentation.gd").Quality
@@ -142,6 +143,13 @@ var _retro_theme := Theme.new()
 var _backdrop_material := ShaderMaterial.new()
 var _retro_backdrop := ShaderMaterial.new()
 var _retro := false
+## Front-end chrome shared by every menu page: the emblem backdrop, the bracket focus cursor and
+## the bottom guide bar. They live on _screen so pages can slide underneath them.
+var _menu_backdrop: MenuKit.Backdrop
+var _menu_cursor: MenuKit.Cursor
+var _menu_bar: MenuKit.BottomBar
+var _menu_title := ""
+var _overlay_title := ""
 
 
 class RaceEffects extends Control:
@@ -681,6 +689,7 @@ func _resize() -> void:
 	if _page == "race":
 		_layout_race(safe)
 	_layout_fps_counter(safe)
+	_layout_menu_kit(safe)
 	if _page == "menu" and _portrait_menu != portrait and not is_instance_valid(_overlay):
 		var focused := get_viewport().gui_get_focus_owner()
 		_render_menu(str(focused.name) if focused else "")
@@ -753,16 +762,22 @@ func _set_display_heading(label: Label) -> void:
 
 
 func _use_skin(node: Control) -> void:
-	var states: Array[String]
-	if node is Button:
-		states = ["normal", "hover", "pressed", "disabled", "focus"]
-	elif node is LineEdit:
-		states = ["normal", "focus"]
-	elif node is Panel:
-		states = ["panel"]
-	for state in states:
-		if node.has_theme_stylebox_override(state):
-			_install_style(node, state, _flat_style(node, state))
+	if node.has_method("set_retro"):
+		# Menu kit controls draw both skins themselves.
+		node.call("set_retro", _retro)
+	else:
+		var states: Array[String]
+		if node is Button:
+			states = ["normal", "hover", "pressed", "disabled", "focus"]
+		elif node is LineEdit:
+			states = ["normal", "focus"]
+		elif node is Panel:
+			states = ["panel"]
+		for state in states:
+			if node.has_theme_stylebox_override(state):
+				var source := _flat_style(node, state)
+				if source:
+					_install_style(node, state, source)
 	if node is Label and node.has_meta("heading_pixels"):
 		_set_display_heading(node)
 	if node is ColorRect:
@@ -889,8 +904,12 @@ func _clear(page: String) -> void:
 	_content.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_content.size = SIZE
 	_screen.add_child(_content)
+	_ensure_menu_kit()
 
-	if page != "race":
+	if page == "menu":
+		# Menu pages sit on the kit backdrop, and the bracket cursor follows their focus.
+		_content.set_meta("kit_cursor", true)
+	elif page != "race":
 		var background := _rect(_content, _backdrop, INK)
 		background.name = "Background"
 		background.material = _retro_backdrop if _retro else _backdrop_material
@@ -902,9 +921,80 @@ func _clear(page: String) -> void:
 		_curtain = _rect(_screen, _backdrop, Color("#0c1414"))
 		_curtain.z_index = 4
 		var reveal := _curtain.create_tween().set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
-		reveal.tween_property(_curtain, "modulate:a", 0.0, 0.36).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		reveal.tween_property(_curtain, "modulate:a", 0.0, 0.2).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 		reveal.tween_callback(_curtain.queue_free)
 	_resize()
+
+
+## Creates the menu backdrop, bracket cursor and guide bar the first time a page needs them.
+func _ensure_menu_kit() -> void:
+	if is_instance_valid(_menu_backdrop):
+		return
+	_menu_backdrop = MenuKit.Backdrop.new()
+	_menu_backdrop.name = "MenuBackdrop"
+	_screen.add_child(_menu_backdrop)
+	_screen.move_child(_menu_backdrop, 0)
+	_menu_cursor = MenuKit.Cursor.new()
+	_menu_cursor.name = "MenuCursor"
+	_screen.add_child(_menu_cursor)
+	_menu_bar = MenuKit.BottomBar.new()
+	_menu_bar.name = "MenuBar"
+	_menu_bar.back_pressed.connect(_go_back)
+	_menu_bar.accept_pressed.connect(_press_focused)
+	_screen.add_child(_menu_bar)
+	_apply_menu_skin()
+
+
+func _apply_menu_skin() -> void:
+	if is_instance_valid(_menu_backdrop):
+		_menu_backdrop.use_retro(_retro_backdrop if _retro else null)
+		_menu_bar.set_retro(_retro)
+
+
+## Stretches the backdrop over the visible area and pins the guide bar to the bottom of the safe area.
+func _layout_menu_kit(safe: Rect2) -> void:
+	if not is_instance_valid(_menu_backdrop):
+		return
+	var fitting := _screen.scale.x
+	var safe_frame := Rect2((safe.position - _screen.position) / fitting, safe.size / fitting)
+	_menu_backdrop.position = _backdrop.position
+	_menu_backdrop.size = _backdrop.size
+	_menu_backdrop.visible = _page == "menu"
+	_menu_cursor.size = _screen.size
+	_menu_bar.fit(_backdrop, safe_frame)
+	_sync_menu_bar()
+
+
+## Shows the guide bar on menu pages and over dialogs, titled for whatever is in front.
+func _sync_menu_bar() -> void:
+	if not is_instance_valid(_menu_bar):
+		return
+	var overlay_open := is_instance_valid(_overlay)
+	# Racer setup still has its own Done button along the bottom, so the bar stays out of its way.
+	var racer_setup := overlay_open and _overlay.has_node("RacerSelect")
+	_menu_bar.visible = (_page == "menu" or overlay_open) and not racer_setup
+	_menu_bar.title = _overlay_title if overlay_open else _menu_title
+	_menu_bar.back_enabled = _cancel_dialog.is_valid() if overlay_open else _menu_can_go_back()
+
+
+func _menu_can_go_back() -> bool:
+	return false
+
+
+## Back from the guide bar, Escape or a controller's B button.
+func _go_back() -> void:
+	if is_instance_valid(_overlay):
+		if _cancel_dialog.is_valid():
+			_cancel_dialog.call()
+
+
+## OK on the guide bar presses whichever control has focus.
+func _press_focused() -> void:
+	var focused := get_viewport().gui_get_focus_owner()
+	if focused is BaseButton and not (focused as BaseButton).disabled and focused.is_visible_in_tree():
+		(focused as BaseButton).pressed.emit()
+	elif focused is LineEdit:
+		(focused as LineEdit).text_submitted.emit((focused as LineEdit).text)
 
 
 func _logo(parent: Control, x: float, y: float) -> void:
@@ -1084,7 +1174,7 @@ func _build_course_ticket(frame: Vector2, outer: float) -> void:
 
 
 func _build_menu_footer(frame: Vector2, outer: float) -> void:
-	var y := 1241.0 if _portrait_menu else 651.0
+	var y := 1196.0 if _portrait_menu else 606.0
 	var width := frame.x - outer * 2
 	var footer := _box(_page_surface, Rect2(outer, y, width, 48 if not _portrait_menu else 62), GLASS)
 	var p1 := "WASD or Arrows  Drive     Space  Drift     U  Use / hold item     C  Look back"
@@ -1151,6 +1241,7 @@ func set_racer_selection(drivers: PackedInt32Array, chassis: PackedInt32Array, p
 
 func _show_drivers(slot: int) -> void:
 	RacerSelect.new().populate(self, slot)
+	_sync_menu_bar()
 
 
 func _start() -> void:
@@ -1726,6 +1817,7 @@ func _modal(title: String, cancel := Callable(), bounds := Rect2(384, 156, 512, 
 	_content.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_DISABLED
 	_overlay = Control.new()
 	_overlay.size = SIZE
+	_overlay.set_meta("kit_cursor", true)
 	_modal_bounds = bounds
 	_screen.add_child(_overlay)
 	var shade := _rect(_overlay, _backdrop, Color("#0a1913b8"))
@@ -1814,6 +1906,7 @@ func set_graphics_quality(value: int, features: Dictionary, supported: Dictionar
 		_retro = retro
 		_screen.theme = _retro_theme if retro else _theme
 		_use_skin(_screen)
+		_apply_menu_skin()
 
 
 func _show_graphics(from_pause: bool, focus_key := "") -> void:

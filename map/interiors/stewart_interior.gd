@@ -3,6 +3,7 @@ extends Node3D
 ## Purdue Road School's 2024 floor maps establish the room program. The race layout is an interpretation.
 
 const SURFACE := preload("res://map/campus_surface.gdshader")
+const StewartDressing := preload("res://map/interiors/stewart_dressing.gd")
 const CAMPUS_DETAIL := preload("res://art/surface/campus-detail.png")
 const FLOOR := 0.09
 const CEILING := 4.82
@@ -99,6 +100,17 @@ func _build() -> void:
 	_gallery()
 	_ceiling()
 	_flush()
+	_dress()
+
+
+func _dress() -> void:
+	# Race-day props and crowds batch on their own and read the course route
+	# from the campus to keep clear of the lanes.
+	var dressing := StewartDressing.new()
+	dressing.name = "Stewart Center dressing"
+	add_child(dressing)
+	var content := get_parent()
+	dressing.build(content.get_parent() if content != null else null)
 
 
 func _shell() -> void:

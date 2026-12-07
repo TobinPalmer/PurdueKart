@@ -390,12 +390,61 @@ func _impact_cues() -> void:
 	var max_darts := ItemField.MAX_IMPACTS * ItemField.IMPACT_DARTS
 	_expect(batch.multimesh.instance_count == max_darts and batch.multimesh.visible_instance_count == max_darts,
 		"Multiple impacts share one capped render batch")
+	var flashes := (_field.get_node("ImpactFlashes") as MultiMeshInstance3D).multimesh
+	var shards := (_field.get_node("ImpactShards") as MultiMeshInstance3D).multimesh
+	_expect(flashes.visible_instance_count == ItemField.MAX_IMPACTS
+		and shards.visible_instance_count == ItemField.MAX_IMPACTS * ItemField.IMPACT_SHARDS,
+		"Each capped impact flashes a star and breaks into shards")
 	_field._process(ItemField.IMPACT_LIFETIME + 0.01)
 	_expect(batch.multimesh.visible_instance_count == 0 and _field.presentation_snapshot().is_empty(),
 		"Impact expiry leaves the authoritative item field untouched")
+	_expect(flashes.visible_instance_count == 0 and shards.visible_instance_count == 0, "Impact shards expire too")
 	_field.show_impact(Vector3.ZERO)
 	_field.clear()
 	_expect(batch.multimesh.visible_instance_count == 0, "Course reset also clears cosmetic impacts")
+
+	# A shell that runs out of time breaks up where it stopped, without a hit.
+	_field.spawn(Kind.RICOCHET, 0, Vector3.ZERO)
+	_field.advance(0.1, [])
+	var shell: Vector4 = _field.presentation_snapshot()[0]
+	_field.advance(ItemField.LIFETIMES[Kind.RICOCHET], [])
+	_expect(flashes.visible_instance_count == 1 and shards.visible_instance_count == ItemField.SHATTER_SHARDS
+		and batch.multimesh.visible_instance_count == 0, "An expired shell breaks into shards and a puff")
+	_field._process(ItemField.SHATTER_LIFETIME + 0.01)
+	_expect(flashes.visible_instance_count == 0 and shards.visible_instance_count == 0, "The break-up clears itself")
+	# A hit cue that lands just after the snapshot drops the shell replaces its break-up.
+	_field.spawn(Kind.FORWARD_SEEKER, 0, Vector3.ZERO)
+	_field.advance(0.1, [])
+	shell = _field.presentation_snapshot()[0]
+	_field.advance(ItemField.LIFETIMES[Kind.FORWARD_SEEKER], [])
+	_field.show_impact(Vector3(shell.x, shell.y, shell.z), Kind.FORWARD_SEEKER)
+	_expect(flashes.visible_instance_count == 1 and shards.visible_instance_count == ItemField.IMPACT_SHARDS,
+		"A hit replaces the break-up of the shell it stopped")
+	# And a shell that leaves right after its hit does not break up again.
+	_field._process(ItemField.IMPACT_LIFETIME + 0.01)
+	_field.spawn(Kind.RICOCHET, 0, Vector3.ZERO)
+	_field.advance(0.1, [])
+	shell = _field.presentation_snapshot()[0]
+	_field.show_impact(Vector3(shell.x, shell.y, shell.z), Kind.RICOCHET)
+	_field.advance(ItemField.LIFETIMES[Kind.RICOCHET], [])
+	_expect(flashes.visible_instance_count == 1 and shards.visible_instance_count == ItemField.IMPACT_SHARDS,
+		"A shell that was hit does not also break up")
+	_field.spawn(Kind.STRAIGHT, 0, Vector3.ZERO)
+	_field.advance(0.1, [])
+	_field.clear()
+	_expect(flashes.visible_instance_count == 0 and shards.visible_instance_count == 0,
+		"A course reset removes live shots without breaking them up")
+	# A guest's stagger and the host's cue for the same hit show one burst, whichever arrives first.
+	_field.show_stagger(Vector3.ZERO)
+	_field.show_impact(Vector3(0.6, 0.0, 0.4), Kind.FORWARD_SEEKER)
+	_expect(flashes.visible_instance_count == 1 and shards.visible_instance_count == ItemField.IMPACT_SHARDS,
+		"A hit cue replaces the stagger burst it follows")
+	_field.show_stagger(Vector3(0.3, 0.0, 0.0))
+	_expect(flashes.visible_instance_count == 1, "A stagger after its hit cue adds no burst")
+	_field._process(ItemField.IMPACT_LIFETIME + 0.01)
+	_field.show_stagger(Vector3.ZERO)
+	_expect(flashes.visible_instance_count == 1, "A stagger without a cue still shows a burst")
+	_field.clear()
 
 
 func _detonation_cues() -> void:
@@ -449,7 +498,8 @@ func _detonation_cues() -> void:
 	var initial_scale := flash.scale
 	var puffs: Array[ShaderMaterial] = []
 	for part in burst.get_children():
-		if part is MeshInstance3D and part.material_override is ShaderMaterial:
+		if part is MeshInstance3D and part.material_override is ShaderMaterial \
+				and part.material_override.get_shader_parameter(&"kind") != null:
 			puffs.append(part.material_override)
 	burst._process(0.12)
 	_expect(flash.scale.x > initial_scale.x, "The initial flash expands over time")
@@ -457,7 +507,7 @@ func _detonation_cues() -> void:
 		and puffs[1].get_shader_parameter(&"kind") == 1
 		and is_equal_approx(puffs[1].get_shader_parameter(&"age"), 0.12),
 		"The fireball and smoke layers use the burst clock")
-	burst._process(1.0)
+	burst._process(ItemField.ItemExplosion.LIFETIME)
 	_expect(burst.is_queued_for_deletion(), "An expired burst removes its visual")
 	guest.clear()
 	_expect(visuals.get_child_count() == 0, "Course reset clears every remaining blast")
