@@ -451,10 +451,13 @@ class Column extends Control:
 ## a row lies above and on its bottom edge while one lies below. It glides between columns and
 ## hides while focus is elsewhere, such as on the player tabs.
 class Highlight extends Control:
-	## A chevron's yellow face and the dark outline around it, as width by height. Both sit with
-	## their base on the frame's edge, so the chevron grows out of the frame.
-	const CHEVRON := Vector2(32.0, 9.0)
-	const CHEVRON_OUTLINE := Vector2(40.0, 12.0)
+	## The chevron as width by height, with its base on the frame's edge so it grows out of the
+	## frame: wide, flat and pale yellow with no outline, as in MK8D.
+	const CHEVRON := Vector2(60.0, 12.0)
+	const CHEVRON_FACE := Color("#fff3a0")
+	## Retro Arcade's chevron instead: a small yellow face in an ink outline, both based on the edge.
+	const RETRO_CHEVRON := Vector2(32.0, 9.0)
+	const RETRO_CHEVRON_OUTLINE := Vector2(40.0, 12.0)
 	var columns: Array[Column] = []
 	var retro := false
 	var _from := Rect2()
@@ -500,6 +503,12 @@ class Highlight extends Control:
 		var scaled := Rect2(rect.get_center() - rect.size * pulse * 0.5, rect.size * pulse)
 		return Rect2(scaled.position.round(), scaled.size.round()) if snap else scaled
 
+	## The shapes a skin's chevron is drawn from, outermost first.
+	static func chevron_shapes(snap: bool) -> Array[Vector2]:
+		if snap:
+			return [RETRO_CHEVRON_OUTLINE, RETRO_CHEVRON]
+		return [CHEVRON]
+
 	## A flat chevron of the given width and height, with its base on the frame's top edge pointing
 	## up (direction -1) or on its bottom edge pointing down (direction 1).
 	static func chevron(frame: Rect2, direction: float, shape: Vector2) -> PackedVector2Array:
@@ -521,23 +530,24 @@ class Highlight extends Control:
 		if not retro:
 			MenuKit.Pen.stroke(self, Rect2(rect.position + Vector2(0.0, 4.0), rect.size), 16.0, Color(MenuKit.SHADOW, 0.3 * _alpha), 7.0)
 			MenuKit.Pen.stroke(self, rect.grow(4.0), 20.0, Color(MenuKit.YELLOW, 0.3 * _alpha), 6.0)
-		# Outlines go under the frame and faces over it, so each face runs into the frame's yellow.
-		for direction in directions:
-			_chevron(chevron(rect, direction, CHEVRON_OUTLINE), Color(MenuKit.RETRO_INK if retro else MenuKit.INK, _alpha))
-		if retro:
-			for ring in [[rect.grow(4.0), MenuKit.RETRO_INK], [rect, yellow], [rect.grow(-6.0), MenuKit.RETRO_INK]]:
-				var frame: Rect2 = ring[0]
-				var tone: Color = ring[1]
-				tone.a = _alpha
-				draw_rect(Rect2(frame.position, Vector2(frame.size.x, 6.0)), tone)
-				draw_rect(Rect2(frame.position.x, frame.end.y - 6.0, frame.size.x, 6.0), tone)
-				draw_rect(Rect2(frame.position, Vector2(6.0, frame.size.y)), tone)
-				draw_rect(Rect2(frame.end.x - 6.0, frame.position.y, 6.0, frame.size.y), tone)
-		else:
 			MenuKit.Pen.stroke(self, rect, 16.0, yellow, 7.0)
 			MenuKit.Pen.stroke(self, rect.grow(-4.0), 12.5, Color(MenuKit.YELLOW_DEEP, 0.85 * _alpha), 1.5)
+			for direction in directions:
+				_chevron(chevron(rect, direction, CHEVRON), Color(CHEVRON_FACE, _alpha))
+			return
+		# Outlines go under the frame and faces over it, so each face runs into the frame's yellow.
 		for direction in directions:
-			_chevron(chevron(rect, direction, CHEVRON), yellow)
+			_chevron(chevron(rect, direction, RETRO_CHEVRON_OUTLINE), Color(MenuKit.RETRO_INK, _alpha))
+		for ring in [[rect.grow(4.0), MenuKit.RETRO_INK], [rect, yellow], [rect.grow(-6.0), MenuKit.RETRO_INK]]:
+			var frame: Rect2 = ring[0]
+			var tone: Color = ring[1]
+			tone.a = _alpha
+			draw_rect(Rect2(frame.position, Vector2(frame.size.x, 6.0)), tone)
+			draw_rect(Rect2(frame.position.x, frame.end.y - 6.0, frame.size.x, 6.0), tone)
+			draw_rect(Rect2(frame.position, Vector2(6.0, frame.size.y)), tone)
+			draw_rect(Rect2(frame.end.x - 6.0, frame.position.y, 6.0, frame.size.y), tone)
+		for direction in directions:
+			_chevron(chevron(rect, direction, RETRO_CHEVRON), yellow)
 
 	## A chevron filled flat: stepped in Retro Arcade, and with a soft edge otherwise.
 	func _chevron(points: PackedVector2Array, color: Color) -> void:
