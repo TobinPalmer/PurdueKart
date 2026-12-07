@@ -1230,7 +1230,7 @@ class RaceBanner extends HudWidget:
 	const GO_FADE := 0.45
 	## GO! slams up to full size first, then keeps zooming out while it fades.
 	const GO_POP := 0.1
-	const GO_START := 0.55
+	const GO_START := 0.6
 	const GO_PEAK := 1.3
 	const LAP_IN := 0.28
 	const LAP_HOLD := 1.2
