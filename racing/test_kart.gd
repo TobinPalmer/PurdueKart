@@ -793,6 +793,11 @@ func _run() -> void:
 	passed = _check(not player.give_item() and player.item_name == "Turbo"
 		and player.reserve_item_name == "Slipstream", "A full inventory should retain both items") and passed
 	player.step(STEP, 1.0, 0.0, false, true, false)
+	passed = _check(player.boost_time == 0.0 and player.item_name == "Turbo",
+		"A pickup should stay unusable while its roulette rolls") and passed
+	for frame in ceili(Kart.ITEM_ROULETTE_TIME / STEP):
+		player.step(STEP, 0.0, 0.0, false, false, false)
+	player.step(STEP, 1.0, 0.0, false, true, false)
 	passed = _check(player.boost_time > 0.0 and player.item_name == "Slipstream"
 		and player.reserve_item_name.is_empty(), "Using Turbo should boost and promote the reserve") and passed
 	var opponent := Kart.new()

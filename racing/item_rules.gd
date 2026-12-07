@@ -122,6 +122,9 @@ static func release(field: Node3D, karts: Array, slot: int, on_hit: Callable, re
 				kart.item_use_time = remaining
 				kart.item_guard = maxf(kart.item_guard, 2.0)
 				kart.item_cooldown = 0.55
+				# The HUD rolls a stolen item into the slot as it does a box prize, so it waits for the same reel.
+				if stolen != item:
+					kart.item_roulette = kart.ITEM_ROULETTE_TIME
 				kart.item_activated.emit(item)
 				return true
 			ROLE.TOKEN:

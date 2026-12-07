@@ -100,6 +100,9 @@ const DRAFT_SPEED_KICK := 2.5
 const DRAFT_PASS_HOLD := 0.45
 const SLIPSTREAM_DURATION := 0.92
 const ITEM_SEQUENCE := ["Turbo", "Slipstream", "Grip"]
+## An item box's prize rolls through the roulette for as long as the HUD reel spins (RaceHud.ItemRing.SPIN_TIME),
+## and the kart can't use or trail it until the reel lands.
+const ITEM_ROULETTE_TIME: float = HeldItem.REVEAL_TIME
 const DRIFT_TURN_SCALE := 0.82
 const DRIFT_STEER_SCALE := 0.72
 const DRIFT_STEER_BIAS := 0.34
@@ -146,6 +149,28 @@ const DRIFT_SQUASH_TIME := 0.12
 const DRIFT_SQUASH := 0.06
 const DRIFT_VISUAL_YAW := 0.35
 const DRIFT_YAW_RATE := 14.0
+## A drift released before its first boost tier eases the body yaw back at this slower rate,
+## so a tap-drift settles over about 0.3 s. A charged release still snaps into its mini-turbo.
+const DRIFT_YAW_RETURN := 7.0
+## The driver acts out the whole drift. The helmet looks DRIFT_LOOK radians into the turn from the
+## kart's nose, DRIFT_TWIST of it turned by the torso, which also leans DRIFT_LEAN inward while the
+## chassis rolls DRIFT_ROLL further out. The act blends in at DRIFT_ACT_RATE per second and back
+## out over DRIFT_ACT_OUT seconds.
+const DRIFT_LOOK := 0.35
+const DRIFT_TWIST := 0.15
+const DRIFT_LEAN := 0.12
+const DRIFT_ROLL := 0.06
+const DRIFT_ACT_RATE := 10.0
+const DRIFT_ACT_OUT := 0.2
+## Through a drift the steering wheel turns DRIFT_WHEEL_TURN times the steer, against 0.62 on the
+## road, and the front tyres turn DRIFT_COUNTER_STEER against the slide.
+const DRIFT_WHEEL_TURN := 1.0
+const DRIFT_COUNTER_STEER := 0.30
+## Sliding right, the chase camera looks past the helmet at the prop hand, so that arm swings
+## out wide by this pose offset (raise, out, roll) and holds the prop clear of the helmet.
+const DRIFT_CARRY_SWING := Vector3(0.0, 0.7, 0.0)
+## The chassis rolls out of a corner by this many radians per unit of corner load.
+const CORNER_ROLL := 0.15
 ## A boost that starts this soon after a charged drift ends is its mini-turbo and wears the tier colour.
 const MINI_TURBO_WINDOW := 0.15
 ## A fresh boost shoves the nose up by BOOST_SQUAT radians over BOOST_PUNCH_TIME.
@@ -219,6 +244,10 @@ var reserve_item_name := ""
 var item_charges := 0
 var item_trailed := false
 var _item_hold_claimed := false
+## Seconds of real time left on the roulette of an item that just rolled into the hand, from an item box or a
+## steal. It counts down with the wall clock, as the HUD reel does, and blocks using or trailing that item until
+## it lands.
+var item_roulette := 0.0
 var ranked_items := false
 var pickup_place := 1
 var pickup_field_size := 6
@@ -366,6 +395,9 @@ var _drift_tier := 0
 var _drift_hop := 0.0
 var _drift_squash := 0.0
 var _drift_yaw := 0.0
+var _drift_yaw_rate := DRIFT_YAW_RATE
+## The driver's drift act, from -1 (sliding right) to 1 (sliding left).
+var _drift_act := 0.0
 var _flames: BoostFlames
 var _flame_boost := 0.0
 var _release_tier := 0
@@ -446,6 +478,7 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, _body_
 	item_charges = 0
 	item_trailed = false
 	_item_hold_claimed = false
+	item_roulette = 0.0
 	item_requested = false
 	item_guard = 0.0
 	item_use_time = 0.0
@@ -491,6 +524,7 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, _body_
 	_item_count = 0
 	drift_charge = 0.0
 	_drift_sign = 0.0
+	_drift_act = 0.0
 	_steer_response = 0.0
 	_contact_velocity = Vector3.ZERO
 	_contact_hit = Vector4.ZERO
@@ -556,9 +590,12 @@ func sample_route(distance: float) -> Vector3:
 	return _route[i].lerp(_route[(i + 1) % _route.size()], ratio)
 
 
+## Takes an item box's prize. A prize that goes into the empty hand rolls through the roulette first
+## (ITEM_ROULETTE_TIME), and one that goes to the reserve leaves the item in hand ready to use.
 func give_item() -> bool:
 	if finished or not reserve_item_name.is_empty():
 		return false
+	var into_hand := item_name.is_empty()
 	var item: String = ITEM_SEQUENCE[(_item_count + _grid) % ITEM_SEQUENCE.size()]
 	if ranked_items:
 		var exclusions: Array[String] = []
@@ -568,11 +605,15 @@ func give_item() -> bool:
 			pickup_gap, pickup_elapsed, item_name, pickup_item_ready_at, exclusions)
 	if not store_item(item):
 		return false
+	if into_hand:
+		item_roulette = ITEM_ROULETTE_TIME
 	_item_count += 1
 	item_collected.emit(item)
 	return true
 
 
+## Puts an item in the hand, or in the reserve when the hand is full, ready to use without a roulette, as the
+## Time Trial's starting Turbos are. Returns false when both slots are full.
 func store_item(item: String) -> bool:
 	if finished or item.is_empty() or not reserve_item_name.is_empty():
 		return false
@@ -590,6 +631,8 @@ func consume_item() -> void:
 	reserve_item_name = ""
 	item_charges = ItemCatalog.get_charges(item_name)
 	item_use_time = 0.0
+	# The reserve slides into the hand without a reel, so it is ready at once.
+	item_roulette = 0.0
 
 
 func use_item_charge() -> void:
@@ -599,10 +642,14 @@ func use_item_charge() -> void:
 		consume_item()
 
 
+## Turns a driver's item button into a use. A press uses the item in hand, and holding the button trails a
+## trailable item until letting go throws it. While a new item's roulette rolls, presses are dropped rather than
+## saved for the landing, and nothing trails. A button still held as the reel lands trails a trailable item, and
+## letting go throws it as from any trail; any other item still needs a fresh press.
 func update_item_input(pressed: bool, held: bool) -> bool:
 	if pressed or not held:
 		_item_hold_claimed = false
-	if item_autopilot > 0.0:
+	if item_autopilot > 0.0 or item_roulette > 0.0:
 		return false
 	if item_trailed:
 		if held:
@@ -931,7 +978,7 @@ func _update_held_item() -> void:
 	if _held_item.carry(item_name, item_charges, reserve_item_name, item_use_time, finished or item_autopilot > 0.0,
 			_shell, self if trail_item_count() > 0 else null):
 		_held_item.haunt([_shell, _wheel_rig, _air_visual], [_skids, _carry_socket])
-	# A Track Hound's plant rides the front bumper while plant_time runs.
+	# A Track Hound's head rides the front bumper while plant_time runs.
 	_held_item.plant(0.0 if finished else plant_time)
 
 
@@ -1130,6 +1177,8 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 			consume_item()
 			item_pressed = false
 	var soot_dt := wall_dt if wall_dt > 0.0 else dt
+	# The roulette keeps time with the HUD reel, which rolls in real time whatever the engine class.
+	item_roulette = maxf(0.0, item_roulette - soot_dt)
 	item_obscured = maxf(0.0, item_obscured - soot_dt * (SOOT_BOOST_FADE if boost_time > 0.0 else 1.0))
 	_soot_rehit_timer = maxf(0.0, _soot_rehit_timer - soot_dt)
 	item_stagger = maxf(0.0, item_stagger - dt)
@@ -1173,7 +1222,7 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 		item_pressed = false
 	boost_time = maxf(0.0, boost_time - dt)
 	_grip_time = maxf(0.0, _grip_time - dt)
-	if item_pressed and not item_name.is_empty() and item_cooldown <= 0.0:
+	if item_pressed and not item_name.is_empty() and item_cooldown <= 0.0 and item_roulette <= 0.0:
 		match item_name:
 			"Slipstream":
 				_slipstream_requested = true
@@ -1488,7 +1537,9 @@ func _drive_bot(dt: float) -> Vector4:
 				and near_turn * entry_turn > 0.0 and steer * signf(near_turn) > 0.18)
 
 	var use_item := false
-	if not drift and not drifting and boost_time <= dt and speed > 10.0 and edge_risk < 0.1:
+	# A new item can't be used until its roulette lands, so the driver waits and tries again then.
+	if (item_roulette <= 0.0 and not drift and not drifting and boost_time <= dt and speed > 10.0
+			and edge_risk < 0.1):
 		match item_name:
 			"Turbo":
 				use_item = clear_ahead and absf(turn) < 0.17 and _bot_has_straight(28)
@@ -2418,12 +2469,14 @@ func _prop_in_hand() -> bool:
 		and _held_item.get_parent() == _carry_socket and _held_item.visible)
 
 
-func _animate_driver_arms(held: bool, steer: float, dt: float) -> void:
+func _animate_driver_arms(held: bool, steer: float, dt: float, act := 0.0) -> void:
 	var response := 1.0 - exp(-dt * 15.0)
 	var trick_reach := sin(PI * _trick_pose / TRICK_DURATION) if _trick_pose > 0.0 else 0.0
 	var wheel_pose := Vector3(-0.64, -0.22, -0.36) * trick_reach
 	wheel_pose.z += steer * 0.13
 	var pose := Vector3(-0.57, 1.02, 0.26) if held else Vector3(0.0, 0.0, steer * 0.13)
+	if held:
+		pose += DRIFT_CARRY_SWING * maxf(-act, 0.0)
 	if not held and _finish_motion > 0.0:
 		var age := _finish_length - _finish_motion
 		var reach := _finish_reach()
@@ -2703,9 +2756,11 @@ func _sync_bullet_visual(dt: float) -> bool:
 # tyres when the charge reaches a new boost tier. Returns the visual yaw to apply.
 func _drift_turn(dt: float, grounded: bool, spinning: bool) -> Basis:
 	var active := drifting and not spinning and not finished
-	if _drift_visual and not active and _drift_tier > 0:
-		_release_tier = _drift_tier
-		_release_window = MINI_TURBO_WINDOW
+	if _drift_visual and not active:
+		_drift_yaw_rate = DRIFT_YAW_RATE if _drift_tier > 0 else DRIFT_YAW_RETURN
+		if _drift_tier > 0:
+			_release_tier = _drift_tier
+			_release_window = MINI_TURBO_WINDOW
 	if active and not _drift_visual and grounded and not _gliding:
 		_drift_hop = DRIFT_HOP_TIME
 		_drift_squash = 0.0
@@ -2735,10 +2790,22 @@ func _drift_turn(dt: float, grounded: bool, spinning: bool) -> Basis:
 	if spinning:
 		_drift_yaw = 0.0
 	else:
-		_drift_yaw = lerpf(_drift_yaw, side * DRIFT_VISUAL_YAW if active else 0.0, 1.0 - exp(-dt * DRIFT_YAW_RATE))
+		var rate := DRIFT_YAW_RATE if active else _drift_yaw_rate
+		_drift_yaw = lerpf(_drift_yaw, side * DRIFT_VISUAL_YAW if active else 0.0, 1.0 - exp(-dt * rate))
 		if not active and absf(_drift_yaw) < 0.001:
 			_drift_yaw = 0.0
 	return Basis.IDENTITY if _drift_yaw == 0.0 else Basis(Vector3.UP, _drift_yaw)
+
+
+# Blends the driver's drift act toward the slide's side, and back to the road once the drift
+# ends. Returns the act eased at both ends.
+func _update_drift_act(dt: float, tumbling: bool) -> float:
+	var side := _drift_sign if _drift_sign != 0.0 else _drift_side
+	if drifting and not tumbling and not finished and side != 0.0:
+		_drift_act = lerpf(_drift_act, side, 1.0 - exp(-dt * DRIFT_ACT_RATE))
+	else:
+		_drift_act = move_toward(_drift_act, 0.0, dt / DRIFT_ACT_OUT)
+	return signf(_drift_act) * smoothstep(0.0, 1.0, absf(_drift_act))
 
 
 # Ages the hit reaction. It owns the shell until it ends and any spin it claimed settles.
@@ -2884,6 +2951,8 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 	# A replicated hit reaction owns the shell in place of the plain spinout.
 	var reacting := _advance_hit_reaction(dt, spinning)
 	var tumbling := spinning or reacting
+	# The driver leans and looks into a drift, and the chassis rolls out on its springs.
+	var act := _update_drift_act(dt, tumbling)
 	var hit_air := reacting and _hit_launch != Vector4.ZERO and _hit_age < _hit_launch.x
 	var road_load := smoothstep(0.65, 1.0, _spinout_phase()) if spinning else 1.0
 	if reacting:
@@ -2905,7 +2974,8 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 	var motion := Transform3D(motion_basis,
 		MOTION_PIVOT - motion_basis * MOTION_PIVOT + Vector3.UP * (float(pose[3]) * pose_strength))
 	var curb_ripple := _shoulder_load * sin(progress * TAU / 0.61)
-	var chassis_roll := _axle_attitude.y + _corner_load * 0.11 * road_load - _contact_hit.x * recoil * 0.30 - shoulder_side * curb_ripple * 0.028
+	var chassis_roll := (_axle_attitude.y + (_corner_load * CORNER_ROLL + act * DRIFT_ROLL) * road_load
+		- _contact_hit.x * recoil * 0.30 - shoulder_side * curb_ripple * 0.028)
 	var rev_pitch := rev * (0.027 + 0.014 * sin(_visual_age * 38.0))
 	var boost_squat := BOOST_SQUAT * sin(PI * _boost_punch / BOOST_PUNCH_TIME)
 	var chassis_pitch := (_axle_attitude.x + _contact_hit.y * recoil * 0.25 - _longitudinal_load * 0.085 * road_load
@@ -2939,10 +3009,11 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 	var driver_roll := -_corner_load * 0.14 - _contact_hit.x * recoil * 0.38
 	_driver_steer_roll = lerpf(_driver_steer_roll, driver_roll, minf(dt * 10.0, 1.0))
 	var driver_pitch := float(pose[4]) * pose_strength - _longitudinal_load * 0.045 + 0.018 * sin(_visual_age * 4.0)
-	var driver_lean := _driver_steer_roll + float(pose[5]) * pose_strength
-	_driver.transform = Transform3D(_driver_rest.basis * Basis.from_euler(Vector3(driver_pitch, 0.0, driver_lean)),
-		_driver_rest.origin)
-	_head_turn = lerpf(_head_turn, steer * 0.28, minf(dt * 7.0, 1.0))
+	var driver_lean := _driver_steer_roll + float(pose[5]) * pose_strength - act * DRIFT_LEAN
+	_driver.transform = Transform3D(_driver_rest.basis * Basis.from_euler(Vector3(driver_pitch, act * DRIFT_TWIST,
+		driver_lean)), _driver_rest.origin)
+	# In a drift the head keeps looking in, and the steer only nods it a little either way.
+	_head_turn = lerpf(_head_turn, steer * 0.28 * (1.0 - 0.6 * absf(act)), minf(dt * 7.0, 1.0))
 	var head_bob := 0.014 * sin(_visual_age * (3.5 + absf(speed) * 0.09))
 	# Shake the head through a hit, then roll it woozily while the stars circle.
 	var dazed := _dizzy_amount()
@@ -2950,12 +3021,16 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 	var head_roll := 0.14 * cos(_visual_age * TAU * 1.8) * dazed
 	var finish_head := _finish_head()
 	_helmet.transform = Transform3D(_helmet_rest.basis * Basis.from_euler(Vector3(finish_head.x,
-		_head_turn + head_shake + finish_head.y, head_roll + finish_head.z)), _helmet_rest.origin + Vector3.UP * head_bob)
-	_animate_driver_arms(_prop_in_hand(), steer, dt)
+		_head_turn + act * (DRIFT_LOOK - DRIFT_TWIST) + head_shake + finish_head.y, head_roll + finish_head.z)),
+		_helmet_rest.origin + Vector3.UP * head_bob)
+	# The hands work the wheel harder through a drift, and the front tyres hold opposite lock.
+	var wheel_turn := lerpf(0.62, DRIFT_WHEEL_TURN, absf(act))
+	_animate_driver_arms(_prop_in_hand(), steer * wheel_turn / 0.62, dt, act)
 	_animate_dizzy(dt)
-	_steering_wheel.rotation.y = lerpf(_steering_wheel.rotation.y, steer * -0.62, minf(dt * 12.0, 1.0))
+	_steering_wheel.rotation.y = lerpf(_steering_wheel.rotation.y, -steer * wheel_turn, minf(dt * 12.0, 1.0))
+	var tyre_steer := steer * lerpf(0.44, 0.15, absf(act)) - act * DRIFT_COUNTER_STEER
 	for pivot in _steering:
-		pivot.rotation.y = lerpf(pivot.rotation.y, steer * 0.44, minf(dt * 13.0, 1.0))
+		pivot.rotation.y = lerpf(pivot.rotation.y, tyre_steer, minf(dt * 13.0, 1.0))
 	var burnout := moving and grounded and launch_bog_time > 0.0
 	for tire in _tires:
 		if moving:
