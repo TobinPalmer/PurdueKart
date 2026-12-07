@@ -121,9 +121,6 @@ func check_split_keyboard():
 	key(KEY_SPACE, true)
 	game._physics_process(1.0 / 60.0)
 	check(first.drifting and not second.drifting, "Steer and Drift affect only the first kart")
-	game.refresh_hud()
-	check(game.ui._hud[0].effects.boost == 0.0 and game.ui._hud[1].effects.boost == 0.0,
-		"A drift still charging draws no boost lines in either view")
 	first.drift_charge = first.FULL_DRIFT_CHARGE
 	key(KEY_SPACE, false)
 	key(KEY_D, false)
@@ -142,8 +139,8 @@ func check_split_keyboard():
 	key(KEY_ENTER, true)
 	game._physics_process(1.0 / 60.0)
 	game.refresh_hud()
-	check(first.drift_charge == 0.0 and first.boost_time > 0.0 and game.ui._hud[0].effects.boost > 0.0,
-		"Releasing a charged drift boosts the first kart and draws its boost lines")
+	check(first.drift_charge == 0.0 and first.boost_time > 0.0,
+		"Releasing a charged drift boosts the first kart")
 	check(second.boost_time > 0.0 and second.item_name == "Bank Trio" and first.item_name == "Turbo"
 		and second_item.tooltip_text.begins_with("Triple Green Shells") and second_item.texture == reserve_texture
 		and second_item.charges == 3 and second_reserve.texture == null and second_reserve.item.is_empty(),

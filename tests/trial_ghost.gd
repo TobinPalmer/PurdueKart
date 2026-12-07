@@ -56,18 +56,18 @@ func _run() -> void:
 		_check(not ghost.visible, "The ghost disappears after its finish")
 	if splits.size() == 3:
 		_cross_lap(game, 1, splits[0] - 1.0)
-		_check(game.ui._hud[0].trial_split.split_text == "1.00 s AHEAD",
+		_check(game.ui._hud[0].trial_split.split_text == "−0:01.000",
 			"A faster split appears alongside the live clock")
 		_cross_lap(game, 2, splits[1] + 0.65)
-		_check(game.ui._hud[0].trial_split.split_text == "0.65 s BEHIND",
+		_check(game.ui._hud[0].trial_split.split_text == "+0:00.650",
 			"The next split replaces the previous comparison")
 	var best: float = game.records.get_value(game._trial_record_section(), key)
 	game.finish_times[0] = best + 1.0
 	game._show_trial_results()
 	if splits.size() == 3:
 		var results: Array = game.ui._content.find_children("*", "Label", true, false)
-		_check(results.any(func(label): return label.text == "1.00 s AHEAD")
-			and results.any(func(label): return label.text == "0.65 s BEHIND"),
+		_check(results.any(func(label): return label.text == "−0:01.000")
+			and results.any(func(label): return label.text == "+0:00.650"),
 			"Results retain the gaps from the completed lap crossings")
 	_check(game.records.get_value(game._trial_record_section(), key) == best
 		and game.records.get_value(section, key) == saved.get_value(section, key),
