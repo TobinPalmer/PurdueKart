@@ -156,9 +156,12 @@ class RaceEffects extends Control:
 	const COLORS = [Color("#f7d57e"), Color("#fcf2d8"), Color("#7df3e5"), Color("#fc946e")]
 	const SOOT_SHADER := preload("res://ui/soot_cloud.gdshader")
 	const SOOT_IMPACT_TIME := 0.15
-	## Seconds of soot left when the ink starts to thin. The overlay follows the kart's soot timer, so
-	## boosting (which drains the soot faster) also fades it faster.
-	const SOOT_FADE_TIME := 5.0
+	## The ink follows the kart's soot seconds left: full strength down to SOOT_FADE_TIME left
+	## (1.5 s after a 5 s hit lands), thinning to a SOOT_TRACE film by SOOT_TRACE_TIME left, then
+	## clearing as the soot runs out. Boosting drains the soot faster, so it clears the ink faster.
+	const SOOT_FADE_TIME := 3.5
+	const SOOT_TRACE_TIME := 0.5
+	const SOOT_TRACE := 0.3
 	## Fastest the drips run, in fractions of their full length per second.
 	const SOOT_DRIP_RATE := 0.6
 	## Seconds a lightning strike whites out the view.
@@ -216,6 +219,12 @@ class RaceEffects extends Control:
 			_soot_opacity = 1.0
 		set_process(true)
 
+	## How strongly the ink shows with left seconds of soot to go.
+	static func soot_opacity(left: float) -> float:
+		if left <= SOOT_TRACE_TIME:
+			return SOOT_TRACE * clampf(left / SOOT_TRACE_TIME, 0.0, 1.0)
+		return minf(1.0, lerpf(SOOT_TRACE, 1.0, (left - SOOT_TRACE_TIME) / (SOOT_FADE_TIME - SOOT_TRACE_TIME)))
+
 	func _process(delta: float) -> void:
 		_lap_flash = move_toward(_lap_flash, 0.0, delta / 0.9)
 		_flash = maxf(_flash - delta, 0.0)
@@ -226,7 +235,7 @@ class RaceEffects extends Control:
 				_burst += delta
 			if _burst > 2.6:
 				_burst = -1.0
-		var soot_target := clampf(obscured / SOOT_FADE_TIME, 0.0, 1.0)
+		var soot_target := soot_opacity(obscured)
 		var drip_target := _soot_drip
 		if _soot != null:
 			if obscured > 0.0:
