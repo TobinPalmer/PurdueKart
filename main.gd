@@ -45,6 +45,7 @@ const PRIX_FIRST_FINISH_WINDOW := 45.0
 ## numeral and the victory lap) before results or the spectator camera take over.
 const FINISH_HOLD := 3.2
 const START_LIGHTS_GREEN_HOLD := 2.5
+const START_BANNER_RELEASE := 0.9
 
 const Session = preload("res://net/session.gd")
 var lan = Session.new()
@@ -669,14 +670,15 @@ func _start_event(index: int, human_count: int) -> void:
 		course_obstacles.build(karts[0], campus.crossing_sample, course, campus.dynamic_sample)
 	if networked and lan.is_host:
 		lan.send_driver_grid(driver_ids, loadouts)
-	for i in range(1 if networked else players):
-		add_view()
-		update_camera(i,1.0)
 	finish_times.clear()
 	elapsed = 0
 	countdown = 3
 	_launch_press.fill(-1.0)
 	state = "grid"
+	# The views open on the grid's framing.
+	for i in range(1 if networked else players):
+		add_view()
+		update_camera(i,1.0)
 	rows.clear()
 	client_overlay = false
 	ui.set_local_index(local_index if networked else -1)
@@ -908,6 +910,16 @@ func update_camera(i:int,dt:float):
 	presentation.follow(camera, kart.position, kart.heading, kart.speed * race_pace, kart.boost_time, kart.drifting,
 		1.0 if switched_view else dt, collision_mask, rear_view, tunnel, cameras.size() > 1,
 		kart.finished and target < 0, presentation.route_ahead(kart, progress) if tunnel > 0.0 else PackedVector3Array())
+	var banner := _start_banner_weight()
+	if banner > 0.0 and target < 0 and not rear_view and not kart.finished:
+		presentation.frame_start_banner(camera, kart.position, campus.route, banner, collision_mask)
+
+# Each player's view frames the start gantry over their kart through the countdown
+# and lets go over START_BANNER_RELEASE seconds after the start.
+func _start_banner_weight() -> float:
+	if battle.rules.get_mode() >= 0 or state not in ["grid", "race", "paused"]:
+		return 0.0
+	return 1.0 - smoothstep(0.0, START_BANNER_RELEASE, elapsed)
 
 func _can_spectate(screen: int) -> bool:
 	if state != "race" or client_overlay or _championship.get_race_index() < 0 or screen < 0 or screen >= cameras.size():
@@ -1189,6 +1201,10 @@ func _physics_process(dt):
 		for i in karts.size():
 			karts[i].animate_stopped(dt, revs[i] if i < players else 0.0)
 		audio.drive(karts, [0,1] if players == 2 and not networked else [0], revs)
+		# The views follow on the grid as the guest's do, which also fits the start
+		# framing to each pane once it has its size.
+		for i in cameras.size():
+			update_camera(i, dt)
 		if not ready:
 			return
 		var prev := ceili(countdown)

@@ -930,6 +930,144 @@ func _finish_point(kart_position: Vector3, forward: Vector3, beside: Vector3, po
 	return kart_position + (forward * cos(pose.x) + beside * sin(pose.x)) * pose.y + Vector3.UP * pose.z
 
 
+# The start gantry's sign, trims included, as Campus._track_markings builds it in
+# course metres about the start of the route: half its width, its bottom and top
+# edges above the road and half its depth along the route.
+const START_SIGN_HALF_WIDTH := 5.55
+const START_SIGN_BOTTOM := 4.105
+const START_SIGN_TOP := 5.055
+const START_SIGN_HALF_DEPTH := 0.295
+# Through the countdown frame_start_banner() fits that whole sign into the chase view
+# over the kart, as broadcasts frame the start banner over the grid: its top under
+# START_SIGN_TOP_LINE and its ends inside START_SIGN_SIDE_LINE of the half-view,
+# with the kart's rear tyres still above START_BASE_LINE. It stays as close to the
+# chase view as that allows: the least pull-back, up to START_PULL metres and rising
+# START_PULL_RISE for each metre, then the smallest turn, up to START_TURN rad, and
+# the tilt nearest the chase pitch. Karts up to START_REACH metres behind the line
+# get it, and after the start the view lets go by the time its kart is START_LET_GO
+# metres past the line, should the release still be running then.
+const START_SIGN_TOP_LINE := 0.9
+const START_SIGN_SIDE_LINE := 0.94
+const START_BASE_LINE := 0.88
+const START_PULL := 3.0
+const START_PULL_RISE := 0.3
+const START_TURN := 0.25
+const START_REACH := 30.0
+const START_LET_GO := 14.0
+
+
+## Frames the start gantry's sign over the kart. Call it after follow() with `weight`
+## 1 through the countdown, easing to 0 after the start: on the grid it finds the
+## least pull-back, turn and tilt from the chase view that fit the sign and the kart,
+## and after the start it eases those off again. `route` starts at the line.
+func frame_start_banner(camera: Camera3D, kart_position: Vector3, route: PackedVector3Array, weight: float,
+		collision_mask: int) -> void:
+	if weight <= 0.0 or route.size() < 2:
+		return
+	var scale := CourseRoute.WORLD_SCALE
+	var forward := (route[1] - route[0]).slide(Vector3.UP).normalized()
+	var look := -camera.global_basis.z
+	var flat := Vector3(look.x, 0.0, look.z).normalized()
+	var pitch := asin(clampf(-look.y, -1.0, 1.0))
+	if weight >= 1.0 or not camera.has_meta(&"start_banner"):
+		camera.set_meta(&"start_banner", _start_banner_pose(camera, kart_position, route[0], forward, flat, pitch))
+	# Only while the view looks down the straight, and never far past the line.
+	var past := (kart_position - route[0]).dot(forward)
+	weight *= smoothstep(0.5, 0.8, flat.dot(forward)) \
+		* (1.0 - smoothstep(0.5 * START_LET_GO * scale, START_LET_GO * scale, past))
+	var pose: Vector3 = camera.get_meta(&"start_banner")
+	if weight <= 0.0 or pose == Vector3.ZERO:
+		return
+	var pivot := kart_position + Vector3.UP * (1.5 * scale)
+	var target := camera.global_position + (Vector3.UP * START_PULL_RISE - flat) * (pose.x * weight)
+	camera.global_position = pivot + (target - pivot) * _sweep(camera, pivot, target, collision_mask)
+	var aim := flat.rotated(Vector3.UP, -pose.y * weight)
+	pitch += pose.z * weight
+	var bank: float = (camera.get_meta(&"chase_rig", {}) as Dictionary).get(&"bank", 0.0)
+	camera.look_at(camera.global_position + aim * cos(pitch) + Vector3.DOWN * sin(pitch),
+		Vector3.UP.rotated(aim, bank))
+
+
+# The pull-back, the turn to the right and the tilt down from `pitch` that frame the
+# sign from the chase view looking along `flat`, or zero away from the grid.
+func _start_banner_pose(camera: Camera3D, kart_position: Vector3, start: Vector3, forward: Vector3,
+		flat: Vector3, pitch: float) -> Vector3:
+	var scale := CourseRoute.WORLD_SCALE
+	var side := forward.cross(Vector3.UP)
+	var offset := kart_position - start
+	if offset.dot(forward) > scale or offset.dot(forward) < -START_REACH * scale \
+			or absf(offset.dot(side)) > (START_SIGN_HALF_WIDTH + 2.0) * scale or flat.dot(forward) < 0.5:
+		return Vector3.ZERO
+	var eye := camera.global_position
+	var corners := PackedVector3Array()
+	for across: float in [-START_SIGN_HALF_WIDTH, START_SIGN_HALF_WIDTH]:
+		for up: float in [START_SIGN_BOTTOM, START_SIGN_TOP]:
+			for along: float in [-START_SIGN_HALF_DEPTH, START_SIGN_HALF_DEPTH]:
+				var corner := start + (side * across + Vector3.UP * up + forward * along) * scale
+				if (corner - eye).dot(flat) < 0.5:
+					return Vector3.ZERO
+				corners.append(corner)
+	var size := camera.get_viewport().get_visible_rect().size
+	var tall := tan(deg_to_rad(camera.fov) * 0.5)
+	var wide := tall * size.x / maxf(size.y, 1.0)
+	var pull := 0.0
+	var fit := _start_banner_fit(eye, flat, kart_position, corners, tall, wide, pull)
+	if fit.z <= 0.0:
+		# Back off the least distance that fits, or as far as the rig goes.
+		var near := 0.0
+		pull = START_PULL * scale
+		fit = _start_banner_fit(eye, flat, kart_position, corners, tall, wide, pull)
+		if fit.z > 0.0:
+			for i in 12:
+				var middle := (near + pull) * 0.5
+				var trial := _start_banner_fit(eye, flat, kart_position, corners, tall, wide, middle)
+				if trial.z > 0.0:
+					pull = middle
+					fit = trial
+				else:
+					near = middle
+	return Vector3(pull, fit.x, fit.y - pitch)
+
+
+# From `pull` metres back along the view: x the turn and y the pitch nearest the
+# chase view that keep the sign's `corners` and the kart in frame, z 1 if they fit.
+# A point `e` rad above the turned view's level line sits tan(e + pitch) / tall up
+# the half-view whatever its bearing, so the pitch window is exact. The turn window
+# solves each corner's side line for its bearing at that pitch, so the two passes
+# settle on a pose that holds both.
+func _start_banner_fit(eye: Vector3, flat: Vector3, kart_position: Vector3, corners: PackedVector3Array,
+		tall: float, wide: float, pull: float) -> Vector3:
+	var from := eye + (Vector3.UP * START_PULL_RISE - flat) * pull
+	var right := flat.cross(Vector3.UP)
+	var base := kart_position - flat * CHASE_BASE_SETBACK - from
+	var chase := atan2(-base.y, Vector2(base.x, base.z).length()) - atan(CHASE_BASE_LINE * tall)
+	var side_line := START_SIGN_SIDE_LINE * wide
+	var pitch := chase
+	var turn := 0.0
+	var turns := Vector2(-INF, INF)
+	var pitches := Vector2(-INF, INF)
+	for pass_index in 2:
+		var spread := side_line * cos(pitch)
+		turns = Vector2(-INF, INF)
+		for corner in corners:
+			var to := corner - from
+			var ahead := to.dot(flat)
+			var across := to.dot(right)
+			var bearing := atan2(across, ahead)
+			var limit := atan(spread) + asin(clampf(-side_line * to.y * sin(pitch)
+				/ (Vector2(ahead, across).length() * sqrt(1.0 + spread * spread)), -1.0, 1.0))
+			turns = Vector2(maxf(turns.x, bearing - limit), minf(turns.y, bearing + limit))
+		turn = clampf(clampf(0.0, turns.x, turns.y), -START_TURN, START_TURN)
+		var aim := flat.rotated(Vector3.UP, -turn)
+		pitches = Vector2(-atan(START_BASE_LINE * tall) - atan2(base.y, base.dot(aim)), INF)
+		for corner in corners:
+			var to := corner - from
+			pitches.y = minf(pitches.y, atan(START_SIGN_TOP_LINE * tall) - atan2(to.y, to.dot(aim)))
+		pitch = maxf(minf(chase, pitches.y), pitches.x)
+	var fits := turns.x <= turns.y and absf(clampf(0.0, turns.x, turns.y)) <= START_TURN and pitches.x <= pitches.y
+	return Vector3(turn, pitch, 1.0 if fits else 0.0)
+
+
 # How far from `from` toward `to` the camera's sphere gets before it meets scenery.
 func _sweep(camera: Camera3D, from: Vector3, to: Vector3, collision_mask: int) -> float:
 	_camera_query.transform.origin = from
