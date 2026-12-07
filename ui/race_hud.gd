@@ -317,6 +317,8 @@ class ItemRing extends HudWidget:
 
 	## Show an item. A newly granted item rolls through the roulette when animate is true.
 	func set_item(value: String, count: int, use_time := 0.0, animate := true) -> void:
+		# A use window opening on the item already shown means the driver used it.
+		var put_to_use := use_time > 0.0 and _use_time <= 0.0 and value == item and not value.is_empty()
 		_use_time = maxf(use_time, 0.0)
 		_use_peak = maxf(_use_peak, _use_time) if _use_time > 0.0 else 0.0
 		if value == item:
@@ -330,6 +332,10 @@ class ItemRing extends HudWidget:
 				_refresh_accessibility()
 				_wake()
 			elif _use_time > 0.0:
+				if put_to_use:
+					# Used without spending a charge, as a Turbo Relay's first press is: settle
+					# any roulette on the item just the same.
+					_stop_spin()
 				_wake()
 			return
 		var previous := _resting_texture()
@@ -655,7 +661,8 @@ class ItemRing extends HudWidget:
 		var spacing := side * 1.12
 		var limit := inner * 0.94
 		var stretch := Vector2(side, side * lerpf(1.0, 1.15, blur))
-		var alpha := lerpf(1.0, 0.7, blur)
+		# Icons stay nearly opaque at full speed so they read on the dark disc.
+		var alpha := lerpf(1.0, 0.9, blur)
 		var reach := limit / spacing + 1.0
 		var first := maxi(0, floori(travel.x - reach))
 		var last := mini(_reel.size() - 1, ceili(travel.x + reach))
@@ -668,11 +675,6 @@ class ItemRing extends HudWidget:
 				continue
 			var at := center + Vector2(0.0, y)
 			_draw_clipped(_reel[index], at, stretch, top, bottom, Color(1.0, 1.0, 1.0, fade * alpha))
-			if blur > 0.0:
-				var ghost := Color(1.0, 1.0, 1.0, fade * 0.3 * blur)
-				var shift := Vector2(0.0, spacing * 0.14 * blur)
-				_draw_clipped(_reel[index], at - shift, stretch, top, bottom, ghost)
-				_draw_clipped(_reel[index], at + shift, stretch, top, bottom, ghost)
 
 	func _draw_clipped(icon: Texture2D, at: Vector2, extent: Vector2, top: float, bottom: float, tint: Color) -> void:
 		if icon == null:

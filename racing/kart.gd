@@ -88,7 +88,7 @@ const DRAFT_CHARGE_DECAY := 2.5
 const DRAFT_MIN_SPEED := 10.0
 const DRAFT_CHARGE_TIME := 0.75
 const DRAFT_BOOST_TIME := 0.65
-const SOOT_DURATION := 8.0
+const SOOT_DURATION := 5.0
 const SOOT_REHIT_INTERVAL := 12.0
 ## Boosting wipes ink this many times faster instead of clearing it at once.
 const SOOT_BOOST_FADE := 4.0
