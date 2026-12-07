@@ -363,6 +363,7 @@ func _apply_graphics_settings() -> void:
 			push_warning("Could not save graphics quality: " + error_string(error))
 
 func clear_views():
+	presentation.restore_near_karts()
 	cameras.clear()
 	_rear_views.clear()
 	_spectator_targets.fill(-1)
@@ -392,6 +393,7 @@ func add_view():
 	_rear_views.append(false)
 
 func clear_karts():
+	presentation.restore_near_karts()
 	if is_instance_valid(_grid_paint):
 		world.remove_child(_grid_paint)
 		_grid_paint.queue_free()
@@ -1089,7 +1091,21 @@ func _apply_launch_boosts() -> void:
 
 func _process(_dt: float) -> void:
 	presentation.update_retro_racers(karts)
+	_fade_near_karts()
 	_update_start_lights()
+
+
+# Any kart but the one a view follows fades out of that view as its camera comes close,
+# the time trial ghost included, through results and replays as well as the race.
+func _fade_near_karts() -> void:
+	var followed := PackedInt32Array()
+	for i in cameras.size():
+		followed.append(_view_kart(i))
+	var near: Array = []
+	near.append_array(karts)
+	if is_instance_valid(_ghost_kart):
+		near.append(_ghost_kart)
+	presentation.fade_near_karts(near, cameras, followed)
 
 
 # The gantry lamps follow the replicated countdown, so LAN guests light them from
