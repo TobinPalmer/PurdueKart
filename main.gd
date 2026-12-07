@@ -1396,6 +1396,8 @@ func _play_race_cue(cue: int, slot: int, point: Vector3, item: String, impact: i
 					ui.flash_lightning(screen)
 			if impact != ItemField.Kind.LEADER_SEEKER and impact != ItemField.Kind.TIMED_BLAST:
 				audio.item_impact(impact, point, screen >= 0)
+			if impact >= 0:
+				karts[slot].play_hit_reaction(impact, point)
 		Session.RaceCue.ITEM_DETONATED:
 			var field := guest_item_field if networked and lan.is_client else item_field
 			field.show_explosion(point, impact, effect_id)

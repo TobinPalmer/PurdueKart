@@ -25,6 +25,12 @@ static func causes_spinout(kind: int) -> bool:
 	return kind in [KIND.TRAP, KIND.RICOCHET, KIND.FORWARD_SEEKER, KIND.LEADER_SEEKER]
 
 
+# Hits that throw the struck kart into an airborne tumble. The tumble is visual only.
+static func causes_launch(kind: int) -> bool:
+	return kind in [KIND.STRAIGHT, KIND.RICOCHET, KIND.FORWARD_SEEKER, KIND.LEADER_SEEKER, KIND.TIMED_BLAST,
+		KIND.RADIUS_SWEEP, KIND.RETURN_DISC]
+
+
 static func protects_on_release(item: String, charges: int) -> bool:
 	return Catalog.active_role(item, charges) in [ROLE.IMMUNITY, ROLE.AUTOPILOT, ROLE.SWEEP, ROLE.HOP,
 		ROLE.BOOST, ROLE.BOOST_RELAY, ROLE.STEAL]
