@@ -245,6 +245,14 @@ class ItemRing extends HudWidget:
 	const SLIDE_TIME := 0.22
 	const PAIR := [Vector2(-0.17, -0.13), Vector2(0.17, 0.13)]
 	const TRIO := [Vector2(0.0, -0.19), Vector2(-0.19, 0.12), Vector2(0.19, 0.12)]
+	## The glossy well behind the icon, from its lit centre to its edge.
+	const DISC_CENTER := Color("#3a3f48eb")
+	const DISC_EDGE := Color("#0d0f14f2")
+	## Peak strength of the white glow behind the icon, which lifts dark items (tire,
+	## bomb, hound) off the dark disc.
+	const GLOW_ALPHA := 0.35
+	## Share of an icon cell that its art fills, so icon_side can size the art itself.
+	const ICON_ART_FILL := 0.83
 
 	var ring_color := Color.WHITE:
 		set(value):
@@ -284,6 +292,7 @@ class ItemRing extends HudWidget:
 	var _gloss := PackedVector2Array()
 	var _gloss_colors := PackedColorArray()
 	static var _interior: GradientTexture2D
+	static var _glow: GradientTexture2D
 
 	func _ready() -> void:
 		_rng.randomize()
@@ -308,9 +317,9 @@ class ItemRing extends HudWidget:
 	func inner_radius() -> float:
 		return outer_radius() - ring_width()
 
-	## The icon edge: about three quarters of the ring.
+	## The icon cell's edge, sized so the item art spans three quarters of the disc.
 	func icon_side() -> float:
-		var side := outer_radius() * 1.5
+		var side := inner_radius() * 1.5 / ICON_ART_FILL
 		if retro:
 			side = maxf(RetroSprites.CELL_SIZE, floorf(side / RetroSprites.CELL_SIZE) * RetroSprites.CELL_SIZE)
 		return side
@@ -496,9 +505,8 @@ class ItemRing extends HudWidget:
 	static func _interior_texture() -> GradientTexture2D:
 		if _interior == null:
 			var gradient := Gradient.new()
-			# A mid-grey centre keeps dark icons (tire, bomb, squid) readable inside the rim.
-			gradient.offsets = PackedFloat32Array([0.0, 0.55, 1.0])
-			gradient.colors = PackedColorArray([Color("#4a505ceb"), Color("#2e333dee"), Color("#1a1d24f2")])
+			gradient.offsets = PackedFloat32Array([0.0, 1.0])
+			gradient.colors = PackedColorArray([DISC_CENTER, DISC_EDGE])
 			_interior = GradientTexture2D.new()
 			_interior.gradient = gradient
 			_interior.fill = GradientTexture2D.FILL_RADIAL
@@ -507,6 +515,22 @@ class ItemRing extends HudWidget:
 			_interior.width = 128
 			_interior.height = 128
 		return _interior
+
+	## A round white glow, GLOW_ALPHA across the middle where the art sits, gone by the disc's edge.
+	static func _glow_texture() -> GradientTexture2D:
+		if _glow == null:
+			var gradient := Gradient.new()
+			gradient.offsets = PackedFloat32Array([0.0, 0.65, 1.0])
+			gradient.colors = PackedColorArray([Color(1.0, 1.0, 1.0, GLOW_ALPHA), Color(1.0, 1.0, 1.0, GLOW_ALPHA * 0.8),
+				Color(1.0, 1.0, 1.0, 0.0)])
+			_glow = GradientTexture2D.new()
+			_glow.gradient = gradient
+			_glow.fill = GradientTexture2D.FILL_RADIAL
+			_glow.fill_from = Vector2(0.5, 0.5)
+			_glow.fill_to = Vector2(0.5, 0.0)
+			_glow.width = 128
+			_glow.height = 128
+		return _glow
 
 	func _ring_scale() -> float:
 		if _showing:
@@ -542,6 +566,8 @@ class ItemRing extends HudWidget:
 		var outer := outer_radius()
 		draw_circle(center + Vector2(0.0, outer * 0.06), outer + 1.5, Color(0.0, 0.0, 0.0, 0.3), true, -1.0, true)
 		draw_colored_polygon(_disc, Color.WHITE, _disc_uv, _interior_texture())
+		var inner := inner_radius()
+		draw_texture_rect(_glow_texture(), Rect2(center - Vector2.ONE * inner, Vector2.ONE * inner * 2.0), false)
 		draw_polygon(_gloss, _gloss_colors)
 
 	func _rim_color() -> Color:

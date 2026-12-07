@@ -156,6 +156,7 @@ func _run() -> void:
 	await _check_results_record_once(viewport, ui)
 	_check_item_use_settles_reel(ui)
 	await _check_results_text_floors(viewport, ui)
+	await _check_item_slot(viewport, ui)
 	await _check_retro_skin(viewport, ui)
 	viewport.queue_free()
 	await process_frame
@@ -528,6 +529,52 @@ func _check_results_text(ui: CanvasLayer, floor_pixels: int, caption: String, na
 	_check(small.is_empty(), "%s letter everything at %d px or more: %s" % [name, floor_pixels, ", ".join(small)])
 	_check(captions == 1, "%s caption the header \"%s\" at 20 px" % [name, caption])
 	_check(faint.is_empty(), "%s show --:--.--- at 70%% or more, not %s" % [name, ", ".join(faint)])
+
+
+## The held item slot measures 104 px with a 7 px stroke in solo at 1280×720 and 72 px or
+## more in split screen. Its disc shades from #3a3f48 to #0d0f14, the art spans three
+## quarters of it, and a white glow at α .35 behind the art sets the icons' dark outline
+## ink off the disc at 3:1 or more.
+func _check_item_slot(viewport: SubViewport, ui: CanvasLayer) -> void:
+	viewport.size = SIZES[0]
+	ui.show_race(1)
+	await process_frame
+	var ring: RaceHud.ItemRing = ui._hud[0].item
+	_check(is_equal_approx(ring.size.x, 104.0) and is_equal_approx(ring.ring_width(), 7.0),
+		"the solo item ring measures 104 px with a 7 px stroke, not %d px with %d px" % [ring.size.x, ring.ring_width()])
+	var art := ring.icon_side() * RaceHud.ItemRing.ICON_ART_FILL / (ring.inner_radius() * 2.0)
+	_check(absf(art - 0.75) < 0.01, "item art spans 75%% of the disc, not %d%%" % roundi(art * 100.0))
+	ui.show_race(2)
+	await process_frame
+	for player in 2:
+		var view_ring: RaceHud.ItemRing = ui._hud[player].item
+		_check(view_ring.size.x >= 72.0, "player %d's split-screen item ring measures 72 px or more" % [player + 1])
+	var disc := RaceHud.ItemRing._interior_texture()
+	_check(_same_rgb(disc.gradient.sample(0.0), Color("#3a3f48"))
+		and _same_rgb(disc.gradient.sample(1.0), Color("#0d0f14")), "the item disc shades from #3a3f48 to #0d0f14")
+	var glow := RaceHud.ItemRing._glow_texture().gradient.sample(0.0)
+	_check(_same_rgb(glow, Color.WHITE) and absf(glow.a - 0.35) < 0.01, "a white glow at α .35 sits behind the item art")
+	# The disc under the middle of the art, where its gradient runs from fill_from to fill_to.
+	var middle := Vector2(0.5, 0.5).distance_to(disc.fill_from) / disc.fill_to.distance_to(disc.fill_from)
+	var lit := Color(disc.gradient.sample(middle), 1.0).blend(glow)
+	var contrast := _contrast(lit, RaceHud.OUTLINE)
+	_check(contrast >= 3.0, "item outline ink stands off the disc at 3:1 or more, not %.1f:1" % contrast)
+
+
+func _same_rgb(a: Color, b: Color) -> bool:
+	return a.to_html(false) == b.to_html(false)
+
+
+## The WCAG contrast ratio between two opaque colours.
+func _contrast(a: Color, b: Color) -> float:
+	var first := _luminance(a)
+	var second := _luminance(b)
+	return (maxf(first, second) + 0.05) / (minf(first, second) + 0.05)
+
+
+func _luminance(color: Color) -> float:
+	var linear := color.srgb_to_linear()
+	return 0.2126 * linear.r + 0.7152 * linear.g + 0.0722 * linear.b
 
 
 func _key_press(viewport: SubViewport, key: Key) -> void:
