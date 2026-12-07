@@ -116,6 +116,9 @@ var _race_players := 0
 var _previous_focus: Control
 var _banners: Array[Control] = []
 var _hud: Array[Dictionary] = []
+## True while a dialog over the race hides its HUD, and the fade that hides or shows it again.
+var _hud_covered := false
+var _hud_cover_tween: Tween
 var _track := 0
 var _players := 1
 var _selected_drivers := PackedInt32Array([DriverRoster.BUILTIN_COUNT, DriverRoster.BUILTIN_COUNT + 1])
@@ -776,6 +779,7 @@ func _resize() -> void:
 		_layout_race(safe)
 	_layout_fps_counter(safe)
 	_layout_menu_kit(safe)
+	_cover_race_hud(_page == "race" and is_instance_valid(_overlay))
 	if _page == "menu" and _portrait_menu != portrait and not is_instance_valid(_overlay):
 		var focused := get_viewport().gui_get_focus_owner()
 		_render_menu(str(focused.name) if focused else "")
@@ -987,6 +991,8 @@ func _clear(page: String) -> void:
 	_banners.clear()
 	_race_anchors.clear()
 	_hud.clear()
+	_hud_covered = false
+	_hud_cover_tween = null
 	_minimaps.clear()
 	_page = page
 	_race_players = 0
@@ -1933,6 +1939,44 @@ func _anchor_race(node: Control, player: int, anchor: Vector2, fill_view := fals
 		"node": node, "player": player, "anchor": anchor,
 		"position": node.position, "fill_view": fill_view,
 	})
+	if _hud_covered:
+		# Built while a dialog is open, such as a spectator bar during an online race.
+		for item in _race_hud_items(node):
+			item.self_modulate.a = 0.0
+
+
+## While a dialog is open over the race, the race HUD fades out with the dialog's shade, so no
+## corner widget shows under the guide bar, and it fades back in as the dialog closes. The cover
+## rides on self_modulate, apart from the reveal, fade and finish tweens that drive modulate.
+## The views' screen effects and the split divider stay, under the dialog's scrim.
+func _cover_race_hud(covered: bool) -> void:
+	if covered == _hud_covered:
+		return
+	_hud_covered = covered
+	if _hud_cover_tween:
+		_hud_cover_tween.kill()
+	_hud_cover_tween = null
+	var items: Array[CanvasItem] = []
+	for entry in _race_anchors:
+		if is_instance_valid(entry.node):
+			items.append_array(_race_hud_items(entry.node))
+	if items.is_empty():
+		return
+	_hud_cover_tween = _content.create_tween().set_parallel().set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	for item in items:
+		_hud_cover_tween.tween_property(item, "self_modulate:a", 0.0 if covered else 1.0,
+			DIALOG_FADE_IN if covered else DIALOG_FADE_OUT)
+
+
+## A laid-out race node and everything drawn under it, or nothing for a view's screen effects.
+func _race_hud_items(node: Control) -> Array[CanvasItem]:
+	var items: Array[CanvasItem] = []
+	if node is RaceEffects:
+		return items
+	items.append(node)
+	for child in node.find_children("*", "CanvasItem", true, false):
+		items.append(child as CanvasItem)
+	return items
 
 
 func _layout_race(safe: Rect2) -> void:

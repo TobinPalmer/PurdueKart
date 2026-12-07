@@ -167,10 +167,15 @@ func _run() -> void:
 		var first_view := Rect2(Vector2.ZERO, Vector2(viewport.size) / Vector2(1, players))
 		_check(sheet != null and first_view.grow(0.5).encloses(_bounds(sheet)),
 			"the %d-player pause lies outside Player 1's view" % players)
+		await create_timer(Interface.DIALOG_FADE_IN + 0.1).timeout
+		_check_hud_covered(ui, true, "the %d-player pause" % players)
 		ui._show_handling(true)
 		ui._close_handling()
 		_check(viewport.gui_get_focus_owner().name == "PauseHandling", "pause keeps focus when returning from handling")
+		_check_hud_covered(ui, true, "the %d-player pause back from Handling" % players)
 		ui.hide_pause()
+		await create_timer(Interface.DIALOG_FADE_OUT + 0.1).timeout
+		_check_hud_covered(ui, false, "the %d-player pause closes" % players)
 
 	await _check_results_bar(viewport, ui)
 	await _check_grand_prix_results_escape(viewport, ui)
@@ -988,6 +993,30 @@ func _check_overlay_clear_of_bar(ui: CanvasLayer, name: String) -> void:
 			parent = parent.get_parent_control()
 		if shown.has_area():
 			_check(shown.end.y <= bar_top + 0.5, "%s control %s sits under the guide bar" % [name, control.name])
+
+
+## While a dialog is open over the race, every view's HUD is hidden, the coins and laps and the
+## place under the guide bar among them; once the dialog closes, it all shows again. The cover
+## rides on self_modulate, so it never fights the reveal and finish fades on modulate.
+func _check_hud_covered(ui: CanvasLayer, covered: bool, name: String) -> void:
+	var wrong: Array[String] = []
+	var bar := _bounds(ui._menu_bar)
+	var under_bar := 0
+	for view in ui._hud.size():
+		var fields: Dictionary = ui._hud[view]
+		for key: String in ["item", "reserve", "strip", "place", "time", "lane_panel", "shell_alert", "minimap",
+				"banner"]:
+			var widget: Control = fields[key]
+			var alpha := widget.self_modulate.a
+			if (alpha > 0.01) if covered else (alpha < 0.99):
+				wrong.append("P%d %s at α %.2f" % [view + 1, key, alpha])
+			if covered and key in ["strip", "place"] and _bounds(widget).intersects(bar):
+				under_bar += 1
+	if covered:
+		_check(ui._menu_bar.visible and under_bar > 0, "%s shows the guide bar over the HUD it hides" % name)
+		_check(wrong.is_empty(), "the race HUD shows under %s: %s" % [name, ", ".join(wrong)])
+	else:
+		_check(wrong.is_empty(), "the race HUD stays hidden after %s: %s" % [name, ", ".join(wrong)])
 
 
 func _check(condition: bool, message: String) -> void:
