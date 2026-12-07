@@ -1,5 +1,5 @@
 extends SceneTree
-## Verifies menu focus and split HUD placement through a live viewport aspect change.
+## Verifies menu focus, the menu page flow and split HUD placement through a live viewport aspect change.
 
 const Campus := preload("res://map/campus.gd")
 const Interface := preload("res://ui/interface.gd")
@@ -10,6 +10,8 @@ const MenuKit := preload("res://ui/menu_kit.gd")
 const SIZES := [Vector2i(1280, 720), Vector2i(2560, 1080), Vector2i(1080, 2340)]
 ## Long enough for the results guide bar to fade in and start taking presses.
 const RESULTS_BAR_WAIT := 1.1
+## Long enough for a page slide and the springy tile pop-in to settle.
+const SETTLE := 0.6
 
 var _failures := 0
 
@@ -27,9 +29,7 @@ func _run() -> void:
 	var campus := Campus.new()
 	ui.set_course_previews(campus.course_previews())
 	ui.show_menu(campus.titles)
-	var course := ui._content.find_child("Course0", true, false) as Button
-	_check(course != null and course.get_theme_font("font").has_char("✓".unicode_at(0)),
-		"course selection font includes the checkmark")
+	await create_timer(SETTLE).timeout
 	for glyph in "←→◀▶":
 		_check(ui._heading_font.has_char(glyph.unicode_at(0)), "heading font includes " + glyph)
 	campus.free()
@@ -43,11 +43,34 @@ func _run() -> void:
 		await process_frame
 		_check_focus(viewport, ui._content, "menu")
 		_check_controls_fit(viewport, ui._content, "menu")
+		_check_clear_of_bar(ui, "menu")
+
+	ui._show_courses("vs")
+	await create_timer(SETTLE).timeout
+	var selected := ui._course_panel.get_node_or_null("Course%d" % ui._track) as Control
+	_check(selected != null and selected.has_node("Route") and selected.has_node("Laps") and selected.has_node("Check"),
+		"course cards show the route and lap tab, and the selected course has a check")
+	_check(viewport.gui_get_focus_owner() == selected, "course select focuses the selected course")
+	_check(ui._content.find_child("Cup0", true, false) != null and ui._content.find_child("Cup1", true, false) != null,
+		"course select offers both cups")
+	for resolution in SIZES:
+		viewport.size = resolution
+		await process_frame
+		await process_frame
+		_check_focus(viewport, ui._content, "course select")
+		_check_controls_fit(viewport, ui._content, "course select")
+		_check_clear_of_bar(ui, "course select")
+	_joypad_press(viewport, JOY_BUTTON_B)
+	await create_timer(SETTLE).timeout
+	_check(ui._menu_page == "title" and ui._menu_stack.is_empty(), "Controller Back returns from course select to the title")
 
 	var launch := viewport.gui_get_focus_owner()
 	_joypad_press(viewport, JOY_BUTTON_DPAD_UP)
 	_check(viewport.gui_get_focus_owner() != launch, "Controller D-pad moves between menu controls")
 
+	_press(ui._content.find_child("MenuOptions", true, false) as BaseButton)
+	await create_timer(SETTLE).timeout
+	_check(ui._menu_page == "options", "Options opens its own page")
 	var handling := ui._content.find_child("MenuHandling", true, false) as Button
 	handling.grab_focus()
 	handling.pressed.emit()
@@ -60,11 +83,23 @@ func _run() -> void:
 	_joypad_press(viewport, JOY_BUTTON_B)
 	_check(viewport.gui_get_focus_owner() == handling, "Controller Back restores the original menu control")
 
-	for dialog: Callable in [ui._show_graphics.bind(false), ui._show_engine_classes, ui._grand_prix_menu,
-			ui._battle_menu, ui._join_dialog, ui.show_network_status.bind("Waiting for a driver")]:
+	for dialog: Callable in [ui._show_graphics.bind(false), ui._show_controls, ui._join_dialog,
+			ui.show_network_status.bind("Waiting for a driver")]:
 		dialog.call()
 		_check_focus(viewport, ui._overlay, "secondary menu")
 		ui.hide_pause()
+	ui._show_controls()
+	_check_controls_fit(viewport, ui._overlay, "controls")
+	ui.hide_pause()
+	for page: Callable in [ui._show_engine_classes, ui._grand_prix_menu, ui._battle_menu]:
+		page.call()
+		await create_timer(SETTLE).timeout
+		var page_name: String = ui._menu_page
+		_check(ui._overlay == null and ui._page == "menu", "%s opens as a menu page" % page_name)
+		_check_focus(viewport, ui._content, page_name)
+		_check_controls_fit(viewport, ui._content, page_name)
+		_check_clear_of_bar(ui, page_name)
+	await _check_menu_flow(viewport, ui)
 
 	ui._choose_players(2)
 	ui._show_drivers(0)
@@ -118,8 +153,122 @@ func _run() -> void:
 	viewport.queue_free()
 	await process_frame
 	if _failures == 0:
-		print("Interface focus and viewport layout passed at desktop, ultrawide, and portrait sizes")
+		print("Interface focus, menu flow and viewport layout passed at desktop, ultrawide, and portrait sizes")
 	quit(int(_failures > 0))
+
+
+## Walks each event from the title page through its pages to the request that starts it.
+func _check_menu_flow(viewport: SubViewport, ui: CanvasLayer) -> void:
+	viewport.size = SIZES[0]
+	await process_frame
+	var requests := []
+	ui.start_requested.connect(func(track: int, players: int) -> void: requests.append(["race", track, players]))
+	ui.time_trial_requested.connect(func(track: int) -> void: requests.append(["trial", track]))
+	ui.championship_requested.connect(func(track: int, players: int) -> void: requests.append(["prix", track, players]))
+	ui.battle_requested.connect(func(mode: int, players: int) -> void: requests.append(["battle", mode, players]))
+	ui.host_requested.connect(func(track: int) -> void: requests.append(["host", track]))
+	ui.host_grand_prix_requested.connect(func(track: int) -> void: requests.append(["host_prix", track]))
+	ui.set_selected_track(0)
+
+	ui._menu_go("title")
+	await _walk(ui, ["Players1", "ModeVersus", "EngineCC150"])
+	_check(_racer_setup_open(ui) and ui._menu_page == "engine", "Choosing an engine class opens racer setup")
+	await _finish_racer_setup(ui)
+	_check(ui._overlay == null and ui._menu_page == "course", "Racer setup continues to course select")
+	_joypad_press(viewport, JOY_BUTTON_B)
+	await process_frame
+	_check(_racer_setup_open(ui) and ui._menu_page == "engine", "Back from course select reopens racer setup")
+	_joypad_press(viewport, JOY_BUTTON_B)
+	await process_frame
+	var focused := viewport.gui_get_focus_owner()
+	_check(ui._overlay == null and ui._menu_page == "engine" and focused != null and focused.name == "EngineCC150",
+		"Back from racer setup returns to the chosen engine class")
+	await _walk(ui, ["EngineCC150"])
+	await _finish_racer_setup(ui)
+	await _walk(ui, ["Course1"])
+	_check(not requests.is_empty() and requests.back() == ["race", 1, 1], "A course card starts a VS race on that course")
+
+	ui._menu_go("title")
+	await _walk(ui, ["Players1", "ModeGrandPrix", "EngineCC150"])
+	await _finish_racer_setup(ui)
+	var preview := ui._content.find_child("Course1", true, false) as Control
+	focused = viewport.gui_get_focus_owner()
+	_check(preview != null and preview.focus_mode == Control.FOCUS_NONE and focused != null
+		and str(focused.name).begins_with("Cup"), "Grand Prix focuses cups and previews their courses")
+	await _walk(ui, ["Cup1"])
+	_check(not requests.is_empty() and requests.back() == ["prix", 5, 1], "A cup starts its Grand Prix on its first course")
+
+	ui._menu_go("title")
+	await _walk(ui, ["Players2"])
+	_check(ui._content.find_child("ModeTrial", true, false) == null, "Split screen leaves out Time Trial")
+	await _walk(ui, ["ModeVersus", "EngineCC150"])
+	await _finish_racer_setup(ui)
+	await _walk(ui, ["Course6"])
+	_check(not requests.is_empty() and requests.back() == ["race", 6, 2], "Split screen races start for two players")
+
+	ui._menu_go("title")
+	await _walk(ui, ["Players1", "ModeTrial", "EngineCC150"])
+	await _finish_racer_setup(ui)
+	await _walk(ui, ["Course7"])
+	_check(not requests.is_empty() and requests.back() == ["trial", 7], "Time Trial starts on the chosen course")
+
+	ui._menu_go("title")
+	await _walk(ui, ["Players1", "BattleModes", "BattleMode2"])
+	_check(_racer_setup_open(ui), "Choosing a battle mode opens racer setup")
+	await _finish_racer_setup(ui)
+	_check(not requests.is_empty() and requests.back() == ["battle", 2, 1], "Racer setup starts the chosen battle mode")
+
+	ui._menu_go("title")
+	await _walk(ui, ["Players0", "HostRace", "EngineCC150"])
+	await _finish_racer_setup(ui)
+	await _walk(ui, ["Course5"])
+	_check(not requests.is_empty() and requests.back() == ["host", 5], "Host Race hosts the chosen course")
+
+	ui._menu_go("title")
+	await _walk(ui, ["Players0", "HostGrandPrix", "EngineCC150"])
+	await _finish_racer_setup(ui)
+	await _walk(ui, ["Cup0"])
+	_check(not requests.is_empty() and requests.back() == ["host_prix", 0], "Host Grand Prix hosts the chosen cup")
+
+	ui._menu_go("title")
+	await _walk(ui, ["Players0", "JoinLan"])
+	_check(_racer_setup_open(ui), "Join asks for a racer first")
+	await _finish_racer_setup(ui)
+	_check(ui._overlay != null and viewport.gui_get_focus_owner() is LineEdit, "Join then asks for the host address")
+	_joypad_press(viewport, JOY_BUTTON_B)
+	focused = viewport.gui_get_focus_owner()
+	_check(ui._overlay == null and ui._menu_page == "lan" and focused != null and focused.name == "JoinLan",
+		"Back from the address returns to the LAN page")
+	ui._menu_go("title")
+	await create_timer(SETTLE).timeout
+
+
+## Presses each named tile on the current page in turn.
+func _walk(ui: CanvasLayer, names: Array) -> void:
+	for target: String in names:
+		var control := ui._content.find_child(target, true, false) as BaseButton
+		_check(control != null and not control.disabled, "menu page %s offers %s" % [ui._menu_page, target])
+		if control:
+			_press(control)
+		await process_frame
+
+
+func _finish_racer_setup(ui: CanvasLayer) -> void:
+	if _racer_setup_open(ui):
+		_press(ui._overlay.find_child("RacerSetupDone", true, false) as BaseButton)
+	await process_frame
+
+
+func _racer_setup_open(ui: CanvasLayer) -> bool:
+	return is_instance_valid(ui._overlay) and ui._overlay.has_node("RacerSelect")
+
+
+func _press(control: BaseButton) -> void:
+	if control == null:
+		_check(false, "missing control to press")
+		return
+	control.grab_focus()
+	control.pressed.emit()
 
 
 func _check_retro_skin(viewport: SubViewport, ui: CanvasLayer) -> void:
@@ -137,6 +286,8 @@ func _check_retro_skin(viewport: SubViewport, ui: CanvasLayer) -> void:
 	_check_focus(viewport, ui._overlay, "retro graphics")
 	_check_controls_fit(viewport, ui._overlay, "retro graphics")
 	ui.hide_pause()
+	_check(not ui._menu_tiles.is_empty() and ui._menu_tiles.all(func(tile: Control) -> bool: return tile.retro),
+		"Retro Arcade reskins the menu tiles")
 	ui._choose_players(2)
 	ui._show_drivers(0)
 	await process_frame
@@ -236,6 +387,15 @@ func _check_controls_fit(viewport: SubViewport, surface: Control, name: String) 
 	for control: Control in surface.find_children("*", "Control", true, false):
 		if control.is_visible_in_tree() and control.focus_mode != Control.FOCUS_NONE:
 			_check(bounds.encloses(_bounds(control)), "Interactive control %s lies outside the %s screen" % [control.name, name])
+
+
+## Menu controls stay above the guide bar so it never covers them.
+func _check_clear_of_bar(ui: CanvasLayer, name: String) -> void:
+	_check(ui._menu_bar.visible, "%s shows the guide bar" % name)
+	var bar_top := _bounds(ui._menu_bar).position.y
+	for control: Control in ui._content.find_children("*", "Control", true, false):
+		if control.is_visible_in_tree() and control.focus_mode != Control.FOCUS_NONE:
+			_check(_bounds(control).end.y <= bar_top + 0.5, "%s control %s sits under the guide bar" % [name, control.name])
 
 
 func _check(condition: bool, message: String) -> void:

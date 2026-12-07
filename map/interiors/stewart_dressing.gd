@@ -1,8 +1,10 @@
 extends "res://map/interiors/interior_props.gd"
 ## Race-day dressing for the Stewart Center foyer. A gold terrazzo border runs
 ## along both lane edges, with brass stanchions and velvet ropes behind it and
-## spectators packed behind them. Every prop is batched by the shared interior
-## helper and clears the lane quads of the course being built.
+## spectators packed behind them. Set pieces fill the plaza inside the hairpin,
+## the reading-room aisles, the gallery plinths and the foyer corners. Every
+## prop is batched by the shared interior helper and clears the lane quads of
+## the course being built.
 
 const AREA := Rect2(11.75, 149.0, 63.5, 54.1)
 const FLOOR := 0.09
@@ -18,12 +20,40 @@ const ROPES := ["#8e2433", "#7a1f2c"]
 const BORDER := Vector2(0.12, 0.86)
 const BORDER_LINE := Vector2(0.86, 0.94)
 const BORDER_COLOR := "#cdb68a"
+# Set pieces keep this far beyond the lane edge: behind the back crowd row.
+const BACK := 3.45
+# Centre of the hairpin, and the plaza sculpture inside it.
+const HUB := Vector2(40.5, 179.0)
+const PLAZA := Vector2(40.5, 172.0)
+# The sculpture's polar axis tilt from vertical: West Lafayette, 40.4 degrees N.
+const POLE_TILT := 0.866
+const STONE := "#e3dccb"
+const SHOW_GOLD := "#d8b45a"
+const GALLERY := ["#b08e59", "#8b5043", "#5f6b70"]
+# Reading-room aisle display cases: x, z and the side they face, -1 west.
+const AISLE_CASES := [
+	Vector3(33.4, 184.0, -1.0), Vector3(33.4, 190.5, -1.0), Vector3(33.4, 197.0, -1.0),
+	Vector3(46.6, 184.0, 1.0), Vector3(46.6, 190.5, 1.0), Vector3(46.6, 197.0, 1.0),
+]
+const AISLE_TREES := [Vector2(33.3, 187.25), Vector2(33.3, 193.75), Vector2(46.7, 187.25), Vector2(46.7, 193.75)]
+
+## Set pieces that did not fit the course being built.
+var missed := PackedStringArray()
 
 
 func build(campus: Node) -> void:
 	if not _begin(campus, AREA, FLOOR, 2):
 		return
 	_fixtures()
+	# Set pieces claim their ground first, whole or not at all.
+	_plaza()
+	_aisles()
+	_gallery_pieces()
+	_lounge()
+	_showcase()
+	_coffee_corner()
+	_info_corner()
+	_trophy_corner()
 	for index in _chains.size():
 		for side: float in [1.0, -1.0]:
 			inlay_lane_band(_chains[index], side, BORDER.x, BORDER.y, Color(BORDER_COLOR), 0.5, BAND_LIFT)
@@ -55,6 +85,336 @@ func _fixtures() -> void:
 		block(Rect2(x - 0.4, 148.5, 0.8, 0.6))
 	for x: float in [25.0, 56.0]:
 		block(Rect2(x - 7.4, 202.0, 14.8, 2.5))
+
+
+## Claims a circle behind the crowd for a named set piece, or notes the miss.
+func _site(p: Vector2, radius: float, title: String) -> bool:
+	if take(p, radius, BACK):
+		return true
+	missed.append(title)
+	return false
+
+
+func _site_rect(frame: Transform3D, size: Vector2, title: String) -> bool:
+	if take_rect(frame, size, BACK):
+		return true
+	missed.append(title)
+	return false
+
+
+## Claims every circle, x and z with a radius, of a set piece, or none.
+func _site_group(circles: Array, title: String) -> bool:
+	for circle: Vector3 in circles:
+		if not fits(Vector2(circle.x, circle.y), circle.z, BACK):
+			census.skipped += 1
+			missed.append(title)
+			return false
+	for circle: Vector3 in circles:
+		claim(Vector2(circle.x, circle.y), circle.z)
+	return true
+
+
+# --- Plaza -------------------------------------------------------------------
+
+## The plaza inside the hairpin: a terrazzo compass medallion under an original
+## armillary sculpture, ringed by benches, café tables, trees and posters.
+func _plaza() -> void:
+	if not _site(PLAZA, 2.25, "plaza sculpture"):
+		return
+	_medallion(PLAZA)
+	_armillary(spot(PLAZA, 0.5))
+	var previous := Vector3.ZERO
+	for n in 7:
+		var angle := TAU * n / 6.0 + PI / 6.0
+		var post := spot(PLAZA + Vector2.from_angle(angle) * 2.0, 0.0)
+		var top := post.origin + Vector3.UP * 0.93
+		if n < 6:
+			stanchion(post)
+		if n > 0:
+			rope(previous, top, Color(ROPES[0]))
+		previous = top
+	var random := rng(40)
+	for side: float in [-1.0, 1.0]:
+		var bench_at := Vector2(HUB.x + side * 4.5, 177.6)
+		if _site(bench_at, 1.0, "plaza bench"):
+			bench(spot(bench_at, aim(bench_at, PLAZA)), random, 2)
+		var cafe_at := Vector2(HUB.x + side * 7.7, 174.2)
+		if _site(cafe_at, 1.25, "plaza cafe table"):
+			cafe_set(spot(cafe_at, random.randf() * TAU), random, random.randi_range(1, 2))
+		var tree_at := Vector2(HUB.x + side * 5.0, 170.6)
+		if _site(tree_at, 0.5, "plaza tree"):
+			potted_tree(spot(tree_at, random.randf() * TAU), random, 2.9)
+		var poster_at := Vector2(HUB.x + side * 6.8, 172.2)
+		if _site(poster_at, 0.7, "plaza poster"):
+			poster_stand(spot(poster_at, aim(HUB, poster_at)), random, Vector2(1.2, 1.6))
+		var rollup_at := Vector2(HUB.x + side * 3.42, 169.6)
+		if _site(rollup_at, 0.45, "plaza rollup"):
+			var gold := side < 0.0
+			rollup(spot(rollup_at, aim(HUB, rollup_at)), random, Color(GOLD) if gold else Color(INK),
+				Color(INK) if gold else Color(GOLD))
+
+
+## A terrazzo compass medallion: cream field, ink and gold rings, a brass rim
+## and an eight-point star in two-tone halves.
+func _medallion(centre: Vector2) -> void:
+	inlay_ring(centre, 0.0, 2.75, Color("#e6dcc6"), 0.5, BAND_LIFT, 40)
+	inlay_ring(centre, 2.75, 2.9, Color("#3d342c"), 0.5, BAND_LIFT, 40)
+	inlay_ring(centre, 2.9, 3.55, Color(BORDER_COLOR), 0.5, BAND_LIFT, 40)
+	inlay_ring(centre, 3.55, 3.7, Color(BRASS), 1.0, LINE_LIFT, 40)
+	for n in 8:
+		var angle := TAU * n / 8.0
+		var tip := centre + Vector2.from_angle(angle) * (2.6 if n % 2 == 0 else 1.7)
+		var left := centre + Vector2.from_angle(angle - PI / 8.0) * 0.55
+		var right := centre + Vector2.from_angle(angle + PI / 8.0) * 0.55
+		var light := Color(DEEP_GOLD) if n % 2 == 0 else Color("#8a6d45")
+		inlay_tri(centre, left, tip, light, 0.5, LINE_LIFT)
+		inlay_tri(centre, tip, right, light.darkened(0.35), 0.5, LINE_LIFT)
+
+
+## An original armillary sphere on a stepped stone plinth: brass meridian,
+## horizon, equator and colure rings around a glowing gold core.
+func _armillary(frame: Transform3D) -> void:
+	_prop()
+	var stone := Color(STONE)
+	var brass := Color(BRASS)
+	part(Kind.ROD, frame, Vector3(0, 0.1, 0), Vector3(2.5, 0.2, 2.5), stone.darkened(0.12), Finish.STONE)
+	part(Kind.ROD, frame, Vector3(0, 0.31, 0), Vector3(2.0, 0.22, 2.0), stone, Finish.STONE)
+	part(Kind.ROD, frame, Vector3(0, 0.87, 0), Vector3(1.24, 0.9, 1.24), stone, Finish.STONE)
+	part(Kind.ROD, frame, Vector3(0, 1.33, 0), Vector3(1.3, 0.06, 1.3), brass, Finish.METAL)
+	part(Kind.ROD, frame, Vector3(0, 1.4, 0), Vector3(1.4, 0.08, 1.4), stone.darkened(0.05), Finish.STONE)
+	var centre := Vector3(0, 2.78, 0)
+	rod(Kind.ROD, frame, Vector3(0, 1.44, 0), centre + Vector3.DOWN * 1.1, 0.14, brass)
+	var tilt := Basis(Vector3.RIGHT, -POLE_TILT)
+	hoop(Kind.ROD, frame, centre, 1.14, 0.07, brass, Basis(Vector3.UP, PI * 0.5), 22)
+	hoop(Kind.ROD, frame, centre, 1.2, 0.06, brass, Basis(Vector3.RIGHT, PI * 0.5), 22)
+	hoop(Kind.ROD, frame, centre, 1.02, 0.05, Color(GOLD), tilt * Basis(Vector3.RIGHT, PI * 0.5), 20)
+	for turn: float in [PI * 0.25, PI * 0.75]:
+		hoop(Kind.ROD, frame, centre, 0.98, 0.04, brass, tilt * Basis(Vector3.UP, turn), 18)
+	var axis := tilt * Vector3.UP
+	rod(Kind.ROD, frame, centre - axis * 1.34, centre + axis * 1.34, 0.045, brass)
+	part(Kind.ROUND, frame, centre + axis * 1.36, Vector3.ONE * 0.1, Color(GOLD), Finish.METAL)
+	part(Kind.ROUND, frame, centre, Vector3.ONE * 0.44, Color("#f2c14e"), Finish.METAL, 0.3)
+	for n in 4:
+		var angle := TAU * (n + 0.5) / 4.0
+		var out := Vector3(cos(angle), 0.0, sin(angle))
+		rod(Kind.ROD, frame, out * 0.62 + Vector3.UP * 1.44, centre + out * 1.2, 0.05, brass)
+
+
+# --- Aisles and gallery ------------------------------------------------------
+
+## Lit display cases against the reading room, facing the lanes, with trees
+## between them.
+func _aisles() -> void:
+	var random := rng(41)
+	for n in AISLE_CASES.size():
+		var at: Vector3 = AISLE_CASES[n]
+		var frame := spot(Vector2(at.x, at.y), -at.z * PI * 0.5)
+		if _site_rect(frame, Vector2(1.34, 0.74), "aisle case"):
+			display_case(frame, random, n % 4)
+	for at: Vector2 in AISLE_TREES:
+		if _site(at, 0.45, "aisle tree"):
+			potted_tree(spot(at, random.randf() * TAU), random, 2.8)
+
+
+## Original abstract sculptures on the Ringel Gallery plinths, facing the lane.
+## They stay under a metre tall, below the chase camera passing beside them.
+func _gallery_pieces() -> void:
+	for i in 4:
+		var top := Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(68.25, 1.011, 160.65 + 9.3 * i))
+		_prop()
+		match i:
+			0:
+				# Turned cubes stacked on a slab under a gold ball.
+				part(Kind.BOX, top, Vector3(0, 0.05, 0), Vector3(0.9, 0.1, 0.6), Color(STONE).darkened(0.1), Finish.STONE)
+				var colors := [Color(GALLERY[0]), Color(GALLERY[2])]
+				var y := 0.1
+				for n in 2:
+					var size := 0.42 - n * 0.12
+					part(Kind.BOX, top, Vector3(0, y + size * 0.5, 0), Vector3.ONE * size, colors[n],
+						Finish.GLOSS if n == 1 else Finish.STONE, 0.0, Basis(Vector3.UP, 0.25 + n * 0.55))
+					y += size
+				part(Kind.ROUND, top, Vector3(0, y + 0.08, 0), Vector3.ONE * 0.16, Color(GOLD), Finish.METAL)
+			1:
+				# A twisting column of cream and gold slabs.
+				for n in 6:
+					part(Kind.BOX, top, Vector3(0, 0.075 + n * 0.15, 0), Vector3(0.56, 0.13, 0.22),
+						Color(CREAM) if n % 2 == 0 else Color(GOLD), Finish.GLOSS, 0.0, Basis(Vector3.UP, n * 0.3))
+			2:
+				# A brass ring on a post around a glazed sphere.
+				part(Kind.BOX, top, Vector3(0, 0.05, 0), Vector3(0.5, 0.1, 0.5), Color(IRON), Finish.METAL)
+				rod(Kind.ROD, top, Vector3(0, 0.1, 0), Vector3(0, 0.3, 0), 0.07, Color(IRON))
+				hoop(Kind.ROD, top, Vector3(0, 0.6, 0), 0.3, 0.07, Color(BRASS), Basis.IDENTITY, 18)
+				rod(Kind.ROD, top, Vector3(-0.3, 0.6, 0), Vector3(0.3, 0.6, 0), 0.025, Color(BRASS))
+				part(Kind.ROUND, top, Vector3(0, 0.6, 0), Vector3.ONE * 0.24, Color(GALLERY[1]), Finish.GLOSS)
+			_:
+				# A row of fins rising and falling like a wave.
+				for n in 7:
+					var tall := 0.38 + 0.45 * (0.5 + 0.5 * sin(n * 0.9))
+					part(Kind.BOX, top, Vector3(-0.54 + n * 0.18, tall * 0.5, 0), Vector3(0.07, tall, 0.7),
+						Color(GALLERY[2]) if n % 2 == 0 else Color(CREAM))
+		part(Kind.FINE_BOX, top, Vector3(0, -0.35, -1.235), Vector3(0.34, 0.14, 0.02), Color(CREAM), Finish.PAINT, 0.15)
+
+
+# --- Foyer corners -----------------------------------------------------------
+
+## A reading lounge in the far west corner: rug, sofa, armchairs, a low table,
+## a lamp and a tree.
+func _lounge() -> void:
+	if not _site_group([Vector3(15.0, 150.35, 1.15), Vector3(12.75, 152.6, 0.6), Vector3(17.25, 152.6, 0.6),
+			Vector3(15.0, 152.6, 0.7), Vector3(12.6, 150.2, 0.25), Vector3(17.2, 150.0, 0.45)], "west lounge"):
+		return
+	var random := rng(42)
+	rug(Vector2(15.0, 152.4), Vector2(5.0, 4.0), 0.0, Color("#8e2433"), Color(GOLD), Color(CREAM))
+	sofa(spot(Vector2(15.0, 150.3), PI), random, Color("#2f6f73"), 2.2, 2)
+	armchair(spot(Vector2(12.75, 152.6), -PI * 0.5), random, Color("#c28e3a"), true)
+	armchair(spot(Vector2(17.25, 152.6), PI * 0.5), random, Color("#c28e3a"))
+	coffee_table(spot(Vector2(15.0, 152.6), 0.0), random)
+	floor_lamp(spot(Vector2(12.6, 150.2), 0.0))
+	potted_tree(spot(Vector2(17.2, 150.0), 0.0), random, 2.6)
+
+
+## A roped-off show kart on a raised, lit turntable, with roll-up banners
+## behind it, facing karts on the run into the hairpin.
+func _showcase() -> void:
+	var at := Vector2(19.6, 155.5)
+	if not _site(at, 2.45, "kart showcase"):
+		return
+	_prop()
+	var random := rng(43)
+	var frame := spot(at, aim(at, Vector2(24.0, 172.0)))
+	part(Kind.ROD, frame, Vector3(0, 0.08, 0), Vector3(3.56, 0.16, 3.56), Color(INK), Finish.GLOSS)
+	part(Kind.ROD, frame, Vector3(0, 0.41, 0), Vector3(3.4, 0.5, 3.4), Color("#2c2a33"), Finish.GLOSS)
+	part(Kind.ROD, frame, Vector3(0, 0.67, 0), Vector3(3.48, 0.05, 3.48), Color(GOLD), Finish.METAL, 0.9)
+	part(Kind.ROD, frame, Vector3(0, 0.71, 0), Vector3(3.0, 0.04, 3.0), Color(STONE), Finish.STONE)
+	_show_kart(Transform3D(frame.basis * Basis(Vector3.UP, 0.6), frame * Vector3(0, 0.73, 0)))
+	var previous := Vector3.ZERO
+	for n in 9:
+		var post := spot(at + Vector2.from_angle(TAU * (n + 0.5) / 8.0) * 2.2, 0.0)
+		var top := post.origin + Vector3.UP * 0.93
+		if n < 8:
+			stanchion(post)
+		if n > 0:
+			rope(previous, top, Color(ROPES[1]))
+		previous = top
+	for x: float in [-0.48, 0.48]:
+		rollup(frame.translated_local(Vector3(x, 0, 1.95)), random, Color(INK), Color(SHOW_GOLD))
+
+
+## An original show kart in gold and black, facing -Z.
+func _show_kart(frame: Transform3D) -> void:
+	var gold := Color(SHOW_GOLD)
+	var ink := Color(INK)
+	var side_turn := Basis(Vector3.BACK, PI * 0.5)
+	part(Kind.BOX, frame, Vector3(0, 0.17, 0), Vector3(1.0, 0.07, 1.62), ink, Finish.GLOSS)
+	part(Kind.BOX, frame, Vector3(0, 0.34, 0.05), Vector3(0.78, 0.28, 1.06), gold, Finish.GLOSS)
+	part(Kind.BOX, frame, Vector3(0, 0.3, -0.72), Vector3(0.6, 0.18, 0.56), gold, Finish.GLOSS, 0.0,
+		Basis(Vector3.RIGHT, 0.2))
+	part(Kind.ROD, frame, Vector3(0, 0.4, -0.76), Vector3(0.26, 0.012, 0.26), Color(CREAM), Finish.PAINT, 0.0,
+		Basis(Vector3.RIGHT, 0.2))
+	rod(Kind.ROD, frame, Vector3(-0.52, 0.2, -1.0), Vector3(0.52, 0.2, -1.0), 0.1, ink, Finish.GLOSS)
+	for x: float in [-0.5, 0.5]:
+		part(Kind.BOX, frame, Vector3(x, 0.3, 0.06), Vector3(0.2, 0.22, 0.72), ink, Finish.GLOSS)
+		part(Kind.ROD, frame, Vector3(x * 1.21, 0.31, 0.06), Vector3(0.22, 0.012, 0.22), Color(CREAM), Finish.PAINT, 0.0,
+			side_turn)
+	part(Kind.BOX, frame, Vector3(0, 0.52, 0.2), Vector3(0.44, 0.08, 0.42), ink, Finish.FABRIC)
+	part(Kind.BOX, frame, Vector3(0, 0.74, 0.43), Vector3(0.44, 0.44, 0.08), ink, Finish.FABRIC, 0.0,
+		Basis(Vector3.RIGHT, -0.22))
+	rod(Kind.ROD, frame, Vector3(0, 0.46, -0.42), Vector3(0, 0.7, -0.18), 0.04, Color(IRON))
+	hoop(Kind.ROD, frame, Vector3(0, 0.72, -0.16), 0.15, 0.035, ink, Basis(Vector3.RIGHT, -0.5), 10)
+	part(Kind.BOX, frame, Vector3(0, 0.44, 0.74), Vector3(0.5, 0.3, 0.34), Color("#5d5f63"), Finish.METAL)
+	for x: float in [-0.14, 0.14]:
+		rod(Kind.ROD, frame, Vector3(x, 0.46, 0.86), Vector3(x * 1.3, 0.56, 1.06), 0.07, Color("#c9c4bb"))
+	part(Kind.BOX, frame, Vector3(0, 0.98, 0.9), Vector3(1.12, 0.05, 0.3), gold, Finish.GLOSS)
+	for x: float in [-0.4, 0.4]:
+		part(Kind.BOX, frame, Vector3(x, 0.76, 0.88), Vector3(0.04, 0.42, 0.08), ink, Finish.GLOSS)
+		part(Kind.BOX, frame, Vector3(x * 1.4, 0.98, 0.9), Vector3(0.03, 0.18, 0.34), ink, Finish.GLOSS)
+	for z: float in [-0.56, 0.6]:
+		var size := 0.38 if z < 0.0 else 0.44
+		var width := 0.22 if z < 0.0 else 0.3
+		for x: float in [-0.62, 0.62]:
+			part(Kind.ROD, frame, Vector3(x, size * 0.5, z), Vector3(size, width, size), ink, Finish.PAINT, 0.0, side_turn)
+			part(Kind.ROD, frame, Vector3(x, size * 0.5, z), Vector3(size * 0.45, width + 0.02, size * 0.45), Color(GOLD),
+				Finish.METAL, 0.0, side_turn)
+	part(Kind.FINE_ROUND, frame, Vector3(-0.5, 0.53, 0.1), Vector3(0.27, 0.25, 0.29), gold, Finish.GLOSS)
+	part(Kind.FINE_BOX, frame, Vector3(-0.5, 0.54, -0.04), Vector3(0.2, 0.08, 0.02), ink, Finish.GLOSS)
+
+
+## A coffee cart in the far east corner with a queue and café tables.
+func _coffee_corner() -> void:
+	var at := Vector2(70.8, 154.4)
+	var frame := spot(at, aim(at, Vector2(60.0, 160.0)))
+	if not _site_rect(frame.translated_local(Vector3(0, 0, 0.15)), Vector2(2.4, 2.0), "coffee cart"):
+		return
+	var random := rng(44)
+	coffee_cart(frame, random, Color("#2f6f73"), Color(GOLD))
+	var queued := 0
+	for n in 4:
+		var place := frame * Vector3(random.randf_range(-0.25, 0.25), 0, -1.25 - n * 0.68)
+		if not take(_plan(place), 0.28, BACK):
+			break
+		person(Transform3D(frame.basis, place), Vector3.ZERO, PI + random.randf_range(-0.4, 0.4),
+			Pose.PHONE if n == 2 else Pose.STAND, random)
+		queued += 1
+	if queued > 0:
+		_prop()
+	for table: Vector2 in [Vector2(65.2, 153.2), Vector2(73.0, 151.2)]:
+		if _site(table, 1.25, "coffee table"):
+			cafe_set(spot(table, random.randf() * TAU), random, random.randi_range(1, 3))
+
+
+## A staffed information desk by the west entrance, with a sign hung above
+## it, a kiosk and a tree.
+func _info_corner() -> void:
+	var at := Vector2(14.1, 195.0)
+	var frame := spot(at, -PI * 0.5)
+	if not _site_rect(frame.translated_local(Vector3(0, 0, 0.42)), Vector2(2.9, 1.7), "information desk"):
+		return
+	var random := rng(45)
+	info_desk(frame, random, 2.6, 2)
+	hanging_banner(at + Vector2(0.3, 0.0), -PI * 0.5, 3.8, Vector2(2.4, 0.66), Color(INK), Color(GOLD), CEILING,
+		Shape.BOARD, 2.3)
+	var kiosk_at := Vector2(13.4, 192.4)
+	if _site(kiosk_at, 0.45, "information kiosk"):
+		kiosk(spot(kiosk_at, -PI * 0.5), Color("#9fd3ff"))
+	var tree_at := Vector2(14.0, 197.6)
+	if _site(tree_at, 0.45, "information tree"):
+		potted_tree(spot(tree_at, 0.0), random, 2.7)
+
+
+## A lit trophy cabinet against the portal wall and an original gear sculpture
+## in the east entrance corner.
+func _trophy_corner() -> void:
+	var random := rng(46)
+	var cabinet := spot(Vector2(69.85, 202.8), 0.0)
+	if _site_rect(cabinet, Vector2(5.06, 0.56), "trophy cabinet"):
+		trophy_cabinet(cabinet, random, 5.0)
+	var at := Vector2(70.0, 198.6)
+	var frame := spot(at, aim(at, Vector2(58.0, 190.0)))
+	if _site_rect(frame.translated_local(Vector3(0.5, 0, 0)), Vector2(3.2, 1.0), "gear sculpture"):
+		_gears(frame)
+
+
+## Two meshing brass gears on a stone base, faces toward -Z.
+func _gears(frame: Transform3D) -> void:
+	_prop()
+	part(Kind.BOX, frame, Vector3(0.3, 0.3, 0), Vector3(1.8, 0.6, 0.8), Color(STONE), Finish.STONE)
+	part(Kind.BOX, frame, Vector3(0.3, 0.62, 0), Vector3(1.86, 0.04, 0.86), Color(BRASS), Finish.METAL)
+	_gear(frame, Vector3(0, 1.77, 0), 0.9, 12, Color(BRASS), 0.0)
+	_gear(frame, Vector3(1.26, 2.65, 0), 0.5, 8, Color(GOLD), PI / 8.0)
+	part(Kind.FINE_BOX, frame, Vector3(0.3, 0.36, -0.41), Vector3(0.5, 0.16, 0.02), Color(BRASS), Finish.METAL)
+
+
+func _gear(frame: Transform3D, centre: Vector3, radius: float, teeth: int, color: Color, phase: float) -> void:
+	hoop(Kind.ROD, frame, centre, radius, 0.18, color, Basis.IDENTITY, teeth * 2)
+	for n in teeth:
+		var turn := Basis(Vector3.BACK, phase + TAU * n / teeth)
+		part(Kind.BOX, frame, centre + turn * Vector3(0, radius + 0.12, 0), Vector3(0.2, 0.2, 0.16), color, Finish.METAL,
+			0.0, turn)
+	for n in 6:
+		var angle := phase + TAU * n / 6.0
+		rod(Kind.ROD, frame, centre, centre + Vector3(cos(angle), sin(angle), 0) * radius, 0.08, color)
+	part(Kind.ROD, frame, centre, Vector3(radius * 0.4, 0.22, radius * 0.4), color.darkened(0.2), Finish.METAL, 0.1,
+		Basis(Vector3.RIGHT, PI * 0.5))
 
 
 # --- Lane edges --------------------------------------------------------------
