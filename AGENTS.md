@@ -26,7 +26,7 @@ When choosing unassigned work, look for reproducible problems or missing coverag
 
 Use Astra as the lead orchestrator when available. Astra owns the plan, decisions that affect multiple systems, integration, and final verification. For focused changes, Astra can work directly. Delegate when a task has a clear scope and independent work can proceed usefully in parallel.
 
-- **Sol** handles substantial implementation, debugging, and testing. For example, assign Sol a kart handling fix with its regression check or a LAN state change across `net/session.gd` and `main.gd`.
+- **Gemini agents** handle substantial implementation, debugging, and testing. Spawn them through the Gemini-hosted harness on the same model and effort as the current orchestrator. If that model is unknown or unavailable, use Claude Opus 5.5 at max effort hosted on Gemini. For example, assign a Gemini agent a kart handling fix with its regression check or a LAN state change across `net/session.gd` and `main.gd`.
 - **Luna** handles bounded investigation and mechanical work. For example, ask Luna to trace how a route is loaded, locate relevant smoke tests, or summarize a failing test log with file references.
 - **Astra** gives each delegate an expected result, context, and verification criteria. Assign distinct file ownership for edits in a shared checkout. Astra reviews the findings and diffs, resolves dependencies, runs the relevant integration checks, and commits and pushes each completed change.
 
