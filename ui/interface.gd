@@ -1480,30 +1480,25 @@ func _build_menu_battles() -> Control:
 	return _content.find_child("BattleMode%d" % _menu_battle_mode, false, false) as Control
 
 
-## Course select: a row of cups over a glass panel holding the focused cup's course cards.
-## The panel fits the fullest cup's cards with COURSE_PANEL_PAD around them, so it never
-## shows a half-empty sheet beside a short row.
+## Course select: a row of cups over a glass panel holding the focused cup's course cards. The
+## panel fits the shown cup's cards with COURSE_PANEL_PAD around them, centred under the cups, so a
+## short cup never leaves empty glass beside its cards. The cups stay put, placed for the tallest
+## panel.
 func _build_menu_courses() -> Control:
 	var frame := _menu_frame()
 	var cups: Array[int] = []
-	var most := 1
-	var widest := 1
+	var tallest := 0.0
 	for cup in CUP_NAMES.size():
-		var courses := _cup_courses(cup)
-		if not courses.is_empty():
+		if not _cup_courses(cup).is_empty():
 			cups.append(cup)
-			most = maxi(most, ceili(courses.size() / float(_course_columns())))
-			widest = maxi(widest, mini(_course_columns(), courses.size()))
+			tallest = maxf(tallest, _course_panel_size(cup).y)
 	if cups.is_empty():
 		return null
 	if not cups.has(_menu_cup):
 		_menu_cup = cups[0]
 	var cup_size := Vector2.ONE * (150.0 if _portrait_menu else 170.0)
 	var cup_gap := 40.0 if _portrait_menu else 48.0
-	var card := _course_card_size()
-	var panel_size := Vector2(widest * card.x + (widest - 1) * COURSE_GAP + COURSE_PANEL_PAD.x * 2.0,
-		most * card.y + (most - 1) * COURSE_GAP + COURSE_PANEL_PAD.y * 2.0)
-	var top := maxf(24.0, (frame.y - MenuKit.BAR_HEIGHT - cup_size.y - 32.0 - panel_size.y) * 0.5)
+	var top := maxf(24.0, (frame.y - MenuKit.BAR_HEIGHT - cup_size.y - 32.0 - tallest) * 0.5)
 	var row_width := cups.size() * cup_size.x + (cups.size() - 1) * cup_gap
 	var cup_row := []
 	_cup_tiles.resize(CUP_NAMES.size())
@@ -1520,8 +1515,7 @@ func _build_menu_courses() -> Control:
 	_course_panel = Panel.new()
 	_course_panel.name = "CoursePanel"
 	_course_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_course_panel.position = Vector2((frame.x - panel_size.x) * 0.5, top + cup_size.y + 32.0)
-	_course_panel.size = panel_size
+	_course_panel.position.y = top + cup_size.y + 32.0
 	_install_style(_course_panel, "panel", MenuKit.Styles.glass())
 	_content.add_child(_course_panel)
 	_show_cup(_menu_cup, false)
@@ -1559,6 +1553,17 @@ func _course_card_size() -> Vector2:
 	return Vector2(264, 224) if _portrait_menu else Vector2(330, 270)
 
 
+## The course panel for one cup: its cards in rows of _course_columns(), COURSE_GAP apart, with
+## COURSE_PANEL_PAD of glass around them.
+func _course_panel_size(cup: int) -> Vector2:
+	var count := maxi(1, _cup_courses(cup).size())
+	var columns := mini(_course_columns(), count)
+	var rows := ceili(count / float(_course_columns()))
+	var card := _course_card_size()
+	return Vector2(columns * card.x + (columns - 1) * COURSE_GAP, rows * card.y + (rows - 1) * COURSE_GAP) \
+		+ COURSE_PANEL_PAD * 2.0
+
+
 ## Fills the course panel with one cup's courses and names the cup in the guide bar. In a Grand
 ## Prix the cards only preview the cup; the cup itself starts the series.
 func _show_cup(cup: int, animate := true) -> void:
@@ -1576,6 +1581,8 @@ func _show_cup(cup: int, animate := true) -> void:
 			other.marked = other.name == "Cup%d" % cup
 			other.queue_redraw()
 	_sync_menu_bar()
+	_course_panel.size = _course_panel_size(cup)
+	_course_panel.position.x = (_menu_frame().x - _course_panel.size.x) * 0.5
 	var courses := _cup_courses(cup)
 	var columns := _course_columns()
 	var card := _course_card_size()
@@ -1618,7 +1625,8 @@ func _show_cup(cup: int, animate := true) -> void:
 		MenuKit.Motion.pop_in(cards)
 
 
-## Puts the route drawing, the lap tab and, for the current course, a check on a course card.
+## Puts the route drawing and, for the current course, a check on a course card. Like MK8D's, the
+## card shows no lap count.
 func _dress_course_card(card: MenuKit.Tile, course: int) -> void:
 	var art := card.art_rect()
 	var route := CircuitArtwork.new()
@@ -1631,18 +1639,9 @@ func _dress_course_card(card: MenuKit.Tile, course: int) -> void:
 	if course < _routes.size():
 		route.route = _routes[course]
 	card.add_child(route)
-	var laps := MenuKit.Badge.new()
-	laps.name = "Laps"
-	laps.kind = MenuKit.Badge.Kind.TAB
-	laps.caption = "%d Laps" % Kart.RACE_LAPS
-	laps.retro = _retro
-	laps.position = Vector2(art.position.x, art.end.y - 30.0)
-	laps.size = Vector2(104, 28)
-	card.add_child(laps)
 	if course == _track and not _is_prix():
 		var check := MenuKit.Badge.new()
 		check.name = "Check"
-		check.kind = MenuKit.Badge.Kind.CHECK
 		check.retro = _retro
 		check.position = Vector2(art.end.x - 36.0, art.position.y + 6.0)
 		check.size = Vector2(30, 30)

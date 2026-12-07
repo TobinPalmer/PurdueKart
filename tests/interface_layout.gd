@@ -54,8 +54,12 @@ func _run() -> void:
 	ui._show_courses("vs")
 	await create_timer(SETTLE).timeout
 	var selected := ui._course_panel.get_node_or_null("Course%d" % ui._track) as Control
-	_check(selected != null and selected.has_node("Route") and selected.has_node("Laps") and selected.has_node("Check"),
-		"course cards show the route and lap tab, and the selected course has a check")
+	_check(selected != null and selected.has_node("Route") and selected.has_node("Check"),
+		"course cards show the route, and the selected course has a check")
+	for card: Node in ui._course_panel.get_children():
+		var extras: Array = card.get_children().filter(func(child: Node) -> bool:
+			return not ["Route", "Check"].has(str(child.name)))
+		_check(extras.is_empty(), "course card %s carries only its route and check: no lap tab, as in MK8D" % card.name)
 	_check(viewport.gui_get_focus_owner() == selected, "course select focuses the selected course")
 	_check(ui._content.find_child("Cup0", true, false) != null and ui._content.find_child("Cup1", true, false) != null,
 		"course select offers both cups")
@@ -343,25 +347,48 @@ func _check_menu_flow(viewport: SubViewport, ui: CanvasLayer) -> void:
 	await create_timer(SETTLE).timeout
 
 
-## The course panel fits the fullest cup's cards: the glass beside its row is 32 px or less,
-## and every cup's cards lie inside the panel.
+## The course panel hugs the shown cup's cards, as MK8D's does: every cup's cards lie inside it
+## with COURSE_PANEL_PAD of glass or less round them, the same on the left and right, and the
+## panel stays centred on the screen under cups that do not move.
 func _check_course_panel(ui: CanvasLayer) -> void:
 	var panel: Control = ui._course_panel
 	var shown: int = ui._shown_cup
-	var tightest := INF
+	var middle: float = ui._menu_frame().x * 0.5
+	var pad := Interface.COURSE_PANEL_PAD
+	var cup_spots: Array[Vector2] = []
+	for tile: Control in ui._cup_tiles:
+		cup_spots.append(tile.position if tile else Vector2.ZERO)
+	var checked := 0
 	for cup in Interface.CUP_NAMES.size():
 		ui._show_cup(cup, false)
-		var left := INF
-		var right := -INF
+		var cards := Rect2()
+		var count := 0
 		for card: Control in panel.get_children():
 			if str(card.name).begins_with("Course"):
-				left = minf(left, card.position.x)
-				right = maxf(right, card.get_rect().end.x)
-		if left == INF:
+				cards = card.get_rect() if count == 0 else cards.merge(card.get_rect())
+				count += 1
+		if count == 0:
 			continue
-		_check(left >= 0.0 and right <= panel.size.x, "cup %d's course cards lie inside the course panel" % cup)
-		tightest = minf(tightest, minf(left, panel.size.x - right))
-	_check(tightest <= 32.0 + 0.5, "the course panel leaves 32 px or less beside the fullest cup's cards, not %.0f" % tightest)
+		checked += 1
+		var left := cards.position.x
+		var right := panel.size.x - cards.end.x
+		var above := cards.position.y
+		var below := panel.size.y - cards.end.y
+		_check(minf(minf(left, right), minf(above, below)) >= -0.5,
+			"cup %d's course cards lie inside the course panel" % cup)
+		_check(maxf(left, right) <= pad.x + 0.5 and absf(left - right) <= 0.5,
+			"the course panel hugs cup %d's %d cards with %.0f px of glass or less each side, not %.0f and %.0f"
+			% [cup, count, pad.x, left, right])
+		_check(maxf(above, below) <= pad.y + 0.5,
+			"the course panel leaves %.0f px or less above and below cup %d's cards, not %.0f and %.0f"
+			% [pad.y, cup, above, below])
+		_check(absf(panel.position.x + panel.size.x * 0.5 - middle) <= 0.5,
+			"the course panel for cup %d is centred on the screen" % cup)
+		for other in cup_spots.size():
+			var tile: Control = ui._cup_tiles[other]
+			_check(tile == null or tile.position.is_equal_approx(cup_spots[other]),
+				"cup %d's tile stays put while cup %d shows" % [other, cup])
+	_check(checked == Interface.CUP_NAMES.size(), "every cup shows course cards in the course panel")
 	# Showing another cup frees the focused card, so focus the shown cup's course again.
 	ui._show_cup(shown, false)
 	var target: Control = ui._course_target()

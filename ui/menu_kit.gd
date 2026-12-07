@@ -37,6 +37,14 @@ const PRESS_SCALE := 0.95
 const RIM := 4.0
 ## The green of every selection check.
 const CHECK := Color("#22b34a")
+## A cup emblem, as in MK8D: a silver bezel with fine engraved notches round a navy disc, which
+## carries an arc of stars, two laurel sprigs and the cup's icon.
+const CUP_SILVER := Color("#eceaf9")
+const CUP_SILVER_SHADE := Color("#b4aecb")
+const CUP_SILVER_LINE := Color("#8d8aab")
+const CUP_NAVY := Color("#45477a")
+const CUP_NAVY_EDGE := Color("#1b2c55")
+const CUP_STAR := Color("#dfdef2")
 ## The Retro Arcade check: a 2 px ink frame around a green face six cells square, with a stepped
 ## white tick on these cells, by column and row. 2 px cells make the 16 px check on rows and
 ## picks; 4 px cells make the 28 px badge on the current course's card.
@@ -482,16 +490,24 @@ class Icon:
 		outline.append(outline[0])
 		canvas.draw_polyline(outline, color, 0.1 * s, true)
 		for side: float in [-1.0, 1.0]:
-			for leaf in 4:
-				var angle := deg_to_rad(112.0 + leaf * 24.0)
-				var at := Vector2(cos(angle) * 0.52 * -side, 0.1 + sin(angle) * 0.52)
-				var along := Vector2(-sin(angle) * -side, cos(angle)).normalized()
-				var across := Vector2(-along.y, along.x)
-				canvas.draw_colored_polygon(PackedVector2Array([c + (at + along * 0.11) * s, c + (at + across * 0.045) * s,
-					c + (at - along * 0.11) * s, c + (at - across * 0.045) * s]), color)
+			sprig(canvas, c, s, side, [112.0, 136.0, 160.0, 184.0], 0.52, 0.1, Vector2(0.11, 0.045), color)
 		for x: float in [-0.24, 0.0, 0.24]:
 			var y := -0.62 if x != 0.0 else -0.68
 			canvas.draw_colored_polygon(RaceHud.Ink.star(c + Vector2(x, y) * s, 0.08 * s, 0.035 * s), color)
+
+	## A laurel sprig on one side of an emblem centred at c and s across: side is -1 for the left and
+	## 1 for the right. A diamond leaf sits at each of angles, in degrees from the right going down
+	## and round, on a circle of radius whose centre is lift below c. Each leaf reaches leaf.x along
+	## the circle and leaf.y across it, each way.
+	static func sprig(canvas: CanvasItem, c: Vector2, s: float, side: float, angles: Array, radius: float,
+			lift: float, leaf: Vector2, color: Color) -> void:
+		for degrees: float in angles:
+			var angle := deg_to_rad(degrees)
+			var at := Vector2(cos(angle) * radius * -side, lift + sin(angle) * radius)
+			var along := Vector2(-sin(angle) * -side, cos(angle)).normalized()
+			var across := Vector2(-along.y, along.x)
+			canvas.draw_colored_polygon(PackedVector2Array([c + (at + along * leaf.x) * s,
+				c + (at + across * leaf.y) * s, c + (at - along * leaf.x) * s, c + (at - across * leaf.y) * s]), color)
 
 	static func _badge_mark(canvas: CanvasItem, key: String, c: Vector2, s: float, white: Color, ink: Color) -> void:
 		match key:
@@ -662,7 +678,7 @@ class Tile extends Button:
 		else:
 			match look:
 				Look.CUP:
-					_draw_cup(box, lit, colors)
+					_draw_cup(box, lit)
 				Look.CARD:
 					_draw_card(box, lit, colors)
 				Look.ROW:
@@ -738,7 +754,10 @@ class Tile extends Button:
 		var name_box := Rect2(art.position.x, art.end.y, art.size.x, size.y - art.end.y - RIM)
 		Pen.label(self, Pen.font(800), caption, name_box, label_pixels, INK, 0.0)
 
-	func _draw_cup(box: Rect2, lit: bool, colors: Array) -> void:
+	## A cup as an MK8D emblem: a silver bezel, finely notched, round a navy disc that carries an arc
+	## of five stars over the cup's icon and a laurel sprig each side. Every cup shares the colours;
+	## the icon tells them apart.
+	func _draw_cup(box: Rect2, lit: bool) -> void:
 		var center := box.get_center()
 		var r := minf(box.size.x, box.size.y) * 0.5 - 6.0
 		draw_circle(center + Vector2(0.0, 6.0), r, SHADOW, true, -1.0, true)
@@ -750,17 +769,37 @@ class Tile extends Button:
 		if lit:
 			draw_circle(center, r + 7.0, Color(YELLOW, 0.32), true, -1.0, true)
 			draw_circle(center, r + 3.0, YELLOW, true, -1.0, true)
-		draw_circle(center, r, Color("#f4f6fc"), true, -1.0, true)
-		draw_circle(center, r - 3.0, Color("#aebad3"), true, -1.0, true)
-		draw_circle(center, r - 5.0, Color("#d9e0ee"), true, -1.0, true)
-		for dot in 20:
-			var at := center + Vector2.from_angle(dot * TAU / 20.0) * (r * 0.86)
-			draw_circle(at, maxf(1.5, r * 0.03), Color("#aebad3"), true, -1.0, true)
-		draw_circle(center, r * 0.74, Color("#f4f6fc"), true, -1.0, true)
-		draw_circle(center, r * 0.7, Color(colors[1]).darkened(0.62), true, -1.0, true)
-		draw_arc(center, r * 0.64, 0.0, TAU, 64, Color(1.0, 1.0, 1.0, 0.14), maxf(1.5, r * 0.02), true)
+		_shaded_disc(center, r, CUP_SILVER, CUP_SILVER_SHADE, true)
+		var notch := Color(CUP_SILVER_SHADE, 0.6)
+		for step in 60:
+			var way := Vector2.from_angle(step * TAU / 60.0)
+			draw_line(center + way * r * 0.83, center + way * r * 0.94, notch, maxf(1.0, r * 0.012), true)
+		draw_arc(center, r * 0.78, 0.0, TAU, 72, CUP_SILVER_LINE, maxf(1.5, r * 0.025), true)
+		_shaded_disc(center, r * 0.75, CUP_NAVY, CUP_NAVY_EDGE, false)
+		draw_arc(center, r * 0.69, 0.0, TAU, 64, Color(1.0, 1.0, 1.0, 0.1), maxf(1.5, r * 0.02), true)
+		for k in range(-2, 3):
+			var spike := r * (0.085 - absi(k) * 0.012)
+			draw_colored_polygon(RaceHud.Ink.star(center + Vector2.from_angle(-PI * 0.5 + k * 0.4) * r * 0.55, spike,
+				spike * 0.45), CUP_STAR)
+		for side: float in [-1.0, 1.0]:
+			Icon.sprig(self, center, r, side, [118.0, 136.0, 154.0, 172.0], 0.55, 0.08, Vector2(0.085, 0.034), CUP_STAR)
 		if not icon_key.is_empty():
-			Icon.draw(self, icon_key, center, r * 0.44, icon_value, YELLOW, Color(colors[1]).darkened(0.62))
+			Icon.draw(self, icon_key, center + Vector2(0.0, r * 0.05), r * 0.4, icon_value, YELLOW, CUP_NAVY)
+
+	## A disc of 48 sides, shaded from tint to shade: top to bottom when lit_from_above, otherwise from
+	## the centre out to the rim. An antialiased line smooths its edge.
+	func _shaded_disc(center: Vector2, radius: float, tint: Color, shade: Color, lit_from_above: bool) -> void:
+		var points := PackedVector2Array([center])
+		var colors := PackedColorArray([tint.lerp(shade, 0.5) if lit_from_above else tint])
+		var indices := PackedInt32Array()
+		for step in 49:
+			var way := Vector2.from_angle(step * TAU / 48.0)
+			points.append(center + way * radius)
+			colors.append(tint.lerp(shade, (way.y + 1.0) * 0.5) if lit_from_above else shade)
+			if step > 0:
+				indices.append_array(PackedInt32Array([0, step, step + 1]))
+		RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), indices, points, colors)
+		draw_polyline_colors(points.slice(1), colors.slice(1), 1.5, true)
 
 	func _draw_row(box: Rect2, lit: bool) -> void:
 		var radius := _radius()
@@ -935,11 +974,8 @@ class MenuKitColors:
 		return PALETTES.get(palette, PALETTES["blue"])
 
 
-## A small decoration drawn over a tile: the lap tab on a course card or a check mark.
+## The check drawn over the current choice's tile, such as the selected course's card.
 class Badge extends Control:
-	enum Kind { TAB, CHECK }
-	var kind := Kind.TAB
-	var caption := ""
 	var retro := false
 
 	func _init() -> void:
@@ -951,30 +987,17 @@ class Badge extends Control:
 		queue_redraw()
 
 	func _draw() -> void:
-		if kind == Kind.CHECK:
-			var center := size * 0.5
-			var r := minf(size.x, size.y) * 0.5 - 1.0
-			if retro:
-				var side := Pen.retro_check_side(4.0)
-				Pen.retro_check(self, ((size - Vector2(side, side)) * 0.5).floor(), 4.0)
-				return
-			draw_circle(center + Vector2(0.0, 2.0), r, SHADOW, true, -1.0, true)
-			draw_circle(center, r, Color.WHITE, true, -1.0, true)
-			draw_circle(center, r - 2.5, CHECK, true, -1.0, true)
-			draw_polyline(PackedVector2Array([center + Vector2(-0.45, 0.02) * r, center + Vector2(-0.12, 0.36) * r,
-				center + Vector2(0.46, -0.32) * r]), Color.WHITE, maxf(2.0, r * 0.26), true)
+		var center := size * 0.5
+		var r := minf(size.x, size.y) * 0.5 - 1.0
+		if retro:
+			var side := Pen.retro_check_side(4.0)
+			Pen.retro_check(self, ((size - Vector2(side, side)) * 0.5).floor(), 4.0)
 			return
-		var cut := size.y * 0.75
-		if retro:
-			draw_rect(Rect2(Vector2.ZERO, Vector2(size.x - cut * 0.5, size.y)), RETRO_PAPER)
-		else:
-			draw_colored_polygon(PackedVector2Array([Vector2.ZERO, Vector2(size.x - cut, 0.0), Vector2(size.x, size.y),
-				Vector2(0.0, size.y)]), Color.WHITE)
-		var box := Rect2(8.0, 1.0, size.x - cut - 6.0, size.y)
-		if retro:
-			Pen.retro_label(self, caption, box, roundi(size.y * 0.66), INK, 0.0, 0.0)
-		else:
-			Pen.label(self, Pen.font(800), caption, box, roundi(size.y * 0.66), INK, 0.0, 0.0)
+		draw_circle(center + Vector2(0.0, 2.0), r, SHADOW, true, -1.0, true)
+		draw_circle(center, r, Color.WHITE, true, -1.0, true)
+		draw_circle(center, r - 2.5, CHECK, true, -1.0, true)
+		draw_polyline(PackedVector2Array([center + Vector2(-0.45, 0.02) * r, center + Vector2(-0.12, 0.36) * r,
+			center + Vector2(0.46, -0.32) * r]), Color.WHITE, maxf(2.0, r * 0.26), true)
 
 
 ## The yellow corner brackets that glide to whichever control has focus inside a container
