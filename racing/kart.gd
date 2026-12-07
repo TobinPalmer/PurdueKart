@@ -2159,25 +2159,30 @@ func _animate_driver_arms(held: bool, steer: float, dt: float) -> void:
 		var reach := _finish_reach()
 		match _finish_act:
 			FinishAct.CHEER:
-				# Both fists pump overhead, out of step.
-				var pump := 0.32 * sin(age * TAU * 2.2)
-				wheel_pose = wheel_pose.lerp(Vector3(-1.62 + pump, -0.38, 0.0), reach)
-				pose = pose.lerp(Vector3(-1.62 - pump, 0.38, 0.0), reach)
+				# Both fists pump up and out in a V, out of step, swung wide of the helmet.
+				var pump := 0.16 * sin(age * TAU * 2.2)
+				wheel_pose = wheel_pose.lerp(Vector3(-0.84 - pump, -1.0, 0.0), reach)
+				pose = pose.lerp(Vector3(-0.84 + pump, 1.0, 0.0), reach)
 			FinishAct.SLUMP:
 				# Hands drop off the wheel into the lap.
 				wheel_pose = wheel_pose.lerp(Vector3(0.2, 0.0, 0.0), reach)
 				pose = pose.lerp(Vector3(0.42, -0.1, 0.12), reach)
 			_:
-				pose = pose.lerp(Vector3(-1.3, 0.84, 0.36 + 0.28 * sin(age * TAU * 2.6)), reach)
+				# The raised hand waves out beside the helmet rather than over it.
+				var sway := sin(age * TAU * 2.6)
+				pose = pose.lerp(Vector3(-1.0, 1.05 + 0.15 * sway, 0.15 + 0.15 * sway), reach)
 	_wheel_arm_pose = _wheel_arm_pose.lerp(wheel_pose, response)
 	_carry_arm_pose = _carry_arm_pose.lerp(pose, response)
-	# A hit throws both arms up: flailing through a tumble, held high through a spin.
+	# A hit throws both arms up and out, wide of the helmet: flailing through a tumble, held high through a spin.
+	# The higher arm of each beat also swings further out.
 	var flail := _hit_flail()
 	var tumble := _hit_launch != Vector4.ZERO
-	var wave := sin(_hit_age * TAU * (8.0 if tumble else 6.0)) * (0.45 if tumble else 0.2)
-	var raise := -1.25 if tumble else -1.5
-	_wheel_arm.basis = _wheel_arm_rest * Basis.from_euler(_wheel_arm_pose.lerp(Vector3(raise + wave, -0.4, 0.0), flail))
-	_carry_arm.basis = _carry_arm_rest * Basis.from_euler(_carry_arm_pose.lerp(Vector3(raise - wave, 0.4, 0.0), flail))
+	var beat := sin(_hit_age * TAU * (8.0 if tumble else 6.0))
+	var wave := beat * (0.2 if tumble else 0.1)
+	var out := beat * (0.15 if tumble else 0.0)
+	var raise := -0.8 if tumble else -0.9
+	_wheel_arm.basis = _wheel_arm_rest * Basis.from_euler(_wheel_arm_pose.lerp(Vector3(raise + wave, out - 1.05, 0.0), flail))
+	_carry_arm.basis = _carry_arm_rest * Basis.from_euler(_carry_arm_pose.lerp(Vector3(raise - wave, out + 1.05, 0.0), flail))
 
 
 func _build_helmet(paint: Material, accent: Material, cream: Material, visor: Material, suit: Material, lamp: Material) -> void:
