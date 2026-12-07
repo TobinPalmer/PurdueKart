@@ -113,9 +113,16 @@ const TRICK_STYLE_SCALE := 0.125
 const MOTION_PIVOT := Vector3(0.0, 0.55, 0.0)
 const MIN_DRIFT_CHARGE := 0.42
 const FULL_DRIFT_CHARGE := 0.95
-const DRIFT_TINT := Color("#ffb45f")
-const READY_DRIFT_TINT := Color("#7df3e5")
-const FULL_DRIFT_TINT := Color("#e7a8ff")
+const DRIFT_TINT := Color("#f3e9d2")
+const READY_DRIFT_TINT := Color("#3d9bff")
+const FULL_DRIFT_TINT := Color("#ff9a2e")
+## Visual-only drift entry: a short hop, a squash on touchdown, and the body yawed into the slide.
+const DRIFT_HOP_TIME := 0.16
+const DRIFT_HOP_HEIGHT := 0.27
+const DRIFT_SQUASH_TIME := 0.12
+const DRIFT_SQUASH := 0.06
+const DRIFT_VISUAL_YAW := 0.35
+const DRIFT_YAW_RATE := 14.0
 
 static var _unit_sphere: SphereMesh
 static var _star_material: ShaderMaterial
@@ -263,6 +270,12 @@ var _contact_shell := Transform3D.IDENTITY
 var _contact_yaw := 0.0
 var _contact_roll := 0.0
 var _driver_steer_roll := 0.0
+var _drift_visual := false
+var _drift_side := 0.0
+var _drift_tier := 0
+var _drift_hop := 0.0
+var _drift_squash := 0.0
+var _drift_yaw := 0.0
 var _tires: Array[Node3D] = []
 var _wheel_probe := PhysicsRayQueryParameters3D.new()
 var _steering: Array[Node3D] = []
@@ -644,6 +657,9 @@ func animate_remote(dt: float, moving := true) -> void:
 	if moving:
 		_spinout_remaining = maxf(0.0, _spinout_remaining - dt)
 	var turn := angle_difference(_visual_heading, heading) / maxf(dt * 1.8, 0.001)
+	# Guests never see the drift direction, but a slide always turns toward its side.
+	if drifting and _drift_side == 0.0 and absf(turn) > 0.05:
+		_drift_side = signf(turn)
 	_advance_contact_reaction(dt)
 	_trick_pose = maxf(0.0, _trick_pose - dt)
 	_animate(dt, clampf(turn, -1.0, 1.0), moving)
@@ -2214,6 +2230,43 @@ func _sync_bullet_visual(dt: float) -> bool:
 	return active
 
 
+# Hop into a drift, squash on touchdown, and yaw the body into the slide. Flash the
+# tyres when the charge reaches a new boost tier. Returns the visual yaw to apply.
+func _drift_turn(dt: float, grounded: bool, spinning: bool) -> Basis:
+	var active := drifting and not spinning and not finished
+	if active and not _drift_visual and grounded and not _gliding:
+		_drift_hop = DRIFT_HOP_TIME
+		_drift_squash = 0.0
+	if not active:
+		_drift_side = 0.0
+	_drift_visual = active
+	var tier := 0
+	if active and drift_charge >= FULL_DRIFT_CHARGE:
+		tier = 2
+	elif active and drift_charge >= MIN_DRIFT_CHARGE:
+		tier = 1
+	if tier > _drift_tier:
+		_skids.pulse_tier()
+	_drift_tier = tier
+	if spinning or _gliding:
+		_drift_hop = 0.0
+		_drift_squash = 0.0
+	if _drift_hop > 0.0:
+		_drift_hop = maxf(0.0, _drift_hop - dt)
+		if _drift_hop <= 0.0:
+			_drift_squash = DRIFT_SQUASH_TIME
+	else:
+		_drift_squash = maxf(0.0, _drift_squash - dt)
+	var side := _drift_sign if _drift_sign != 0.0 else _drift_side
+	if spinning:
+		_drift_yaw = 0.0
+	else:
+		_drift_yaw = lerpf(_drift_yaw, side * DRIFT_VISUAL_YAW if active else 0.0, 1.0 - exp(-dt * DRIFT_YAW_RATE))
+		if not active and absf(_drift_yaw) < 0.001:
+			_drift_yaw = 0.0
+	return Basis.IDENTITY if _drift_yaw == 0.0 else Basis(Vector3.UP, _drift_yaw)
+
+
 func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 	if _sync_bullet_visual(dt if moving else 0.0):
 		return
@@ -2238,7 +2291,8 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 		pitch = -atan2(grade.y, horizontal.length()) * forward.dot(tangent)
 		# Resolve the road gradient along both visual axles when the kart is sideways.
 		var gradient := tangent * (grade.y / maxf(horizontal.length(), 0.001)) + Vector3.UP.cross(tangent) * tan(bank)
-		road_attitude = Vector2(-atan(gradient.dot(forward)), atan(gradient.dot(Vector3.UP.cross(forward))))
+		var axles := Vector3(sin(heading + _drift_yaw), 0.0, cos(heading + _drift_yaw))
+		road_attitude = Vector2(-atan(gradient.dot(axles)), atan(gradient.dot(Vector3.UP.cross(axles))))
 	var grade_blend := 1.0 - exp(-dt * 13.0)
 	_grade_pitch = lerpf(_grade_pitch, pitch, grade_blend)
 	_axle_attitude = _axle_attitude.lerp(road_attitude, grade_blend)
@@ -2273,9 +2327,17 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 	var chassis := Transform3D(Basis.from_euler(Vector3(chassis_pitch, _contact_yaw, chassis_roll)),
 		base_origin + Vector3.UP * (curb_ripple * 0.023 - compression))
 	_shell.transform = (chassis if grounded else _contact_shell) * motion
+	# The drift yaw turns the body in place, so contact reactions keep their offsets.
+	var drift_turn := _drift_turn(dt, grounded, spinning)
+	if drift_turn != Basis.IDENTITY:
+		_shell.basis = drift_turn * _shell.basis
 	# Under load the shell moves against the axles. Airborne wheels follow the entire trick pose.
-	var axle_rest := Transform3D(Basis.from_euler(Vector3(_axle_attitude.x, 0.0, _axle_attitude.y)), Vector3.ZERO)
+	var axle_rest := Transform3D(drift_turn * Basis.from_euler(Vector3(_axle_attitude.x, 0.0, _axle_attitude.y)),
+		Vector3.ZERO)
 	_wheel_rig.transform = axle_rest if grounded and not spinning else _shell.transform
+	if _drift_squash > 0.0 and grounded and not spinning:
+		var squash := sin(PI * (1.0 - _drift_squash / DRIFT_SQUASH_TIME)) * DRIFT_SQUASH
+		_shell.transform = _shell.transform.scaled_local(Vector3(1.0 + squash * 0.5, 1.0 - squash, 1.0 + squash * 0.5))
 	var size := LIGHTNING_SCALE if lightning_time > 0.0 and not finished else 1.0
 	_lightning_scale = move_toward(_lightning_scale, size, dt * (4.2 if size < 1.0 else 1.3))
 	var visual_scale := Vector3.ONE * _lightning_scale
@@ -2299,6 +2361,12 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 			var wheel_speed := 11.0 if burnout and tire.get_parent().position.z < 0.0 else speed
 			tire.rotation.x = wrapf(tire.rotation.x + wheel_speed * dt / (TIRE_RADIUS * scale.x), -PI, PI)
 	_seat_tires(grounded, spinning)
+	# The hop lifts the seated kart; tyre marks and sparks stay on the road below it.
+	var skid_ground := _wheel_rig.global_transform
+	if _drift_hop > 0.0:
+		var lift := Vector3.UP * sin(PI * (1.0 - _drift_hop / DRIFT_HOP_TIME)) * DRIFT_HOP_HEIGHT * _lightning_scale
+		_shell.position += lift
+		_wheel_rig.position += lift
 	var boosting := moving and boost_time > 0.0
 	for i in _boost_flames.size():
 		var flame := _boost_flames[i]
@@ -2308,17 +2376,17 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 			var width := 1.08 + flicker * 0.16
 			flame.scale = Vector3(width, width, 1.16 + flicker * 0.26)
 	var spark_tint := DRIFT_TINT
-	if drift_charge >= FULL_DRIFT_CHARGE:
+	if _drift_tier == 2:
 		spark_tint = FULL_DRIFT_TINT
-	elif drift_charge >= MIN_DRIFT_CHARGE:
+	elif _drift_tier == 1:
 		spark_tint = READY_DRIFT_TINT
 	var effects := Vector3(shoulder_side * _shoulder_load, wall_impact, _landing_load if landed else 0.0)
 	if effects.y > 0.0 and is_zero_approx(effects.x):
 		effects.x = -signf(_contact_hit.x) * 0.05
 	if moving and grounded and wall_impact == 0.0 and _shoulder_load > 0.2 and age < 0.085:
 		effects.y = absf(_contact_hit.x) * _contact_hit.z
-	_skids.drive(dt, _wheel_rig.global_transform, moving and grounded and drifting and absf(speed) > 6.0,
-		drift_charge, spark_tint, effects if moving and grounded else Vector3.ZERO, burnout, boosting)
+	_skids.drive(dt, skid_ground, moving and grounded and drifting and absf(speed) > 6.0 and _drift_hop <= 0.0,
+		_drift_tier, spark_tint, effects if moving and grounded else Vector3.ZERO, burnout, boosting)
 
 
 # The visual tires need a contact at each axle end. A smoothed chassis grade
