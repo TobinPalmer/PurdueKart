@@ -2,21 +2,23 @@
 
 	blender --background --factory-startup --python blender_export.py -- JOB.json
 
-JOB.json holds {"out_dir": ..., "budget": 40000, "keep_site": false, "buildings": [{"id",
-"blend", "collection", "placement_xy" (or null for campus-frame massing assets),
-"drop_objects" (object name prefixes to leave out)}, ...]}.
-Every path is in the form this Blender understands (Windows paths for blender.exe).
+JOB.json holds {"out_dir": ..., "budget": 40000, "keep_site": false, "roads": [[[x, y,
+half_width], ...], ...] (every raced course's closed route in campus metres),
+"road_reach_m": ..., "buildings": [{"id", "blend", "collection", "placement_xy" (or null
+for campus-frame massing assets), "drop_objects" (object name prefixes to leave out)},
+...]}. Every path is in the form this Blender understands (Windows paths for blender.exe).
 
 For each building the library is opened read-only (never saved) and reduced to one
 exterior-only mesh:
   1. Keep render-visible geometry of the Asset_<id> collection; drop lights, text,
      helpers, objects or collections named as interior (Int_, *_Int, Interior...)
      and objects matching the job's drop_objects prefixes.
-  2. Merge everything into one mesh in campus metres and drop ground-level slabs
-     (loose parts lower than 50 cm, such as entrance landings, paths and low steps)
-     that reach out beyond the walls, columns and canopies standing on the ground,
-     where the game's route clearance cannot see them; whatever stood on such a slab
-     is extended down into the ground. Then weld coincident vertices.
+  2. Merge everything into one mesh in metres and drop ground-level slabs (loose
+     parts lower than 50 cm, such as entrance landings, paths and low steps) that
+     reach out beyond the walls, columns and canopies standing on the ground and
+     come within road_reach_m of a road's edge, where they could lie on the road,
+     z-fight with it or bump karts; whatever stood on such a slab is extended down
+     into the ground. Slabs away from every road stay. Then weld coincident vertices.
   3. Ray-cast visibility: a face survives only if a ray from either side of it can
      reach open sky or open ground outside the building. Glass counts as opaque, as
      it does in the game, so rooms behind windows disappear too.
@@ -77,6 +79,7 @@ BELOW_GROUND = -0.15  # faces whose top is below this are underground
 SITE_Z = 0.15  # flat upward faces whose top is below this are site paving
 SLAB_TOP = 0.5  # loose parts lower than this are ground-level slabs (landings, paths, kerbs, steps)
 SLAB_COVER = 6.0  # geometry starting below this (walls, columns, canopies, not high eaves) shelters slabs
+SHELTER_HEIGHT = 0.5  # sheltering geometry reaches at least this high
 SPECK = 0.1  # loose parts with a smaller bounding diagonal are dropped
 CORE_HEIGHT = 3.0  # geometry above this height defines the building's core footprint
 CORE_MARGIN = 1.5  # loose parts entirely this far outside the core are site props
@@ -84,7 +87,7 @@ WELD = 0.0002
 SMOOTH_ANGLE = math.radians(35.0)
 RAY_DIRECTIONS = 48
 GRID = 0.5  # footprint raster cell, metres
-FOOTPRINT_HEIGHT = 0.5  # faces reaching this high make up the footprint
+FOOTPRINT_HEIGHT = SITE_Z  # faces reaching this high make up the footprint, kept slabs included
 FOOTPRINT_TOLERANCE = 0.5
 FOOTPRINT_MIN_AREA = 8.0
 
@@ -741,30 +744,57 @@ def drop_ground(bm, stats):
 	bmesh.ops.delete(bm, geom=doomed, context="FACES")
 
 
-def footprint_mask(faces, origin, shape, below=math.inf):
-	"""Closed raster of the cells under faces at least FOOTPRINT_HEIGHT tall (the
-	footprint's own definition) that start lower than `below`. `faces` yields lists of
-	(x, y, z) corners."""
+def footprint_mask(faces, origin, shape, below=math.inf, height=FOOTPRINT_HEIGHT):
+	"""Closed raster of the cells under faces reaching at least `height` (by default
+	the footprint's own definition) that start lower than `below`. `faces` yields lists
+	of (x, y, z) corners."""
 	mask = np.zeros(shape, dtype=bool)
 	for corners in faces:
-		if max(c[2] for c in corners) < FOOTPRINT_HEIGHT or min(c[2] for c in corners) >= below:
+		if max(c[2] for c in corners) < height or min(c[2] for c in corners) >= below:
 			continue
 		for x, y in face_xy_samples([(float(c[0]), float(c[1])) for c in corners]):
 			mask[int((x - origin[0]) / GRID), int((y - origin[1]) / GRID)] = True
 	return erode(dilate(mask, 2), 2)
 
 
-def drop_slabs(bm, stats):
+def road_mask(roads, reach, offset, origin, shape):
+	"""Raster of the cells whose centre lies within `reach` of a road's edge. `roads`
+	holds closed routes of (x, y, half_width) in campus metres; `offset` is the campus
+	position of the mesh origin. Without roads every cell counts."""
+	if roads is None:
+		return np.ones(shape, dtype=bool)
+	mask = np.zeros(shape, dtype=bool)
+	low = (origin[0] + offset[0], origin[1] + offset[1])
+	high = (low[0] + shape[0] * GRID, low[1] + shape[1] * GRID)
+	px, py = np.meshgrid(low[0] + (np.arange(shape[0]) + 0.5) * GRID,
+		low[1] + (np.arange(shape[1]) + 0.5) * GRID, indexing="ij")
+	for route in roads:
+		for k, (ax, ay, aw) in enumerate(route):
+			bx, by, bw = route[(k + 1) % len(route)]
+			grow = max(aw, bw) + reach
+			if min(ax, bx) - grow > high[0] or max(ax, bx) + grow < low[0] \
+					or min(ay, by) - grow > high[1] or max(ay, by) + grow < low[1]:
+				continue
+			dx, dy = bx - ax, by - ay
+			length2 = dx * dx + dy * dy
+			t = np.clip(((px - ax) * dx + (py - ay) * dy) / length2, 0.0, 1.0) if length2 > 1e-9 else np.zeros(shape)
+			mask |= np.hypot(px - ax - t * dx, py - ay - t * dy) <= aw + t * (bw - aw) + reach
+	return mask
+
+
+def drop_slabs(bm, stats, roads, reach, offset):
 	"""Drops ground-level slabs (loose parts lower than SLAB_TOP: entrance landings,
 	paths, kerbs, low steps) that reach more than one footprint cell beyond the walls,
-	columns and canopies that stand on the ground. The footprint, and so the game's
-	route clearance, only counts geometry at least FOOTPRINT_HEIGHT tall, so such a
-	slab could lie on a road unnoticed, z-fight with it or bump karts. Slabs under
-	porches and plinths hugging the walls stay. Parts that stood on a dropped slab
-	(door frames on a landing, walls on a terrace) are extended down into the ground
-	so they do not float. Run before welding, while each source part is still its
-	own island."""
+	columns and canopies that stand on the ground and come within `reach` of a road's
+	edge (see road_mask), where they could lie on the road, z-fight with it or bump
+	karts. Slabs under porches and plinths hugging the walls stay, and so do slabs
+	away from every road, such as entrance steps and terraces facing lawns; the
+	footprint counts them, so the game keeps trees, props and new routes off them.
+	Parts that stood on a dropped slab (door frames on a landing, walls on a terrace)
+	are extended down into the ground so they do not float. Run before welding, while
+	each source part is still its own island."""
 	stats["dropped_slabs"] = 0
+	stats["kept_slabs"] = 0
 	groups = islands(bm)
 	boxes = [island_box(faces) for faces in groups]
 	slabs = [k for k, box in enumerate(boxes) if BELOW_GROUND <= box[5] < SLAB_TOP]
@@ -774,12 +804,24 @@ def drop_slabs(bm, stats):
 	ys = [v.co.y for v in bm.verts]
 	origin = (min(xs) - 2.0, min(ys) - 2.0)
 	shape = (int((max(xs) - origin[0]) / GRID) + 5, int((max(ys) - origin[1]) / GRID) + 5)
-	near = dilate(footprint_mask(([v.co for v in f.verts] for f in bm.faces), origin, shape, SLAB_COVER), 1)
+	near = dilate(footprint_mask(([v.co for v in f.verts] for f in bm.faces), origin, shape, SLAB_COVER,
+		SHELTER_HEIGHT), 1)
+	road = road_mask(roads, reach, offset, origin, shape)
 	dropped = set()
+	kept = []
 	for k in slabs:
-		if not all(near[int((x - origin[0]) / GRID), int((y - origin[1]) / GRID)]
-				for f in groups[k] for x, y in face_xy_samples([(v.co.x, v.co.y) for v in f.verts])):
+		cells = {(int((x - origin[0]) / GRID), int((y - origin[1]) / GRID))
+			for f in groups[k] for x, y in face_xy_samples([(v.co.x, v.co.y) for v in f.verts])}
+		if all(near[c] for c in cells):
+			continue
+		if any(road[c] for c in cells):
 			dropped.add(k)
+		else:
+			kept.append(k)
+	kept.sort(key=lambda k: -(boxes[k][1] - boxes[k][0]) * (boxes[k][3] - boxes[k][2]))
+	stats["kept_slabs"] = len(kept)
+	stats["kept_slab_sample"] = [[round(c + (offset[i // 2] if i < 4 else 0.0), 2) for i, c in enumerate(boxes[k])]
+		for k in kept[:16]]
 	sample = []
 	for k in dropped:
 		x0, x1, y0, y1, z0, z1 = boxes[k]
@@ -1074,8 +1116,10 @@ def decimate(obj, ratio):
 	bpy.data.meshes.remove(old)
 
 
-def export_building(job, out_dir, budget, keep_site):
-	"""Exports one building of the job (see the module docstring)."""
+def export_building(job, out_dir, budget, keep_site, roads=None, reach=0.0):
+	"""Exports one building of the job (see the module docstring). `roads` and `reach`
+	are the job's roads and road_reach_m; without roads every ground slab reaching out
+	from the building is dropped."""
 	started = time.time()
 	stats = {"id": job["id"]}
 	bpy.ops.wm.open_mainfile(filepath=job["blend"], load_ui=False, use_scripts=False)
@@ -1091,7 +1135,17 @@ def export_building(job, out_dir, budget, keep_site):
 	items = gather(collection, stats, job.get("drop_objects", []))
 	stats["kept_objects"] = len(items)
 	bm, materials = merged_bmesh(items, depsgraph, stats)
-	drop_slabs(bm, stats)
+	# A "local" asset whose geometry sits far from its origin is really in campus
+	# coordinates, so treat it that way.
+	xs = [v.co.x for v in bm.verts]
+	ys = [v.co.y for v in bm.verts]
+	center = ((min(xs) + max(xs)) * 0.5, (min(ys) + max(ys)) * 0.5)
+	if placement is not None and math.hypot(*center) > 60.0:
+		log("  geometry centred at (%.1f, %.1f) despite a placement origin; using campus frame" % center)
+		placement = None
+		frame = "campus"
+	drop_slabs(bm, stats, roads, reach,
+		(float(placement[0]), float(placement[1])) if placement is not None else (0.0, 0.0))
 	bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=WELD)
 	stats["after_strip_tris"] = tri_count(bm)
 	# Ground first, so site paving does not shade walls from the ground below.
@@ -1119,17 +1173,11 @@ def export_building(job, out_dir, budget, keep_site):
 		simplify(bm, math.radians(angle))
 		steps.append("dissolve_%g=%d" % (angle, tri_count(bm)))
 
-	# Centre campus-frame assets on their bounds. A "local" asset whose geometry sits
-	# far from its origin is really in campus coordinates, so treat it that way.
-	xs = [v.co.x for v in bm.verts]
-	ys = [v.co.y for v in bm.verts]
-	center = ((min(xs) + max(xs)) * 0.5, (min(ys) + max(ys)) * 0.5)
-	if placement is not None and math.hypot(*center) > 60.0:
-		log("  geometry centred at (%.1f, %.1f) despite a placement origin; using campus frame" % center)
-		placement = None
-		frame = "campus"
+	# Centre campus-frame assets on their bounds.
 	if placement is None:
-		placement = [round(center[0], 2), round(center[1], 2)]
+		xs = [v.co.x for v in bm.verts]
+		ys = [v.co.y for v in bm.verts]
+		placement = [round((min(xs) + max(xs)) * 0.5, 2), round((min(ys) + max(ys)) * 0.5, 2)]
 		bmesh.ops.translate(bm, vec=Vector((-placement[0], -placement[1], 0.0)), verts=list(bm.verts))
 	placement = [round(float(placement[0]), 3), round(float(placement[1]), 3)]
 
@@ -1235,7 +1283,8 @@ def main():
 	for building in job["buildings"]:
 		log("exporting", building["id"])
 		try:
-			export_building(building, job["out_dir"], int(job.get("budget", 40000)), bool(job.get("keep_site", False)))
+			export_building(building, job["out_dir"], int(job.get("budget", 40000)), bool(job.get("keep_site", False)),
+				job.get("roads"), float(job.get("road_reach_m", 0.0)))
 		except Exception as error:
 			import traceback
 			traceback.print_exc()

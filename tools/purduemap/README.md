@@ -17,12 +17,15 @@ python3 tools/purduemap/export.py --commit bcdaf8bb    # export a specific Purdu
 A full run of 23 buildings takes about five minutes with three Blender processes.
 Each run:
 
+- writes the route of every raced course to `build/purduemap_cache/routes.json` with
+  `routes.gd` in headless Godot, for the slab rule below;
 - writes `map/buildings/<id>.glb`, with its `.glb.import` sidecar on first export;
 - rewrites `map/buildings/manifest.json`;
 - removes GLBs and sidecars in `map/buildings/` that no manifest entry names any more;
 - imports the results in headless Godot, so each sidecar gets its uid.
 
-Commit the GLBs, the sidecars and the manifest together.
+Commit the GLBs, the sidecars and the manifest together. Re-run the exporter when a
+course route is added or moved, because the slabs it drops depend on the routes.
 
 ### Game ids
 
@@ -42,9 +45,7 @@ The exporter stops if two buildings would get the same game id; add a `RENAMES` 
 then.
 
 `FOOTPRINT_ONLY` lists buildings whose GLB is not published. Their manifest entry has
-a `note` and no `file`, so the game keeps its own model. The Purdue Memorial Union is
-one: Union Run and Union After Hours drive through the openings of the game's own
-Union shell.
+a `note` and no `file`, so the game keeps its own model. It is empty at present.
 
 | Option | Default | Purpose |
 | --- | --- | --- |
@@ -90,18 +91,17 @@ MAX_PATH. `export.py` therefore stages the libraries and `blender_export.py` in 
    skybridge is dropped because the campus builds its own skywalk over the course
    there.
 2. Merge everything into one mesh in campus metres.
-3. Drop ground-level slabs (`drop_slabs`), while each source part is still its own
-   island: loose parts whose top is lower than 0.5 m (landings, terraces, paths,
-   kerbs, low steps) and that reach more than one 0.5 m cell beyond the walls,
-   columns and canopies starting below 6 m. The footprint only counts geometry at
-   least 0.5 m tall, so such a slab could lie on a road unnoticed, z-fight with it or
-   bump karts. Slabs under porches and plinths that hug the walls stay. Parts that
-   stood on a dropped slab, such as door frames on a landing, are extended down into
-   the ground so they don't float. As a result, everything outside `footprint_m` is
-   either within about 0.5 m of a wall or more than 6 m up. The summary table and
-   each report list the dropped slabs. Entrance steps and terraces that stood proud of
-   the walls are among them, for example at Class of 1950, Hampton Hall and the Hall
-   of Data Science and AI. Then weld coincident vertices.
+3. Drop ground-level slabs near roads (`drop_slabs`), while each source part is still
+   its own island. A slab is a loose part whose top is lower than 0.5 m (a landing,
+   terrace, path, kerb or low step) and that reaches more than one 0.5 m cell beyond
+   the walls, columns and canopies starting below 6 m. Such a slab could lie on a
+   road, z-fight with it or bump karts, so a slab is dropped when any of its cells
+   lies within `ROAD_REACH` (3 game units) of the road edge of a raced course. Slabs
+   elsewhere stay, so entrance steps and terraces away from the courses remain.
+   Slabs under porches and plinths that hug the walls also stay. Parts that stood on
+   a dropped slab, such as door frames on a landing, are extended down into the
+   ground so they don't float. The summary table and each report list the dropped and
+   kept slabs. Then weld coincident vertices.
 4. Cut away everything more than 15 cm below ground, so foundations and areaways
    don't show in road cuts and underpasses, and drop site paving at ground level.
 5. Ray-cast visibility: a face survives only if a ray from one of its sides reaches
@@ -133,7 +133,11 @@ export time, the 0.65 scale and the triangle budget. Each building entry holds:
 - `file` (the `res://` GLB), absent for footprint-only buildings, which have a `note`;
 - `frame`: `local` for detailed assets modelled around a local origin, `campus` for massing assets;
 - `placement_m`, `bounds_m` and `footprint_m`;
-- `triangles`, `glb_bytes` and `surfaces`.
+- `triangles`, `glb_bytes` and `surfaces`;
+- `slab_courses`, the courses whose roads the slab rule kept clear.
+
+`slab_road_reach` at the top level records `ROAD_REACH`. The footprint counts every
+face at least 15 cm above grade, so kept steps and terraces are part of it.
 
 All coordinates are in campus metres: x east, y north, z up, with the origin at
 40.4274 N, 86.9137 W. A campus point (x, y, z) sits at game point
