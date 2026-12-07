@@ -149,6 +149,25 @@ const DRIFT_YAW_RATE := 14.0
 ## A drift released before its first boost tier eases the body yaw back at this slower rate,
 ## so a tap-drift settles over about 0.3 s. A charged release still snaps into its mini-turbo.
 const DRIFT_YAW_RETURN := 7.0
+## The driver acts out the whole drift. The helmet looks DRIFT_LOOK radians into the turn from the
+## kart's nose, DRIFT_TWIST of it turned by the torso, which also leans DRIFT_LEAN inward while the
+## chassis rolls DRIFT_ROLL further out. The act blends in at DRIFT_ACT_RATE per second and back
+## out over DRIFT_ACT_OUT seconds.
+const DRIFT_LOOK := 0.35
+const DRIFT_TWIST := 0.15
+const DRIFT_LEAN := 0.12
+const DRIFT_ROLL := 0.06
+const DRIFT_ACT_RATE := 10.0
+const DRIFT_ACT_OUT := 0.2
+## Through a drift the steering wheel turns DRIFT_WHEEL_TURN times the steer, against 0.62 on the
+## road, and the front tyres turn DRIFT_COUNTER_STEER against the slide.
+const DRIFT_WHEEL_TURN := 1.0
+const DRIFT_COUNTER_STEER := 0.30
+## Sliding right, the chase camera looks past the helmet at the prop hand, so that arm swings
+## out wide by this pose offset (raise, out, roll) and holds the prop clear of the helmet.
+const DRIFT_CARRY_SWING := Vector3(0.0, 0.7, 0.0)
+## The chassis rolls out of a corner by this many radians per unit of corner load.
+const CORNER_ROLL := 0.15
 ## A boost that starts this soon after a charged drift ends is its mini-turbo and wears the tier colour.
 const MINI_TURBO_WINDOW := 0.15
 ## A fresh boost shoves the nose up by BOOST_SQUAT radians over BOOST_PUNCH_TIME.
@@ -370,6 +389,8 @@ var _drift_hop := 0.0
 var _drift_squash := 0.0
 var _drift_yaw := 0.0
 var _drift_yaw_rate := DRIFT_YAW_RATE
+## The driver's drift act, from -1 (sliding right) to 1 (sliding left).
+var _drift_act := 0.0
 var _flames: BoostFlames
 var _flame_boost := 0.0
 var _release_tier := 0
@@ -495,6 +516,7 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, _body_
 	_item_count = 0
 	drift_charge = 0.0
 	_drift_sign = 0.0
+	_drift_act = 0.0
 	_steer_response = 0.0
 	_contact_velocity = Vector3.ZERO
 	_contact_hit = Vector4.ZERO
@@ -2422,12 +2444,14 @@ func _prop_in_hand() -> bool:
 		and _held_item.get_parent() == _carry_socket and _held_item.visible)
 
 
-func _animate_driver_arms(held: bool, steer: float, dt: float) -> void:
+func _animate_driver_arms(held: bool, steer: float, dt: float, act := 0.0) -> void:
 	var response := 1.0 - exp(-dt * 15.0)
 	var trick_reach := sin(PI * _trick_pose / TRICK_DURATION) if _trick_pose > 0.0 else 0.0
 	var wheel_pose := Vector3(-0.64, -0.22, -0.36) * trick_reach
 	wheel_pose.z += steer * 0.13
 	var pose := Vector3(-0.57, 1.02, 0.26) if held else Vector3(0.0, 0.0, steer * 0.13)
+	if held:
+		pose += DRIFT_CARRY_SWING * maxf(-act, 0.0)
 	if not held and _finish_motion > 0.0:
 		var age := _finish_length - _finish_motion
 		var reach := _finish_reach()
@@ -2748,6 +2772,17 @@ func _drift_turn(dt: float, grounded: bool, spinning: bool) -> Basis:
 	return Basis.IDENTITY if _drift_yaw == 0.0 else Basis(Vector3.UP, _drift_yaw)
 
 
+# Blends the driver's drift act toward the slide's side, and back to the road once the drift
+# ends. Returns the act eased at both ends.
+func _update_drift_act(dt: float, tumbling: bool) -> float:
+	var side := _drift_sign if _drift_sign != 0.0 else _drift_side
+	if drifting and not tumbling and not finished and side != 0.0:
+		_drift_act = lerpf(_drift_act, side, 1.0 - exp(-dt * DRIFT_ACT_RATE))
+	else:
+		_drift_act = move_toward(_drift_act, 0.0, dt / DRIFT_ACT_OUT)
+	return signf(_drift_act) * smoothstep(0.0, 1.0, absf(_drift_act))
+
+
 # Ages the hit reaction. It owns the shell until it ends and any spin it claimed settles.
 func _advance_hit_reaction(dt: float, spinning: bool) -> bool:
 	_hit_touchdown = false
@@ -2891,6 +2926,8 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 	# A replicated hit reaction owns the shell in place of the plain spinout.
 	var reacting := _advance_hit_reaction(dt, spinning)
 	var tumbling := spinning or reacting
+	# The driver leans and looks into a drift, and the chassis rolls out on its springs.
+	var act := _update_drift_act(dt, tumbling)
 	var hit_air := reacting and _hit_launch != Vector4.ZERO and _hit_age < _hit_launch.x
 	var road_load := smoothstep(0.65, 1.0, _spinout_phase()) if spinning else 1.0
 	if reacting:
@@ -2912,7 +2949,8 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 	var motion := Transform3D(motion_basis,
 		MOTION_PIVOT - motion_basis * MOTION_PIVOT + Vector3.UP * (float(pose[3]) * pose_strength))
 	var curb_ripple := _shoulder_load * sin(progress * TAU / 0.61)
-	var chassis_roll := _axle_attitude.y + _corner_load * 0.11 * road_load - _contact_hit.x * recoil * 0.30 - shoulder_side * curb_ripple * 0.028
+	var chassis_roll := (_axle_attitude.y + (_corner_load * CORNER_ROLL + act * DRIFT_ROLL) * road_load
+		- _contact_hit.x * recoil * 0.30 - shoulder_side * curb_ripple * 0.028)
 	var rev_pitch := rev * (0.027 + 0.014 * sin(_visual_age * 38.0))
 	var boost_squat := BOOST_SQUAT * sin(PI * _boost_punch / BOOST_PUNCH_TIME)
 	var chassis_pitch := (_axle_attitude.x + _contact_hit.y * recoil * 0.25 - _longitudinal_load * 0.085 * road_load
@@ -2946,10 +2984,11 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 	var driver_roll := -_corner_load * 0.14 - _contact_hit.x * recoil * 0.38
 	_driver_steer_roll = lerpf(_driver_steer_roll, driver_roll, minf(dt * 10.0, 1.0))
 	var driver_pitch := float(pose[4]) * pose_strength - _longitudinal_load * 0.045 + 0.018 * sin(_visual_age * 4.0)
-	var driver_lean := _driver_steer_roll + float(pose[5]) * pose_strength
-	_driver.transform = Transform3D(_driver_rest.basis * Basis.from_euler(Vector3(driver_pitch, 0.0, driver_lean)),
-		_driver_rest.origin)
-	_head_turn = lerpf(_head_turn, steer * 0.28, minf(dt * 7.0, 1.0))
+	var driver_lean := _driver_steer_roll + float(pose[5]) * pose_strength - act * DRIFT_LEAN
+	_driver.transform = Transform3D(_driver_rest.basis * Basis.from_euler(Vector3(driver_pitch, act * DRIFT_TWIST,
+		driver_lean)), _driver_rest.origin)
+	# In a drift the head keeps looking in, and the steer only nods it a little either way.
+	_head_turn = lerpf(_head_turn, steer * 0.28 * (1.0 - 0.6 * absf(act)), minf(dt * 7.0, 1.0))
 	var head_bob := 0.014 * sin(_visual_age * (3.5 + absf(speed) * 0.09))
 	# Shake the head through a hit, then roll it woozily while the stars circle.
 	var dazed := _dizzy_amount()
@@ -2957,12 +2996,16 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 	var head_roll := 0.14 * cos(_visual_age * TAU * 1.8) * dazed
 	var finish_head := _finish_head()
 	_helmet.transform = Transform3D(_helmet_rest.basis * Basis.from_euler(Vector3(finish_head.x,
-		_head_turn + head_shake + finish_head.y, head_roll + finish_head.z)), _helmet_rest.origin + Vector3.UP * head_bob)
-	_animate_driver_arms(_prop_in_hand(), steer, dt)
+		_head_turn + act * (DRIFT_LOOK - DRIFT_TWIST) + head_shake + finish_head.y, head_roll + finish_head.z)),
+		_helmet_rest.origin + Vector3.UP * head_bob)
+	# The hands work the wheel harder through a drift, and the front tyres hold opposite lock.
+	var wheel_turn := lerpf(0.62, DRIFT_WHEEL_TURN, absf(act))
+	_animate_driver_arms(_prop_in_hand(), steer * wheel_turn / 0.62, dt, act)
 	_animate_dizzy(dt)
-	_steering_wheel.rotation.y = lerpf(_steering_wheel.rotation.y, steer * -0.62, minf(dt * 12.0, 1.0))
+	_steering_wheel.rotation.y = lerpf(_steering_wheel.rotation.y, -steer * wheel_turn, minf(dt * 12.0, 1.0))
+	var tyre_steer := steer * lerpf(0.44, 0.15, absf(act)) - act * DRIFT_COUNTER_STEER
 	for pivot in _steering:
-		pivot.rotation.y = lerpf(pivot.rotation.y, steer * 0.44, minf(dt * 13.0, 1.0))
+		pivot.rotation.y = lerpf(pivot.rotation.y, tyre_steer, minf(dt * 13.0, 1.0))
 	var burnout := moving and grounded and launch_bog_time > 0.0
 	for tire in _tires:
 		if moving:
