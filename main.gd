@@ -883,9 +883,11 @@ func update_camera(i:int,dt:float):
 	_rear_views[i] = rear_view
 	var collision_mask := Campus.CAMERA_COLLISION_MASK if battle.rules.get_mode() < 0 \
 		else BattleRound.Arena.CAMERA_COLLISION_MASK
+	# Swing round to the driver once a player's own kart finishes; spectating stays a chase view.
 	presentation.follow(camera, kart.position, kart.heading, kart.speed * race_pace, kart.boost_time, kart.drifting,
 		1.0 if switched_view else dt, collision_mask, rear_view,
-		campus.tunnel_camera_weight(kart.progress) if battle.rules.get_mode() < 0 else 0.0)
+		campus.tunnel_camera_weight(kart.progress) if battle.rules.get_mode() < 0 else 0.0,
+		cameras.size() > 1, kart.finished and target < 0)
 
 func _can_spectate(screen: int) -> bool:
 	if state != "race" or client_overlay or _championship.get_race_index() < 0 or screen < 0 or screen >= cameras.size():
