@@ -118,15 +118,7 @@ func _run() -> void:
 	hud_sizes.reverse()
 	for players: int in [1, 2]:
 		ui.show_race(players)
-		# The first digit pops in step with the gantry lights, above the fading page curtain.
-		ui.banner("3")
-		var curtain: ColorRect = ui._curtain
-		for player in players:
-			_check(not is_instance_valid(curtain) or ui._hud[player].banner.z_index > curtain.z_index,
-				"player %d countdown digit draws under the page curtain" % [player + 1])
 		await create_timer(0.4).timeout
-		for player in players:
-			_check(ui._hud[player].banner.z_index == 0, "player %d countdown banner stays above the race page" % [player + 1])
 		for resolution in hud_sizes:
 			viewport.size = resolution
 			await process_frame
@@ -160,6 +152,7 @@ func _run() -> void:
 	await _check_retro_skin(viewport, ui)
 	await _check_retro_spectator_cue(viewport, ui)
 	_check_finish_opaque()
+	_check_count_opens_race(ui)
 	viewport.queue_free()
 	await process_frame
 	if _failures == 0:
@@ -355,6 +348,26 @@ func _check_finish_opaque() -> void:
 	_check(is_equal_approx(RaceHud.RaceBanner.finish_alpha(fade_from + RaceHud.RaceBanner.FINISH_FADE * 0.5), 0.5)
 		and is_zero_approx(RaceHud.RaceBanner.finish_alpha(fade_from + RaceHud.RaceBanner.FINISH_FADE)),
 		"FINISH! fades out over its last %.1f s" % RaceHud.RaceBanner.FINISH_FADE)
+
+
+## The race opens on its first countdown digit. The page curtain that fades in the race goes
+## the moment the "3" arrives, so the digit pops over an open course in step with the gantry
+## lights and the beep, and it draws in the race page with the rest of the HUD.
+func _check_count_opens_race(ui: CanvasLayer) -> void:
+	for players: int in [1, 2]:
+		var campus := Campus.new()
+		ui.show_menu(campus.titles)
+		campus.free()
+		ui.show_race(players)
+		_check(is_instance_valid(ui._curtain) and ui._curtain.visible,
+			"a page curtain fades in the %d-player race" % players)
+		ui.banner("3")
+		_check(not is_instance_valid(ui._curtain) or not ui._curtain.visible,
+			"the first countdown digit opens the %d-player race at once" % players)
+		for player in players:
+			var digit: RaceHud.RaceBanner = ui._hud[player].banner
+			_check(digit.text == "3" and digit.z_index == 0,
+				"player %d countdown digit draws in the race page, not lifted to z %d" % [player + 1, digit.z_index])
 
 
 ## The results answer the menu kit's guide bar rather than focused buttons: Menu on Esc,
