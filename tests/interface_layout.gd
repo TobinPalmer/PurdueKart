@@ -204,6 +204,7 @@ func _run() -> void:
 	_check_finish_glide()
 	_check_record_banner(ui)
 	_check_count_fills_second()
+	_check_count_pop()
 	_check_count_opens_race(ui)
 	_check_count_sizes(ui)
 	_check_minimap_dots(ui)
@@ -714,6 +715,34 @@ func _check_count_fills_second() -> void:
 	var length: float = RaceHud.RaceBanner.COUNT_POP + RaceHud.RaceBanner.COUNT_SETTLE \
 		+ RaceHud.RaceBanner.COUNT_HOLD + RaceHud.RaceBanner.COUNT_EXIT
 	_check(length > late, "a countdown digit outlasts a late next digit, not just %.2f s" % length)
+
+
+## A split pane's digit pops to full size with at most a 5% overshoot, so at its biggest it
+## stays off the helmet of a driver on a back grid slot, while a solo digit keeps its bigger
+## pop. The box each covers at its biggest grows with its own pop.
+func _check_count_pop() -> void:
+	var solo := 0.0
+	var split := 0.0
+	var t := 0.0
+	while t <= RaceHud.RaceBanner.COUNT_POP + RaceHud.RaceBanner.COUNT_SETTLE:
+		solo = maxf(solo, RaceHud.RaceBanner.count_pose(t).x)
+		split = maxf(split, RaceHud.RaceBanner.count_pose(t, true).x)
+		t += 1.0 / 960.0
+	var settled := RaceHud.RaceBanner.count_pose(RaceHud.RaceBanner.COUNT_POP + RaceHud.RaceBanner.COUNT_SETTLE, true)
+	_check(split >= 1.04 and split <= 1.05 + 0.001 and is_equal_approx(settled.x, 1.0) and solo > 1.15,
+		"a split countdown digit pops to at most 1.05 and settles at 1, solo's further, not %.3f, %.3f and %.3f"
+		% [split, settled.x, solo])
+	# Every part of the box scales with the digit's size, so only the pop sets the ratio.
+	var banner := RaceHud.RaceBanner.new()
+	banner.size = Vector2(Interface.SIZE.x, Interface.SIZE.y * 0.5)
+	banner.compact = true
+	var split_box := banner.count_bounds("3").size.y
+	banner.compact = false
+	var solo_box := banner.count_bounds("3").size.y
+	banner.free()
+	var expected := RaceHud.RaceBanner.COUNT_PIXELS_COMPACT * split / (RaceHud.RaceBanner.COUNT_PIXELS * solo)
+	_check(absf(split_box / solo_box - expected) < 0.01,
+		"a countdown digit's biggest box follows its pop, %.1f px split against %.1f px solo" % [split_box, solo_box])
 
 
 ## The race opens on its first countdown digit. The page curtain that fades in the race goes
