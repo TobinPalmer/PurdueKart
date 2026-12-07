@@ -61,6 +61,8 @@ const CONTEXT_CELL := 32.0
 const CONTEXT_REACH := 8.0
 const VERGE_CELL := 24.0
 const VERGE_REACH := 12.0
+# Surveyed trees only measure route segments filed within their crown reach.
+const TREE_CELL := 48.0
 const STONE_COLORS := [Color("#d9c3a3"), Color("#c8b293"), Color("#bcb6a4")]
 const START_LAMP_COLUMNS := 3
 
@@ -102,6 +104,7 @@ var _road_half_widths := PackedFloat64Array()
 var _building_cells: Dictionary[Vector2i, PackedInt32Array] = {}
 var _road_cells: Dictionary[Vector2i, PackedInt32Array] = {}
 var _verge_cells: Dictionary[Vector2i, PackedInt32Array] = {}
+var _tree_cells: Dictionary[Vector2i, PackedInt32Array] = {}
 var _every_building := PackedInt32Array()
 var _every_road := PackedInt32Array()
 var _race_shells: Dictionary[int, Array] = {}
@@ -995,7 +998,7 @@ func _build_tree_inventory(reservations: Array[Rect2]) -> void:
 		var at := Vector3(point.x, GROUND_HEIGHT, point.y)
 		if InteriorRoutes.room_at(_course_index, at) != InteriorRoutes.Room.NONE:
 			continue
-		var distance := _verge_distance(point, 2.15)
+		var distance := _tree_distance(at)
 		if distance >= 0.0 and _context_clear(point, 0.26):
 			_trees.add_tree(int(row[0]), at, distance)
 	_trees.build(_surface_material("Campus tree bark", Color("#604935"), Finish.OAK),
@@ -1146,6 +1149,21 @@ func _landscape_verge_widths() -> PackedFloat32Array:
 	return widths
 
 
+## A surveyed tree's distance from the route centre line, or -1 where it would
+## stand on the verge. Trees beyond the crown reach all get plain crowns, so only
+## the segments filed within that reach are measured.
+func _tree_distance(at: Vector3) -> float:
+	if not _landscape_clear(at, 2.15):
+		return -1.0
+	var point := Vector2(at.x, at.z)
+	var count := _verge_centerline.size()
+	var nearest_distance := INF
+	for i: int in _tree_cells.get(_index_cell(point, TREE_CELL), PackedInt32Array()):
+		var nearest := Geometry2D.get_closest_point_to_segment(point, _verge_centerline[i], _verge_centerline[(i + 1) % count])
+		nearest_distance = minf(nearest_distance, point.distance_squared_to(nearest))
+	return sqrt(nearest_distance)
+
+
 func _landscape_clear(at: Vector3, radius: float) -> bool:
 	var point := Vector2(at.x, at.z)
 	if radius < 0.0 or radius > VERGE_REACH - 0.01:
@@ -1162,10 +1180,12 @@ func _landscape_clear(at: Vector3, radius: float) -> bool:
 
 func _index_verge_segments() -> void:
 	_verge_cells.clear()
+	_tree_cells.clear()
 	for i in _verge_centerline.size():
 		var next := (i + 1) % _verge_centerline.size()
 		var bounds := Rect2(_verge_centerline[i], Vector2.ZERO).expand(_verge_centerline[next])
 		_file_in_cells(_verge_cells, bounds.grow(maxf(_verge_widths[i], _verge_widths[next]) + VERGE_REACH), i, VERGE_CELL)
+		_file_in_cells(_tree_cells, bounds.grow(CampusTreeInventory.CROWN_REACH), i, TREE_CELL)
 
 
 static func _index_cell(point: Vector2, size: float) -> Vector2i:

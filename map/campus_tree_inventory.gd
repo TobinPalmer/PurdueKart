@@ -4,6 +4,8 @@ extends Node3D
 
 const DATA_PATH := "res://map/campus_trees.json"
 const _CELL_SIZE := 48.0
+# Trees within this distance of the route get fuller crowns.
+const CROWN_REACH := 95.0
 const _PALETTE := [
 	Color("#3f7643"), Color("#568447"), Color("#638c42"), Color("#477550"), Color("#728b48"),
 ]
@@ -71,7 +73,7 @@ func build(bark: Material, leaves: Material) -> void:
 				at + Vector3.UP * height * 0.5))
 			crowns.append(Transform3D(Basis.from_scale(Vector3(spread, spread * 0.83, spread)), crown))
 			colors.append(green.darkened(0.12))
-			var count := 5 if distance < 35.0 else (2 if distance < 95.0 else 0)
+			var count := 5 if distance < 35.0 else (2 if distance < CROWN_REACH else 0)
 			var phase := rng.randf() * TAU
 			for i in count:
 				var angle := phase + TAU * float(i) / count
