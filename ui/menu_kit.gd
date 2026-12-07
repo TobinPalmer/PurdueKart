@@ -587,6 +587,10 @@ class Tile extends Button:
 
 	## The pixel step of the Retro Arcade frame: ink, rim and face plates, each this much inside.
 	const RETRO_STEP := 4.0
+	## How far a row's centred caption keeps from the check on the current choice.
+	const CHECK_CLEARANCE := 6.0
+	## The opacity of a disabled row's caption and value. The row itself stays white, as in MK8D.
+	const DISABLED_INK := 0.45
 
 	func _init() -> void:
 		focus_mode = Control.FOCUS_ALL
@@ -665,11 +669,19 @@ class Tile extends Button:
 					_draw_row(box, lit)
 				_:
 					_draw_tile(box, lit, colors)
-		if disabled:
+		if dimmed():
 			if look == Look.CUP:
 				draw_circle(box.get_center(), minf(size.x, size.y) * 0.5 - 4.0, Color(0.05, 0.06, 0.18, 0.5), true, -1.0, true)
 			else:
 				Pen.fill(self, box, _radius(), Color(0.05, 0.06, 0.18, 0.5))
+
+	## Whether a disabled tile is dimmed by a dark wash. A row stays white and fades its text instead.
+	func dimmed() -> bool:
+		return disabled and look != Look.ROW
+
+	## The opacity of a row's caption and value: DISABLED_INK while disabled.
+	func ink_alpha() -> float:
+		return DISABLED_INK if disabled and look == Look.ROW else 1.0
 
 	func _frame(box: Rect2, lit: bool, radius: float) -> void:
 		Pen.fill(self, Rect2(box.position + Vector2(0.0, 6.0), box.size), radius, SHADOW)
@@ -756,17 +768,59 @@ class Tile extends Button:
 		Pen.fill(self, box, radius, YELLOW if lit else Color(1.0, 1.0, 1.0, 0.94))
 		if lit:
 			Pen.stroke(self, box.grow(-1.5), radius - 1.5, YELLOW_DEEP, 3.0)
-		var inner := box.grow_individual(-20.0, 0.0, -20.0, 0.0)
-		var detail_width := 0.0
 		if not detail.is_empty():
-			detail_width = Pen.text_width(Pen.font(900), detail, label_pixels) + 8.0
-			Pen.label(self, Pen.font(900), detail, inner, label_pixels, detail_color, 0.0, 1.0)
+			Pen.label(self, Pen.font(900), detail, _row_inner(), label_pixels, detail_color, 0.0, 1.0, ink_alpha())
 		if marked:
-			_check(Vector2(inner.end.x - detail_width - 12.0, box.get_center().y), minf(13.0, box.size.y * 0.3))
-			detail_width += 30.0
-		var align := 0.5 if detail.is_empty() and not marked else 0.0
-		Pen.label(self, Pen.font(800), caption, Rect2(inner.position, inner.size - Vector2(detail_width, 0.0)),
-			label_pixels, INK, 0.0, align)
+			var check := check_rect()
+			_check(check.get_center(), check.size.x * 0.5)
+		var centred := detail.is_empty()
+		# A centred caption gets a pixel of slack each side, so fitting never shrinks it.
+		var slack := 1.0 if centred else 0.0
+		Pen.label(self, Pen.font(800), caption, caption_rect().grow_individual(slack, 0.0, slack, 0.0), label_pixels,
+			INK, 0.0, 0.5 if centred else 0.0, ink_alpha())
+
+	## The room inside a row's rounded frame, in tile coordinates.
+	func _row_inner() -> Rect2:
+		return Rect2(Vector2.ZERO, size).grow_individual(-20.0, 0.0, -20.0, 0.0)
+
+	## The box a row letters its caption in, in tile coordinates, in either skin. A row with a value
+	## keeps its caption at the left. Other rows centre it, the current choice too, moving it left only
+	## as far as it must to keep CHECK_CLEARANCE from the check.
+	func caption_rect() -> Rect2:
+		if retro:
+			var room := retro_caption_box()
+			if not detail.is_empty():
+				return room
+			return _centred(_retro_inner(), Pen.retro_width(caption, room, label_pixels, 0.0, pixel_caption))
+		var inner := _row_inner()
+		if detail.is_empty():
+			return _centred(inner, Pen.text_width(Pen.font(800), caption, label_pixels))
+		var room := inner.size.x - Pen.text_width(Pen.font(900), detail, label_pixels) - 8.0
+		if marked:
+			room -= 30.0
+		return Rect2(inner.position, Vector2(room, inner.size.y))
+
+	## The bounds of the check on a row's current choice, in tile coordinates, in either skin. A row
+	## with a value holds it left of the value; others hold it at the right end, clear of the caption.
+	func check_rect() -> Rect2:
+		if retro:
+			var side := Pen.retro_check_side(2.0)
+			return Rect2(retro_caption_box().end.x + 4.0, _retro_inner().get_center().y - side * 0.5, side, side)
+		var r := minf(13.0, size.y * 0.3)
+		var x := _row_inner().end.x - Pen.text_width(Pen.font(900), detail, label_pixels) - 20.0
+		if detail.is_empty():
+			r = minf(12.0, size.y * 0.27)
+			x = size.x - 18.0
+		return Rect2(x - r, size.y * 0.5 - r, r * 2.0, r * 2.0)
+
+	## A box width wide, centred in inner, moved left if the check on the current choice crowds it.
+	func _centred(inner: Rect2, width: float) -> Rect2:
+		var right := inner.end.x
+		if marked:
+			right = minf(right, check_rect().position.x - CHECK_CLEARANCE)
+		width = minf(width, right - inner.position.x)
+		var left := clampf(inner.get_center().x - width * 0.5, inner.position.x, right - width)
+		return Rect2(left, inner.position.y, width, inner.size.y)
 
 	func _check(center: Vector2, r: float) -> void:
 		draw_circle(center + Vector2(0.0, 2.0), r, SHADOW, true, -1.0, true)
@@ -842,13 +896,17 @@ class Tile extends Button:
 		var align := 0.5
 		match look:
 			Look.ROW:
+				var fade := ink_alpha()
 				if not detail.is_empty():
-					Pen.retro_label(self, detail, inner, label_pixels, detail_color, 0.0, 1.0)
-				if marked:
-					var side := Pen.retro_check_side(2.0)
-					Pen.retro_check(self, Vector2(caption_box.end.x + 4.0, inner.get_center().y - side * 0.5), 2.0)
-				if not detail.is_empty() or marked:
+					Pen.retro_label(self, detail, inner, label_pixels, Color(detail_color, detail_color.a * fade), 0.0,
+						1.0)
 					align = 0.0
+				else:
+					# A pixel of slack each side, so fitting never shrinks the centred caption.
+					caption_box = caption_rect().grow_individual(1.0, 0.0, 1.0, 0.0)
+				if marked:
+					Pen.retro_check(self, check_rect().position, 2.0)
+				ink = Color(ink, fade)
 			Look.CARD:
 				draw_rect(art_rect(), colors[0])
 				draw_rect(caption_box, RETRO_PAPER)
@@ -1335,8 +1393,9 @@ class Keys extends Control:
 	func _gap() -> float:
 		return 8.0 * pixels / 14.0
 
+	## The size of the words between the keys, "or" and "/": the same as the key names.
 	func _word_pixels() -> int:
-		return maxi(16, pixels - 2)
+		return pixels
 
 	func _part_width(part: Array) -> float:
 		if part[1]:

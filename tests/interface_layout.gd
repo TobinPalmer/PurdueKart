@@ -94,6 +94,7 @@ func _run() -> void:
 	_check_controls_fit(viewport, ui._overlay, "handling")
 	_check_overlay_clear_of_bar(ui, "handling")
 	_check_dialog_chrome(ui, "handling")
+	_check_dialog_text(ui, "handling")
 	_check(ui._content.focus_behavior_recursive == Control.FOCUS_BEHAVIOR_DISABLED,
 		"modal disables focus below it")
 	_check(ui._content.mouse_behavior_recursive == Control.MOUSE_BEHAVIOR_DISABLED,
@@ -108,10 +109,14 @@ func _run() -> void:
 		_check_focus(viewport, ui._overlay, dialog_name)
 		_check_overlay_clear_of_bar(ui, dialog_name)
 		_check_dialog_chrome(ui, dialog_name)
+		_check_dialog_text(ui, dialog_name)
 		ui.hide_pause()
 	ui._show_controls()
 	_check_controls_fit(viewport, ui._overlay, "controls")
 	ui.hide_pause()
+	_check_title_case()
+	_check_join_sheet(ui)
+	_check_graphics_presets(ui)
 	for page: Callable in [ui._show_engine_classes, ui._grand_prix_menu, ui._battle_menu]:
 		page.call()
 		await create_timer(SETTLE).timeout
@@ -1675,6 +1680,103 @@ func _check_dialog_chrome(ui: CanvasLayer, name: String) -> void:
 	for button: BaseButton in ui._overlay.find_children("*", "BaseButton", true, false):
 		var label := str(button.get("text")).strip_edges().to_lower()
 		_check(label not in ["back", "ok", "done"], "%s repeats the guide bar's %s in its sheet" % [name, label])
+
+
+## A dialog letters nothing under 18 px: its labels, address field, tiles, key names and the words
+## between keys.
+func _check_dialog_text(ui: CanvasLayer, name: String) -> void:
+	var small := PackedStringArray()
+	for node in ui._overlay.find_children("*", "", true, false):
+		var pixels := 18
+		if node is Label or node is LineEdit:
+			pixels = (node as Control).get_theme_font_size("font_size")
+		elif node is MenuKit.Tile:
+			pixels = (node as MenuKit.Tile).label_pixels
+		elif node is MenuKit.Keys:
+			pixels = mini((node as MenuKit.Keys).pixels, (node as MenuKit.Keys)._word_pixels())
+		if pixels < 18:
+			small.append("%s at %d px" % [node.name, pixels])
+	_check(small.is_empty(), "the %s letters nothing under 18 px, not %s" % [name, ", ".join(small)])
+
+
+## Labels and titles are in Title Case; only full-sentence helpers use sentence case.
+func _check_title_case() -> void:
+	var labels: Array = Interface.HANDLING_LABELS.duplicate()
+	labels.append_array(Interface.GRAPHICS_NAMES)
+	for feature: Array in Interface.GRAPHICS_FEATURES:
+		labels.append(feature[1])
+	for row: Array in Interface.CONTROL_ROWS:
+		labels.append_array([row[0], row[3]])
+	for label: String in labels:
+		var lower := PackedStringArray()
+		for word in label.split(" ", false):
+			var minor := word == "/" or word in ["a", "an", "and", "of", "or", "the", "to"]
+			if not minor and word[0] != word[0].to_upper():
+				lower.append(word)
+		_check(lower.is_empty(), "\"%s\" is in Title Case, not with %s" % [label, ", ".join(lower)])
+
+
+## The join sheet is titled like the LAN tile that opens it, and its Join Race row stays white with
+## its caption at 45% opacity until there is an address to join.
+func _check_join_sheet(ui: CanvasLayer) -> void:
+	var address_was: String = ui._address
+	ui._address = ""
+	ui._join_dialog()
+	_check(ui._overlay_title == "Join" and ui._menu_bar.title == "Join",
+		"the join sheet is titled Join, like the tile that opens it, not \"%s\"" % ui._menu_bar.title)
+	var join := ui._overlay.get_node_or_null("JoinRace") as MenuKit.Tile
+	var address := ui._overlay.get_node_or_null("HostAddress") as LineEdit
+	_check(join != null and address != null, "the join sheet has its address field and Join Race row")
+	if join != null and address != null:
+		_check(join.disabled and not join.dimmed() and is_equal_approx(join.ink_alpha(), 0.45),
+			"Join Race waits for an address as a white row with its caption at 45% opacity")
+		address.text_changed.emit("192.168.1.20")
+		_check(not join.disabled and is_equal_approx(join.ink_alpha(), 1.0), "an address brings Join Race to full ink")
+	ui.hide_pause()
+	ui._address = address_was
+
+
+## Whichever preset is current, every graphics preset centres its caption on the tile's axis, and the
+## current one's check sits inside it, clear of the caption. Retro Arcade is checked in its own skin.
+## A changed preset says so once, in the footer, and its tooltip adds the same line.
+func _check_graphics_presets(ui: CanvasLayer) -> void:
+	var quality_was: int = ui._graphics_quality
+	var custom_was: bool = ui._graphics_custom
+	for quality in Interface.GRAPHICS_NAMES.size():
+		ui._graphics_quality = quality
+		ui._show_graphics(false)
+		var retro := quality == Presentation.Quality.RETRO
+		for index in Interface.GRAPHICS_NAMES.size():
+			var preset := ui._overlay.get_node_or_null("Graphics%d" % index) as MenuKit.Tile
+			if preset == null:
+				_check(false, "Graphics offers the %s preset" % Interface.GRAPHICS_NAMES[index])
+				continue
+			preset.set_retro(retro)
+			var caption := preset.caption_rect()
+			var look := "%s%s preset%s" % ["retro " if retro else "", preset.caption,
+				" with its check" if preset.marked else ""]
+			_check(preset.marked == (index == quality), "only the current preset carries a check, not the " + look)
+			_check(absf(caption.get_center().x - preset.size.x * 0.5) <= 0.5 and caption.size.x > 0.0,
+				"the %s centres its caption, at %.1f, not %.1f" % [look, preset.size.x * 0.5, caption.get_center().x])
+			if preset.marked:
+				var check := preset.check_rect()
+				_check(Rect2(Vector2.ZERO, preset.size).encloses(check)
+					and caption.end.x + MenuKit.Tile.CHECK_CLEARANCE <= check.position.x + 0.01,
+					"the %s keeps it inside the tile, %.1f px clear of the caption" % [look,
+					check.position.x - caption.end.x])
+		ui.hide_pause()
+	ui._graphics_quality = Presentation.Quality.HIGH
+	ui._graphics_custom = true
+	ui._show_graphics(false)
+	var notes: Array = ui._overlay.find_children("*", "Label", true, false).filter(func(label: Node) -> bool:
+		return (label as Label).text == Interface.GRAPHICS_CUSTOM_NOTE)
+	_check(notes.size() == 1, "a changed preset says so once, in the footer")
+	var high := ui._overlay.get_node_or_null("Graphics%d" % Presentation.Quality.HIGH) as Control
+	_check(high != null and high.tooltip_text == "%s\n%s" % [Interface.GRAPHICS_DESCRIPTIONS[Presentation.Quality.HIGH],
+		Interface.GRAPHICS_CUSTOM_NOTE], "the changed preset's tooltip adds the footer's line")
+	ui.hide_pause()
+	ui._graphics_quality = quality_was
+	ui._graphics_custom = custom_was
 
 
 ## Dialog controls stay above the guide bar too, counting only the part a clipping parent shows,

@@ -58,26 +58,29 @@ const GRAPHICS_DESCRIPTIONS := [
 	"Low-resolution 3D with crisp pixels and a sharp HUD.",
 	"Pixel art and chiptune music over full 3D lighting.",
 ]
+## The graphics features: settings key, toggle label and tooltip.
 const GRAPHICS_FEATURES := [
 	["shadows", "Shadows", "Directional shadows cast by the sun"],
-	["soft_shadows", "Soft shadows", "Softens shadows from the sun and overhead fixtures"],
-	["local_shadows", "Fixture shadows", "Shadows under overhead lights in tunnels and interiors"],
-	["global_illumination", "Global illumination", "Light that bounces off walls and the ground"],
-	["screen_indirect", "Screen-space lighting", "Adds indirect light from visible surfaces"],
+	["soft_shadows", "Soft Shadows", "Softens shadows from the sun and overhead fixtures"],
+	["local_shadows", "Fixture Shadows", "Shadows under overhead lights in tunnels and interiors"],
+	["global_illumination", "Global Illumination", "Light that bounces off walls and the ground"],
+	["screen_indirect", "Screen-Space Lighting", "Adds indirect light from visible surfaces"],
 	["reflections", "Reflections", "Sky reflections and screen-space reflections where supported"],
-	["ambient_occlusion", "Ambient occlusion", "Contact shading in corners and under objects"],
-	["volumetric_fog", "Volumetric atmosphere", "Light scattering through air"],
-	["distance_haze", "Distance haze", "Softens distant scenery"],
-	["photographic_sky", "Photographic HDR sky", "Real daylight panorama and sky reflections"],
-	["photo_materials", "Photographic materials", "Detailed road, wall, grass and paving textures"],
+	["ambient_occlusion", "Ambient Occlusion", "Contact shading in corners and under objects"],
+	["volumetric_fog", "Volumetric Atmosphere", "Light scattering through air"],
+	["distance_haze", "Distance Haze", "Softens distant scenery"],
+	["photographic_sky", "Photographic HDR Sky", "Real daylight panorama and sky reflections"],
+	["photo_materials", "Photographic Materials", "Detailed road, wall, grass and paving textures"],
 	["glow", "Bloom", "Soft glow around bright lights"],
-	["temporal_aa", "Temporal antialiasing", "Reduces flicker along fine edges"],
-	["spatial_aa", "Spatial antialiasing", "Smooths jagged edges within each frame"],
-	["film_tonemap", "Film tone mapping", "Keeps bright highlights and colors balanced"],
-	["anisotropy", "High texture filtering", "Keeps road textures sharp at shallow angles"],
-	["full_resolution", "Native 3D resolution", "Turns off reduced-resolution rendering"],
-	["high_geometry", "High geometry detail", "Holds detail farther from the camera"],
+	["temporal_aa", "Temporal Antialiasing", "Reduces flicker along fine edges"],
+	["spatial_aa", "Spatial Antialiasing", "Smooths jagged edges within each frame"],
+	["film_tonemap", "Film Tone Mapping", "Keeps bright highlights and colors balanced"],
+	["anisotropy", "High Texture Filtering", "Keeps road textures sharp at shallow angles"],
+	["full_resolution", "Native 3D Resolution", "Turns off reduced-resolution rendering"],
+	["high_geometry", "High Geometry Detail", "Holds detail farther from the camera"],
 ]
+## The Graphics footer once a feature differs from its preset, also added to that preset's tooltip.
+const GRAPHICS_CUSTOM_NOTE := "Custom: select the preset again to reset."
 const BACKDROP_SHADER := """
 shader_type canvas_item;
 
@@ -1130,14 +1133,18 @@ const BATTLE_LOOKS := [["red", "pennant"], ["teal", "checkpoint"], ["yellow", "t
 const ENGINE_PALETTES := ["green", "teal", "orange", "red", "purple"]
 ## The Controls panel: action, Player 1 keys, Player 2 keys and controller.
 const CONTROL_ROWS := [
-	["Accelerate / brake", "W / S", "Up / Down", "RT / LT"],
-	["Steer", "A / D", "Left / Right", "Left stick"],
+	["Accelerate / Brake", "W / S", "Up / Down", "RT / LT"],
+	["Steer", "A / D", "Left / Right", "Left Stick"],
 	["Drift", "Space", "Shift", "A"],
-	["Use item", "U", "Enter", "X"],
-	["Look behind", "C", "/", "LB"],
-	["Air trick", "Space or Q", "Shift or Ctrl", "RB"],
+	["Use Item", "U", "Enter", "X"],
+	["Look Behind", "C", "/", "LB"],
+	["Air Trick", "Space or Q", "Shift or Ctrl", "RB"],
 	["Pause", "Escape", "Escape", "Start"],
 ]
+## The Handling sheet's settings, in the order of Handling's axes, each with the line under it.
+const HANDLING_LABELS := ["Steering Speed", "Drift Turn Speed", "Drift Speed Retention"]
+const HANDLING_NOTES := ["How quickly the kart turns when you steer", "How quickly a drift tightens or widens",
+	"How much speed you keep through a drift"]
 
 
 func show_menu(titles: Array) -> void:
@@ -1858,7 +1865,8 @@ func _show_controls() -> void:
 func _join_dialog() -> void:
 	var sheet := Rect2(380, 232, 520, 256)
 	var at := sheet.position
-	_modal("Join LAN Race", hide_pause, sheet)
+	# Titled like the LAN tile that opens it; the sheet's own tile says what it does.
+	_modal(EVENT_TITLES["join"], hide_pause, sheet)
 	_sheet_text("Host IP Address", Rect2(at + Vector2(40, 28), Vector2(440, 26)), 18)
 	var address := LineEdit.new()
 	address.name = "HostAddress"
@@ -1904,7 +1912,7 @@ func _join_dialog() -> void:
 	address.focus_neighbor_bottom = address.get_path_to(join)
 	join.focus_neighbor_top = join.get_path_to(address)
 	join.focus_neighbor_bottom = join.get_path_to(address)
-	_sheet_text("Connect both computers to the same local network.", Rect2(at + Vector2(40, 196), Vector2(440, 32)), 16,
+	_sheet_text("Connect both computers to the same local network.", Rect2(at + Vector2(40, 196), Vector2(440, 32)), 18,
 		DIALOG_NOTE, 700)
 	address.grab_focus()
 	address.caret_column = address.text.length()
@@ -2608,15 +2616,12 @@ func _show_handling(from_pause: bool) -> void:
 	var sheet := Rect2(280, 174, 720, 372)
 	_modal("Handling", _close_handling, sheet)
 	_handling_readouts.clear()
-	var labels := ["Steering speed", "Drift turn speed", "Drift speed retention"]
-	var descriptions := ["How quickly the kart turns when you steer", "How quickly a drift tightens or widens",
-		"How much speed you keep through a drift"]
 	var at := sheet.position
 	var rows := []
-	for i in labels.size():
+	for i in HANDLING_LABELS.size():
 		var y := 32.0 + i * 84.0
-		_sheet_text(labels[i], Rect2(at + Vector2(36, y), Vector2(396, 28)), 21)
-		_sheet_text(descriptions[i], Rect2(at + Vector2(36, y + 30), Vector2(396, 22)), 16, DIALOG_NOTE, 700)
+		_sheet_text(HANDLING_LABELS[i], Rect2(at + Vector2(36, y), Vector2(396, 28)), 21)
+		_sheet_text(HANDLING_NOTES[i], Rect2(at + Vector2(36, y + 29), Vector2(396, 24)), 18, DIALOG_NOTE, 700)
 		var decrease := _dialog_tile("Decrease%d" % i, "−", Rect2(at + Vector2(440, y + 4), Vector2(64, 48)),
 			_adjust_handling.bind(i, -0.1), 28)
 		var readout := _sheet_text("", Rect2(at + Vector2(512, y + 4), Vector2(100, 48)), 24, MenuKit.YELLOW, 900)
@@ -2678,7 +2683,7 @@ func _show_graphics(from_pause: bool, focus_key := "") -> void:
 		preset.tooltip_text = GRAPHICS_DESCRIPTIONS[quality]
 		if selected:
 			if _graphics_custom:
-				preset.tooltip_text += " Custom settings are active. Select again to reset."
+				preset.tooltip_text += "\n" + GRAPHICS_CUSTOM_NOTE
 			focus_target = preset
 		presets.append(preset)
 	var rows := [presets.slice(0, 3), presets.slice(3)]
@@ -2716,7 +2721,7 @@ func _show_graphics(from_pause: bool, focus_key := "") -> void:
 			elif not _graphics_supported.get("global_illumination", false):
 				details = "Pixel art and chiptune music. Bounced light is not available on this computer."
 		if _graphics_custom:
-			details = "Custom settings · Select the preset again to restore its defaults."
+			details = GRAPHICS_CUSTOM_NOTE
 		_sheet_text(details, Rect2(at + Vector2(30, 500), Vector2(888, 36)), 18, DIALOG_NOTE, 700)
 	_link_tiles(rows)
 	if not _can_focus(focus_target):
