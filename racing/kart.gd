@@ -25,6 +25,13 @@ const BODYWORK := [
 	preload("res://art/karts/silver-arrow.glb"),
 	preload("res://art/karts/boilermaker-xtra-special.glb"),
 ]
+# Tires and rims for each wheel option, authored by art/karts/source/author_wheels.py.
+const WHEELS := preload("res://art/karts/wheels.glb")
+const TIRE_MESHES := ["TireSlick", "TireBlock", "TireTurbine"]
+const RIM_MESHES := ["Rim0", "Rim1", "Rim2"]
+# Rim offset from the wheel centre in tread units, where each lip covers its tire bead.
+const RIM_FACE := [0.0763, 0.0782, 0.0798]
+static var _wheel_meshes := {}
 ## Arcade kart. Distances are in meters along a closed route.
 
 const RACE_LAPS := 3
@@ -1873,7 +1880,7 @@ func _draw_draft(rival: Node3D) -> void:
 		streak.show()
 
 
-func _build_wheel(side: float, axle: float, rubber: Material, metal: Material, graphite: Material, accent: Material) -> void:
+func _build_wheel(side: float, axle: float, rubber: Material, _metal: Material, _graphite: Material, accent: Material) -> void:
 	var pivot := Node3D.new()
 	pivot.position = Vector3(side * 0.79, TIRE_RADIUS, axle)
 	_wheel_rig.add_child(pivot)
@@ -1882,24 +1889,27 @@ func _build_wheel(side: float, axle: float, rubber: Material, metal: Material, g
 	var wheel := Node3D.new()
 	pivot.add_child(wheel)
 	_tires.append(wheel)
-	var tire := _ring(wheel, Vector3.ZERO, TIRE_INNER_RADIUS, TIRE_RADIUS, rubber)
+	# The tread stays the first child: tire seating reads its basis and vertices.
+	var tire := _mesh(wheel, _wheel_mesh(TIRE_MESHES[_wheel_model]), Vector3.ZERO, rubber)
 	tire.rotation.z = PI * 0.5
 	tire.scale.y = 1.88 if axle < 0.0 else 1.58
-	var face_offset := side * (0.158 if axle < 0.0 else 0.13)
-	var sidewall := _oval(wheel, Vector3(face_offset * 0.85, 0.0, 0.0), Vector3(0.031, 0.264, 0.264), rubber)
-	sidewall.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var rim_scale := 1.0 + _wheel_model * 0.08
-	_ring(wheel, Vector3(face_offset, 0.0, 0.0), 0.168 * rim_scale, 0.202 * rim_scale, metal).rotation.z = PI * 0.5
-	_oval(wheel, Vector3(face_offset, 0.0, 0.0), Vector3(0.016, 0.168, 0.168), graphite)
-	var spokes := 6 if _wheel_model == 0 else (5 if _wheel_model == 1 else 9)
-	var sweep := 0.21 if _wheel_model == 0 else (-0.03 if _wheel_model == 1 else 0.42)
-	for spoke in spokes:
-		var angle := TAU * spoke / spokes
-		var root := Vector3(face_offset + side * 0.013, cos(angle), sin(angle))
-		var end := Vector3(root.x, cos(angle + sweep), sin(angle + sweep))
-		_round_tube(wheel, Vector3(root.x, root.y * 0.036, root.z * 0.036),
-			Vector3(end.x, end.y * 0.178 * rim_scale, end.z * 0.178 * rim_scale), 0.021 if _wheel_model == 1 else 0.017, metal)
-	_oval(wheel, Vector3(face_offset + side * 0.027, 0.0, 0.0), Vector3(0.023, 0.066, 0.066), accent)
+	var rim := MeshInstance3D.new()
+	rim.mesh = _wheel_mesh(RIM_MESHES[_wheel_model])
+	rim.position.x = side * RIM_FACE[_wheel_model] * tire.scale.y
+	rim.rotation.z = -side * PI * 0.5
+	for surface in rim.mesh.get_surface_count():
+		if rim.mesh.surface_get_material(surface).resource_name.begins_with("KartAccent"):
+			rim.set_surface_override_material(surface, accent)
+	wheel.add_child(rim)
+
+
+static func _wheel_mesh(part_name: String) -> Mesh:
+	if _wheel_meshes.is_empty():
+		var source: Node = WHEELS.instantiate()
+		for part in source.find_children("*", "MeshInstance3D", true, false):
+			_wheel_meshes[String(part.name)] = (part as MeshInstance3D).mesh
+		source.free()
+	return _wheel_meshes[part_name]
 
 
 func _build_exhaust(side: float, metal: Material, graphite: Material, flame: Material, core: Material) -> void:
