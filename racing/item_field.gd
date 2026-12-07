@@ -1227,7 +1227,7 @@ func _build_visual(kind: int) -> EffectVisual:
 			for side: float in [-1.0, 1.0]:
 				_box(visual.trim, Vector3(side * 0.94, 0.15, 0), Vector3(0.12, 0.16, 0.17), turquoise)
 		Kind.RETURN_DISC:
-			ItemModel.mount(body, ItemModel.Role.RETURN_THROW, Vector3(0, 0.60, 0), 1.05)
+			ItemModel.mount(body, ItemModel.Role.RETURN_THROW, Vector3(0, 0.60, 0), 1.05, true)
 	return visual
 
 
