@@ -44,6 +44,8 @@ class Finish:
         self.accent = kit.material(f"KartAccent_{name}", accent or lighter(paint, .52), .24, .26)
         self.shade = kit.material(f"KartShade_{name}", darker(paint, .47), .22, .33)
         self.dark = kit.material("Satin Black", "#24272e", .30, .45)
+        # The chassis and its underside: a mid grey that still reads when a kart flips over.
+        self.under = kit.material("Gunmetal", "#505660", .35, .52)
         self.chrome = kit.material("Chrome", "#e3e7ec", 1.0, .14)
         self.lamp = kit.material("Headlamp Lens", "#c8edff", 0.0, .18, emission=.7)
         self.tail = kit.material("Tail Lamp Lens", "#ff4a42", 0.0, .28, emission=1.4)
@@ -103,12 +105,13 @@ def round_lamp(kart, name, centre, normal, radius, f, lens=None, housing=None, d
 
 
 def floor_tub(kart, f, front=1.28, rear=-1.18, skirt=.64, rings=10):
-    """The dark chassis tray under every body. Between the axles it widens into side skirts.
+    """The gunmetal chassis tray under every body, with a ladder frame along its belly.
 
-    It stays inside the rear tires (|x| < .59 behind z = -.44) and the steering sweep of the
-    front tires (|x| < .50 ahead of z = .42), and drops below the exhaust flares at the back.
+    Between the axles the tray widens into side skirts. It stays inside the rear tires
+    (|x| < .59 behind z = -.44) and the steering sweep of the front tires (|x| < .50 ahead
+    of z = .42), and drops below the exhaust flares at the back.
     """
-    return kart.loft("Chassis tray", [
+    return [kart.loft("Chassis tray", [
         st(rear, .36, .175, .27, et=.35, eb=.35),
         st(-.95, .45, .165, .30, et=.35, eb=.35),
         st(-.52, .50, .16, .31, et=.35, eb=.35),
@@ -117,7 +120,20 @@ def floor_tub(kart, f, front=1.28, rear=-1.18, skirt=.64, rings=10):
         st(.43, .47, .16, .31, et=.35, eb=.35),
         st(.95, .37, .165, .31, et=.35, eb=.35),
         st(front, .25, .18, .30, et=.35, eb=.35),
-    ], f.dark, rings=rings, k=4, caps=("round", "round"), cap_size=(.03, .03), cap_rings=2)
+    ], f.under, rings=rings, k=4, caps=("round", "round"), cap_size=(.03, .03), cap_rings=2)
+    ] + ladder_frame(kart, f, front - .16, rear + .13)
+
+
+def ladder_frame(kart, f, front, rear, x=.25, y=.158):
+    """Frame rails and axle cross members half sunk into the belly, so a flipped kart
+    shows a chassis instead of a flat pan."""
+    rail = kart.tube("Frame rail", [(x, y, rear), (x, y, front)], .02, f.dark, sides=6,
+                     caps=("round", "round"), cap_rings=2, smooth_path=False)
+    parts = [rail, kart.mirror(rail)]
+    for name, z, reach in (("Front cross member", FRONT_AXLE, .40), ("Rear cross member", REAR_AXLE, .44)):
+        parts.append(kart.tube(name, [(-reach, y - .002, z), (reach, y - .002, z)], .022, f.dark,
+                               sides=6, caps=("round", "round"), cap_rings=2, smooth_path=False))
+    return parts
 
 
 def axles(kart, f, front_reach=.71, rear_reach=.71, hub=None):
@@ -134,9 +150,13 @@ def axles(kart, f, front_reach=.71, rear_reach=.71, hub=None):
     return parts + [carrier, kart.mirror(carrier)]
 
 
-def bucket_seat(kart, f, front=-.535, base=.53, lean=.19, width=.25, height=.36, shell=None,
+def bucket_seat(kart, f, front=-.535, base=.53, lean=.19, width=.23, height=.235, shell=None,
                 k=5):
-    """A sculpted bucket: cushion, padded backrest and a rounded shell behind it."""
+    """A sculpted bucket: cushion, padded backrest and a rounded shell behind it.
+
+    The back stays low and narrows toward the top (shell top near y = .83), so the chase
+    camera sees the driver's shoulders and torso above it.
+    """
     shell = shell or f.dark
     parts = [kart.loft("Seat cushion", [
         st(-.52, width * .92, .46, .578, et=.38, eb=.3),
@@ -146,15 +166,15 @@ def bucket_seat(kart, f, front=-.535, base=.53, lean=.19, width=.25, height=.36,
     origin = (0.0, base, front - .045 * cos(lean))
     frame = lean_frame(lean, origin)
     parts.append(kart.loft("Seat back pad", kit.Loft([
-        st(0.0, width * .98, -.045, .04, et=.45, eb=.62),
-        st(height * .55, width * 1.02, -.05, .04, et=.45, eb=.62),
-        st(height, width * .94, -.045, .04, et=.45, eb=.62),
-    ], frame), f.shade, rings=3, k=k, caps=("round", "dome"), cap_size=(.02, .075), cap_rings=3))
+        st(0.0, width * 1.0, -.045, .04, et=.45, eb=.62),
+        st(height * .5, width * 1.0, -.05, .04, et=.45, eb=.62),
+        st(height, width * .86, -.045, .04, et=.45, eb=.62),
+    ], frame), f.shade, rings=3, k=k, caps=("round", "dome"), cap_size=(.02, .06), cap_rings=3))
     parts.append(kart.loft("Seat shell", kit.Loft([
-        st(-.02, width * 1.05, -.024, .085, et=.40, eb=.42),
-        st(height * .55, width * 1.09, -.028, .095, et=.40, eb=.42),
-        st(height, width * 1.01, -.024, .085, et=.40, eb=.42),
-    ], frame), shell, rings=3, k=k, caps=("round", "dome"), cap_size=(.02, .09), cap_rings=3))
+        st(-.02, width * 1.07, -.024, .085, et=.40, eb=.42),
+        st(height * .5, width * 1.08, -.028, .095, et=.40, eb=.42),
+        st(height, width * .93, -.024, .085, et=.40, eb=.42),
+    ], frame), shell, rings=3, k=k, caps=("round", "dome"), cap_size=(.02, .07), cap_rings=3))
     parts.append(kart.rbox("Seat base", (0.0, .39, -.25), (.50, .16, .56), f.dark, k=2))
     return parts
 

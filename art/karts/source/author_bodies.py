@@ -4,9 +4,10 @@ Run from the repository root (Blender 5.2 or newer):
   blender -b --factory-startup --python art/karts/source/author_bodies.py [-- --only=gold-rush]
 
 Bodies in BUILDERS are modelled with kit.py and the shared fittings in body_parts.py:
-smooth lofted panels, a sculpted bucket seat, chrome megaphones that end at the boost jets
-and lamps with rolled bezels. Each exports as one mesh with seven surfaces. Designs not yet
-in BUILDERS still come from the legacy Body class below until they are rebuilt.
+smooth lofted panels, a sculpted bucket seat, chrome megaphones that end at the boost jets,
+lamps with rolled bezels and a gunmetal chassis tray with a ladder frame. Each exports as one
+mesh with at most eight surfaces. Designs not yet in BUILDERS still come from the legacy Body
+class below until they are rebuilt.
 `--only` rebuilds and exports the listed bodies without saving kart-bodies.blend.
 """
 import sys
@@ -43,24 +44,24 @@ def build_gold_rush(kart, f):
         st(1.36, .21, .26, .420, et=.60, eb=.30, belt=.46),
         st(1.47, .15, .26, .385, et=.64, eb=.30, belt=.48),
     ])
-    kart.loft("Nose cowl", cowl, f.paint, rings=14, k=6, caps=("round", "dome"),
+    kart.loft("Nose cowl", cowl, f.paint, rings=12, k=6, caps=("round", "dome"),
               cap_size=(.035, .055), cap_rings=3)
     kart.stripe("Nose stripe", cowl, .08, 1.44,
                 lambda s: (-(.10 - .055 * (s - .08) / 1.36), .10 - .055 * (s - .08) / 1.36),
                 f.accent, rings=14, columns=3, lift=.004)
 
-    # Tube bumper sweeping back to a pair of bug-eye lamps; its middle runs into the nose.
+    # Chrome tube bumper sweeping back to a pair of bug-eye lamps; its middle runs into the nose.
     across = kit.Frame("x")
     kart.loft("Front bumper", kit.Loft([
-        st(-.50, .046, .215, .305, x=-1.290),
-        st(-.36, .052, .208, .305, x=-1.350),
-        st(0.0, .056, .200, .302, x=-1.430),
-        st(.36, .052, .208, .305, x=-1.350),
-        st(.50, .046, .215, .305, x=-1.290),
-    ], across), f.accent, rings=10, k=4, caps=("round", "round"), cap_size=(.03, .03), cap_rings=2)
+        st(-.50, .054, .207, .313, x=-1.290),
+        st(-.36, .060, .199, .315, x=-1.350),
+        st(0.0, .064, .192, .312, x=-1.430),
+        st(.36, .060, .199, .315, x=-1.350),
+        st(.50, .054, .207, .313, x=-1.290),
+    ], across), f.chrome, rings=10, k=4, caps=("round", "round"), cap_size=(.03, .03), cap_rings=2)
     for side in (-1.0, 1.0):
-        round_lamp(kart, "Headlamp", (side * .47, .350, 1.335), (side * .10, .06, 1.0), .056, f,
-                   housing=f.paint, depth=.14)
+        round_lamp(kart, "Headlamp", (side * .465, .356, 1.335), (side * .10, .06, 1.0), .064, f,
+                   housing=f.paint, depth=.15)
 
     pod = kit.Loft([
         st(-.42, .11, .25, .470, x=.545, et=.40, eb=.35, belt=.40),
@@ -71,24 +72,24 @@ def build_gold_rush(kart, f):
     ])
     kart.pair(kart.loft, "Side pod", pod, f.paint, rings=7, k=4, caps=("dome", "round"),
               cap_size=(.06, .025), cap_rings=3)
-    kart.pair(kart.stripe, "Pod pinstripe", pod, -.36, .36, lambda s: (.452, .474), f.accent,
-              rings=8, columns=1, side="side", lift=.003)
+    kart.pair(kart.stripe, "Pod flank", pod, -.36, .34, lambda s: (.290, .405), f.accent,
+              rings=8, columns=2, side="side", lift=.003)
     intake = kart.rbox("Pod intake", (.530, .372, .405), (.165, .150, .03), f.dark, k=2,
                        exponent=.3, radius=.012)
     kart.mirror(intake)
 
-    bucket_seat(kart, f, shell=f.paint)
+    bucket_seat(kart, f)
 
-    # Exposed engine: a dark block dressed with chrome rocker covers and an air cleaner.
+    # Exposed engine: a dark block under a chrome supercharger and a paint scoop, kept low
+    # enough that the chase camera still sees the driver over the seat.
     kart.rbox("Engine block", (0.0, .46, -.80), (.34, .20, .36), f.dark, k=3)
-    rocker = kart.rbox("Rocker cover", (.095, .575, -.80), (.10, .055, .30), f.chrome, k=2,
-                       exponent=.35)
-    kart.mirror(rocker)
-    kart.lathe("Air cleaner", [
-        (0.0, .598), (.098, .600), (.114, .612), (.117, .632), (.108, .648), (0.0, .652),
-    ], f.chrome, (0.0, 0.0, -.81), "y", 20)
+    kart.rbox("Blower case", (0.0, .615, -.86), (.22, .11, .26), f.chrome, k=2, exponent=.35)
+    kart.rbox("Blower scoop", (0.0, .705, -.865), (.15, .085, .21), f.paint, k=2, exponent=.3,
+              pitch=-.10)
+    kart.rbox("Scoop mouth", (0.0, .706, -.755), (.115, .052, .02), f.dark, k=2, exponent=.25,
+              pitch=-.10)
     header = kart.tube("Exhaust header", [(.15, .47, -.70), (.205, .445, -.77), (.23, .405, -.875)],
-                       .03, f.chrome, sides=10, steps=4, caps=("round", "none"), cap_rings=2)
+                       .03, f.chrome, sides=8, steps=3, caps=("round", "none"), cap_rings=2)
     kart.mirror(header)
 
     # Split ducktail: two paint quarters kick up over the exhausts, tied by a lamp bridge.
@@ -109,11 +110,11 @@ def build_gold_rush(kart, f):
         st(0.0, .075, .545, .680, x=1.195, et=.45, eb=.40),
         st(.30, .075, .545, .675, x=1.195, et=.45, eb=.40),
         st(.54, .065, .550, .655, x=1.200, et=.45, eb=.40),
-    ], across), f.paint, rings=8, k=4, caps=("round", "round"), cap_size=(.03, .03), cap_rings=2)
+    ], across), f.dark, rings=8, k=4, caps=("round", "round"), cap_size=(.03, .03), cap_rings=2)
     for side in (-1.0, 1.0):
-        round_lamp(kart, "Tail lamp", (side * .40, .612, -1.268), (0.0, 0.0, -1.0), .043, f,
-                   lens=f.tail)
-    megaphones(kart, f)
+        round_lamp(kart, "Tail lamp", (side * .40, .612, -1.27), (0.0, 0.0, -1.0), .052, f,
+                   lens=f.tail, housing=f.chrome, depth=.07)
+    megaphones(kart, f, flare=.108)
     valance(kart, f)
     axles(kart, f)
 
@@ -266,7 +267,7 @@ class Body:
             (-1.36, .30, .25, .34), (-1.22, .67, .23, .43), (-.74, .72, .23, .45),
             (.13, .64, .23, .43), (.92, .65, .24, .41), (1.39, .39, .25, .37),
             (1.44, .14, .26, .34),
-        ], self.carbon)
+        ], kit.material("Gunmetal", "#505660", .35, .52))
         stations = (.16, .44, .85, 1.26)
         self.loft("Front fairing", [(.07, widths[0] * .82, .36, heights[0] - .04)] +
                   [(z, width, .34 if i < 3 else .37, h)
@@ -280,12 +281,12 @@ class Body:
             (-.66, .34, .40, .58),
         ], self.paint)
         self.box("Seat base", (0, .50, -.24), (.62, .15, .70), self.carbon, .055)
-        self.box("Seat back", (0, .70, -.59), (.56, .42, .14), self.carbon, .05)
+        self.box("Seat back", (0, .655, -.59), (.48, .33, .14), self.carbon, .05)
         for side in (-1, 1):
             self.loft("Bucket seat bolster", [
-                (-.61, .045, .56, .78), (-.50, .075, .53, .73), (-.26, .066, .54, .63),
+                (-.61, .045, .56, .72), (-.50, .075, .53, .69), (-.26, .066, .54, .62),
                 (.01, .052, .54, .57),
-            ], self.shade, x=side * .235, sides=16)
+            ], self.shade, x=side * .225, sides=16)
         self.box("Rear grille", (0, .46, -1.31), (.55, .18, .08), self.carbon, .025)
         for line in range(5):
             self.box("Grille slat", (0, .402 + line * .024, -1.357), (.39, .009, .016), self.steel, .003)
