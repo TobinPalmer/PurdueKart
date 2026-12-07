@@ -188,6 +188,8 @@ func _run() -> void:
 	await _check_split_results_divider(viewport, ui)
 	await _check_results_record_once(viewport, ui)
 	await _check_trial_best(ui)
+	await _check_trial_board(ui)
+	await _check_record_shine(ui)
 	_check_item_use_settles_reel(ui)
 	await _check_results_text_floors(viewport, ui)
 	await _check_item_slot(viewport, ui)
@@ -200,6 +202,7 @@ func _run() -> void:
 	await _check_garage_chevrons(ui)
 	_check_finish_opaque()
 	_check_finish_glide()
+	_check_record_banner(ui)
 	_check_count_fills_second()
 	_check_count_opens_race(ui)
 	_check_count_sizes(ui)
@@ -650,6 +653,35 @@ func _check_finish_glide() -> void:
 		"the final place glides once FINISH! is gone at %.2f s, not at %.2f s" % [gone, Interface.FINISH_GLIDE_DELAY])
 	var settled: float = Interface.FINISH_GLIDE_DELAY + Interface.FINISH_GLIDE_TIME
 	_check(settled <= 2.4, "the final place settles in the middle by 2.4 s, not %.2f s" % settled)
+
+
+## A new Time Trial record names itself after FINISH!, as MK8D's does. Announced with
+## FINISH!, it waits for FINISH! to play out, then shows "New Record" in gold at 46 px over
+## the finish view and is gone before the results open. Lesser notes still give way.
+func _check_record_banner(ui: CanvasLayer) -> void:
+	var cut: float = (load("res://main.gd") as GDScript).get_script_constant_map().get("FINISH_HOLD", 0.0)
+	var step := 1.0 / 60.0
+	for kind: int in [Interface.Announcement.RECORD, Interface.Announcement.NOTE]:
+		ui.show_race(1)
+		var banner: RaceHud.RaceBanner = ui._hud[0].banner
+		ui.announce(0, Interface.Announcement.FINISH)
+		ui.announce(0, kind, "" if kind == Interface.Announcement.RECORD else "Item")
+		_check(banner.kind == RaceHud.RaceBanner.Kind.FINISH, "FINISH! stays up when %s arrives" % RaceHud.RaceBanner.Kind.keys()[kind])
+		var elapsed := 0.0
+		while banner.kind == RaceHud.RaceBanner.Kind.FINISH and elapsed < 5.0:
+			banner._process(step)
+			elapsed += step
+		if kind == Interface.Announcement.NOTE:
+			_check(banner.kind == RaceHud.RaceBanner.Kind.NONE, "a note that arrives during FINISH! never shows")
+			continue
+		_check(banner.kind == RaceHud.RaceBanner.Kind.RECORD and banner.text == "New Record" and banner._pixels == 46,
+			"a record shows \"New Record\" at 46 px as FINISH! clears, not \"%s\" at %d px" % [banner.text, banner._pixels])
+		_check(RaceHud.RaceBanner.RECORD_COLOR == Color("#ffd23a"), "the New Record note letters in gold")
+		while banner.kind == RaceHud.RaceBanner.Kind.RECORD and elapsed < 5.0:
+			banner._process(step)
+			elapsed += step
+		_check(banner.kind == RaceHud.RaceBanner.Kind.NONE and elapsed < cut,
+			"the New Record note is gone before the results open %.2f s after the line, not at %.2f s" % [cut, elapsed])
 
 
 ## A countdown digit shows from its first frame and is still on screen when the next digit
@@ -1211,7 +1243,7 @@ func _check_split_results_divider(viewport: SubViewport, ui: CanvasLayer) -> voi
 
 
 ## A record shows once per board, as a readable tag on the driver's row, and not at all
-## without one. Time Trial keeps it on the board's TIME row rather than under the big time.
+## without one. Time Trial shows it beside the big finish time, never on a lap row.
 func _check_results_record_once(viewport: SubViewport, ui: CanvasLayer) -> void:
 	viewport.size = SIZES[0]
 	var driver := {"place": 1, "name": "Purdue Pete", "value": "2:10.645", "local": true, "player": 0, "screen": 0}
@@ -1220,12 +1252,17 @@ func _check_results_record_once(viewport: SubViewport, ui: CanvasLayer) -> void:
 	await _check_record_tags(ui, 1, "race results with a record")
 	ui.show_results([driver, rival])
 	await _check_record_tags(ui, 0, "race results without a record")
-	ui.show_trial_results([{"name": "TIME", "value": "2:10.645", "local": true, "tag": "RECORD"},
-		{"name": "LAP 1", "value": "0:43.120"}])
-	await _check_record_tags(ui, 1, "time trial results with a record")
+	var laps := [{"name": "Lap 1", "value": "0:43.120"}]
+	ui.show_trial_results(laps, "2:10.645", "", true)
+	await _check_record_tags(ui, 1, "time trial results with a record", true)
+	ui.show_trial_results(laps, "2:10.645", "2:09.000")
+	await _check_record_tags(ui, 0, "time trial results without a record", true)
 
 
-func _check_record_tags(ui: CanvasLayer, expected: int, name: String) -> void:
+## RECORD letters at 16 px or more on a 24 px pill. A race tags the driver's row with it.
+## A Time Trial (beside_time) tags its big finish time instead: a gold tag right of the
+## digits and level with them.
+func _check_record_tags(ui: CanvasLayer, expected: int, name: String, beside_time := false) -> void:
 	await process_frame
 	var tags: Array[Label] = []
 	for label: Label in ui._content.find_children("*", "Label", true, false):
@@ -1236,14 +1273,27 @@ func _check_record_tags(ui: CanvasLayer, expected: int, name: String) -> void:
 		var pill := label.get_parent() as Control
 		_check(label.get_theme_font_size("font_size") >= 16 and pill.size.y >= 24.0,
 			"%s letter RECORD at 16 px or more on a 24 px pill" % name)
-		_check(pill.get_parent().get_parent() is ResultsBoard.RowPlate, "%s tag RECORD on the driver's row" % name)
+		if not beside_time:
+			_check(pill.get_parent().get_parent() is ResultsBoard.RowPlate, "%s tag RECORD on the driver's row" % name)
+			continue
+		var line := pill.get_parent() as Control
+		var time := line.get_child(0) as Label
+		_check(line.name == "TrialTime" and time != null and time.text == "2:10.645",
+			"%s tag the big finish time with RECORD, not a row" % name)
+		if time == null:
+			continue
+		var gap := pill.position.x - time.get_rect().end.x
+		var drift := absf(pill.get_rect().get_center().y - time.get_rect().get_center().y)
+		_check(gap >= 8.0 and drift <= 4.0,
+			"%s set RECORD right of the time and level with it, not %.0f px after it and %.0f px off" % [name, gap, drift])
+		_check(ui._flat_style(pill, "panel").bg_color.is_equal_approx(ResultsBoard.RECORD),
+			"%s fill the RECORD tag in the record gold" % name)
 
 
 ## A Time Trial without a record captions its big time "Finish Time" and shows the best to
 ## beat as a "Best" label and the time, set apart by the row's gap rather than by spaces.
 func _check_trial_best(ui: CanvasLayer) -> void:
-	ui.show_trial_results([{"name": "TIME", "value": "2:10.645", "local": true},
-		{"name": "PERSONAL BEST", "value": "2:09.000"}])
+	ui.show_trial_results([{"name": "Lap 1", "value": "0:43.120"}], "2:10.645", "2:09.000")
 	await process_frame
 	await process_frame
 	var caption := false
@@ -1258,6 +1308,67 @@ func _check_trial_best(ui: CanvasLayer) -> void:
 		time = best.get_parent().get_child(best.get_index() + 1) as Label
 	_check(time != null and time.text == "2:09.000" and time.position.x - best.get_rect().end.x >= 8.0,
 		"Time Trial results show \"Best\" and the time to beat as two labels with a gap")
+
+
+## Time Trial results list the laps on the board, in Title Case, and show the finish time
+## once, large beside it, as MK8D does. The board repeats neither the time nor the best:
+## "Best" and the time to beat show under the big time, and only on a run with no record.
+func _check_trial_board(ui: CanvasLayer) -> void:
+	var laps: Array[Dictionary] = []
+	for lap in 3:
+		laps.append({"name": "Lap %d" % (lap + 1), "value": "0:4%d.120" % (lap + 1)})
+	for record: bool in [true, false]:
+		var run := "a record run" if record else "a run short of the record"
+		ui.show_trial_results(laps, "2:10.645", "" if record else "2:11.000", record)
+		await process_frame
+		var rows: Array[String] = []
+		var repeats: Array[String] = []
+		var times := 0
+		var bests := 0
+		for control: Control in ui._content.find_children("*", "Control", true, false):
+			if control is ResultsBoard.RowPlate:
+				var labels := control.find_children("*", "Label", true, false)
+				rows.append((labels[0] as Label).text if not labels.is_empty() else "")
+			elif control is Label and control.is_visible_in_tree():
+				var text := (control as Label).text
+				times += int(text == "2:10.645")
+				bests += int(text == "Best" or text == "2:11.000")
+				if text.to_upper() in ["TIME", "PERSONAL BEST"]:
+					repeats.append(text)
+		_check(rows == ["Lap 1", "Lap 2", "Lap 3"], "%s's Time Trial board lists Lap 1 to 3 alone, not %s" % [run, rows])
+		_check(repeats.is_empty(), "%s's Time Trial results repeat the time as %s" % [run, repeats])
+		_check(times == 1, "%s's Time Trial results show the finish time once, not %d times" % [run, times])
+		_check(bests == (0 if record else 2), "%s's Time Trial results show the best to beat %s"
+			% [run, "nowhere" if record else "once, as \"Best\" and its time"])
+
+
+## A record's tag pops in beside the finish time, and once it has, a glint sweeps across
+## it under its lettering: 0.4 s long, then again every 3 s, never past its round ends.
+func _check_record_shine(ui: CanvasLayer) -> void:
+	ui.show_trial_results([{"name": "Lap 1", "value": "0:43.120"}], "2:10.645", "", true)
+	await process_frame
+	await process_frame
+	var tag := ui._content.find_child("RecordTag", true, false) as Control
+	var shine: ResultsBoard.Shine = null
+	if tag != null and tag.get_child_count() > 0:
+		shine = tag.get_child(0) as ResultsBoard.Shine
+	_check(shine != null, "a record's tag carries a glint under its lettering")
+	if shine == null:
+		return
+	_check(shine.delay >= Interface.TRIAL_RECORD_DELAY + 0.3, "a record's glint waits for its tag to pop in")
+	var box := Rect2(-shine.position, tag.size).grow(0.01)
+	var strays := 0
+	var pieces := 0
+	for at: float in [-0.01, 0.0, 0.2, 0.39, 0.41, 2.9, 3.1]:
+		shine._time = shine.delay + at
+		var sweeping := fmod(maxf(at, 0.0), ResultsBoard.Shine.PERIOD) < ResultsBoard.Shine.SWEEP and at >= 0.0
+		_check((shine.progress() >= 0.0) == sweeping,
+			"a record's glint %s %.2f s after its delay" % ["sweeps" if sweeping else "rests", at])
+		for piece in shine.glint():
+			pieces += 1
+			for point in piece:
+				strays += int(not box.has_point(point))
+	_check(pieces > 0 and strays == 0, "a record's glint stays inside its tag, not %d points outside" % strays)
 
 
 ## Using an item settles the HUD roulette on it, even when the use spends no charge, as a
@@ -1308,10 +1419,11 @@ func _check_results_text_floors(viewport: SubViewport, ui: CanvasLayer) -> void:
 	ui.show_championship_results(entries, 2, 2, "", "Purdue Pete takes the cup on race wins.")
 	await _check_results_text(ui, 18, "Final Standings", "Grand Prix final standings")
 
-	ui.show_trial_results([{"name": "TIME", "value": "2:10.645", "local": true, "tag": "RECORD"},
-		{"name": "LAP 1", "value": "0:43.120", "detail": "−0:00.250", "tone": "ahead"},
-		{"name": "PERSONAL BEST", "value": "2:11.000"}])
-	await _check_results_text(ui, 18, "Time Trial · " + cc, "time trial results")
+	var laps := [{"name": "Lap 1", "value": "0:43.120", "detail": "−0:00.250", "tone": "ahead"}]
+	ui.show_trial_results(laps, "2:10.645", "", true)
+	await _check_results_text(ui, 18, "Time Trial · " + cc, "time trial results with a record")
+	ui.show_trial_results(laps, "2:10.645", "2:09.000")
+	await _check_results_text(ui, 18, "Time Trial · " + cc, "time trial results short of the record")
 	ui.show_battle_results([{"place": 1, "name": "Purdue Pete", "value": "3 PTS", "local": true}],
 		"Pennant Survival")
 	await _check_results_text(ui, 18, "Pennant Survival", "battle results")

@@ -2335,7 +2335,8 @@ func _open_curtain() -> void:
 
 
 ## Per-player announcements. The race shows most events through the HUD itself, so only these
-## kinds have a banner: the countdown, GO!, FINAL LAP, FINISH!, the host pause and short notes.
+## kinds have a banner: the countdown, GO!, FINAL LAP, FINISH!, a new Time Trial record
+## after FINISH!, the host pause and short notes.
 func announce(screen: int, kind: int, value := "") -> void:
 	if screen < 0 or screen >= _hud.size():
 		return
@@ -2363,6 +2364,9 @@ func announce(screen: int, kind: int, value := "") -> void:
 			# The confetti fountains start as FINISH! lands.
 			fields.effects.celebrate(RaceHud.RaceBanner.FINISH_IN)
 			_finish_flourish(fields)
+		Announcement.RECORD:
+			# Shows as FINISH! clears, which it waits for when it arrives first.
+			message.show_banner(kind, "New Record" if value.is_empty() else value)
 		_:
 			message.show_banner(kind, value)
 
@@ -2779,6 +2783,8 @@ const RESULTS_AHEAD := Color("#4cb4ff")
 const RESULTS_BEHIND := Color("#ff5a5a")
 ## The opacity of a time that is not final yet, such as a projected time or "--:--.---".
 const RESULTS_MUTED_ALPHA := 0.7
+## A Time Trial record's tag pops in beside the finish time this long after the results open.
+const TRIAL_RECORD_DELAY := 0.75
 ## Whether two local players share the board, so their rows carry P1 and P2 chips.
 var _results_split := false
 ## The menu kit's guide bar along the bottom of the results.
@@ -2809,8 +2815,12 @@ func show_trial_split(delta: float) -> void:
 	_hud[0].time.show_split(format_trial_delta(delta), delta < 0.0 or is_trial_even(delta))
 
 
-func show_trial_results(rows: Array) -> void:
-	_show_results(rows, "Time Trial · %dcc" % _race_cc, _results_course(), "Race Again", true)
+## Time Trial results. The board lists the laps, rows with any of name, value, detail and
+## tone; the finish time shows once, large on the left, with the best to beat under it or,
+## for a new best, a gold RECORD tag beside it.
+func show_trial_results(laps: Array, time: String, best := "", record := false) -> void:
+	_show_results(laps, "Time Trial · %dcc" % _race_cc, _results_course(), "Race Again",
+		{"value": time, "best": best, "record": record})
 
 
 func show_battle_results(rows: Array, title: String) -> void:
@@ -3039,7 +3049,9 @@ func show_championship_results(entries: Array[Dictionary], round_number: int, ro
 		_results_bar.back_enabled = false
 
 
-func _show_results(rows: Array, tag: String, title: String, retry_label: String, trial := false) -> void:
+## The results board. A Time Trial passes its summary as trial: the finish time, the best
+## to beat and whether this run is a record, shown large on the left in place of places.
+func _show_results(rows: Array, tag: String, title: String, retry_label: String, trial := {}) -> void:
 	var entries := _results_entries(rows)
 	_results_split = entries.filter(func(entry: Dictionary) -> bool: return entry.get("local", false)).size() > 1
 	var handoff := _open_results_page()
@@ -3047,7 +3059,7 @@ func _show_results(rows: Array, tag: String, title: String, retry_label: String,
 	var step := _results_step(entries.size())
 	var height := _results_row_height(step)
 	var locals: Array[Dictionary] = []
-	var celebrate := false
+	var celebrate := bool(trial.get("record", false))
 	for index in entries.size():
 		var entry := entries[index]
 		var top := _results_top(index, step)
@@ -3055,12 +3067,11 @@ func _show_results(rows: Array, tag: String, title: String, retry_label: String,
 		if place > 0:
 			_results_slide_in(_results_numeral(place, top, height), 0.25 + RESULTS_STAGGER * index)
 		_results_slide_in(_results_row(entry, top, height).plate, 0.25 + RESULTS_STAGGER * index)
-		if entry.get("local", false) and not trial:
+		if entry.get("local", false) and trial.is_empty():
 			locals.append(entry)
 			celebrate = celebrate or place == 1
-		celebrate = celebrate or (trial and not str(entry.get("tag", "")).is_empty())
-	if trial:
-		_results_trial_time(entries)
+	if not trial.is_empty():
+		_results_trial_time(trial)
 	else:
 		_results_places(locals, handoff)
 	if celebrate:
@@ -3336,16 +3347,37 @@ func _results_places(locals: Array[Dictionary], handoff: Array[Dictionary], spli
 		_results_fade_in(note, 0.55)
 
 
-## The time-trial result on the left: the finish time, large, and the best to beat. A new
-## record shows once, as the tag on the board's TIME row.
-func _results_trial_time(entries: Array[Dictionary]) -> void:
-	if entries.is_empty():
-		return
-	var finish := entries[0]
+## The Time Trial result on the left: the finish time, large, and under it the best to
+## beat. A new best instead pops a gold RECORD tag in beside the time, where a glint
+## sweeps across it. Neither repeats on the board, which lists the laps.
+func _results_trial_time(summary: Dictionary) -> void:
 	var caption := _results_label(_content, "Finish Time", Rect2(80, 214, 480, 30), 18, ResultsBoard.GOLD)
 	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var time := _results_label(_content, str(finish.get("value", "")), Rect2(40, 246, 560, 96), 72, Color.WHITE, true)
-	time.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	# The time and its tag centre together as one line.
+	var line := HBoxContainer.new()
+	line.name = "TrialTime"
+	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	line.alignment = BoxContainer.ALIGNMENT_CENTER
+	line.add_theme_constant_override("separation", 16)
+	line.position = Vector2(40, 246)
+	line.size = Vector2(560, 96)
+	_content.add_child(line)
+	_results_label(line, str(summary.get("value", "")), Rect2(), 72, Color.WHITE, true)
+	var record := bool(summary.get("record", false))
+	if record:
+		var pill := _results_pill(line, "RECORD", ResultsBoard.RECORD, ResultsBoard.HIGHLIGHT_INK)
+		pill.name = "RecordTag"
+		var shine := ResultsBoard.Shine.new()
+		pill.add_child(shine)
+		pill.move_child(shine, 0)
+		pill.modulate.a = 0.0
+		pill.scale = Vector2.ONE * 0.4
+		pill.resized.connect(func() -> void: pill.pivot_offset = pill.size * 0.5)
+		var tween := pill.create_tween().set_parallel()
+		tween.tween_property(pill, "modulate:a", 1.0, 0.12).set_delay(TRIAL_RECORD_DELAY)
+		tween.tween_property(pill, "scale", Vector2.ONE, 0.32).set_delay(TRIAL_RECORD_DELAY) \
+			.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		shine.delay = TRIAL_RECORD_DELAY + 0.32
 	var note := HBoxContainer.new()
 	note.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	note.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -3353,14 +3385,12 @@ func _results_trial_time(entries: Array[Dictionary]) -> void:
 	note.position = Vector2(80, 348)
 	note.size = Vector2(480, 32)
 	_content.add_child(note)
-	if str(finish.get("tag", "")).is_empty():
-		for entry in entries:
-			if str(entry.get("name", "")) == "PERSONAL BEST":
-				_results_label(note, "Best", Rect2(), 20, Color(1, 1, 1, 0.8))
-				_results_label(note, str(entry.get("value", "")), Rect2(), 20, Color(1, 1, 1, 0.8), true)
-				break
+	var best := str(summary.get("best", ""))
+	if not record and not best.is_empty():
+		_results_label(note, "Best", Rect2(), 20, Color(1, 1, 1, 0.8))
+		_results_label(note, best, Rect2(), 20, Color(1, 1, 1, 0.8), true)
 	for index in 3:
-		_results_fade_in([caption, time, note][index], 0.3 + 0.1 * index)
+		_results_fade_in([caption, line, note][index], 0.3 + 0.1 * index)
 
 
 ## The champion's trophy on the left of the final standings.
