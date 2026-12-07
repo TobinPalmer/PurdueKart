@@ -549,6 +549,10 @@ func run():
 			var best: Variant = saved.get_value(game._race_record_section(), "0", INF)
 			check(best is float and is_equal_approx(best, minf(game.finish_times[0], game.finish_times[1])),
 				"Store the faster split-screen finish for Bell Tower Circuit")
+			var rival_row: Dictionary = game._result_row(2, 3)
+			check(rival_row.get("character", -1) == game.karts[2].get_driver_model()
+				and rival_row.name == game._driver_name(2),
+				"A results row names its driver's character, so the board shows that driver's portrait")
 		game.ui.restart_requested.emit()
 		check(game.state=="grid" and game.elapsed==0,"Fresh restart")
 		check(Engine.max_fps == 60, "Split-screen replay retains the frame limit")

@@ -1623,12 +1623,14 @@ func _projected_finish(driver: int) -> float:
 	return elapsed * Kart.RACE_LAPS * length / kart.progress
 
 ## One driver's line on the results board. Drivers still on course show a
-## projected time, muted, or no time before they have covered a lap.
+## projected time, muted, or no time before they have covered a lap. Its character is
+## the roster driver whose portrait the board shows.
 func _result_row(driver: int, place: int) -> Dictionary:
 	var finished := finish_times.has(driver)
 	var time: float = float(finish_times[driver]) if finished else _projected_finish(driver)
 	var screen := _local_screen_for(driver)
 	return {"driver": driver, "place": place, "name": _driver_name(driver), "player": driver if driver < players else -1,
+		"character": karts[driver].get_driver_model(),
 		"screen": screen, "local": screen >= 0, "tint": karts[driver]._chassis_color, "muted": not finished,
 		"value": Interface.format_race_time(time) if is_finite(time) else Interface.NO_TIME}
 
