@@ -68,9 +68,16 @@ const STYLES := {
 		"canvas": ["#f1e9d8", "#cfb991", "#2b2723"],
 		"runs": ["hedge", "hedge", "railing", "railing", "hedge", ""], "dusk": false,
 	},
+	# Union Run: Memorial Union teal and cream with limestone and bronze.
+	1: {
+		"fields": ["#1f6a6e", "#e8dcc0"], "trims": ["#c09765", "#1f6a6e"],
+		"iron": "#22383a", "brass": "#b08d57", "stone": "#c8b293", "lamp": "#ffe9b8", "glow": 0.9,
+		"canvas": ["#efe6d2", "#1f6a6e", "#c8b293"],
+		"runs": ["railing", "hedge", "railing", "railing", "hedge", ""], "dusk": false,
+	},
 }
 
-var census := {"props": 0, "parts": {}, "batches": 0}
+var census := {"props": 0, "parts": {}, "batches": 0, "dropped": 0}
 
 # The campus node. Untyped so this script does not preload campus.gd.
 var _campus
@@ -97,6 +104,12 @@ var _meshes: Array[Mesh] = []
 var _mesh_bounds: Array[AABB] = []
 var _materials: Array[Material] = []
 var _random := RandomNumberGenerator.new()
+# A ground prop under `_guard()`: the batch sizes to roll back to and the
+# parts to test against the road corridors.
+var _guarding := false
+var _guard_props := 0
+var _marks: Dictionary[Vector3i, Array] = {}
+var _guarded: Array[Array] = []
 
 
 ## Dresses `course` around `campus`, which must already have its route, verge
@@ -209,8 +222,11 @@ func _amenities() -> void:
 				var frame := _frame(s, side, 5.8)
 				if not _free(frame.origin, 1.3, 0.9, true):
 					continue
-				_claim(_plan(frame.origin), 1.5)
+				_guard()
 				_amenity(frame, roll, rng)
+				if not _keep():
+					continue
+				_claim(_plan(frame.origin), 1.5)
 				break
 
 
@@ -855,8 +871,11 @@ func _tent_pod(s: float, side: float, slot: int, rng: RandomNumberGenerator) -> 
 			var frame := _frame(s + (n - (count - 1) * 0.5) * 3.9, side, depth)
 			if not _free(frame.origin, 1.9, 0.9, true):
 				continue
-			_claim(_plan(frame.origin), 1.6)
+			_guard()
 			_tent(frame, slot + n, rng)
+			if not _keep():
+				continue
+			_claim(_plan(frame.origin), 1.6)
 			placed += 1
 		if placed > 0:
 			return
@@ -893,10 +912,18 @@ func _tent(frame: Transform3D, index: int, rng: RandomNumberGenerator) -> void:
 
 
 func _kiosk(s: float, side: float, slot: int, rng: RandomNumberGenerator) -> void:
-	var frame := _open_frame(s, side, [12.5, 16.5, 21.0], 2.2)
-	if frame.basis.x == Vector3.ZERO:
-		return
-	_claim(_plan(frame.origin), 2.4)
+	for depth: float in [12.5, 16.5, 21.0]:
+		var frame := _frame(s, side, depth)
+		if not _free(frame.origin, 2.2, 0.9, true):
+			continue
+		_guard()
+		_kiosk_at(frame, slot, rng)
+		if _keep():
+			_claim(_plan(frame.origin), 2.4)
+			return
+
+
+func _kiosk_at(frame: Transform3D, slot: int, rng: RandomNumberGenerator) -> void:
 	_prop()
 	var fields: Array = _style.fields
 	var trims: Array = _style.trims
@@ -915,10 +942,18 @@ func _kiosk(s: float, side: float, slot: int, rng: RandomNumberGenerator) -> voi
 
 
 func _flag_pair(s: float, side: float, slot: int, rng: RandomNumberGenerator) -> void:
-	var frame := _open_frame(s, side, [12.0, 15.5, 19.5], 2.0)
-	if frame.basis.x == Vector3.ZERO:
-		return
-	_claim(_plan(frame.origin), 2.2)
+	for depth: float in [12.0, 15.5, 19.5]:
+		var frame := _frame(s, side, depth)
+		if not _free(frame.origin, 2.0, 0.9, true):
+			continue
+		_guard()
+		_flag_pair_at(frame, slot, rng)
+		if _keep():
+			_claim(_plan(frame.origin), 2.2)
+			return
+
+
+func _flag_pair_at(frame: Transform3D, slot: int, rng: RandomNumberGenerator) -> void:
 	_prop()
 	var fields: Array = _style.fields
 	var trims: Array = _style.trims
@@ -941,8 +976,10 @@ func _tree_cluster(s: float, side: float, rng: RandomNumberGenerator, depths: Ve
 		var tree_seed := rng.randi()
 		if not _free(frame.origin, 2.0, margin):
 			continue
-		_claim(_plan(frame.origin), 2.4)
+		_guard()
 		_tree(frame.origin, height, spread, lobes, tree_seed)
+		if _keep():
+			_claim(_plan(frame.origin), 2.4)
 
 
 func _tree(at: Vector3, height: float, spread: float, lobes: int, tree_seed: int) -> void:
@@ -975,12 +1012,15 @@ func _mound(s: float, side: float, rng: RandomNumberGenerator) -> void:
 	if not _free(frame.origin, 5.0, 1.5) or not _free(frame.origin + reach, 3.5, 1.5) \
 			or not _free(frame.origin - reach, 3.5, 1.5):
 		return
-	_claim(_plan(frame.origin), 4.0)
-	_claim(_plan(frame.origin + reach), 3.0)
-	_claim(_plan(frame.origin - reach), 3.0)
+	_guard()
 	_prop()
 	_emit(Kind.MOUND, Transform3D(axis * Basis.from_scale(Vector3(length, 4.8, width)),
 		frame.origin + Vector3.UP * -1.0), Color.WHITE, Color())
+	if not _keep():
+		return
+	_claim(_plan(frame.origin), 4.0)
+	_claim(_plan(frame.origin + reach), 3.0)
+	_claim(_plan(frame.origin - reach), 3.0)
 
 
 # --- Batching ----------------------------------------------------------------
@@ -1074,6 +1114,10 @@ func _emit(kind: Kind, xform: Transform3D, color: Color, custom: Color) -> void:
 	if not _batches.has(key):
 		_batches[key] = []
 		_counts[key] = 0
+	if _guarding:
+		if not _marks.has(key):
+			_marks[key] = [_batches[key].size(), _counts[key], _bounds.get(key, AABB())]
+		_guarded.append([xform, kind])
 	var centre := _cell_centre(key)
 	var b := xform.basis
 	var o := xform.origin - centre
@@ -1131,6 +1175,107 @@ func _prop() -> void:
 	census.props += 1
 
 
+## Starts a ground prop that `_keep()` then keeps or rolls back.
+func _guard() -> void:
+	_guarding = true
+	_guard_props = census.props
+	_marks.clear()
+	_guarded.clear()
+
+
+## Ends a guarded prop. Clearance checks work on circles, so a prop's corners,
+## awnings and visitors can still reach the road, often a different part of
+## the lap that passes nearby. Such a prop is rolled back and false returned.
+func _keep() -> bool:
+	_guarding = false
+	if not _strays():
+		return true
+	for key: Vector3i in _marks:
+		var mark: Array = _marks[key]
+		if mark[1] == 0:
+			_batches.erase(key)
+			_counts.erase(key)
+			_bounds.erase(key)
+		else:
+			_batches[key].resize(mark[0])
+			_counts[key] = mark[1]
+			_bounds[key] = mark[2]
+	census.props = _guard_props
+	census.dropped += 1
+	return false
+
+
+func _strays() -> bool:
+	# Find the road segments within reach of the whole prop, then test each
+	# part's footprint and height against them.
+	var area := Rect2()
+	for n in _guarded.size():
+		var xform: Transform3D = _guarded[n][0]
+		var box: AABB = xform * _mesh_bounds[_guarded[n][1]]
+		var plan := Rect2(box.position.x, box.position.z, box.size.x, box.size.z)
+		area = plan if n == 0 else area.merge(plan)
+	var centre := area.get_center()
+	var radius := area.size.length() * 0.5
+	var candidates: PackedInt32Array
+	if radius < _campus.VERGE_REACH:
+		candidates = _campus._verge_cells.get(_campus._index_cell(centre, _campus.VERGE_CELL), PackedInt32Array())
+	else:
+		candidates = PackedInt32Array(range(_route.size()))
+	var near := PackedInt32Array()
+	for i in candidates:
+		var j := (i + 1) % _route.size()
+		var closest := Geometry2D.get_closest_point_to_segment(centre, _plan(_route[i]), _plan(_route[j]))
+		if centre.distance_to(closest) - radius < maxf(_widths[i], _widths[j]):
+			near.append(i)
+	if near.is_empty():
+		return false
+	for part: Array in _guarded:
+		if _part_strays(part[0], part[1], near):
+			return true
+	return false
+
+
+func _part_strays(xform: Transform3D, kind: int, segments: PackedInt32Array) -> bool:
+	var bounds: AABB = _mesh_bounds[kind]
+	var corners := PackedVector2Array()
+	var low := INF
+	var high := -INF
+	for n in 8:
+		var point := xform * (bounds.position + bounds.size * Vector3(n & 1, (n >> 1) & 1, (n >> 2) & 1))
+		corners.append(_plan(point))
+		low = minf(low, point.y)
+		high = maxf(high, point.y)
+	var outline := Geometry2D.convex_hull(corners)
+	var banks: PackedFloat32Array = _campus.course_banks
+	for i in segments:
+		var j := (i + 1) % _route.size()
+		var width := maxf(_widths[i], _widths[j])
+		# Banked asphalt rises toward one edge.
+		var rise := width * tan(maxf(absf(banks[i]), absf(banks[j])))
+		var top := maxf(_route[i].y, _route[j].y) + rise + OVERHEAD + (GRADE_LIFT if _in_grade(i) else 0.0)
+		if low >= top or high < minf(_route[i].y, _route[j].y) - 1.0:
+			continue
+		if _outline_gap(outline, _plan(_route[i]), _plan(_route[j])) < width:
+			return true
+	return false
+
+
+## Plan distance from a segment to a convex outline, zero where they touch.
+static func _outline_gap(outline: PackedVector2Array, a: Vector2, b: Vector2) -> float:
+	if Geometry2D.is_point_in_polygon(a, outline) or Geometry2D.is_point_in_polygon(b, outline):
+		return 0.0
+	var gap := INF
+	for n in outline.size():
+		var p := outline[n]
+		var q := outline[(n + 1) % outline.size()]
+		if Geometry2D.segment_intersects_segment(a, b, p, q) != null:
+			return 0.0
+		gap = minf(gap, p.distance_to(Geometry2D.get_closest_point_to_segment(p, a, b)))
+		gap = minf(gap, minf(a.distance_to(Geometry2D.get_closest_point_to_segment(a, p, q)),
+			b.distance_to(Geometry2D.get_closest_point_to_segment(b, p, q))))
+	return gap
+
+
 func _rng(slot: int, side: float, lane: int) -> RandomNumberGenerator:
 	_random.seed = hash(Vector4i(_course, slot, int(side), lane))
 	return _random
@@ -1165,16 +1310,6 @@ func _frame(s: float, side: float, depth: float) -> Transform3D:
 	var origin := _route[i].lerp(_route[j], at.y) + across * side * (lerpf(_verge[i], _verge[j], at.y) + depth)
 	origin.y = GROUND
 	return Transform3D(Basis.looking_at(-across * side), origin)
-
-
-func _open_frame(s: float, side: float, depths: Array, radius: float) -> Transform3D:
-	# The first frame at one of `depths` with room for a paving prop, or a
-	# zero basis when none fits.
-	for depth: float in depths:
-		var frame := _frame(s, side, depth)
-		if _free(frame.origin, radius, 0.9, true):
-			return frame
-	return Transform3D(Basis(Vector3.ZERO, Vector3.ZERO, Vector3.ZERO), Vector3.ZERO)
 
 
 func _centre_point(s: float, side: float, lateral: float) -> Vector3:
