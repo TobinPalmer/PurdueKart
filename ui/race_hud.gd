@@ -1252,14 +1252,19 @@ class RaceBanner extends HudWidget:
 	## driver's helmet tops out at 49% of a solo view and 38% of a split pane.
 	const COUNT_LINE := 0.25
 	const COUNT_LINE_COMPACT := 0.19
-	## Digit sizes. A digit pops up to COUNT_PEAK, overshooting it by Ink.BACK_PEAK on the way.
+	## Digit sizes. A digit pops from COUNT_START up to COUNT_PEAK, overshooting on the way.
 	const COUNT_PIXELS := 300
 	const COUNT_PIXELS_COMPACT := 112
+	const COUNT_START := 0.5
 	const COUNT_PEAK := 1.15
+	## A digit's pop, settle, hold and exit. The next digit replaces it a second after it
+	## arrives, during an exit that runs past that second, so a frame where the next digit
+	## lands late still shows this one. Starting the pop at COUNT_START shows the next digit
+	## on its first frame, so no frame between digits is empty.
 	const COUNT_POP := 0.12
 	const COUNT_SETTLE := 0.06
-	const COUNT_HOLD := 0.6
-	const COUNT_EXIT := 0.15
+	const COUNT_HOLD := 0.67
+	const COUNT_EXIT := 0.25
 	## GO! is wider than a digit and zooms past one; at GO_PEAK it still ends above the helmet.
 	const GO_PIXELS := 280
 	const GO_PIXELS_COMPACT := 106
@@ -1411,7 +1416,7 @@ class RaceBanner extends HudWidget:
 		var go := not value.is_valid_int()
 		var pixels := count_pixels(go)
 		var rims := _count_rims(go, pixels)
-		var grow := GO_PEAK if go else COUNT_PEAK * Ink.BACK_PEAK
+		var grow := GO_PEAK if go else lerpf(COUNT_START, COUNT_PEAK, Ink.BACK_PEAK)
 		var width := float(pixels)
 		var display := face_for(value, pixels)
 		if display != null:
@@ -1527,20 +1532,24 @@ class RaceBanner extends HudWidget:
 			Vector2(0.0, drop * render), alpha)
 		draw_set_transform_matrix(Transform2D.IDENTITY)
 
-	func _draw_count(display: Font, exit: float) -> void:
-		var t := _time
+	## A countdown digit's scale (x) and opacity (y) t seconds after it arrives.
+	static func count_pose(t: float) -> Vector2:
 		var grow := 1.0
-		var alpha := exit
+		var alpha := 1.0
 		if t < COUNT_POP:
-			grow = lerpf(0.0, COUNT_PEAK, Ink.ease_back(t / COUNT_POP))
+			grow = lerpf(COUNT_START, COUNT_PEAK, Ink.ease_back(t / COUNT_POP))
 		elif t < COUNT_POP + COUNT_SETTLE:
 			grow = lerpf(COUNT_PEAK, 1.0, Ink.ease_out((t - COUNT_POP) / COUNT_SETTLE))
 		elif t >= COUNT_POP + COUNT_SETTLE + COUNT_HOLD:
 			var u := Ink.ease_in((t - COUNT_POP - COUNT_SETTLE - COUNT_HOLD) / COUNT_EXIT)
 			grow = lerpf(1.0, 0.6, u)
-			alpha *= 1.0 - u
+			alpha = 1.0 - u
+		return Vector2(grow, alpha)
+
+	func _draw_count(display: Font, exit: float) -> void:
+		var pose := count_pose(_time)
 		var rims := _count_rims(false, _pixels)
-		_draw_text(display, count_center(), Vector2.ONE * grow, 0.0, alpha, KEY_FILL, rims.x, rims.y, rims.z)
+		_draw_text(display, count_center(), Vector2.ONE * pose.x, 0.0, pose.y * exit, KEY_FILL, rims.x, rims.y, rims.z)
 
 	func _draw_go(display: Font, exit: float) -> void:
 		var u := _time / GO_TIME

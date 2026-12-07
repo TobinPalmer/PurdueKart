@@ -7,7 +7,7 @@ const RaceHud := preload("res://ui/race_hud.gd")
 const BACKDROP_SHADER := preload("res://ui/menu_backdrop.gdshader")
 const NUNITO := preload("res://ui/fonts/Nunito.ttf")
 const NUNITO_ITALIC := preload("res://ui/fonts/Nunito-Italic.ttf")
-const PIXEL_FONT := preload("res://ui/fonts/PixelifySans.ttf")
+const PIXEL_FONT := preload("res://ui/fonts/CampusPixel.ttf")
 const SYMBOLS := preload("res://ui/fonts/NotoSansSymbols2-UI.ttf")
 
 const YELLOW := Color("#ffe000")
@@ -21,8 +21,9 @@ const PLATE := Color(0.13, 0.13, 0.16, 0.96)
 const RETRO_INK := Color("#0a0f1e")
 const RETRO_PAPER := Color("#f4f0d8")
 const BAR_HEIGHT := 52.0
-## PixelifySans draws its letters on an 11 px grid and only reads cleanly from 33 px, three
-## screen pixels to each font pixel. Smaller retro text falls back to Nunito.
+## Campus Pixel (Pixelify Sans with a closed B) draws its letters on an 11 px grid and only reads
+## cleanly from 33 px, three screen pixels to each font pixel. Smaller retro text falls back to
+## Nunito.
 const RETRO_PIXELS := 33
 const FOCUS_TIME := 0.12
 const PULSE_TIME := 0.8
@@ -34,6 +35,14 @@ const POP_TIME := 0.3
 const PRESS_SCALE := 0.95
 ## Width of the white rim around tiles and cards.
 const RIM := 4.0
+## The green of every selection check.
+const CHECK := Color("#22b34a")
+## The Retro Arcade check: a 2 px ink frame around a green face six cells square, with a stepped
+## white tick on these cells, by column and row. 2 px cells make the 16 px check on rows and
+## picks; 4 px cells make the 28 px badge on the current course's card.
+const RETRO_CHECK_FRAME := 2.0
+const RETRO_CHECK_CELLS := 6
+const RETRO_TICK := [Vector2i(1, 3), Vector2i(2, 4), Vector2i(3, 3), Vector2i(4, 2), Vector2i(5, 1)]
 ## Meta for buttons that close or leave a screen: set to true, the button plays the back sound
 ## instead of the confirm sound. Set it before the button enters the tree, when the sound player
 ## reads it.
@@ -73,8 +82,8 @@ class Pen:
 			_fonts[key] = made
 		return _fonts[key]
 
-	## PixelifySans at its regular weight. Bolder weights close the one-pixel gaps in letters such
-	## as c and B, so "Back" starts to read as "Baok".
+	## Campus Pixel at its regular weight. Bolder weights close the one-pixel gap in c, so "Back"
+	## starts to read as "Baok".
 	static func pixel_font() -> FontVariation:
 		if not _fonts.has("pixel"):
 			var made := FontVariation.new()
@@ -177,12 +186,12 @@ class Pen:
 	static func text_width(font: Font, text: String, pixels: int) -> float:
 		return font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x
 
-	## Whether PixelifySans can carry text. It draws its 5 almost like an S, so "50cc" would read as
+	## Whether Campus Pixel can carry text. It draws its 5 almost like an S, so "50cc" would read as
 	## "S0cc"; text with numbers uses Nunito instead.
 	static func pixel_reads(text: String) -> bool:
 		return _digit.search(text) == null
 
-	## Text for the Retro Arcade skin: PixelifySans at RETRO_PIXELS when the text is meant to be
+	## Text for the Retro Arcade skin: Campus Pixel at RETRO_PIXELS when the text is meant to be
 	## large and fits the box, and heavy Nunito at the requested size otherwise.
 	static func retro_label(canvas: CanvasItem, text: String, box: Rect2, pixels: int, fill_color := Color.WHITE,
 			rim := 0.0, align := 0.5) -> float:
@@ -191,6 +200,20 @@ class Pen:
 				and text_width(pixel, text, RETRO_PIXELS) <= box.size.x - rim * 2.0:
 			return label(canvas, pixel, text, box, RETRO_PIXELS, fill_color, rim, align)
 		return label(canvas, font(900), text, box, pixels, fill_color, rim, align)
+
+	## The side of the Retro Arcade check drawn in cell-sized pixels.
+	static func retro_check_side(cell: float) -> float:
+		return cell * RETRO_CHECK_CELLS + RETRO_CHECK_FRAME * 2.0
+
+	## The Retro Arcade check, in cell-sized pixels, with its top-left corner at origin.
+	static func retro_check(canvas: CanvasItem, origin: Vector2, cell: float) -> void:
+		var corner := origin.round()
+		var side := retro_check_side(cell)
+		canvas.draw_rect(Rect2(corner, Vector2(side, side)), RETRO_INK)
+		var face := corner + Vector2.ONE * RETRO_CHECK_FRAME
+		canvas.draw_rect(Rect2(face, Vector2.ONE * cell * RETRO_CHECK_CELLS), CHECK)
+		for at: Vector2i in RETRO_TICK:
+			canvas.draw_rect(Rect2(face + Vector2(at) * cell, Vector2(cell, cell)), Color.WHITE)
 
 	## The width key_cap draws for a key or controller button with its name at pixels.
 	static func key_cap_width(key: String, pad := false, pixels := 14) -> float:
@@ -724,7 +747,7 @@ class Tile extends Button:
 	func _check(center: Vector2, r: float) -> void:
 		draw_circle(center + Vector2(0.0, 2.0), r, SHADOW, true, -1.0, true)
 		draw_circle(center, r, Color.WHITE, true, -1.0, true)
-		draw_circle(center, r - 2.5, Color("#22b34a"), true, -1.0, true)
+		draw_circle(center, r - 2.5, CHECK, true, -1.0, true)
 		draw_polyline(PackedVector2Array([center + Vector2(-0.45, 0.02) * r, center + Vector2(-0.12, 0.36) * r,
 			center + Vector2(0.46, -0.32) * r]), Color.WHITE, maxf(2.0, r * 0.26), true)
 
@@ -742,8 +765,9 @@ class Tile extends Button:
 				if not detail.is_empty():
 					room -= Pen.retro_label(self, detail, inner, label_pixels, detail_color, 0.0, 1.0) + 10.0
 				if marked:
-					draw_rect(Rect2(inner.position.x + room - 14.0, inner.get_center().y - 6.0, 12.0, 12.0), Color("#22b34a"))
-					room -= 18.0
+					var side := Pen.retro_check_side(2.0)
+					Pen.retro_check(self, Vector2(inner.position.x + room - side - 2.0, inner.get_center().y - side * 0.5), 2.0)
+					room -= side + 6.0
 				Pen.retro_label(self, caption, Rect2(inner.position, Vector2(room, inner.size.y)), label_pixels,
 					ink, 0.0, 0.5 if detail.is_empty() and not marked else 0.0)
 			Look.CARD:
@@ -771,7 +795,8 @@ class Tile extends Button:
 					Pen.retro_label(self, caption, Rect2(inner.position.x, art.end.y, inner.size.x, band), label_pixels,
 						ink, 0.0)
 		if marked and look != Look.ROW:
-			draw_rect(Rect2(box.end.x - 22.0, box.position.y + 10.0, 12.0, 12.0), Color("#22b34a"))
+			var side := Pen.retro_check_side(2.0)
+			Pen.retro_check(self, Vector2(box.end.x - side - 10.0, box.position.y + 10.0), 2.0)
 
 
 ## Looks up tile palettes from inner classes.
@@ -800,12 +825,12 @@ class Badge extends Control:
 			var center := size * 0.5
 			var r := minf(size.x, size.y) * 0.5 - 1.0
 			if retro:
-				draw_rect(Rect2(Vector2.ZERO, size), RETRO_INK)
-				draw_rect(Rect2(Vector2(3.0, 3.0), size - Vector2(6.0, 6.0)), Color("#22b34a"))
+				var side := Pen.retro_check_side(4.0)
+				Pen.retro_check(self, ((size - Vector2(side, side)) * 0.5).floor(), 4.0)
 				return
 			draw_circle(center + Vector2(0.0, 2.0), r, SHADOW, true, -1.0, true)
 			draw_circle(center, r, Color.WHITE, true, -1.0, true)
-			draw_circle(center, r - 2.5, Color("#22b34a"), true, -1.0, true)
+			draw_circle(center, r - 2.5, CHECK, true, -1.0, true)
 			draw_polyline(PackedVector2Array([center + Vector2(-0.45, 0.02) * r, center + Vector2(-0.12, 0.36) * r,
 				center + Vector2(0.46, -0.32) * r]), Color.WHITE, maxf(2.0, r * 0.26), true)
 			return

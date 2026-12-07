@@ -2,6 +2,7 @@ extends SceneTree
 ## Verifies menu focus, the menu page flow and split HUD placement through a live viewport aspect change.
 
 const Campus := preload("res://map/campus.gd")
+const BattleArena := preload("res://map/battle_arena.gd")
 const Interface := preload("res://ui/interface.gd")
 const Presentation := preload("res://presentation.gd")
 const DriverRoster := preload("res://racing/driver_roster.gd")
@@ -55,6 +56,8 @@ func _run() -> void:
 	_check(viewport.gui_get_focus_owner() == selected, "course select focuses the selected course")
 	_check(ui._content.find_child("Cup0", true, false) != null and ui._content.find_child("Cup1", true, false) != null,
 		"course select offers both cups")
+	_check_course_panel(ui)
+	_check_retro_check(selected.get_node_or_null("Check") as Control)
 	for resolution in SIZES:
 		viewport.size = resolution
 		await process_frame
@@ -166,26 +169,37 @@ func _run() -> void:
 		var first_view := Rect2(Vector2.ZERO, Vector2(viewport.size) / Vector2(1, players))
 		_check(sheet != null and first_view.grow(0.5).encloses(_bounds(sheet)),
 			"the %d-player pause lies outside Player 1's view" % players)
+		await create_timer(Interface.DIALOG_FADE_IN + 0.1).timeout
+		_check_hud_covered(ui, true, "the %d-player pause" % players)
 		ui._show_handling(true)
 		ui._close_handling()
 		_check(viewport.gui_get_focus_owner().name == "PauseHandling", "pause keeps focus when returning from handling")
+		_check_hud_covered(ui, true, "the %d-player pause back from Handling" % players)
 		ui.hide_pause()
+		await create_timer(Interface.DIALOG_FADE_OUT + 0.1).timeout
+		_check_hud_covered(ui, false, "the %d-player pause closes" % players)
 
 	await _check_results_bar(viewport, ui)
 	await _check_grand_prix_results_escape(viewport, ui)
 	await _check_split_results_divider(viewport, ui)
 	await _check_results_record_once(viewport, ui)
+	await _check_trial_best(ui)
 	_check_item_use_settles_reel(ui)
 	await _check_results_text_floors(viewport, ui)
 	await _check_item_slot(viewport, ui)
+	_check_shell_badge()
 	await _check_retro_skin(viewport, ui)
 	await _check_retro_spectator_cue(viewport, ui)
+	_check_pixel_b()
 	_check_finish_opaque()
+	_check_finish_glide()
+	_check_count_fills_second()
 	_check_count_opens_race(ui)
 	_check_minimap_dots(ui)
 	_check_lightning_flash(ui)
 	await _check_results_chips(viewport, ui)
 	await _check_retro_numbers(viewport, ui)
+	await _check_results_heading(viewport, ui)
 	viewport.queue_free()
 	await process_frame
 	if _failures == 0:
@@ -277,6 +291,32 @@ func _check_menu_flow(viewport: SubViewport, ui: CanvasLayer) -> void:
 		"Back from the address returns to the LAN page")
 	ui._menu_go("title")
 	await create_timer(SETTLE).timeout
+
+
+## The course panel fits the fullest cup's cards: the glass beside its row is 32 px or less,
+## and every cup's cards lie inside the panel.
+func _check_course_panel(ui: CanvasLayer) -> void:
+	var panel: Control = ui._course_panel
+	var shown: int = ui._shown_cup
+	var tightest := INF
+	for cup in Interface.CUP_NAMES.size():
+		ui._show_cup(cup, false)
+		var left := INF
+		var right := -INF
+		for card: Control in panel.get_children():
+			if str(card.name).begins_with("Course"):
+				left = minf(left, card.position.x)
+				right = maxf(right, card.get_rect().end.x)
+		if left == INF:
+			continue
+		_check(left >= 0.0 and right <= panel.size.x, "cup %d's course cards lie inside the course panel" % cup)
+		tightest = minf(tightest, minf(left, panel.size.x - right))
+	_check(tightest <= 32.0 + 0.5, "the course panel leaves 32 px or less beside the fullest cup's cards, not %.0f" % tightest)
+	# Showing another cup frees the focused card, so focus the shown cup's course again.
+	ui._show_cup(shown, false)
+	var target: Control = ui._course_target()
+	if target:
+		target.grab_focus()
 
 
 ## Presses each named tile on the current page in turn.
@@ -375,6 +415,74 @@ func _check_retro_spectator_cue(viewport: SubViewport, ui: CanvasLayer) -> void:
 	_check(not cue.retro, "a standard preset takes the spectator cue out of Retro Arcade")
 
 
+## The retro font's B closes both counters and stands on a straight, square-cornered stem, so
+## retro titles read "Bell" and "Back", not "Gell" and "Gack" as Pixelify's open B did. The 8
+## keeps its notched corners, which is all that tells it from the B.
+func _check_pixel_b() -> void:
+	var server := TextServerManager.get_primary_interface()
+	var font: RID = MenuKit.PIXEL_FONT.get_rids()[0]
+	var outlines := {}
+	for letter: String in ["B", "8"]:
+		var glyph := server.font_get_glyph_index(font, MenuKit.RETRO_PIXELS, letter.unicode_at(0), 0)
+		outlines[letter] = server.font_get_glyph_contours(font, MenuKit.RETRO_PIXELS, glyph)
+	var contours: PackedInt32Array = outlines.B.get("contours", PackedInt32Array())
+	_check(contours.size() == 3, "the retro B closes both counters: %d contours, not 3" % contours.size())
+	_check(_stem_straight(outlines.B), "the retro B stands on a straight stem, not one notched at its corners")
+	_check(not _stem_straight(outlines["8"]), "the retro 8 keeps its notched corners apart from the B")
+
+
+## The retro check is one mark at two sizes: a 2 px ink frame around a green face of 6 x 6 cells,
+## with a white tick stepping one cell right and up or down at a time, short arm on the left.
+## 2 px cells make the 16 px check on rows and picks, and 4 px cells the 28 px course badge,
+## which its 30 px badge must hold.
+func _check_retro_check(badge: Control) -> void:
+	_check(is_equal_approx(MenuKit.Pen.retro_check_side(2.0), 16.0)
+		and is_equal_approx(MenuKit.Pen.retro_check_side(4.0), 28.0),
+		"the retro check measures 16 px in 2 px cells and 28 px in 4 px cells, not %.0f and %.0f"
+			% [MenuKit.Pen.retro_check_side(2.0), MenuKit.Pen.retro_check_side(4.0)])
+	var tick: Array = MenuKit.RETRO_TICK
+	var inside := true
+	var stepped := true
+	var elbow := 0
+	for index in tick.size():
+		var cell: Vector2i = tick[index]
+		inside = inside and cell.x >= 0 and cell.y >= 0 and cell.x < MenuKit.RETRO_CHECK_CELLS \
+			and cell.y < MenuKit.RETRO_CHECK_CELLS
+		if index > 0:
+			var step: Vector2i = cell - tick[index - 1]
+			stepped = stepped and step.x == 1 and absi(step.y) == 1
+		if cell.y > tick[elbow].y:
+			elbow = index
+	_check(inside and stepped and tick.size() >= 4, "the retro tick steps cell by cell inside its face: %s" % [tick])
+	_check(elbow > 0 and elbow < tick.size() - 1 and elbow * 2 < tick.size(),
+		"the retro tick turns low and left of centre, a check rather than a V: %s" % [tick])
+	_check(badge != null and badge.size.x >= MenuKit.Pen.retro_check_side(4.0)
+		and badge.size.y >= MenuKit.Pen.retro_check_side(4.0),
+		"the course card's check badge holds the 28 px retro check")
+
+
+## Whether a glyph outline's leftmost edge runs its full height, from the lowest point to the
+## highest, as a B's stem does and an 8's rounded side does not.
+func _stem_straight(outline: Dictionary) -> bool:
+	var points: PackedVector3Array = outline.get("points", PackedVector3Array())
+	if points.is_empty():
+		return false
+	var left := INF
+	var low := INF
+	var high := -INF
+	for point in points:
+		left = minf(left, point.x)
+		low = minf(low, point.y)
+		high = maxf(high, point.y)
+	var stem_low := INF
+	var stem_high := -INF
+	for point in points:
+		if point.x <= left + 0.5:
+			stem_low = minf(stem_low, point.y)
+			stem_high = maxf(stem_high, point.y)
+	return stem_low <= low + 0.5 and stem_high >= high - 0.5
+
+
 ## FINISH! drops in fully opaque from its first frame: its strokes and shadow seen through a
 ## see-through fill read as a second, ghosted FINISH!. It still fades out once it has landed.
 func _check_finish_opaque() -> void:
@@ -385,6 +493,38 @@ func _check_finish_opaque() -> void:
 	_check(is_equal_approx(RaceHud.RaceBanner.finish_alpha(fade_from + RaceHud.RaceBanner.FINISH_FADE * 0.5), 0.5)
 		and is_zero_approx(RaceHud.RaceBanner.finish_alpha(fade_from + RaceHud.RaceBanner.FINISH_FADE)),
 		"FINISH! fades out over its last %.1f s" % RaceHud.RaceBanner.FINISH_FADE)
+
+
+## The final place glides to the middle of the view only once FINISH! has faded, so the two
+## never overlap, and it has settled there by 2.4 s.
+func _check_finish_glide() -> void:
+	var gone: float = RaceHud.RaceBanner.FINISH_IN + RaceHud.RaceBanner.FINISH_HOLD + RaceHud.RaceBanner.FINISH_FADE
+	_check(Interface.FINISH_GLIDE_DELAY >= gone - 0.001,
+		"the final place glides once FINISH! is gone at %.2f s, not at %.2f s" % [gone, Interface.FINISH_GLIDE_DELAY])
+	var settled: float = Interface.FINISH_GLIDE_DELAY + Interface.FINISH_GLIDE_TIME
+	_check(settled <= 2.4, "the final place settles in the middle by 2.4 s, not %.2f s" % settled)
+
+
+## A countdown digit shows from its first frame and is still on screen when the next digit
+## takes over, even a frame late, so no frame between two digits is empty.
+func _check_count_fills_second() -> void:
+	# The next digit replaces this one a second in, or a frame later at 30 fps.
+	var late := 1.0 + 1.0 / 30.0
+	var faintest := Vector2.INF
+	var faintest_at := 0.0
+	var t := 0.0
+	while t <= late:
+		var pose: Vector2 = RaceHud.RaceBanner.count_pose(t)
+		if minf(pose.x, pose.y) < minf(faintest.x, faintest.y):
+			faintest = pose
+			faintest_at = t
+		t += 1.0 / 240.0
+	_check(faintest.x >= 0.4 and faintest.y >= 0.4,
+		"a countdown digit shows from its first frame until a late next digit, not at %.0f%% size and %.0f%% opacity %.3f s in"
+		% [faintest.x * 100.0, faintest.y * 100.0, faintest_at])
+	var length: float = RaceHud.RaceBanner.COUNT_POP + RaceHud.RaceBanner.COUNT_SETTLE \
+		+ RaceHud.RaceBanner.COUNT_HOLD + RaceHud.RaceBanner.COUNT_EXIT
+	_check(length > late, "a countdown digit outlasts a late next digit, not just %.2f s" % length)
 
 
 ## The race opens on its first countdown digit. The page curtain that fades in the race goes
@@ -552,6 +692,47 @@ func _check_retro_labels(ui: CanvasLayer, name: String) -> void:
 	_check(wrong.is_empty(), "%s letter numbers and small text in Nunito, not Pixelify: %s" % [name, ", ".join(wrong)])
 
 
+## Retro Arcade letters the results header's title at 33 px, the smallest size that keeps
+## Pixelify, in race and Grand Prix results alike, and the longest title, the battle
+## arena's, still fits its plate whole. The standard looks keep a 30 px Nunito title.
+func _check_results_heading(viewport: SubViewport, ui: CanvasLayer) -> void:
+	viewport.size = SIZES[0]
+	var arena := BattleArena.TITLE.to_upper()
+	var standings: Array[Dictionary] = [{"name": "Purdue Pete", "points": 25, "round_points": 15, "round_place": 1,
+		"rank": 1, "finish": "2:15.555", "local": true, "player": 0, "screen": 0}]
+	for retro: bool in [true, false]:
+		ui.set_graphics_quality(Presentation.Quality.RETRO if retro else Presentation.Quality.BALANCED, {}, {}, false)
+		var look := "Retro Arcade" if retro else "the standard look"
+		for title: String in [arena, "INDOOR CUP"]:
+			if title == arena:
+				ui.show_battle_results([{"place": 1, "name": "Purdue Pete", "value": "3 PTS", "local": true}],
+					"Pennant Survival")
+			else:
+				ui.show_championship_results(standings, 2, 2, "", "", title)
+			await process_frame
+			var heading: Label = null
+			for child in ui._content.get_children():
+				var label := child as Label
+				if label != null and label.text == title:
+					heading = label
+			_check(heading != null, "%s results show the title %s" % [look, title])
+			if heading == null:
+				continue
+			var pixels := heading.get_theme_font_size("font_size")
+			var font := heading.get_theme_font("font")
+			if not retro:
+				_check(pixels == 30 and font == ui._display_font,
+					"the standard look letters the results title %s in Nunito at 30 px, not %d px" % [title, pixels])
+				continue
+			_check(pixels == RaceHud.HudWidget.PIXEL_FONT_MIN and font == ui._retro_display_font,
+				"Retro Arcade letters the results title %s in Pixelify at %d px, not %d px in %s" % [title,
+					RaceHud.HudWidget.PIXEL_FONT_MIN, pixels, "Pixelify" if font == ui._retro_display_font else "Nunito"])
+			var room := heading.size.x - heading.get_theme_stylebox("normal").get_minimum_size().x
+			_check(_width_in(font, title, pixels) <= room, "the retro results title %s fits its plate whole: %.0f px in %.0f"
+				% [title, _width_in(font, title, pixels), room])
+	ui.set_graphics_quality(Presentation.Quality.BALANCED, {}, {}, false)
+
+
 func _has_digit(text: String) -> bool:
 	for index in text.length():
 		var code := text.unicode_at(index)
@@ -576,6 +757,8 @@ func _check_results_bar(viewport: SubViewport, ui: CanvasLayer) -> void:
 	var bar := ui._content.get_node_or_null("ResultsBar") as MenuKit.BottomBar
 	_check(bar != null and bar.accept_label == "Race Again" and bar.back_label == "Menu" and bar.extra_label.is_empty(),
 		"results show the guide bar with Race Again and Menu")
+	var shown: float = Interface.RESULTS_ACTIONS_DELAY + Interface.RESULTS_ACTIONS_FADE
+	_check(shown <= 0.8 + 0.001, "the results guide bar is fully shown by 0.8 s, not %.2f s" % shown)
 	if bar == null:
 		return
 	_key_press(viewport, KEY_ENTER)
@@ -699,6 +882,27 @@ func _check_record_tags(ui: CanvasLayer, expected: int, name: String) -> void:
 		_check(pill.get_parent().get_parent() is ResultsBoard.RowPlate, "%s tag RECORD on the driver's row" % name)
 
 
+## A Time Trial without a record captions its big time "Finish Time" and shows the best to
+## beat as a "Best" label and the time, set apart by the row's gap rather than by spaces.
+func _check_trial_best(ui: CanvasLayer) -> void:
+	ui.show_trial_results([{"name": "TIME", "value": "2:10.645", "local": true},
+		{"name": "PERSONAL BEST", "value": "2:09.000"}])
+	await process_frame
+	await process_frame
+	var caption := false
+	var best: Label
+	for label: Label in ui._content.find_children("*", "Label", true, false):
+		caption = caption or label.text == "Finish Time"
+		if label.text == "Best":
+			best = label
+	_check(caption, "Time Trial results caption the big time \"Finish Time\"")
+	var time: Label
+	if best != null and best.get_index() + 1 < best.get_parent().get_child_count():
+		time = best.get_parent().get_child(best.get_index() + 1) as Label
+	_check(time != null and time.text == "2:09.000" and time.position.x - best.get_rect().end.x >= 8.0,
+		"Time Trial results show \"Best\" and the time to beat as two labels with a gap")
+
+
 ## Using an item settles the HUD roulette on it, even when the use spends no charge, as a
 ## Turbo Relay's first press does. An item that arrives already in use still rolls in.
 func _check_item_use_settles_reel(ui: CanvasLayer) -> void:
@@ -809,6 +1013,22 @@ func _check_item_slot(viewport: SubViewport, ui: CanvasLayer) -> void:
 	_check(contrast >= 3.0, "item outline ink stands off the disc at 3:1 or more, not %.1f:1" % contrast)
 
 
+## The incoming-shell badge keeps its #ffd400 "!" and rims its dark red, green or blue body in
+## white at α .9, which stands off the body and a mid-grey road at 3:1 or more.
+func _check_shell_badge() -> void:
+	var rim: Color = Interface.ShellAlert.RIM
+	_check(_same_rgb(rim, Color.WHITE) and absf(rim.a - 0.9) < 0.01 and Interface.ShellAlert.RIM_WIDTH >= 2.5,
+		"the shell badge has a 2.5 px white rim at α .9")
+	for body: Color in Interface.ShellAlert.BODIES:
+		var on_body := _contrast(body.blend(rim), body)
+		var road := Color(0.5, 0.5, 0.5)
+		var on_road := _contrast(road.blend(rim), road)
+		_check(on_body >= 3.0 and on_road >= 3.0,
+			"the shell badge rim stands off its #%s body and the road at 3:1 or more, not %.1f:1 and %.1f:1"
+				% [body.to_html(false), on_body, on_road])
+	_check(_same_rgb(Interface.ShellAlert.BADGE, Color("#ffd400")), "the shell badge keeps its #ffd400 \"!\"")
+
+
 func _same_rgb(a: Color, b: Color) -> bool:
 	return a.to_html(false) == b.to_html(false)
 
@@ -900,6 +1120,30 @@ func _check_overlay_clear_of_bar(ui: CanvasLayer, name: String) -> void:
 			parent = parent.get_parent_control()
 		if shown.has_area():
 			_check(shown.end.y <= bar_top + 0.5, "%s control %s sits under the guide bar" % [name, control.name])
+
+
+## While a dialog is open over the race, every view's HUD is hidden, the coins and laps and the
+## place under the guide bar among them; once the dialog closes, it all shows again. The cover
+## rides on self_modulate, so it never fights the reveal and finish fades on modulate.
+func _check_hud_covered(ui: CanvasLayer, covered: bool, name: String) -> void:
+	var wrong: Array[String] = []
+	var bar := _bounds(ui._menu_bar)
+	var under_bar := 0
+	for view in ui._hud.size():
+		var fields: Dictionary = ui._hud[view]
+		for key: String in ["item", "reserve", "strip", "place", "time", "lane_panel", "shell_alert", "minimap",
+				"banner"]:
+			var widget: Control = fields[key]
+			var alpha := widget.self_modulate.a
+			if (alpha > 0.01) if covered else (alpha < 0.99):
+				wrong.append("P%d %s at α %.2f" % [view + 1, key, alpha])
+			if covered and key in ["strip", "place"] and _bounds(widget).intersects(bar):
+				under_bar += 1
+	if covered:
+		_check(ui._menu_bar.visible and under_bar > 0, "%s shows the guide bar over the HUD it hides" % name)
+		_check(wrong.is_empty(), "the race HUD shows under %s: %s" % [name, ", ".join(wrong)])
+	else:
+		_check(wrong.is_empty(), "the race HUD stays hidden after %s: %s" % [name, ", ".join(wrong)])
 
 
 func _check(condition: bool, message: String) -> void:
