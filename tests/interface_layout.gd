@@ -8,6 +8,8 @@ const Presentation := preload("res://presentation.gd")
 const DriverRoster := preload("res://racing/driver_roster.gd")
 const KartCatalog := preload("res://racing/kart_catalog.gd")
 const MenuKit := preload("res://ui/menu_kit.gd")
+const Garage := preload("res://ui/menu_garage.gd")
+const RacerSelect := preload("res://ui/racer_select.gd")
 const RaceHud := preload("res://ui/race_hud.gd")
 const ResultsBoard := preload("res://ui/results_board.gd")
 const SIZES := [Vector2i(1280, 720), Vector2i(2560, 1080), Vector2i(1080, 2340)]
@@ -192,6 +194,7 @@ func _run() -> void:
 	await _check_retro_spectator_cue(viewport, ui)
 	_check_pixel_b()
 	await _check_retro_faces(viewport, ui)
+	_check_garage_names()
 	_check_finish_opaque()
 	_check_finish_glide()
 	_check_count_fills_second()
@@ -476,6 +479,50 @@ func _retro_faces(ui: CanvasLayer) -> Array[bool]:
 		if tile != null and tile.retro_caption_box().has_area():
 			faces.append(tile.pixel_caption and tile.caption_fits_pixel())
 	return faces
+
+
+## Garage names letter in Nunito 800 at 18 px, and none shrinks or spills: a name too wide for
+## one line splits in two, and each line fits its box whole with its ink inside the caption box,
+## under the art.
+func _check_garage_names() -> void:
+	var font := MenuKit.Pen.font(800)
+	for category in RacerSelect.COLUMN_NAMES.size():
+		for id: int in RacerSelect._ids(category):
+			var pick := Garage.Pick.new()
+			pick.setup(RacerSelect._caption(category, id))
+			pick.size = Garage.PICK_SIZE
+			var box := pick.caption_box()
+			_check(pick.label_pixels == 18, "the garage letters \"%s\" at %d px, not 18" % [pick.caption, pick.label_pixels])
+			var lines := pick.caption_lines()
+			_check(lines.size() <= 2, "the garage name \"%s\" takes %d lines, not one or two" % [pick.caption, lines.size()])
+			for line: Array in lines:
+				var text: String = line[0]
+				var line_box: Rect2 = line[1]
+				var width := MenuKit.Pen.text_width(font, text, pick.label_pixels)
+				var ink := _label_ink(font, text, line_box, pick.label_pixels)
+				_check(width <= line_box.size.x and ink.x >= box.position.y and ink.y <= box.end.y,
+					"the garage name line \"%s\" fits whole at %d px: %.0f px wide in %.0f, ink rows %.1f..%.1f in %.0f..%.0f"
+					% [text, pick.label_pixels, width, line_box.size.x, ink.x, ink.y, box.position.y, box.end.y])
+			pick.free()
+
+
+## The top and bottom ink rows of text set by MenuKit.Pen.label without a rim: shrunk to fit the
+## box's width and centred on its height, from the glyph outlines.
+func _label_ink(font: Font, text: String, box: Rect2, pixels: int) -> Vector2:
+	var size := pixels
+	var width := MenuKit.Pen.text_width(font, text, pixels)
+	if width > box.size.x and width > 0.0:
+		size = maxi(9, floori(pixels * box.size.x / width))
+	var baseline := box.position.y + (box.size.y + font.get_ascent(size) - font.get_descent(size)) * 0.5
+	var server := TextServerManager.get_primary_interface()
+	var rid: RID = font.get_rids()[0]
+	var rows := Vector2(INF, -INF)
+	for index in text.length():
+		var glyph := server.font_get_glyph_index(rid, size, text.unicode_at(index), 0)
+		var outline: Dictionary = server.font_get_glyph_contours(rid, size, glyph)
+		for point: Vector3 in outline.get("points", PackedVector3Array()):
+			rows = Vector2(minf(rows.x, baseline + point.y), maxf(rows.y, baseline + point.y))
+	return rows
 
 
 ## The retro check is one mark at two sizes: a 2 px ink frame around a green face of 6 x 6 cells,

@@ -271,7 +271,7 @@ class Pick extends MenuKit.Tile:
 		super()
 		hover_focus = false
 		mouse_filter = Control.MOUSE_FILTER_PASS
-		label_pixels = 16
+		label_pixels = 18
 
 	func _draw() -> void:
 		var box := Rect2(Vector2.ZERO, size)
@@ -288,7 +288,7 @@ class Pick extends MenuKit.Tile:
 				Art.kart(self, art.get_center() + Vector2(0.0, s * 0.06), s, id, tint, retro)
 			_:
 				Art.swatch(self, art.get_center(), minf(art.size.x, art.size.y) * 0.42, tint, id == 0, retro)
-		_caption(Rect2(4.0, size.y - 42.0, size.x - 8.0, 40.0))
+		_caption()
 		if marked:
 			if retro:
 				var side := MenuKit.Pen.retro_check_side(2.0)
@@ -296,18 +296,27 @@ class Pick extends MenuKit.Tile:
 			else:
 				_check(Vector2(size.x - 17.0, 17.0), 12.0)
 
+	## The box the name sits in, under the art.
+	func caption_box() -> Rect2:
+		return Rect2(4.0, size.y - 42.0, size.x - 8.0, 40.0)
+
+	## The name's lines, each with the box it is centred in: one line when the name fits the
+	## caption box, and two split at the space nearest the middle when it does not.
+	func caption_lines() -> Array:
+		var box := caption_box()
+		var space := _middle_space()
+		if space < 0 or MenuKit.Pen.text_width(MenuKit.Pen.font(800), caption, label_pixels) <= box.size.x:
+			return [[caption, box]]
+		var line := Rect2(box.position + Vector2(0.0, 1.0), Vector2(box.size.x, box.size.y * 0.5 - 1.0))
+		var below := Rect2(line.position + Vector2(0.0, box.size.y * 0.5 - 2.0), line.size)
+		return [[caption.left(space), line], [caption.substr(space + 1), below]]
+
 	## The name under the art, on two lines when it is too wide for one.
-	func _caption(box: Rect2) -> void:
+	func _caption() -> void:
 		var font := MenuKit.Pen.font(800)
 		var ink := MenuKit.RETRO_INK if retro else MenuKit.INK
-		var space := _middle_space()
-		if space < 0 or MenuKit.Pen.text_width(font, caption, label_pixels) <= box.size.x:
-			MenuKit.Pen.label(self, font, caption, box, label_pixels, ink, 0.0)
-			return
-		var line := Rect2(box.position + Vector2(0.0, 1.0), Vector2(box.size.x, box.size.y * 0.5 - 1.0))
-		MenuKit.Pen.label(self, font, caption.left(space), line, label_pixels, ink, 0.0)
-		line.position.y += box.size.y * 0.5 - 2.0
-		MenuKit.Pen.label(self, font, caption.substr(space + 1), line, label_pixels, ink, 0.0)
+		for line: Array in caption_lines():
+			MenuKit.Pen.label(self, font, line[0], line[1], label_pixels, ink, 0.0)
 
 	func _middle_space() -> int:
 		var best := -1
