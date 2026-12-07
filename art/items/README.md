@@ -44,3 +44,17 @@ importer's vertex-colour material flags do not matter here.
 The item boxes, their shards, and the blob shadows are built at runtime in
 `racing/pickups.gd` and `racing/item_model.gd`. Their shaders are under
 `racing/`.
+
+## HUD icons
+
+The HUD item icons in `art/ui/campus-item-icons.png` are flat 2D artwork,
+separate from these props. The tire, bomb, and ink squid icons (cells 3,
+8, and 10) had a legibility pass so that they read on the dark item slot.
+[brighten_dark_icons.py](../ui/source/brighten_dark_icons.py) lifts their
+fills, brightens their drawn highlights, and adds a light rim outside each
+outline. The drawings and the other cells are unchanged. The script skips a
+cell that already has its rim, so running it again leaves the atlas as it is.
+
+```sh
+python3 art/ui/source/brighten_dark_icons.py --preview=/tmp/icons.png
+```
