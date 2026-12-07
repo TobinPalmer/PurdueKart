@@ -970,7 +970,9 @@ func _sync_menu_bar() -> void:
 	if not is_instance_valid(_menu_bar):
 		return
 	var overlay_open := is_instance_valid(_overlay)
-	_menu_bar.visible = _page == "menu" or overlay_open
+	# Racer setup still has its own Done button along the bottom, so the bar stays out of its way.
+	var racer_setup := overlay_open and _overlay.has_node("RacerSelect")
+	_menu_bar.visible = (_page == "menu" or overlay_open) and not racer_setup
 	_menu_bar.title = _overlay_title if overlay_open else _menu_title
 	_menu_bar.back_enabled = _cancel_dialog.is_valid() if overlay_open else _menu_can_go_back()
 
@@ -1239,6 +1241,7 @@ func set_racer_selection(drivers: PackedInt32Array, chassis: PackedInt32Array, p
 
 func _show_drivers(slot: int) -> void:
 	RacerSelect.new().populate(self, slot)
+	_sync_menu_bar()
 
 
 func _start() -> void:
