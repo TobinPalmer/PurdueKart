@@ -155,6 +155,7 @@ func _run() -> void:
 	await _check_split_results_divider(viewport, ui)
 	await _check_results_record_once(viewport, ui)
 	_check_item_use_settles_reel(ui)
+	await _check_results_text_floors(viewport, ui)
 	await _check_retro_skin(viewport, ui)
 	viewport.queue_free()
 	await process_frame
@@ -463,6 +464,70 @@ func _check_item_use_settles_reel(ui: CanvasLayer) -> void:
 	ui._update_items(fields, "Turbo Relay", 1, 5.0, "")
 	ui._update_items(fields, "Turbo Relay", 1, 4.9, "")
 	_check(ring.rolling(), "a Turbo Relay that arrives in use still rolls in")
+
+
+## Results text stays legible at 1280×720: nothing on a solo board under 18 px but its
+## tags (16 px), nothing in split screen under 16 px, and a Title Case caption at 20 px
+## over the header plate. Times still to come dim no further than 70%.
+func _check_results_text_floors(viewport: SubViewport, ui: CanvasLayer) -> void:
+	viewport.size = SIZES[0]
+	ui.set_selected_track(0)
+	var course := str(ui._titles[0]) if not ui._titles.is_empty() else ""
+	_check(not course.is_empty() and course != course.to_upper(), "the first course has a Title Case name")
+	var cc := "%dcc" % ui._race_cc
+	var driver := {"place": 1, "name": "Purdue Pete", "value": "2:10.645", "local": true, "player": 0, "screen": 0,
+		"tag": "RECORD"}
+	var rival := {"place": 2, "name": "Rowan", "value": "2:11.002", "detail": "+0:00.357", "tone": "behind"}
+	var racing := {"place": 3, "name": "Pace Car", "value": "--:--.---", "muted": true}
+	ui.show_results([driver, rival, racing])
+	await _check_results_text(ui, 18, cc, "solo race results")
+
+	var second := {"place": 4, "name": "Juniper", "value": "--:--.---", "muted": true, "local": true, "player": 1,
+		"screen": 1, "detail": "Lap 2/3"}
+	ui.show_results([driver, rival, racing, second])
+	await _check_results_text(ui, 16, cc, "split-screen race results")
+
+	var entries: Array[Dictionary] = [
+		{"name": "Purdue Pete", "points": 15, "round_points": 15, "round_place": 1, "rank": 1,
+			"finish": "2:10.645", "local": true, "player": 0, "screen": 0},
+		{"name": "Rowan", "points": 12, "round_points": 12, "round_place": 2, "rank": 2, "finish": "2:11.002"}]
+	ui.show_championship_results(entries, 1, 2, "Union Run", "")
+	await _check_results_text(ui, 18, "Race 1/2 · " + course, "Grand Prix round results")
+	_check(is_instance_valid(ui._results_bar) and ui._results_bar.title == "Next: Union Run",
+		"Grand Prix round results name the next course as \"Next: Union Run\"")
+	ui.show_championship_results(entries, 2, 2, "", "Purdue Pete takes the cup on race wins.")
+	await _check_results_text(ui, 18, "Final Standings", "Grand Prix final standings")
+
+	ui.show_trial_results([{"name": "TIME", "value": "2:10.645", "local": true, "tag": "RECORD"},
+		{"name": "LAP 1", "value": "0:43.120", "detail": "−0:00.250", "tone": "ahead"},
+		{"name": "PERSONAL BEST", "value": "2:11.000"}])
+	await _check_results_text(ui, 18, "Time Trial · " + cc, "time trial results")
+	ui.show_battle_results([{"place": 1, "name": "Purdue Pete", "value": "3 PTS", "local": true}],
+		"Pennant Survival")
+	await _check_results_text(ui, 18, "Pennant Survival", "battle results")
+
+
+## Every label on the results page is at least floor_pixels, or 16 on a tag, the header
+## caption reads caption at 20 px, and every "--:--.---" shows at 70% or more.
+func _check_results_text(ui: CanvasLayer, floor_pixels: int, caption: String, name: String) -> void:
+	# The board, its places and the guide bar have all played in by now.
+	await create_timer(RESULTS_BAR_WAIT).timeout
+	var small: Array[String] = []
+	var faint: Array[String] = []
+	var captions := 0
+	for label: Label in ui._content.find_children("*", "Label", true, false):
+		if not label.is_visible_in_tree() or label.text.is_empty():
+			continue
+		var pixels := label.get_theme_font_size("font_size")
+		if pixels < (16 if label.get_parent() is PanelContainer else floor_pixels):
+			small.append("\"%s\" %d px" % [label.text, pixels])
+		if label.text == caption and pixels == 20:
+			captions += 1
+		if label.text == "--:--.---" and label.modulate.a < 0.7 - 0.001:
+			faint.append("%.2f" % label.modulate.a)
+	_check(small.is_empty(), "%s letter everything at %d px or more: %s" % [name, floor_pixels, ", ".join(small)])
+	_check(captions == 1, "%s caption the header \"%s\" at 20 px" % [name, caption])
+	_check(faint.is_empty(), "%s show --:--.--- at 70%% or more, not %s" % [name, ", ".join(faint)])
 
 
 func _key_press(viewport: SubViewport, key: Key) -> void:
