@@ -1,0 +1,169 @@
+# PurdueMap building exporter
+
+Turns the finished buildings of the PurdueMap Blender project into exterior-only,
+game-ready GLBs under `map/buildings/`. `map/purduemap_buildings.gd` loads them on the
+campus at their real placement.
+
+## Run it
+
+From the project root (WSL, with Windows Blender 5.3 installed):
+
+```sh
+python3 tools/purduemap/export.py                      # every finished building at PurdueMap HEAD
+python3 tools/purduemap/export.py --ids bell_tower     # re-export some buildings, keep the rest
+python3 tools/purduemap/export.py --commit bcdaf8bb    # export a specific PurdueMap commit
+```
+
+A full run of 23 buildings takes about five minutes with three Blender processes.
+Each run:
+
+- writes `map/buildings/<id>.glb`, with its `.glb.import` sidecar on first export;
+- rewrites `map/buildings/manifest.json`;
+- removes GLBs and sidecars in `map/buildings/` that no manifest entry names any more;
+- imports the results in headless Godot, so each sidecar gets its uid.
+
+Commit the GLBs, the sidecars and the manifest together.
+
+### Game ids
+
+Files and manifest ids use a game id derived from the PurdueMap id, and re-runs
+always derive the same one (`game_id()` in `export.py`):
+
+- a `massing_` id loses the prefix, its 7-digit hash suffix and a trailing building
+  code that the `finished_buildings/README.md` name repeats in brackets, so
+  `massing_stone_hall_ston_d3f479a` ("Winthrop E. Stone Hall (STON)") becomes
+  `stone_hall`;
+- `RENAMES` then shortens or corrects the result: `hampton_hall`, and
+  `marriott_hall` for PurdueMap's `marriot_hall` spelling;
+- ids without the prefix, such as `bell_tower`, stay as they are.
+
+The manifest keeps the PurdueMap id as `source_object`. `--ids` accepts either form.
+The exporter stops if two buildings would get the same game id; add a `RENAMES` entry
+then.
+
+`FOOTPRINT_ONLY` lists buildings whose GLB is not published. Their manifest entry has
+a `note` and no `file`, so the game keeps its own model. The Purdue Memorial Union is
+one: Union Run and Union After Hours drive through the openings of the game's own
+Union shell.
+
+| Option | Default | Purpose |
+| --- | --- | --- |
+| `--ids a,b` | every id in `finished_buildings/README.md` | Export only these ids, game or PurdueMap ids. Other manifest entries stay as they are. A full run also removes buildings that are no longer listed as finished. |
+| `--commit REV` | `HEAD` | PurdueMap revision to read. |
+| `--jobs N` | 3 | Parallel Blender processes. |
+| `--budget N` | 40000 | Triangle budget per building. |
+| `--keep-site` | off | Keep loose site props (benches, bike racks, lamps) that stand clear of the building. By default they are dropped because they would stand on campus paths and tracks. |
+| `--no-import` | off | Skip the Godot import step. |
+| `--keep-stage` | off | Keep the `/tmp/purduemap-*` staging directory, which holds the per-process Blender logs and job files. |
+| `--blender`, `$BLENDER` | `/mnt/c/Program Files/Blender Foundation/Blender 5.3/blender.exe` | Blender executable. A Linux Blender also works. |
+| `--godot`, `$GODOT` | `godot-linux`, else `godot` | Godot used for the import step. |
+| `--purduemap`, `$PURDUEMAP` | `/mnt/c/Users/Tobin/Documents/Blender/PurdueMap` | PurdueMap checkout. It is only read. |
+
+## PurdueMap stays read-only
+
+Other people edit PurdueMap while exports run, so the exporter never reads its
+working tree and never writes there.
+
+- `snapshot.py` copies one commit into `build/purduemap_cache/<commit>/`:
+  - text files come from `git show <commit>:<path>`;
+  - each `.blend` library comes from the Git LFS object that the commit's pointer names, and its SHA-256 is checked.
+- Every git call uses `git --no-optional-locks` (`rev-parse`, `show`, `log`), so git never takes `index.lock`.
+- Blender opens libraries from the snapshot and never saves them.
+- Do not run plain `git status` or `git add` in PurdueMap, and do not scan its folders.
+
+`build/purduemap_cache/` is not tracked. It contains a `.gdignore`, because Godot's
+importer cannot run Blender in headless mode, and one failed `.blend` import stops the
+whole project import.
+
+Windows Blender cannot open the long `\\wsl.localhost\...` worktree paths because of
+MAX_PATH. `export.py` therefore stages the libraries and `blender_export.py` in a short
+`/tmp/purduemap-*` directory and passes `wslpath -w` paths to Blender.
+
+## What the Blender step does
+
+`blender_export.py` reduces each building to one exterior mesh:
+
+1. Keep the render-visible geometry of the `Asset_<id>` collection. Drop lights, text,
+   helpers, and objects or collections whose names mark them as interior (`Int_`,
+   `*_Int`, `Interior`). `DROP_OBJECTS` in `export.py` also drops objects by name
+   prefix where the game already has its own version. For example, the Physics
+   skybridge is dropped because the campus builds its own skywalk over the course
+   there.
+2. Merge everything into one mesh in campus metres.
+3. Drop ground-level slabs (`drop_slabs`), while each source part is still its own
+   island: loose parts whose top is lower than 0.5 m (landings, terraces, paths,
+   kerbs, low steps) and that reach more than one 0.5 m cell beyond the walls,
+   columns and canopies starting below 6 m. The footprint only counts geometry at
+   least 0.5 m tall, so such a slab could lie on a road unnoticed, z-fight with it or
+   bump karts. Slabs under porches and plinths that hug the walls stay. Parts that
+   stood on a dropped slab, such as door frames on a landing, are extended down into
+   the ground so they don't float. As a result, everything outside `footprint_m` is
+   either within about 0.5 m of a wall or more than 6 m up. The summary table and
+   each report list the dropped slabs. Entrance steps and terraces that stood proud of
+   the walls are among them, for example at Class of 1950, Hampton Hall and the Hall
+   of Data Science and AI. Then weld coincident vertices.
+4. Cut away everything more than 15 cm below ground, so foundations and areaways
+   don't show in road cuts and underpasses, and drop site paving at ground level.
+5. Ray-cast visibility: a face survives only if a ray from one of its sides reaches
+   open sky or open ground outside the building. Glass counts as opaque, as it does in
+   the game, so rooms behind windows are removed as well. Then drop specks under
+   10 cm and (without `--keep-site`) loose site props.
+6. Dissolve coplanar faces and triangulate. If the mesh is still over budget, shed
+   small parts and decimate until it fits.
+7. Bake every source material to a single colour, stored in `COLOR_0`. Glass, brick and
+   stone get the same landmark treatment `map/campus.gd` applies to
+   `campus_buildings.glb`. Faces are grouped into at most six palette materials,
+   `pm_brick`, `pm_stone`, `pm_glass`, `pm_metal`, `pm_paint` and `pm_light`.
+   `map/campus.gd` maps these to campus shader finishes.
+8. Export `<id>.glb` (Y up; normals and `COLOR_0` only) with the mesh node at its
+   campus placement, plus a JSON report holding the footprint, bounds and statistics.
+   Reports are kept in `build/purduemap_cache/<commit>/reports/`.
+
+Budget: at most 40,000 triangles and about 4 MB per building. The import sidecar
+template turns on LOD generation and shadow meshes, and leaves tangents off because
+the campus shader reads no UVs or tangents.
+
+## Manifest
+
+`map/buildings/manifest.json` records the PurdueMap commit, subject and date, the
+export time, the 0.65 scale and the triangle budget. Each building entry holds:
+
+- `id` (the game id), `name`, `source_object` (the PurdueMap id), `revision`;
+- `purduemap_commit`, `source` (library path in PurdueMap) and `source_sha256`;
+- `file` (the `res://` GLB), absent for footprint-only buildings, which have a `note`;
+- `frame`: `local` for detailed assets modelled around a local origin, `campus` for massing assets;
+- `placement_m`, `bounds_m` and `footprint_m`;
+- `triangles`, `glb_bytes` and `surfaces`.
+
+All coordinates are in campus metres: x east, y north, z up, with the origin at
+40.4274 N, 86.9137 W. A campus point (x, y, z) sits at game point
+`(x * 0.65, z, -y * 0.65)` in the campus map's local space, the same frame as course
+routes and `map/campus_layout.json`. Course designers can keep routes clear of
+`footprint_m`, converted the same way.
+
+## In the game
+
+`map/campus.gd` mounts every export once, with the static campus context, through
+`map/purduemap_buildings.gd`:
+
+- each GLB hangs at scale 0.65, 0.1 units below grade, with the campus materials;
+- the `campus_buildings.glb` copies of replaced buildings (the Bell Tower) are removed;
+- procedural layout buildings that an export covers get no facade, and course
+  dressing keeps off their walls.
+
+Each course shows the exports its route clears. `SKIPPED_COURSES` in
+`map/purduemap_buildings.gd` lists, per game id, the courses whose route runs through a
+building, with the route samples in a comment. Those courses hide the export and keep
+the facade or landmark it would replace. For course design, the script also answers
+without a running campus:
+
+```gdscript
+const PurdueMapBuildings := preload("res://map/purduemap_buildings.gd")
+PurdueMapBuildings.buildings_for(course)   # manifest entries the course shows
+PurdueMapBuildings.footprints_for(course)  # their footprint rings, campus-local game units
+PurdueMapBuildings.shown_on(id, course)
+```
+
+Keep new routes at least 1.5 units clear of `footprints_for(course)`, or add the
+course to the building's `SKIPPED_COURSES` entry. Exports add no colliders. Kart
+boundaries still come from the layout and routes.
