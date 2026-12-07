@@ -2,7 +2,7 @@ extends Node3D
 ## World-space tire marks, sparks, and smoke from the two rear contact patches.
 
 const MAX_MARKS := 200
-const MAX_SPARKS := 128
+const MAX_SPARKS := 160
 const MAX_PUFFS := 32
 const SPRAY_INTERVAL := 0.032
 const PUFF_INTERVAL := 0.085
@@ -27,8 +27,8 @@ const SPARK_SATURATION := 1.15
 const SPARK_HUE_LEAD := 0.35
 const FLARE_HUE_LEAD := 0.6
 ## Mini-turbo sparks per tyre per spray and flare size in wheel-rig units, by charge tier.
-const TIER_SPARKS: Array[int] = [0, 2, 4]
-const TIER_FLARE: Array[float] = [0.0, 0.85, 1.05]
+const TIER_SPARKS: Array[int] = [0, 2, 4, 6]
+const TIER_FLARE: Array[float] = [0.0, 0.85, 1.05, 1.25]
 const TIER_PULSE_TIME := 0.12
 const MARK_SHADER := preload("res://racing/skid_mark.gdshader")
 const SMOKE_SHADER := preload("res://racing/drift_smoke.gdshader")
