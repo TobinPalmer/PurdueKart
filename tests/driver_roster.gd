@@ -17,14 +17,21 @@ func _run() -> void:
 	kart.setup(PackedVector3Array(COURSE), 0, Color.CORAL, false)
 	var failures := 0
 	var names := {}
+	var slugs := {}
+	if DriverRoster.SLUGS.size() != DriverRoster.TOTAL:
+		push_error("Every driver ID needs a model slug")
+		failures += 1
 	for driver in DriverRoster.TOTAL:
 		var model := DriverRoster.model_for(driver)
 		var driver_name := DriverRoster.name_for(driver)
-		var expected_scene := driver >= DriverRoster.BUILTIN_COUNT
-		if names.has(driver_name) or (model != null) != expected_scene:
-			push_error("Driver %d must have a unique name and the expected model source" % driver)
+		var slug: String = DriverRoster.SLUGS[driver] if driver < DriverRoster.SLUGS.size() else ""
+		# A built-in driver may still be procedural, but every other driver has a scene.
+		var missing_scene := model == null and driver >= DriverRoster.BUILTIN_COUNT
+		if names.has(driver_name) or slugs.has(slug) or slug.is_empty() or missing_scene:
+			push_error("Driver %d must have a unique name and slug and the expected model source" % driver)
 			failures += 1
 		names[driver_name] = true
+		slugs[slug] = true
 		kart.set_driver_model(driver)
 		var socket := kart._carry_socket
 		if not is_instance_valid(socket) or kart.get_driver_model() != driver:

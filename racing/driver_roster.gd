@@ -7,11 +7,6 @@ const NAMES := [
 	"Donkey Kong", "Yoshi", "Koopa Troopa", "Waluigi", "Baby Mario", "Peach",
 	"Purdue Pete",
 ]
-const CLUBS := [
-	"Aviation", "Dive Team", "Rally Club", "Amateur Radio", "Trail Crew", "Flight Lab",
-	"Foundry", "Observatory", "Botany Club", "Rescue Team", "Campus Radio", "Robotics Lab",
-	"Boilermakers",
-]
 const MODELS := [
 	preload("res://art/drivers/ellis.glb"),
 	preload("res://art/drivers/mara.glb"),
@@ -30,6 +25,16 @@ const MODELS := [
 const BUILTIN_NAMES := ["Daisy", "Birdo", "Shy Guy", "Baby Peach", "Rosalina", "King Boo"]
 const PETE := 18
 const TOTAL := PETE + 1
+## The character model file of every driver, by driver ID. A driver whose
+## `art/drivers/mk/<slug>.glb` exists races in it; until then the earlier model in
+## MODELS, or the procedural driver for a built-in ID, stands in.
+const SLUGS := [
+	"daisy", "birdo", "shy_guy", "baby_peach", "rosalina", "king_boo",
+	"toad", "mario", "bowser", "luigi", "wario", "toadette",
+	"donkey_kong", "yoshi", "koopa_troopa", "waluigi", "baby_mario", "peach",
+	"purdue_pete",
+]
+const CHARACTER_MODELS := "res://art/drivers/mk/%s.glb"
 enum Weight { LIGHT, MIDDLE, HEAVY }
 const WEIGHTS := [
 	Weight.MIDDLE, Weight.MIDDLE, Weight.LIGHT, Weight.LIGHT, Weight.HEAVY, Weight.HEAVY,
@@ -47,11 +52,12 @@ static func name_for(driver: int) -> String:
 
 
 static func model_for(driver: int) -> PackedScene:
-	return MODELS[driver - BUILTIN_COUNT] if driver >= BUILTIN_COUNT and driver < TOTAL else null
-
-
-static func club_for(driver: int) -> String:
-	return CLUBS[clampi(driver - BUILTIN_COUNT, 0, CLUBS.size() - 1)] if driver >= BUILTIN_COUNT else "Campus Circuit"
+	if driver < 0 or driver >= TOTAL:
+		return null
+	var path: String = CHARACTER_MODELS % SLUGS[driver]
+	if ResourceLoader.exists(path):
+		return load(path)
+	return MODELS[driver - BUILTIN_COUNT] if driver >= BUILTIN_COUNT else null
 
 
 static func contact_mass_for(driver: int) -> float:
