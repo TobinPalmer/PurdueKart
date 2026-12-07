@@ -10,8 +10,9 @@ const PUFF_LIFETIME := 0.52
 const MARK_LIFETIME := 2.8
 const RAIL_INTERVAL := 0.20
 const RAIL_TINT := Color("#efbd79")
-const BOOST_TINT := Color("#43c7f7")
-const BOOST_CORE := Color("#ffd679")
+## A boost sheds one ember from alternate exhaust pipes this often.
+const EMBER_INTERVAL := 0.09
+const EMBER_TINT := Color("#ffb347")
 ## Sparks keep most of the kart's motion, so they spray from the tyres instead of
 ## streaking down the road behind it.
 const SPARK_CARRY := 0.9
@@ -50,7 +51,8 @@ var _time := 0.0
 var _spray_timer := 0.0
 var _puff_timer := 0.0
 var _rail_timer := 0.0
-var _jet_timer := 0.0
+var _ember_timer := 0.0
+var _ember_side := 1.0
 var _serial := 0
 var _origin := Vector3.ZERO
 var _velocity := Vector3.ZERO
@@ -72,7 +74,7 @@ func drive(dt: float, ground: Transform3D, skidding: bool, tier: int, tint: Colo
 	_spray_timer -= dt
 	_puff_timer -= dt
 	_rail_timer -= dt
-	_jet_timer -= dt
+	_ember_timer -= dt
 	_pulse = maxf(0.0, _pulse - dt)
 	tier = clampi(tier, 0, TIER_SPARKS.size() - 1)
 
@@ -82,11 +84,11 @@ func drive(dt: float, ground: Transform3D, skidding: bool, tier: int, tint: Colo
 	var left := ground * Vector3(-0.79, -0.024, -0.81)
 	var right := ground * Vector3(0.79, -0.024, -0.81)
 
-	if boosting and _jet_timer <= 0.0:
-		_jet_timer = 0.045
-		var tail := ground * Vector3(0.0, 0.34, -1.28)
-		_emit_sparks(tail - lateral * 0.19, -lateral * 0.25, forward, 4, 1.0, BOOST_TINT)
-		_emit_sparks(tail + lateral * 0.19, lateral * 0.25, forward, 4, 1.0, BOOST_CORE)
+	if boosting and _ember_timer <= 0.0:
+		_ember_timer = EMBER_INTERVAL
+		_ember_side = -_ember_side
+		var pipe := ground * Vector3(0.23 * _ember_side, 0.4, -1.3)
+		_emit_sparks(pipe, lateral * (0.15 * _ember_side), forward, 1, 0.55, EMBER_TINT)
 	if skidding:
 		var travel := maxf(_left.distance_squared_to(left), _right.distance_squared_to(right))
 		if not _has_contacts:
