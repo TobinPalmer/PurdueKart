@@ -38,7 +38,7 @@ var _stat_values: Array[Label] = []
 func populate(interface: CanvasLayer, slot: int) -> void:
 	_ui = interface
 	_slot = clampi(slot, 0, maxi(0, _ui._players - 1))
-	_ui._modal("", _ui.hide_pause, Rect2(40, 40, 1200, 640))
+	_ui._modal("", _ui._close_racer_select, Rect2(40, 40, 1200, 640))
 	name = "RacerSelect"
 	size = _ui.SIZE
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -74,7 +74,7 @@ func _build_navigation() -> void:
 	_list.follow_focus = true
 	add_child(_list)
 	_ui._rect(self, Rect2(70, 622, 1136, 1), _ui.FRAME)
-	_done = _ui._button(self, "DONE", Rect2(1037, 630, 169, 42), _ui.hide_pause, true)
+	_done = _ui._button(self, "DONE", Rect2(1037, 630, 169, 42), _ui._racer_done, true)
 	_done.name = "RacerSetupDone"
 
 
