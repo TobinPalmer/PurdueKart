@@ -1,0 +1,9 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[resource]
+resource_name = "Driver satin"
+vertex_color_use_as_albedo = true
+roughness = 0.5
+rim_enabled = true
+rim = 0.12
+rim_tint = 0.7
