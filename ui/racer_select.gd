@@ -333,7 +333,8 @@ func _update_preview() -> void:
 	_preview_kart = Kart.new()
 	_viewport.add_child(_preview_kart)
 	var color := KartCatalog.paint_for(paint, KartCatalog.TEAM_COLORS[_slot])
-	_preview_kart.setup(PackedVector3Array(PREVIEW_ROUTE), _slot, color, false, 0, 0, driver, chassis)
+	_preview_kart.setup(PackedVector3Array(PREVIEW_ROUTE), _slot, color, false, 0, KartCatalog.SIGNATURE_WHEEL, driver,
+			chassis)
 	_preview_kart.position = Vector3.ZERO
 	_preview_kart.rotation.y = _preview_angle
 	_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
