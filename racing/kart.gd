@@ -1912,11 +1912,13 @@ static func _wheel_mesh(part_name: String) -> Mesh:
 	return _wheel_meshes[part_name]
 
 
-func _build_exhaust(side: float, metal: Material, graphite: Material, flame: Material, core: Material) -> void:
+func _build_exhaust(side: float, _metal: Material, _graphite: Material, flame: Material, core: Material) -> void:
 	var tip := Vector3(side * 0.23, 0.402, -1.235)
-	_oval(_shell, tip + Vector3.FORWARD * -0.109, Vector3(0.106, 0.098, 0.212), metal)
-	_ring(_shell, tip, 0.076, 0.108, metal).rotation.x = PI * 0.5
-	_oval(_shell, tip + Vector3.FORWARD * 0.008, Vector3(0.079, 0.079, 0.015), graphite)
+	# Each body bakes its chrome megaphones so they end here; the marker locates the tip.
+	var marker := Marker3D.new()
+	marker.name = "ExhaustTip"
+	marker.position = tip
+	_shell.add_child(marker, true)
 	var jet := _panel(_shell, tip, [
 		Vector4(-1.05, 0.002, 0.002, 0.0), Vector4(-0.76, 0.027, 0.019, 0.012),
 		Vector4(-0.43, 0.052, 0.041, -0.01), Vector4(-0.17, 0.100, 0.084, -0.006),

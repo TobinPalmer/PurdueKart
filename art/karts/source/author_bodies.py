@@ -1,4 +1,15 @@
-"""Build the six original Campus Circuit bodies and export Godot-ready GLBs."""
+"""Build the Campus Circuit kart bodies and export one Godot-ready GLB per body.
+
+Run from the repository root (Blender 5.2 or newer):
+  blender -b --factory-startup --python art/karts/source/author_bodies.py [-- --only=gold-rush]
+
+Bodies in BUILDERS are modelled with kit.py and the shared fittings in body_parts.py:
+smooth lofted panels, a sculpted bucket seat, chrome megaphones that end at the boost jets
+and lamps with rolled bezels. Each exports as one mesh with seven surfaces. Designs not yet
+in BUILDERS still come from the legacy Body class below until they are rebuilt.
+`--only` rebuilds and exports the listed bodies without saving kart-bodies.blend.
+"""
+import sys
 from math import copysign, cos, pi, sin
 from pathlib import Path
 
@@ -7,6 +18,110 @@ import bpy
 from mathutils import Vector
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import kit  # noqa: E402
+from body_parts import (Finish, axles, bucket_seat, floor_tub, megaphones, round_lamp,  # noqa: E402
+                        valance)
+from kit import station as st  # noqa: E402
+
+ROOT = HERE.parent
+ORDER = ("gold-rush", "riptide", "redline", "afterglow", "limewire", "silver-arrow")
+
+
+def build_gold_rush(kart, f):
+    """Gold Rush: a hot-rod roadster with a striped wedge nose, bug-eye lamps on a tube
+    bumper, sponson pods, an exposed chrome-dressed engine, a split ducktail and megaphones."""
+    floor_tub(kart, f)
+    cowl = kit.Loft([
+        st(.02, .40, .27, .640, et=.46, eb=.30, belt=.40),
+        st(.22, .44, .27, .705, et=.46, eb=.30, belt=.40),
+        st(.45, .45, .27, .700, et=.47, eb=.30, belt=.40),
+        st(.70, .41, .27, .640, et=.49, eb=.30, belt=.41),
+        st(.95, .35, .27, .555, et=.52, eb=.30, belt=.42),
+        st(1.18, .28, .265, .480, et=.56, eb=.30, belt=.44),
+        st(1.36, .21, .26, .420, et=.60, eb=.30, belt=.46),
+        st(1.47, .15, .26, .385, et=.64, eb=.30, belt=.48),
+    ])
+    kart.loft("Nose cowl", cowl, f.paint, rings=14, k=6, caps=("round", "dome"),
+              cap_size=(.035, .055), cap_rings=3)
+    kart.stripe("Nose stripe", cowl, .08, 1.44,
+                lambda s: (-(.10 - .055 * (s - .08) / 1.36), .10 - .055 * (s - .08) / 1.36),
+                f.accent, rings=14, columns=3, lift=.004)
+
+    # Tube bumper sweeping back to a pair of bug-eye lamps; its middle runs into the nose.
+    across = kit.Frame("x")
+    kart.loft("Front bumper", kit.Loft([
+        st(-.50, .046, .215, .305, x=-1.290),
+        st(-.36, .052, .208, .305, x=-1.350),
+        st(0.0, .056, .200, .302, x=-1.430),
+        st(.36, .052, .208, .305, x=-1.350),
+        st(.50, .046, .215, .305, x=-1.290),
+    ], across), f.accent, rings=10, k=4, caps=("round", "round"), cap_size=(.03, .03), cap_rings=2)
+    for side in (-1.0, 1.0):
+        round_lamp(kart, "Headlamp", (side * .47, .350, 1.335), (side * .10, .06, 1.0), .056, f,
+                   housing=f.paint, depth=.14)
+
+    pod = kit.Loft([
+        st(-.42, .11, .25, .470, x=.545, et=.40, eb=.35, belt=.40),
+        st(-.32, .150, .235, .530, x=.545, et=.40, eb=.35, belt=.40),
+        st(-.02, .165, .230, .545, x=.540, et=.40, eb=.35, belt=.40),
+        st(.24, .150, .235, .530, x=.535, et=.40, eb=.35, belt=.40),
+        st(.38, .115, .250, .490, x=.530, et=.40, eb=.35, belt=.40),
+    ])
+    kart.pair(kart.loft, "Side pod", pod, f.paint, rings=7, k=4, caps=("dome", "round"),
+              cap_size=(.06, .025), cap_rings=3)
+    kart.pair(kart.stripe, "Pod pinstripe", pod, -.36, .36, lambda s: (.452, .474), f.accent,
+              rings=8, columns=1, side="side", lift=.003)
+    intake = kart.rbox("Pod intake", (.530, .372, .405), (.165, .150, .03), f.dark, k=2,
+                       exponent=.3, radius=.012)
+    kart.mirror(intake)
+
+    bucket_seat(kart, f, shell=f.paint)
+
+    # Exposed engine: a dark block dressed with chrome rocker covers and an air cleaner.
+    kart.rbox("Engine block", (0.0, .46, -.80), (.34, .20, .36), f.dark, k=3)
+    rocker = kart.rbox("Rocker cover", (.095, .575, -.80), (.10, .055, .30), f.chrome, k=2,
+                       exponent=.35)
+    kart.mirror(rocker)
+    kart.lathe("Air cleaner", [
+        (0.0, .598), (.098, .600), (.114, .612), (.117, .632), (.108, .648), (0.0, .652),
+    ], f.chrome, (0.0, 0.0, -.81), "y", 20)
+    header = kart.tube("Exhaust header", [(.15, .47, -.70), (.205, .445, -.77), (.23, .405, -.875)],
+                       .03, f.chrome, sides=10, steps=4, caps=("round", "none"), cap_rings=2)
+    kart.mirror(header)
+
+    # Split ducktail: two paint quarters kick up over the exhausts, tied by a lamp bridge.
+    quarter = kit.Loft([
+        st(-.50, .075, .50, .580, x=.40, et=.45, eb=.35, belt=.35),
+        st(-.62, .110, .50, .620, x=.40, et=.45, eb=.35, belt=.35),
+        st(-.85, .135, .51, .655, x=.40, et=.45, eb=.35, belt=.35),
+        st(-1.05, .145, .52, .700, x=.40, et=.45, eb=.35, belt=.35),
+        st(-1.20, .140, .53, .730, x=.40, et=.45, eb=.35, belt=.35),
+    ])
+    kart.pair(kart.loft, "Ducktail quarter", quarter, f.paint, rings=6, k=4,
+              caps=("round", "dome"), cap_size=(.02, .06), cap_rings=3)
+    kart.pair(kart.stripe, "Ducktail flash", quarter, -1.18, -.60,
+              lambda s: (-.035, .035), f.accent, rings=8, columns=2, lift=.003)
+    kart.loft("Tail bridge", kit.Loft([
+        st(-.54, .065, .550, .655, x=1.200, et=.45, eb=.40),
+        st(-.30, .075, .545, .675, x=1.195, et=.45, eb=.40),
+        st(0.0, .075, .545, .680, x=1.195, et=.45, eb=.40),
+        st(.30, .075, .545, .675, x=1.195, et=.45, eb=.40),
+        st(.54, .065, .550, .655, x=1.200, et=.45, eb=.40),
+    ], across), f.paint, rings=8, k=4, caps=("round", "round"), cap_size=(.03, .03), cap_rings=2)
+    for side in (-1.0, 1.0):
+        round_lamp(kart, "Tail lamp", (side * .40, .612, -1.268), (0.0, 0.0, -1.0), .043, f,
+                   lens=f.tail)
+    megaphones(kart, f)
+    valance(kart, f)
+    axles(kart, f)
+
+
+BUILDERS = {"gold-rush": (build_gold_rush, "GoldRush", "#e9aa2e", "#f0d8aa")}
+
+
+# Legacy bodies -------------------------------------------------------------------------
 # Name, paint, trim, hood widths at four stations, hood heights, body style.
 DESIGNS = [
     ("gold-rush", "#e9aa2e", "#f0d8aa", (.62, .57, .39, .15), (.65, .72, .56, .41), "split"),
@@ -118,7 +233,7 @@ class Body:
         a, b = Vector(position(*start)), Vector(position(*end))
         difference = b - a
         bpy.ops.mesh.primitive_cone_add(vertices=sides, radius1=radius, radius2=radius * taper,
-                                       depth=difference.length, location=(a + b) / 2)
+                                        depth=difference.length, location=(a + b) / 2)
         obj = bpy.context.object
         obj.rotation_euler = difference.to_track_quat("Z", "Y").to_euler()
         for polygon in obj.data.polygons:
@@ -350,25 +465,66 @@ class Body:
             part.location += offset
 
 
+def layout_offset(index):
+    """Space out the editable sources so the roster can be inspected at once."""
+    return ((index % 3 - 1) * 3.2, (index // 3 - .5) * 4.1, 0.0)
+
+
+def legacy_exhausts(body, f):
+    """Bake the shared megaphones into a legacy body until it is rebuilt with kit.py."""
+    pipes = kit.Kart(body.name, f"{body.name} exhausts")
+    megaphones(pipes, f)
+    for part in pipes.parts:
+        pipes.collection.objects.unlink(part)
+        body.collection.objects.link(part)
+        body.parts.append(part)
+    bpy.data.collections.remove(pipes.collection)
+
+
+def requested():
+    args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    for arg in args:
+        if arg.startswith("--only="):
+            return [name for name in arg.split("=", 1)[1].split(",") if name]
+    return []
+
+
+def report_parts(kart):
+    """With --parts, list the triangle cost of each named part, largest first."""
+    if "--parts" not in sys.argv:
+        return
+    costs = {}
+    for part in kart.parts:
+        name = part.name.split(".")[0]
+        costs[name] = costs.get(name, 0) + kart.triangles([part])
+    for name, count in sorted(costs.items(), key=lambda item: -item[1]):
+        print(f"  {count:6d}  {name}")
+
+
 def main():
-    bpy.ops.object.select_all(action="SELECT")
-    bpy.ops.object.delete(use_global=False)
-    bpy.data.orphans_purge(do_recursive=True)
-    bpy.context.scene.name = "Campus Circuit Bodywork"
+    only = requested()
+    kit.reset_scene("Campus Circuit Bodywork")
     material("Graphite", "#262a34", .22, .58)
     material("Satin Alloy", "#acbac6", .74, .31)
     material("Lamps", "#c8edff", .25, .24, emission=.6)
     material("Tail Lamps", "#ff5149", .14, .29, emission=1.3)
-    for index, (name, paint, trim, widths, heights, rear_style) in enumerate(DESIGNS):
-        body = Body(index, name, paint, trim)
-        body.make(widths, heights, rear_style)
+    for index, name in enumerate(ORDER):
+        if only and name not in only:
+            continue
+        if name in BUILDERS:
+            build, object_name, paint, accent = BUILDERS[name]
+            kart = kit.Kart(name)
+            build(kart, Finish(name, paint, accent))
+            report_parts(kart)
+            kart.export(ROOT / f"{name}.glb", object_name, layout_offset(index))
+            continue
+        design = DESIGNS[index]
+        body = Body(index, design[0], design[1], design[2])
+        body.make(design[3], design[4], design[5])
+        legacy_exhausts(body, Finish(name, design[1], design[2]))
         body.finish()
-    bpy.data.orphans_purge(do_recursive=True)
-    for area in bpy.context.screen.areas if bpy.context.screen else []:
-        if area.type == "VIEW_3D":
-            area.spaces.active.region_3d.view_distance = 15.0
-            area.spaces.active.shading.color_type = "MATERIAL"
-    bpy.ops.wm.save_as_mainfile(filepath=str(HERE / "kart-bodies.blend"), compress=True)
+    if not only:
+        kit.save_blend(HERE / "kart-bodies.blend", 15.0)
 
 
 if __name__ == "__main__":

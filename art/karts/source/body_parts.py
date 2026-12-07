@@ -1,0 +1,179 @@
+"""Shared fittings for the Campus Circuit kart bodies, built with kit.py.
+
+Every body keeps the same footprint as the race physics: wheels at x = +/-0.79 on axles at
+z = -0.81 and 0.82 (radius 0.326), the driver seated at (0, 0.65, -0.226) and the steering
+wheel at (0, 0.738, 0.271). Bodywork stays clear of the steered front tires (|x| < 0.50 for
+z in [0.46, 1.18] below y = 0.67), the rear tires (|x| <= 0.59 for z in [-1.14, -0.48]) and
+the boost jets behind each exhaust tip.
+
+The chrome megaphones end exactly at TIP, where kart.gd starts the boost jets and places an
+ExhaustTip marker, so each body bakes its exhausts into its own mesh.
+"""
+from math import cos, sin
+
+from mathutils import Vector
+
+import kit
+from kit import station as st
+
+# Exhaust tip on the +x side in kart space. kart.gd mirrors it for the second jet.
+TIP = Vector((.23, .402, -1.235))
+FRONT_AXLE, REAR_AXLE, AXLE_Y, TRACK = .82, -.81, .326, .79
+
+
+def darker(code, amount):
+    """The hex colour Godot's Color.darkened(amount) gives, for the .blend preview."""
+    rgb = [int(code[i:i + 2], 16) * (1.0 - amount) for i in (1, 3, 5)]
+    return "#" + "".join(f"{round(c):02x}" for c in rgb)
+
+
+def lighter(code, amount):
+    rgb = [int(code[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#" + "".join(f"{round(c + (255 - c) * amount):02x}" for c in rgb)
+
+
+class Finish:
+    """The material surfaces of one body.
+
+    KartPaint, KartAccent and KartShade are repainted by kart.gd (_mount_bodywork) with the
+    garage paint, its pearl trim and its shadow tone; the colours here are previews.
+    """
+
+    def __init__(self, name, paint, accent=None):
+        self.paint = kit.material(f"KartPaint_{name}", paint, .12, .24, coat=.62)
+        self.accent = kit.material(f"KartAccent_{name}", accent or lighter(paint, .52), .24, .26)
+        self.shade = kit.material(f"KartShade_{name}", darker(paint, .47), .22, .33)
+        self.dark = kit.material("Satin Black", "#24272e", .30, .45)
+        self.chrome = kit.material("Chrome", "#e3e7ec", 1.0, .14)
+        self.lamp = kit.material("Headlamp Lens", "#c8edff", 0.0, .18, emission=.7)
+        self.tail = kit.material("Tail Lamp Lens", "#ff4a42", 0.0, .28, emission=1.4)
+
+
+def lean_frame(lean, origin):
+    """A frame for upright parts: s rises and leans back by lean radians, b points rearward."""
+    c, s = cos(lean), sin(lean)
+    return kit.Frame(((1.0, 0.0, 0.0), (0.0, -s, -c), (0.0, c, -s)), origin)
+
+
+def axis_basis(normal):
+    """A right-handed (a, b, s) basis whose s axis is normal."""
+    s = Vector(normal).normalized()
+    a = s.orthogonal().normalized()
+    b = s.cross(a)
+    return tuple(a), tuple(b), tuple(s)
+
+
+def megaphones(kart, f, start=-.86, flare=.100, bore=.0745, segments=24, mat=None):
+    """Flared exhausts on both sides. The lip face ends exactly on TIP.
+
+    The bore is dark and stops 3 cm inside the lip, ahead of where the boost jet begins.
+    """
+    end = -TIP.z
+    h0 = -start
+    shell = [
+        (0.0, h0 - .012), (.042, h0 - .006), (.050, h0 + .020), (.055, end - .240),
+        (.066, end - .150), (.082, end - .075), (flare - .002, end - .022),
+        (flare, end - .010), (flare - .005, end), (bore + .005, end), (bore, end - .010),
+    ]
+    centre = (TIP.x, TIP.y, 0.0)
+    pipe = kart.lathe("Exhaust megaphone", shell, mat or f.chrome, centre, "-z", segments)
+    inner = kart.lathe("Exhaust bore", [(bore, end - .010), (bore - .001, end - .030),
+                                         (0.0, end - .030)], f.dark, centre, "-z", segments)
+    return [pipe, inner, kart.mirror(pipe), kart.mirror(inner)]
+
+
+def round_lamp(kart, name, centre, normal, radius, f, lens=None, housing=None, depth=.06,
+               segments=16, bezel=None):
+    """A round lamp: optional bullet housing, a rolled bezel and a domed lens along normal."""
+    frame = axis_basis(normal)
+    r = radius
+    parts = []
+    if housing is not None:
+        parts.append(kart.lathe(f"{name} housing", [
+            (0.0, -depth), (r * .62, -depth * .95), (r * 1.06, -depth * .66),
+            (r * 1.24, -depth * .24), (r * 1.23, -.004),
+        ], housing, centre, frame, segments))
+    parts.append(kart.lathe(f"{name} bezel", [
+        (r * 1.23, -.006), (r * 1.26, .004), (r * 1.13, .012), (r * .98, .004),
+    ], bezel or f.chrome, centre, frame, segments))
+    parts.append(kart.lathe(f"{name} lens", [
+        (r * .98, .004), (r * .66, .013), (0.0, .017),
+    ], lens or f.lamp, centre, frame, segments))
+    return parts
+
+
+def floor_tub(kart, f, front=1.28, rear=-1.18, skirt=.64, rings=10):
+    """The dark chassis tray under every body. Between the axles it widens into side skirts.
+
+    It stays inside the rear tires (|x| < .59 behind z = -.44) and the steering sweep of the
+    front tires (|x| < .50 ahead of z = .42), and drops below the exhaust flares at the back.
+    """
+    return kart.loft("Chassis tray", [
+        st(rear, .36, .175, .27, et=.35, eb=.35),
+        st(-.95, .45, .165, .30, et=.35, eb=.35),
+        st(-.52, .50, .16, .31, et=.35, eb=.35),
+        st(-.38, skirt, .16, .31, et=.35, eb=.35),
+        st(.28, skirt, .16, .31, et=.35, eb=.35),
+        st(.43, .47, .16, .31, et=.35, eb=.35),
+        st(.95, .37, .165, .31, et=.35, eb=.35),
+        st(front, .25, .18, .30, et=.35, eb=.35),
+    ], f.dark, rings=rings, k=4, caps=("round", "round"), cap_size=(.03, .03), cap_rings=2)
+
+
+def axles(kart, f, front_reach=.71, rear_reach=.71, hub=None):
+    """Axle beams that run into each hub (the front stubs stay inside the steering arc)."""
+    parts = [
+        kart.tube("Front axle", [(-front_reach, AXLE_Y, FRONT_AXLE), (front_reach, AXLE_Y, FRONT_AXLE)],
+                  .024, f.dark, sides=10, caps=("round", "round"), cap_rings=2, smooth_path=False),
+        kart.tube("Rear axle", [(-rear_reach, AXLE_Y, REAR_AXLE), (rear_reach, AXLE_Y, REAR_AXLE)],
+                  .030, f.dark, sides=10, caps=("round", "round"), cap_rings=2, smooth_path=False),
+    ]
+    carrier = kart.lathe("Rear hub carrier", [
+        (0.0, .52), (.048, .523), (.057, .545), (.055, .60), (0.0, .617),
+    ], hub or f.chrome, (0.0, AXLE_Y, REAR_AXLE), "x", 14)
+    return parts + [carrier, kart.mirror(carrier)]
+
+
+def bucket_seat(kart, f, front=-.535, base=.53, lean=.19, width=.25, height=.36, shell=None,
+                k=5):
+    """A sculpted bucket: cushion, padded backrest and a rounded shell behind it."""
+    shell = shell or f.dark
+    parts = [kart.loft("Seat cushion", [
+        st(-.52, width * .92, .46, .578, et=.38, eb=.3),
+        st(-.16, width * .95, .46, .578, et=.38, eb=.3),
+        st(.04, width * .84, .47, .555, et=.38, eb=.3),
+    ], f.shade, rings=3, k=4, caps=("round", "round"), cap_size=(.03, .03), cap_rings=2)]
+    origin = (0.0, base, front - .045 * cos(lean))
+    frame = lean_frame(lean, origin)
+    parts.append(kart.loft("Seat back pad", kit.Loft([
+        st(0.0, width * .98, -.045, .04, et=.45, eb=.62),
+        st(height * .55, width * 1.02, -.05, .04, et=.45, eb=.62),
+        st(height, width * .94, -.045, .04, et=.45, eb=.62),
+    ], frame), f.shade, rings=3, k=k, caps=("round", "dome"), cap_size=(.02, .075), cap_rings=3))
+    parts.append(kart.loft("Seat shell", kit.Loft([
+        st(-.02, width * 1.05, -.024, .085, et=.40, eb=.42),
+        st(height * .55, width * 1.09, -.028, .095, et=.40, eb=.42),
+        st(height, width * 1.01, -.024, .085, et=.40, eb=.42),
+    ], frame), shell, rings=3, k=k, caps=("round", "dome"), cap_size=(.02, .09), cap_rings=3))
+    parts.append(kart.rbox("Seat base", (0.0, .39, -.25), (.50, .16, .56), f.dark, k=2))
+    return parts
+
+
+def valance(kart, f, front=-1.0, rear=-1.27, width=.10, top=.43):
+    """A dark centre valance between the exhausts, clear of both boost jets."""
+    return kart.loft("Rear valance", [
+        st(front, width * .8, .19, top - .03, et=.4, eb=.3),
+        st(rear + .06, width, .18, top, et=.4, eb=.3),
+        st(rear, width * .96, .185, top - .01, et=.4, eb=.3),
+    ], f.dark, rings=2, k=3, caps=("round", "round"), cap_size=(.02, .02), cap_rings=2)
+
+
+def tail_lamp(kart, f, name, centre, size, housing=None, yaw=0.0):
+    """A rounded rectangular tail lamp sitting proud of a dark housing."""
+    x, y, z = centre
+    w, h, d = size
+    parts = [kart.rbox(f"{name} housing", (x, y, z + .012), (w + .03, h + .026, d + .02),
+                       housing or f.dark, k=2, yaw=yaw)]
+    parts.append(kart.rbox(f"{name} lens", (x, y, z - .004), (w, h, d), f.tail, k=2, yaw=yaw,
+                           exponent=.3))
+    return parts

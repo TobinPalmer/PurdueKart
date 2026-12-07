@@ -9,6 +9,8 @@ from mathutils import Matrix, Quaternion, Vector
 HERE = Path(__file__).resolve().parent
 BASE = run_path(str(HERE / "author_bodies.py"))
 Body, material, position = (BASE[key] for key in ("Body", "material", "position"))
+legacy_exhausts = BASE["legacy_exhausts"]
+Finish = BASE["Finish"]
 NAME = "boilermaker-xtra-special"
 
 
@@ -187,6 +189,7 @@ def main():
     material("Tail Lamps", "#ff5149", .14, .29, emission=1.3)
     kart = Boilermaker()
     kart.build()
+    legacy_exhausts(kart, Finish(NAME, "#ba9049", "#ede3ca"))
     kart.export()
     for area in bpy.context.screen.areas if bpy.context.screen else []:
         if area.type == "VIEW_3D":
