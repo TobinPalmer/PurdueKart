@@ -1,18 +1,22 @@
 extends RefCounted
-## Procedural race HUD widgets: item rings, the coin and lap strip, the place
-## badge, race banners, the race clock and the boost lane cue. Every shape is
-## drawn in code. Widgets hold a display font and a retro font so the Retro
-## Arcade skin can switch without rebuilding the HUD.
+## Procedural race HUD widgets: the item rings and their roulette, the coin and
+## lap strip, the place numeral, race banners, the race clock and the boost lane
+## cue. Every shape is drawn in code and item art comes from the shared icon
+## atlas through RetroSprites. Widgets hold a display font and a retro font so
+## the Retro Arcade skin can switch without rebuilding the HUD.
 
 const ItemCatalog := preload("res://racing/item_catalog.gd")
 const HeldItem := preload("res://racing/held_item.gd")
 const RetroSprites := preload("res://ui/retro_sprites.gd")
 
-const OUTLINE := Color("#161a35")
-const SHADOW := Color(0.02, 0.03, 0.12, 0.42)
-const PLATE := Color(0.0, 0.0, 0.0, 0.46)
+const OUTLINE := Color("#1b1b2a")
+const SHADOW := Color(0.02, 0.02, 0.08, 0.5)
+const PLATE := Color(0.0, 0.0, 0.0, 0.45)
 const COIN_GOLD := Color("#ffd23f")
 const DANGER := Color("#ff4b5c")
+const AHEAD := Color("#4cb4ff")
+const BEHIND := Color("#ff5a5a")
+const TRAIL_GLOW := Color("#7ff6ff")
 ## Glyphs filled with these key colors pick up the gradient material.
 const KEY_FILL := Color(1.0, 0.0, 1.0)
 const KEY_SUFFIX := Color(1.0, 0.0, 0.5)
@@ -36,10 +40,10 @@ const COUNT_COLORS := {
 	"2": [Color("#ffe08a"), Color("#f08a12")],
 	"1": [Color("#fffaa0"), Color("#f2c200")],
 }
-const GO_COLORS := [Color("#f4ff7a"), Color("#22b83a")]
-const FINAL_LAP_COLORS := [Color("#ffe27a"), Color("#ff3424")]
+const GO_COLORS := [Color("#f6ff6e"), Color("#1fbf3a")]
 const FINISH_COLORS := [Color("#ffffff"), Color("#ffbe12")]
-const PLAIN_COLORS := [Color("#ffffff"), Color("#dfe6ff")]
+const WHITE_COLORS := [Color("#ffffff"), Color("#ffffff")]
+const FINAL_LAP_PLATE := [Color("#e8322b"), Color("#ff9a1f")]
 ## Icons the item roulette cycles through before it lands on the real item.
 const REEL_ROLES := [
 	ItemCatalog.Role.BOOST, ItemCatalog.Role.TRAP, ItemCatalog.Role.RICOCHET, ItemCatalog.Role.SEEKER,
@@ -103,17 +107,27 @@ class Ink:
 		target.set_shader_parameter("range_a", fill)
 		target.set_shader_parameter("range_b", suffix)
 
-	## Text as layered strokes: a soft drop shadow, a dark rim, a white inner rim and the fill.
+	## The outline size that shows about px pixels of rim on each side of a glyph.
+	static func stroke(px: float) -> int:
+		return maxi(0, roundi(px * 4.0))
+
+	## Text in layers: a drop shadow, a dark rim, an optional white rim inside it, then the fill.
+	## Font outlines only stroke the contour, so the shadow also draws a filled copy.
 	static func layered(canvas: CanvasItem, font: Font, at: Vector2, text: String, pixels: int, fill: Color,
-			rim: int, inner: int, shadow: float) -> void:
-		if shadow > 0.0:
-			var drop := at + Vector2(0.0, shadow)
-			canvas.draw_string_outline(font, drop, text, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels, rim, SHADOW)
-			canvas.draw_string(font, drop, text, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels, SHADOW)
-		canvas.draw_string_outline(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels, rim, OUTLINE)
-		if inner > 0:
-			canvas.draw_string_outline(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels, inner, Color.WHITE)
-		canvas.draw_string(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels, fill)
+			dark: int, white: int, shadow: Vector2, alpha := 1.0) -> void:
+		if shadow != Vector2.ZERO:
+			var shade := Color(SHADOW, SHADOW.a * alpha)
+			var drop := at + shadow
+			if dark > 0:
+				canvas.draw_string_outline(font, drop, text, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels, dark, shade)
+			canvas.draw_string(font, drop, text, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels, shade)
+		if dark > 0:
+			canvas.draw_string_outline(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels, dark,
+				Color(OUTLINE, alpha))
+		if white > 0:
+			canvas.draw_string_outline(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels, white,
+				Color(1.0, 1.0, 1.0, alpha))
+		canvas.draw_string(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels, Color(fill, fill.a * alpha))
 
 	## A plate with stepped corners for the Retro Arcade skin.
 	static func pixel_plate(canvas: CanvasItem, box: Rect2, color: Color, step: float) -> void:
@@ -141,46 +155,37 @@ class Ink:
 				3: suffix = "rd"
 		return suffix
 
-	## A spring that starts at 1 + kick and settles on 1.
-	static func spring(t: float, kick: float, cycles := 1.25) -> float:
-		var u := clampf(t, 0.0, 1.0)
-		return 1.0 + kick * pow(1.0 - u, 2.0) * cos(u * PI * 2.0 * cycles)
-
 	static func ease_out(t: float) -> float:
 		var u := 1.0 - clampf(t, 0.0, 1.0)
 		return 1.0 - u * u * u
+
+	static func quart_out(t: float) -> float:
+		var u := 1.0 - clampf(t, 0.0, 1.0)
+		return 1.0 - u * u * u * u
 
 	static func ease_in(t: float) -> float:
 		var u := clampf(t, 0.0, 1.0)
 		return u * u * u
 
+	## Godot's TRANS_BACK with EASE_OUT: overshoots, then settles on 1.
 	static func ease_back(t: float) -> float:
 		var u := clampf(t, 0.0, 1.0) - 1.0
-		return 1.0 + u * u * (2.7 * u + 1.7)
+		return 1.0 + u * u * (2.70158 * u + 1.70158)
 
-	static func outlined_label(parent: Control, bounds: Rect2, pixels: int, display: Font) -> Label:
-		var label := Label.new()
-		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		label.position = bounds.position
-		label.size = bounds.size
-		label.pivot_offset = bounds.size / 2.0
-		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		label.set_meta("hud_pixels", pixels)
-		label.add_theme_font_override("font", display)
-		label.add_theme_font_size_override("font_size", pixels)
-		label.add_theme_color_override("font_color", Color.WHITE)
-		label.add_theme_color_override("font_outline_color", OUTLINE)
-		label.add_theme_constant_override("outline_size", maxi(4, roundi(pixels * 0.22)))
-		label.add_theme_color_override("font_shadow_color", SHADOW)
-		label.add_theme_constant_override("shadow_offset_x", 0)
-		label.add_theme_constant_override("shadow_offset_y", maxi(2, roundi(pixels * 0.08)))
-		label.add_theme_constant_override("shadow_outline_size", maxi(4, roundi(pixels * 0.22)))
-		parent.add_child(label)
-		return label
+	static func ease_in_out(t: float) -> float:
+		var u := clampf(t, 0.0, 1.0)
+		return 4.0 * u * u * u if u < 0.5 else 1.0 - pow(-2.0 * u + 2.0, 3.0) * 0.5
+
+	## Advance a one-shot timer that is negative while idle and returns to idle after length seconds.
+	static func advance(value: float, delta: float, length: float) -> float:
+		if value < 0.0:
+			return value
+		value += delta
+		return value if value < length else -1.0
 
 
-## Base for HUD widgets. The reveal slides the drawing, never the node, because
-## the race layout owns node positions.
+## Base for HUD widgets. Reveal and fade change the drawing and alpha, never the
+## node position, because the race layout owns node positions.
 class HudWidget extends Control:
 	var retro := false:
 		set(value):
@@ -191,15 +196,24 @@ class HudWidget extends Control:
 			queue_redraw()
 	var font: Font
 	var retro_font: Font
+	## 0 hides the widget off to reveal_offset; 1 shows it in place.
 	var reveal := 1.0:
 		set(value):
 			reveal = value
-			modulate.a = clampf(value * 1.6, 0.0, 1.0)
+			_apply_alpha()
 			queue_redraw()
+	## Multiplies the widget alpha, for example while the finish sequence clears the screen.
+	var fade := 1.0:
+		set(value):
+			fade = value
+			_apply_alpha()
 	var reveal_offset := Vector2.ZERO
 
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _apply_alpha() -> void:
+		modulate.a = clampf(reveal * 1.6, 0.0, 1.0) * clampf(fade, 0.0, 1.0)
 
 	func _skin_changed() -> void:
 		pass
@@ -211,18 +225,30 @@ class HudWidget extends Control:
 		return reveal_offset * (1.0 - reveal)
 
 
-## A round item box with a slot-machine roulette. The primary ring also shows
-## stacked charges and the time left on timed items.
+## A round item slot with a slot-machine roulette. It stays hidden while empty,
+## shows extra charges as extra icons, and traces the time left on timed items
+## around its ring.
 class ItemRing extends HudWidget:
-	const SPIN_TIME := 0.8
-	const LAND_TIME := 0.32
-	const SLIDE_TIME := 0.2
+	const FAST_STEPS := 15
+	const FAST_STEP := 0.055
+	const SLOW_STEPS := [0.08, 0.12, 0.18]
+	const REEL_STEPS := 18
+	## Fifteen fast steps, then three slowing steps onto the item: about 1.2 seconds.
+	const SPIN_TIME := 1.205
 	const POP_TIME := 0.18
-	const OUT_TIME := 0.2
-	const SPIN_ICONS := 12
+	const HIDE_TIME := 0.14
+	const LAND_TIME := 0.25
+	const SETTLE_TIME := 0.18
+	const OUT_TIME := 0.12
+	const SLIDE_TIME := 0.22
+	const PAIR := [Vector2(-0.17, -0.13), Vector2(0.17, 0.13)]
+	const TRIO := [Vector2(0.0, -0.19), Vector2(-0.19, 0.12), Vector2(0.19, 0.12)]
 
-	var primary := true
-	var ring_color := Color.WHITE
+	var ring_color := Color.WHITE:
+		set(value):
+			ring_color = value
+			queue_redraw()
+	## True while the driver trails this item behind the kart.
 	var trailing := false:
 		set(value):
 			if trailing != value:
@@ -230,7 +256,7 @@ class ItemRing extends HudWidget:
 				_wake()
 	var item := ""
 	var charges := 0
-	## The resting item icon. The roulette never replaces it, so tooltips and checks see the real item.
+	## The resting item icon. The roulette never replaces it, so checks see the real item.
 	var texture: Texture2D
 	## The item button prompt for this driver's device.
 	var control := ""
@@ -239,14 +265,15 @@ class ItemRing extends HudWidget:
 	var _use_time := 0.0
 	var _use_peak := 0.0
 	var _presence := 0.0
-	var _presence_target := 0.0
+	var _showing := false
 	var _spin := -1.0
 	var _land := -1.0
+	var _settle := -1.0
 	var _slide := -1.0
 	var _slide_from := Vector2.ZERO
+	var _slide_scale := 0.6
 	var _out := -1.0
 	var _out_texture: Texture2D
-	var _out_full := false
 	var _reel: Array[Texture2D] = []
 	var _rng := RandomNumberGenerator.new()
 	var _clock := 0.0
@@ -257,6 +284,7 @@ class ItemRing extends HudWidget:
 	static var _interior: GradientTexture2D
 
 	func _ready() -> void:
+		_rng.randomize()
 		set_process(false)
 		_build_geometry()
 
@@ -266,66 +294,90 @@ class ItemRing extends HudWidget:
 
 	func _skin_changed() -> void:
 		_refresh_icons()
+		if _spin >= 0.0:
+			_spin = -1.0
 
 	func outer_radius() -> float:
-		return minf(size.x, size.y) * 0.5 - 2.0
+		return minf(size.x, size.y) * 0.5 - 1.0
 
 	func ring_width() -> float:
-		return clampf(outer_radius() * 0.12, 3.0, 7.0)
+		return clampf(roundf(outer_radius() * 0.13), 3.0, 7.0)
 
 	func inner_radius() -> float:
 		return outer_radius() - ring_width()
+
+	## The icon edge: about three quarters of the ring.
+	func icon_side() -> float:
+		var side := outer_radius() * 1.5
+		if retro:
+			side = maxf(RetroSprites.CELL_SIZE, floorf(side / RetroSprites.CELL_SIZE) * RetroSprites.CELL_SIZE)
+		return side
 
 	## Show an item. A newly granted item rolls through the roulette when animate is true.
 	func set_item(value: String, count: int, use_time := 0.0, animate := true) -> void:
 		_use_time = maxf(use_time, 0.0)
 		_use_peak = maxf(_use_peak, _use_time) if _use_time > 0.0 else 0.0
 		if value == item:
-			if count < charges and not value.is_empty() and animate and _spin < 0.0:
-				_out_texture = _single
-				_out_full = false
-				_out = 0.0
-			if count != charges or _use_time > 0.0:
+			if count != charges:
+				if count < charges and not value.is_empty() and animate:
+					# A charge went out: settle any roulette and pop the used piece.
+					_stop_spin()
+					_out_texture = _single
+					_out = 0.0
 				charges = count
+				_refresh_accessibility()
+				_wake()
+			elif _use_time > 0.0:
 				_wake()
 			return
-		var previous := _single if _stacked and charges < 3 else texture
+		var previous := _resting_texture()
 		var had_item := not item.is_empty()
 		item = value
 		charges = count
 		_refresh_icons()
 		_spin = -1.0
 		_land = -1.0
+		_settle = -1.0
 		_slide = -1.0
 		if value.is_empty():
-			tooltip_text = ""
-			mouse_filter = Control.MOUSE_FILTER_IGNORE
-			_presence_target = 0.0
-			if had_item and animate:
+			_showing = false
+			if had_item and animate and previous != null:
 				_out_texture = previous
-				_out_full = true
 				_out = 0.0
 			else:
-				_presence = 0.0
 				_out = -1.0
+				_presence = 0.0
 		else:
-			tooltip_text = ItemCatalog.get_display_name(value) + "\n" + ItemCatalog.get_description(value)
-			mouse_filter = Control.MOUSE_FILTER_PASS
-			_presence_target = 1.0
+			_showing = true
 			_out = -1.0
 			if animate:
 				_start_spin()
 			else:
 				_presence = 1.0
+		_refresh_accessibility()
 		_wake()
 
-	## Slide the current icon in from the second item slot instead of rolling the roulette.
-	func promote_from(offset: Vector2) -> void:
+	## Slide an item in from the second slot instead of rolling the roulette.
+	## from is the second slot's center relative to this ring's center.
+	func promote(value: String, count: int, use_time: float, from: Vector2, from_scale: float) -> void:
+		var previous := _resting_texture()
+		var had_item := not item.is_empty()
+		item = value
+		charges = count
+		_use_time = maxf(use_time, 0.0)
+		_use_peak = _use_time
+		_refresh_icons()
 		_spin = -1.0
 		_land = -1.0
+		_settle = -1.0
+		_out_texture = previous
+		_out = 0.0 if had_item and previous != null else -1.0
 		_slide = 0.0
-		_slide_from = offset
+		_slide_from = from
+		_slide_scale = from_scale
+		_showing = true
 		_presence = 1.0
+		_refresh_accessibility()
 		_wake()
 
 	## Empty the slot without the use animation, when its item moved to the other slot.
@@ -335,6 +387,15 @@ class ItemRing extends HudWidget:
 	func rolling() -> bool:
 		return _spin >= 0.0
 
+	func _stop_spin() -> void:
+		if _spin >= 0.0:
+			_spin = -1.0
+			_land = -1.0
+			_settle = -1.0
+
+	func _refresh_accessibility() -> void:
+		accessibility_name = "" if item.is_empty() else ItemCatalog.get_display_name(item)
+
 	func _refresh_icons() -> void:
 		var role := ItemCatalog.get_role(item)
 		texture = RetroSprites.item_icon(retro, role, item)
@@ -342,18 +403,39 @@ class ItemRing extends HudWidget:
 		_single = RetroSprites.item_icon(retro, role) if _stacked else texture
 		queue_redraw()
 
+	func _resting_texture() -> Texture2D:
+		return _single if _stacked and charges < 3 else texture
+
 	func _start_spin() -> void:
-		_reel.clear()
+		_reel.resize(REEL_STEPS + 1)
 		var previous := -1
 		var final_role := ItemCatalog.get_role(item)
-		for index in SPIN_ICONS:
+		for index in REEL_STEPS:
 			var pick := _rng.randi_range(0, REEL_ROLES.size() - 1)
-			while pick == previous or (index == SPIN_ICONS - 1 and REEL_ROLES[pick] == final_role):
+			while pick == previous or (index == REEL_STEPS - 1 and REEL_ROLES[pick] == final_role):
 				pick = (pick + 1) % REEL_ROLES.size()
 			previous = pick
-			_reel.append(RetroSprites.item_icon(retro, REEL_ROLES[pick]))
-		_reel.append(texture)
+			_reel[index] = RetroSprites.item_icon(retro, REEL_ROLES[pick])
+		_reel[REEL_STEPS] = _resting_texture()
 		_spin = 0.0
+
+	static func _step_length(index: int) -> float:
+		if index < FAST_STEPS:
+			return FAST_STEP
+		return SLOW_STEPS[mini(index - FAST_STEPS, SLOW_STEPS.size() - 1)]
+
+	## How far the reel has rolled, in icons, and the length of the current step.
+	func _travel() -> Vector2:
+		var left := _spin
+		for index in REEL_STEPS:
+			var length := _step_length(index)
+			if left < length:
+				var fraction := left / length
+				if index == REEL_STEPS - 1:
+					fraction = 1.0 - pow(1.0 - fraction, 1.5)
+				return Vector2(index + fraction, length)
+			left -= length
+		return Vector2(REEL_STEPS, 1.0)
 
 	func _wake() -> void:
 		set_process(true)
@@ -366,23 +448,20 @@ class ItemRing extends HudWidget:
 			if _spin >= SPIN_TIME:
 				_spin = -1.0
 				_land = 0.0
-		elif _land >= 0.0:
-			_land += delta
-			if _land >= LAND_TIME:
-				_land = -1.0
-		if _slide >= 0.0:
-			_slide += delta
-			if _slide >= SLIDE_TIME:
-				_slide = -1.0
-		if _out >= 0.0:
-			_out += delta
-			if _out >= OUT_TIME:
-				_out = -1.0
-		if _out < 0.0 or _presence_target > 0.0:
-			_presence = move_toward(_presence, _presence_target, delta / POP_TIME)
+				_settle = 0.0
+		else:
+			_land = Ink.advance(_land, delta, LAND_TIME)
+			_settle = Ink.advance(_settle, delta, SETTLE_TIME)
+		_slide = Ink.advance(_slide, delta, SLIDE_TIME)
+		_out = Ink.advance(_out, delta, OUT_TIME)
+		if _showing:
+			_presence = move_toward(_presence, 1.0, delta / POP_TIME)
+		elif _out < 0.0:
+			_presence = move_toward(_presence, 0.0, delta / HIDE_TIME)
 		queue_redraw()
-		set_process(_spin >= 0.0 or _land >= 0.0 or _slide >= 0.0 or _out >= 0.0
-			or _presence != _presence_target or _use_time > 0.0 or trailing)
+		var settled := _presence == (1.0 if _showing else 0.0)
+		set_process(_spin >= 0.0 or _land >= 0.0 or _settle >= 0.0 or _slide >= 0.0 or _out >= 0.0
+			or not settled or _use_time > 0.0 or trailing)
 
 	func _build_geometry() -> void:
 		var center := size * 0.5
@@ -399,58 +478,51 @@ class ItemRing extends HudWidget:
 		for index in steps + 1:
 			var angle := lerpf(PI * 1.1, PI * 1.9, float(index) / steps)
 			_gloss.append(center + Vector2.from_angle(angle) * inner * 0.93)
-			_gloss_colors.append(Color(1.0, 1.0, 1.0, 0.2 * sin(PI * index / steps)))
+			_gloss_colors.append(Color(1.0, 1.0, 1.0, 0.16 * sin(PI * index / steps)))
 		for index in steps + 1:
 			var angle := lerpf(PI * 1.9, PI * 1.1, float(index) / steps)
-			_gloss.append(center + Vector2(0.0, inner * 0.24) + Vector2.from_angle(angle) * inner * 0.84)
+			_gloss.append(center + Vector2(0.0, inner * 0.26) + Vector2.from_angle(angle) * inner * 0.84)
 			_gloss_colors.append(Color(1.0, 1.0, 1.0, 0.0))
 		queue_redraw()
 
 	static func _interior_texture() -> GradientTexture2D:
 		if _interior == null:
 			var gradient := Gradient.new()
-			gradient.offsets = PackedFloat32Array([0.0, 0.62, 1.0])
-			gradient.colors = PackedColorArray([Color("#454a57e8"), Color("#1f222ae8"), Color("#0c0d12f0")])
+			gradient.offsets = PackedFloat32Array([0.0, 0.6, 1.0])
+			gradient.colors = PackedColorArray([Color("#3a3f48eb"), Color("#1d2028ee"), Color("#0d0f14f2")])
 			_interior = GradientTexture2D.new()
 			_interior.gradient = gradient
 			_interior.fill = GradientTexture2D.FILL_RADIAL
-			_interior.fill_from = Vector2(0.5, 0.36)
-			_interior.fill_to = Vector2(0.5, 1.04)
+			_interior.fill_from = Vector2(0.5, 0.4)
+			_interior.fill_to = Vector2(0.5, 1.02)
 			_interior.width = 128
 			_interior.height = 128
 		return _interior
 
-	func _presence_scale() -> float:
-		if _presence_target > 0.0:
+	func _ring_scale() -> float:
+		if _showing:
 			return Ink.ease_back(_presence)
 		return _presence * _presence * (3.0 - 2.0 * _presence)
 
 	func _draw() -> void:
-		var shown := _presence_scale()
+		var shown := _ring_scale()
 		if shown <= 0.002 and _out < 0.0:
 			return
+		shown = maxf(shown, 0.001)
 		var center := size * 0.5
-		var ring_scale := maxf(shown, 0.001) if _out < 0.0 or not _out_full else 1.0
-		draw_set_transform(reveal_shift() + center * (1.0 - ring_scale), 0.0, Vector2.ONE * ring_scale)
-		var inner := inner_radius()
+		draw_set_transform(reveal_shift() + center * (1.0 - shown), 0.0, Vector2.ONE * shown)
 		if retro:
 			_draw_retro_frame(center)
 		else:
 			_draw_frame(center)
-		var side := inner * 1.44
-		if retro:
-			side = maxf(32.0, floorf(side / 32.0) * 32.0)
+		var side := icon_side()
 		if _spin >= 0.0:
-			_draw_reel(center, inner, side)
+			_draw_reel(center, inner_radius(), side)
 		elif texture != null:
 			_draw_resting(center, side)
 		if _out >= 0.0 and _out_texture != null:
 			var u := _out / OUT_TIME
-			var grow := 1.0 + 0.55 * Ink.ease_out(u)
-			var piece := side * (1.0 if _out_full else 0.8) * grow
-			var at := center + Vector2(0.0, -inner * 0.35 * u)
-			draw_texture_rect(_out_texture, Rect2(at - Vector2.ONE * piece * 0.5, Vector2.ONE * piece), false,
-				Color(1.0, 1.0, 1.0, 1.0 - u))
+			_icon(_out_texture, center, side * lerpf(1.0, 1.3, Ink.ease_out(u)), Color(1.0, 1.0, 1.0, 1.0 - u))
 		if retro:
 			_draw_retro_rim(center)
 		else:
@@ -459,30 +531,35 @@ class ItemRing extends HudWidget:
 
 	func _draw_frame(center: Vector2) -> void:
 		var outer := outer_radius()
-		draw_circle(center + Vector2(0.0, outer * 0.07), outer + 1.0, Color(0.0, 0.0, 0.0, 0.3), true, -1.0, true)
+		draw_circle(center + Vector2(0.0, outer * 0.06), outer + 1.5, Color(0.0, 0.0, 0.0, 0.3), true, -1.0, true)
 		draw_colored_polygon(_disc, Color.WHITE, _disc_uv, _interior_texture())
 		draw_polygon(_gloss, _gloss_colors)
+
+	func _rim_color() -> Color:
+		var color := ring_color
+		if trailing:
+			color = color.lerp(TRAIL_GLOW, 0.55 + 0.35 * sin(_clock * 9.0))
+		if _land >= 0.0:
+			color = color.lerp(Color.WHITE, 1.0 - _land / LAND_TIME)
+		return color
 
 	func _draw_rim(center: Vector2) -> void:
 		var outer := outer_radius()
 		var width := ring_width()
-		var color := ring_color
-		if trailing:
-			color = color.lerp(Color("#7ff6ff"), 0.45 + 0.35 * sin(_clock * 9.0))
-		draw_arc(center, outer - width * 0.5, 0.0, TAU, 64, color, width, true)
-		draw_arc(center, outer - width * 0.5, PI * 1.14, PI * 1.86, 24, Color(1.0, 1.0, 1.0, 0.4), width * 0.34, true)
-		draw_arc(center, outer, 0.0, TAU, 64, Color(0.0, 0.0, 0.0, 0.42), 1.5, true)
-		draw_arc(center, outer - width, 0.0, TAU, 64, Color(0.0, 0.0, 0.0, 0.32), 1.2, true)
+		var middle := outer - width * 0.5
+		draw_arc(center, outer, 0.0, TAU, 72, Color(OUTLINE, 0.6), 1.6, true)
+		draw_arc(center, middle, 0.0, TAU, 72, _rim_color(), width, true)
+		draw_arc(center, middle, PI * 1.12, PI * 1.88, 28, Color(1.0, 1.0, 1.0, 0.45), width * 0.34, true)
+		draw_arc(center, outer - width, 0.0, TAU, 72, Color(0.0, 0.0, 0.0, 0.35), 1.2, true)
 		if _use_time > 0.0 and _use_peak > 0.0:
 			var left := clampf(_use_time / _use_peak, 0.0, 1.0)
-			var pulse := 1.0 if left > 0.3 else 0.65 + 0.35 * sin(_clock * 18.0)
-			draw_arc(center, outer - width * 0.5, -PI / 2.0, -PI / 2.0 + TAU * left, 48,
-				Color(COIN_GOLD, pulse), width * 0.82, true)
+			var pulse := 1.0 if left > 0.3 else 0.6 + 0.4 * sin(_clock * 18.0)
+			draw_arc(center, middle, -PI / 2.0, -PI / 2.0 + TAU * left, 64, Color(COIN_GOLD, pulse), width * 0.55, true)
 		if _land >= 0.0:
 			var u := _land / LAND_TIME
-			draw_arc(center, outer + 1.0 + width * 1.6 * u, 0.0, TAU, 64, Color(1.0, 1.0, 1.0, 0.85 * (1.0 - u)),
-				width * (1.2 - u), true)
-		_draw_pips(center, outer - width * 0.5, width)
+			draw_arc(center, outer * lerpf(0.8, 1.35, Ink.ease_out(u)), 0.0, TAU, 72,
+				Color(1.0, 1.0, 1.0, 0.9 * (1.0 - u)), maxf(1.5, width * (1.0 - u)), true)
+		_draw_pips(center, middle, width)
 
 	func _draw_retro_frame(center: Vector2) -> void:
 		var outer := floorf(outer_radius())
@@ -500,7 +577,9 @@ class ItemRing extends HudWidget:
 		var box := Rect2(center - Vector2.ONE * outer, Vector2.ONE * outer * 2.0)
 		var color := ring_color
 		if trailing and fmod(_clock, 0.3) < 0.15:
-			color = Color("#7ff6ff")
+			color = TRAIL_GLOW
+		if _land >= 0.0 and fmod(_land, 0.1) < 0.05:
+			color = Color.WHITE
 		draw_rect(Rect2(box.position + Vector2(width * 2.0, 0.0), Vector2(box.size.x - width * 4.0, width)), color)
 		draw_rect(Rect2(box.position + Vector2(width * 2.0, box.size.y - width), Vector2(box.size.x - width * 4.0, width)),
 			color)
@@ -508,167 +587,243 @@ class ItemRing extends HudWidget:
 			var left := clampf(_use_time / _use_peak, 0.0, 1.0)
 			draw_rect(Rect2(box.position + Vector2(width * 2.0, 0.0), Vector2((box.size.x - width * 4.0) * left, width)),
 				COIN_GOLD)
-		if _land >= 0.0 and fmod(_land, 0.1) < 0.05:
-			draw_rect(box.grow(2.0), Color.WHITE, false, 2.0)
+		if _land >= 0.0:
+			var grow := floorf(lerpf(2.0, outer * 0.35, _land / LAND_TIME) / 2.0) * 2.0
+			draw_rect(box.grow(grow), Color(1.0, 1.0, 1.0, 1.0 - _land / LAND_TIME), false, 2.0)
 		_draw_pips(center, outer - width * 0.5, width)
 
+	## Gold dots for items with more charges than fit as icons.
 	func _draw_pips(center: Vector2, radius: float, width: float) -> void:
-		if _stacked or charges < 2 or texture == null or _spin >= 0.0:
+		if _stacked or charges < 4 or texture == null or _spin >= 0.0:
 			return
 		var count := mini(charges, 8)
-		var gap := 0.2
+		var gap := 0.22
 		var start := PI / 2.0 + gap * (count - 1) * 0.5
-		var dot := maxf(2.0, width * 0.42)
+		var dot := maxf(2.0, width * 0.45)
 		for index in count:
 			var point := center + Vector2.from_angle(start - gap * index) * radius
 			if retro:
+				point = point.round()
 				draw_rect(Rect2(point - Vector2.ONE * (dot + 1.0), Vector2.ONE * (dot + 1.0) * 2.0), OUTLINE)
 				draw_rect(Rect2(point - Vector2.ONE * dot, Vector2.ONE * dot * 2.0), COIN_GOLD)
 			else:
 				draw_circle(point, dot + 1.2, OUTLINE, true, -1.0, true)
 				draw_circle(point, dot, COIN_GOLD, true, -1.0, true)
 
+	func _icon(icon: Texture2D, at: Vector2, side: float, tint: Color) -> void:
+		if icon == null:
+			return
+		var corner := at - Vector2.ONE * side * 0.5
+		if retro:
+			corner = corner.round()
+		draw_texture_rect(icon, Rect2(corner, Vector2.ONE * side), false, tint)
+
 	func _draw_resting(center: Vector2, side: float) -> void:
 		var scale_now := 1.0
 		var at := center
-		if _land >= 0.0:
-			scale_now = Ink.spring(_land / LAND_TIME, 0.26)
+		if _settle >= 0.0:
+			scale_now = lerpf(1.25, 1.0, Ink.ease_back(_settle / SETTLE_TIME))
 		elif _slide >= 0.0:
 			var u := Ink.ease_out(_slide / SLIDE_TIME)
 			at = center + _slide_from * (1.0 - u)
-			scale_now = lerpf(0.45, 1.0, u)
+			scale_now = lerpf(_slide_scale, 1.0, u)
 		var piece := side * scale_now
 		if _stacked and charges < 3 and _single != null:
-			var small := piece * 0.8
-			if charges >= 2:
-				for offset: Vector2 in [Vector2(-0.17, -0.13), Vector2(0.17, 0.13)]:
-					var spot := at + offset * piece
-					draw_texture_rect(_single, Rect2(spot - Vector2.ONE * small * 0.5, Vector2.ONE * small), false)
+			if charges == 2:
+				_icon(_single, at + PAIR[0] * piece, piece * 0.8, Color.WHITE)
+				_icon(_single, at + PAIR[1] * piece, piece * 0.8, Color.WHITE)
 			else:
-				draw_texture_rect(_single, Rect2(at - Vector2.ONE * piece * 0.5, Vector2.ONE * piece), false)
-			return
-		draw_texture_rect(texture, Rect2(at - Vector2.ONE * piece * 0.5, Vector2.ONE * piece), false)
+				_icon(_single, at, piece, Color.WHITE)
+		elif not _stacked and (charges == 2 or charges == 3):
+			var cluster: Array = PAIR if charges == 2 else TRIO
+			var small := piece * (0.8 if charges == 2 else 0.68)
+			for offset: Vector2 in cluster:
+				_icon(texture, at + offset * piece, small, Color.WHITE)
+		else:
+			_icon(texture, at, piece, Color.WHITE)
 
 	func _draw_reel(center: Vector2, inner: float, side: float) -> void:
-		var u := clampf(_spin / SPIN_TIME, 0.0, 1.0)
-		var last := float(_reel.size() - 1)
-		var travel := last * (1.0 - pow(1.0 - u, 2.4))
-		var speed := last * 2.4 * pow(1.0 - u, 1.4) / SPIN_TIME
-		var spacing := side * 1.1
-		var limit := inner * (1.0 if retro else 0.86)
-		var blur := clampf((speed - 7.0) / 16.0, 0.0, 1.0)
+		var travel := _travel()
+		if retro:
+			# The pixel skin flips icons in place like an old arcade roulette.
+			_icon(_reel[mini(roundi(travel.x), _reel.size() - 1)], center, side, Color.WHITE)
+			return
+		var blur := clampf((0.1 - travel.y) / 0.045, 0.0, 1.0)
+		var spacing := side * 1.12
+		var limit := inner * 0.94
+		var stretch := Vector2(side, side * lerpf(1.0, 1.15, blur))
+		var alpha := lerpf(1.0, 0.7, blur)
 		var reach := limit / spacing + 1.0
-		var first := maxi(0, floori(travel - reach))
-		var final := mini(_reel.size() - 1, ceili(travel + reach))
-		for index in range(first, final + 1):
-			var y := (travel - index) * spacing
-			var fade := 1.0 - smoothstep(limit * 0.4, limit + side * 0.32, absf(y))
+		var first := maxi(0, floori(travel.x - reach))
+		var last := mini(_reel.size() - 1, ceili(travel.x + reach))
+		var top := center.y - limit
+		var bottom := center.y + limit
+		for index in range(first, last + 1):
+			var y := (travel.x - index) * spacing
+			var fade := 1.0 - smoothstep(limit * 0.45, limit + side * 0.3, absf(y))
 			if fade <= 0.0:
 				continue
 			var at := center + Vector2(0.0, y)
-			_draw_clipped(_reel[index], at, side, center.y - limit, center.y + limit, Color(1.0, 1.0, 1.0, fade))
+			_draw_clipped(_reel[index], at, stretch, top, bottom, Color(1.0, 1.0, 1.0, fade * alpha))
 			if blur > 0.0:
-				for tap: float in [-1.0, 1.0]:
-					_draw_clipped(_reel[index], at + Vector2(0.0, tap * spacing * 0.14 * blur), side,
-						center.y - limit, center.y + limit, Color(1.0, 1.0, 1.0, fade * 0.32 * blur))
+				var ghost := Color(1.0, 1.0, 1.0, fade * 0.3 * blur)
+				var shift := Vector2(0.0, spacing * 0.14 * blur)
+				_draw_clipped(_reel[index], at - shift, stretch, top, bottom, ghost)
+				_draw_clipped(_reel[index], at + shift, stretch, top, bottom, ghost)
 
-	func _draw_clipped(icon: Texture2D, at: Vector2, side: float, top: float, bottom: float, tint: Color) -> void:
+	func _draw_clipped(icon: Texture2D, at: Vector2, extent: Vector2, top: float, bottom: float, tint: Color) -> void:
 		if icon == null:
 			return
-		var rect := Rect2(at - Vector2.ONE * side * 0.5, Vector2.ONE * side)
+		var rect := Rect2(at - extent * 0.5, extent)
 		var y0 := maxf(rect.position.y, top)
 		var y1 := minf(rect.end.y, bottom)
 		if y1 <= y0:
 			return
 		var source := icon.get_size()
-		var from := (y0 - rect.position.y) / side
-		var to := (y1 - rect.position.y) / side
-		draw_texture_rect_region(icon, Rect2(rect.position.x, y0, side, y1 - y0),
+		var from := (y0 - rect.position.y) / extent.y
+		var to := (y1 - rect.position.y) / extent.y
+		draw_texture_rect_region(icon, Rect2(rect.position.x, y0, extent.x, y1 - y0),
 			Rect2(0.0, from * source.y, source.x, (to - from) * source.y), tint)
 
 
-## Coins and laps on two translucent plates. Battles show shields and points instead.
+## Coins and laps on one translucent strip. Battles show shields and points instead.
 class CoinLapStrip extends HudWidget:
-	const COIN_SPIN := 0.34
-	const POP_TIME := 0.3
-	const FLASH_TIME := 0.5
+	const COIN_SPIN := 0.42
+	const COIN_POP := 0.25
+	const LOSS_TIME := 0.45
+	const LAP_GROW := 0.08
+	const LAP_SETTLE := 0.25
+	const LAP_FLASH := 0.3
 	const CLOTH := Color("#1d2030")
+	const FLASH := Color("#fff27a")
+	const LOSS := Color("#ff5a5a")
+	const SHIELD := Color("#5ab8ff")
 
-	var coins: Label
-	var lap: Label
+	## -1 in races. Battles pass their mode: 0 shows shields and points, the others points only.
 	var battle_mode := -1
 	var max_coins := 10
+	## The coin count as shown, such as "05". Battles show shields or points here.
+	var coin_text := ""
+	## The lap counter as shown, such as "1/3". Pennant battles show points here.
+	var lap_text := ""
+	var _second := ""
+	var _second_small := ""
+	var _gold := false
 	var _coin_value := -1
 	var _lap_value := -1
 	var _lap_total := 3
+	var _height := 46.0
+	var _pixels := 36
+	var _small_pixels := 25
 	var _coin_spin := -1.0
 	var _coin_pop := -1.0
 	var _coin_loss := -1.0
 	var _lap_pulse := -1.0
 	var _icon: Texture2D
-	var _plates: Array[Rect2] = [Rect2(), Rect2()]
-	var _plate_style := StyleBoxFlat.new()
-	var _star := PackedVector2Array()
+	var _style := StyleBoxFlat.new()
+	var _icon_center := Vector2.ZERO
+	var _first_x := 0.0
+	var _first_width := 0.0
+	var _mark_x := 0.0
+	var _second_x := 0.0
+	var _second_width := 0.0
 	var _flag := PackedVector2Array()
+	var _flag_outline := PackedVector2Array()
 	var _cells: Array[PackedVector2Array] = []
+	var _star := PackedVector2Array()
+	var _star_outline := PackedVector2Array()
+	var _shield := PackedVector2Array()
+	var _shield_outline := PackedVector2Array()
 
-	func setup(mode: int, pixels: int) -> void:
+	func setup(mode: int, height: float) -> void:
 		battle_mode = mode
-		_plate_style.bg_color = PLATE
-		_plate_style.anti_aliasing = true
-		_plate_style.corner_detail = 8
-		coins = Ink.outlined_label(self, Rect2(), pixels, active_font())
-		lap = Ink.outlined_label(self, Rect2(), pixels, active_font())
-		coins.text = "00" if mode < 0 else "0"
-		lap.text = "1/3" if mode < 0 else "0"
+		_height = height
+		_pixels = roundi(height * 0.78)
+		_small_pixels = roundi(_pixels * 0.7)
+		_style.bg_color = PLATE
+		_style.anti_aliasing = true
+		_style.corner_detail = 8
+		_style.set_corner_radius_all(roundi(height * 0.22))
 		_icon = RetroSprites.item_icon(retro, ItemCatalog.Role.TOKEN)
+		if mode < 0:
+			set_coins(0)
+			set_lap(1, 3)
+		else:
+			set_battle(0, 0)
 		_layout()
-		set_process(false)
-
-	func _notification(what: int) -> void:
-		if what == NOTIFICATION_RESIZED and coins != null:
-			_layout()
 
 	func _skin_changed() -> void:
 		_icon = RetroSprites.item_icon(retro, ItemCatalog.Role.TOKEN)
+		_layout()
+
+	func _has_second() -> bool:
+		return battle_mode <= 0
+
+	func _width_of(text: String, pixels: int) -> float:
+		var display := active_font()
+		if display == null:
+			return pixels * 0.6 * text.length()
+		return display.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x
 
 	func _layout() -> void:
-		var h := size.y
-		var first := h * (2.2 if battle_mode < 0 else 2.0)
-		var gap := roundf(h * 0.12)
-		_plates[0] = Rect2(0.0, 0.0, first, h)
-		_plates[1] = Rect2(first + gap, 0.0, size.x - first - gap, h)
-		_plate_style.set_corner_radius_all(int(h * 0.24))
-		var icon_room := h * 0.92
-		coins.position = Vector2(icon_room, 0.0)
-		coins.size = Vector2(first - icon_room - h * 0.12, h)
-		lap.position = Vector2(_plates[1].position.x + icon_room, 0.0)
-		lap.size = Vector2(_plates[1].size.x - icon_room - h * 0.12, h)
-		for label: Label in [coins, lap]:
-			label.pivot_offset = Vector2(label.size.x * 0.35, label.size.y * 0.5)
-		lap.visible = battle_mode != 1 and battle_mode != 2
-		_star = Ink.star(Vector2(h * 0.48, h * 0.5), h * 0.33, h * 0.15)
-		_build_flag(Vector2(_plates[1].position.x + h * 0.2, h * 0.2), h * 0.6)
+		var h := _height
+		var pad := roundf(h * 0.2)
+		var radius := h * 0.34
+		_icon_center = Vector2(pad + radius, h * 0.5)
+		var x := pad + radius * 2.0 + roundf(h * 0.14)
+		_first_x = x
+		_first_width = _width_of("00", _pixels)
+		x += _first_width
+		if _has_second():
+			x += roundf(h * 0.38)
+			_mark_x = x
+			x += roundf(h * 0.66) + roundf(h * 0.1)
+			_second_x = x
+			_second_width = _width_of("8" if battle_mode < 0 else "00", _pixels)
+			x += _second_width
+			if battle_mode < 0:
+				x += 1.0 + _width_of("/8", _small_pixels)
+		x += roundf(h * 0.26)
+		size = Vector2(ceilf(x), h)
+		_build_shapes()
 		queue_redraw()
 
-	func _build_flag(origin: Vector2, extent: float) -> void:
-		var cell := extent * 0.26
-		var lean := extent * 0.08
-		_cells.clear()
+	func _build_shapes() -> void:
+		var h := _height
+		var origin := Vector2(_mark_x, h * 0.2)
+		var extent := h * 0.6
+		var cell := extent * 0.24
+		var lean := extent * 0.1
+		var left := origin.x + extent * 0.16
 		_flag = PackedVector2Array([
-			origin + Vector2(extent * 0.12 + lean, -extent * 0.04),
-			origin + Vector2(extent * 0.12 + cell * 3.0 + lean + 2.0, -extent * 0.04),
-			origin + Vector2(extent * 0.12 + cell * 3.0 + 2.0, cell * 3.0 + 2.0),
-			origin + Vector2(extent * 0.12, cell * 3.0 + 2.0),
+			Vector2(left + lean, origin.y), Vector2(left + lean + cell * 3.0, origin.y),
+			Vector2(left + cell * 3.0, origin.y + cell * 3.0), Vector2(left, origin.y + cell * 3.0),
 		])
+		_flag_outline = PackedVector2Array(_flag)
+		_flag_outline.append(_flag[0])
+		_cells.clear()
 		for row in 3:
 			for column in 3:
 				if (row + column) % 2 == 1:
 					continue
-				var top := origin + Vector2(extent * 0.12 + 1.0 + column * cell + lean * (1.0 - row / 3.0), 1.0 + row * cell)
-				var shift := lean / 3.0
+				var shift := lean * (1.0 - row / 3.0)
+				var top := Vector2(left + column * cell + shift, origin.y + row * cell)
+				var step := lean / 3.0
 				_cells.append(PackedVector2Array([top, top + Vector2(cell, 0.0),
-					top + Vector2(cell - shift, cell), top + Vector2(-shift, cell)]))
+					top + Vector2(cell - step, cell), top + Vector2(-step, cell)]))
+		var star_center := Vector2(_mark_x + h * 0.33, h * 0.5) if battle_mode == 0 else _icon_center
+		_star = Ink.star(star_center, h * 0.34, h * 0.15)
+		_star_outline = PackedVector2Array(_star)
+		_star_outline.append(_star[0])
+		var c := _icon_center
+		var r := h * 0.32
+		_shield = PackedVector2Array([
+			c + Vector2(-r * 0.86, -r * 0.82), c + Vector2(0.0, -r * 1.0), c + Vector2(r * 0.86, -r * 0.82),
+			c + Vector2(r * 0.78, r * 0.12), c + Vector2(r * 0.4, r * 0.7), c + Vector2(0.0, r * 1.0),
+			c + Vector2(-r * 0.4, r * 0.7), c + Vector2(-r * 0.78, r * 0.12),
+		])
+		_shield_outline = PackedVector2Array(_shield)
+		_shield_outline.append(_shield[0])
 
 	func set_coins(value: int) -> void:
 		if value == _coin_value:
@@ -679,22 +834,25 @@ class CoinLapStrip extends HudWidget:
 				_coin_pop = 0.0
 			else:
 				_coin_loss = 0.0
+			set_process(true)
 		_coin_value = value
-		coins.text = "%02d" % value
-		var full := value >= max_coins
-		coins.add_theme_color_override("font_color", COIN_GOLD if full else Color.WHITE)
-		set_process(true)
+		coin_text = "%02d" % value
+		_gold = value >= max_coins
+		accessibility_name = "%d coins, lap %s" % [value, lap_text]
+		queue_redraw()
 
 	func set_lap(value: int, total: int) -> void:
 		if value == _lap_value and total == _lap_total:
 			return
 		if _lap_value >= 0 and value > _lap_value:
-			_lap_pulse = 0.0
-			set_process(true)
+			pulse_lap()
 		_lap_value = value
 		_lap_total = total
-		lap.text = "%d/%d" % [value, total]
-		lap.add_theme_color_override("font_color", Color("#ffcf4a") if value >= total and total > 1 else Color.WHITE)
+		_second = str(value)
+		_second_small = "/%d" % total
+		lap_text = "%d/%d" % [value, total]
+		accessibility_name = "%s coins, lap %s" % [coin_text, lap_text]
+		queue_redraw()
 
 	func pulse_lap() -> void:
 		_lap_pulse = 0.0
@@ -702,152 +860,177 @@ class CoinLapStrip extends HudWidget:
 
 	func set_battle(points: int, shields: int) -> void:
 		var first := shields if battle_mode == 0 else points
-		if coins.text != str(first):
+		if first != _coin_value:
 			if _coin_value >= 0:
-				_coin_pop = 0.0
+				if first > _coin_value:
+					_coin_pop = 0.0
+				else:
+					_coin_loss = 0.0
 				set_process(true)
-			coins.text = str(first)
-		_coin_value = first
-		if battle_mode == 0 and lap.text != str(points):
-			lap.text = str(points)
-			_lap_pulse = 0.0
-			set_process(true)
+			_coin_value = first
+			coin_text = str(first)
+		if battle_mode == 0 and _second != str(points):
+			if not _second.is_empty():
+				pulse_lap()
+			_second = str(points)
+			lap_text = _second
+		accessibility_name = ("%d shields, %d points" % [shields, points]) if battle_mode == 0 else "%d points" % points
+		queue_redraw()
 
 	func _process(delta: float) -> void:
-		for name: StringName in [&"_coin_spin", &"_coin_pop", &"_coin_loss", &"_lap_pulse"]:
-			var value: float = get(name)
-			if value >= 0.0:
-				value += delta
-				set(name, value if value < (COIN_SPIN if name == &"_coin_spin" else FLASH_TIME) else -1.0)
-		coins.scale = Vector2.ONE * (Ink.spring(_coin_pop / POP_TIME, 0.3) if _coin_pop >= 0.0 and _coin_pop < POP_TIME else 1.0)
-		if _coin_loss >= 0.0:
-			var u := _coin_loss / FLASH_TIME
-			coins.self_modulate = Color("#ff6f6f").lerp(Color.WHITE, u)
-			coins.position.x = size.y * 0.92 + sin(_coin_loss * 60.0) * 3.0 * (1.0 - u)
-		else:
-			coins.self_modulate = Color.WHITE
-			coins.position.x = size.y * 0.92
-		if _lap_pulse >= 0.0 and _lap_pulse < POP_TIME:
-			lap.scale = Vector2.ONE * Ink.spring(_lap_pulse / POP_TIME, 0.4)
-			lap.self_modulate = Color("#fff6b0").lerp(Color.WHITE, _lap_pulse / POP_TIME)
-		else:
-			lap.scale = Vector2.ONE
-			lap.self_modulate = Color.WHITE
+		_coin_spin = Ink.advance(_coin_spin, delta, COIN_SPIN)
+		_coin_pop = Ink.advance(_coin_pop, delta, COIN_POP)
+		_coin_loss = Ink.advance(_coin_loss, delta, LOSS_TIME)
+		_lap_pulse = Ink.advance(_lap_pulse, delta, LAP_GROW + LAP_SETTLE)
 		queue_redraw()
 		set_process(_coin_spin >= 0.0 or _coin_pop >= 0.0 or _coin_loss >= 0.0 or _lap_pulse >= 0.0)
 
 	func _draw() -> void:
-		var h := size.y
-		for index in 2:
-			if index == 1 and not lap.visible:
-				continue
-			if retro:
-				Ink.pixel_plate(self, _plates[index], PLATE, 2.0)
-			else:
-				draw_style_box(_plate_style, _plates[index])
-		var icon_center := Vector2(h * 0.5, h * 0.5)
-		if battle_mode < 0:
-			_draw_coin(icon_center, h * 0.36)
-			_draw_flag()
-		elif battle_mode == 0:
-			_draw_pennant(icon_center, h * 0.34)
-			_draw_star(Vector2(_plates[1].position.x, 0.0))
+		var display := active_font()
+		if display == null or _flag.is_empty():
+			return
+		var shift := reveal_shift()
+		draw_set_transform(shift)
+		var box := Rect2(Vector2.ZERO, size)
+		if retro:
+			Ink.pixel_plate(self, box, PLATE, 2.0)
 		else:
-			_draw_star(Vector2.ZERO)
+			draw_style_box(_style, box)
+		if battle_mode < 0:
+			_draw_coin()
+		elif battle_mode == 0:
+			_draw_shield()
+		else:
+			_draw_star()
+		var baseline := roundf(_height * 0.5 + _pixels * 0.355)
+		var fill := COIN_GOLD if _gold and battle_mode < 0 else Color.WHITE
+		var shake := 0.0
+		if _coin_loss >= 0.0:
+			var u := _coin_loss / LOSS_TIME
+			fill = LOSS.lerp(fill, Ink.ease_in(u))
+			shake = sin(_coin_loss * 70.0) * maxf(2.0, _height * 0.07) * (1.0 - u)
+		var pop := 1.0
+		if _coin_pop >= 0.0:
+			pop = lerpf(1.3, 1.0, Ink.ease_back(_coin_pop / COIN_POP))
+		_number(display, coin_text, Vector2(_first_x + shake, baseline), _first_width, _pixels, fill, pop, shift)
+		if not _has_second():
+			draw_set_transform(Vector2.ZERO)
+			return
+		if battle_mode < 0:
+			_draw_flag()
+		else:
+			_draw_star()
+		var grow := 1.0
+		var tint := Color.WHITE
+		if _lap_pulse >= 0.0:
+			if _lap_pulse < LAP_GROW:
+				grow = lerpf(1.0, 1.45, _lap_pulse / LAP_GROW)
+			else:
+				grow = lerpf(1.45, 1.0, Ink.ease_back((_lap_pulse - LAP_GROW) / LAP_SETTLE))
+			tint = FLASH.lerp(Color.WHITE, clampf(_lap_pulse / LAP_FLASH, 0.0, 1.0))
+		var second_width := _width_of(_second, _pixels)
+		if battle_mode < 0:
+			var small_x := _second_x + second_width + 1.0
+			_number(display, _second_small, Vector2(small_x, baseline), 0.0, _small_pixels, Color.WHITE, 1.0, shift)
+		_number(display, _second, Vector2(_second_x, baseline), second_width, _pixels, tint, grow, shift)
+		draw_set_transform(Vector2.ZERO)
 
-	func _draw_coin(center: Vector2, radius: float) -> void:
-		var turn := 1.0
-		if _coin_spin >= 0.0:
-			turn = cos(_coin_spin / COIN_SPIN * TAU)
-		var squash := maxf(absf(turn), 0.12)
+	func _number(display: Font, text: String, at: Vector2, width: float, pixels: int, fill: Color, grow: float,
+			shift: Vector2) -> void:
+		var dark := Ink.stroke(2.0 if retro else maxf(2.0, pixels * 0.07))
+		var drop := Vector2(0.0, maxf(1.5, roundf(pixels * 0.06)))
+		if grow != 1.0:
+			var pivot := Vector2(at.x + width * 0.5, _height * 0.5)
+			draw_set_transform(shift + pivot * (1.0 - grow), 0.0, Vector2.ONE * grow)
+		Ink.layered(self, display, at, text, pixels, fill, dark, 0, drop)
+		if grow != 1.0:
+			draw_set_transform(shift)
+
+	func _draw_coin() -> void:
 		if _icon == null:
 			return
-		draw_set_transform(Vector2(center.x * (1.0 - squash), 0.0), 0.0, Vector2(squash, 1.0))
-		draw_texture_rect(_icon, Rect2(center - Vector2.ONE * radius * 1.1, Vector2.ONE * radius * 2.2), false)
-		draw_set_transform(Vector2.ZERO)
+		var turn := 1.0
+		if _coin_spin >= 0.0:
+			turn = cos(_coin_spin / COIN_SPIN * TAU * 2.0)
+		var squash := maxf(absf(turn), 0.12)
+		var radius := _height * 0.36
+		var center := _icon_center
+		var shift := reveal_shift()
+		draw_set_transform(shift + Vector2(center.x * (1.0 - squash), 0.0), 0.0, Vector2(squash, 1.0))
+		draw_texture_rect(_icon, Rect2(center - Vector2.ONE * radius * 1.12, Vector2.ONE * radius * 2.24), false)
+		draw_set_transform(shift)
 
 	func _draw_flag() -> void:
-		var h := size.y
-		var origin := Vector2(_plates[1].position.x + h * 0.2, h * 0.2)
-		var extent := h * 0.6
-		draw_line(origin + Vector2(extent * 0.1, -extent * 0.06), origin + Vector2(extent * 0.02, extent * 1.06),
-			OUTLINE, maxf(3.5, h * 0.1), not retro)
-		draw_line(origin + Vector2(extent * 0.1, -extent * 0.04), origin + Vector2(extent * 0.03, extent * 1.04),
-			Color.WHITE, maxf(1.8, h * 0.05), not retro)
-		draw_colored_polygon(_flag, OUTLINE)
-		var cloth := _flag.duplicate() if false else _flag
-		draw_colored_polygon(cloth, CLOTH)
+		var h := _height
+		var smooth := not retro
+		var top := Vector2(_mark_x + h * 0.6 * 0.16 + h * 0.06, h * 0.16)
+		var foot := Vector2(_mark_x + h * 0.06, h * 0.86)
+		draw_line(top, foot, OUTLINE, maxf(4.0, h * 0.11), smooth)
+		draw_line(top + Vector2(0.0, 1.0), foot - Vector2(0.0, 1.0), Color.WHITE, maxf(2.0, h * 0.05), smooth)
+		draw_colored_polygon(_flag, CLOTH)
 		for cell in _cells:
 			draw_colored_polygon(cell, Color.WHITE)
-		draw_polyline(_flag, OUTLINE, 1.5, not retro)
-		draw_line(_flag[3], _flag[0], OUTLINE, 1.5, not retro)
+		draw_polyline(_flag_outline, OUTLINE, maxf(1.5, h * 0.04), smooth)
 
-	func _draw_pennant(center: Vector2, radius: float) -> void:
-		var pole := center + Vector2(-radius * 0.6, -radius)
-		draw_line(pole, pole + Vector2(0.0, radius * 2.0), OUTLINE, 4.0, not retro)
-		draw_line(pole, pole + Vector2(0.0, radius * 2.0), Color.WHITE, 2.0, not retro)
-		var cloth := PackedVector2Array([pole + Vector2(1.0, 0.0), pole + Vector2(radius * 1.6, radius * 0.45),
-			pole + Vector2(1.0, radius * 0.95)])
-		draw_colored_polygon(cloth, Color("#ffd23f"))
-		draw_polyline(PackedVector2Array([cloth[0], cloth[1], cloth[2], cloth[0]]), OUTLINE, 1.5, not retro)
-
-	func _draw_star(origin: Vector2) -> void:
-		draw_set_transform(origin)
-		var outline := PackedVector2Array(_star)
-		outline.append(_star[0])
+	func _draw_star() -> void:
 		draw_colored_polygon(_star, COIN_GOLD)
-		draw_polyline(outline, OUTLINE, 2.0, not retro)
-		draw_set_transform(Vector2.ZERO)
+		draw_polyline(_star_outline, OUTLINE, maxf(2.0, _height * 0.05), not retro)
+
+	func _draw_shield() -> void:
+		draw_colored_polygon(_shield, SHIELD)
+		draw_polyline(_shield_outline, Color.WHITE, maxf(2.0, _height * 0.06), not retro)
 
 
-## The race position: a huge gradient numeral with a smaller suffix.
+## The race position: a huge italic gradient numeral with a small ordinal suffix.
 class PlaceBadge extends HudWidget:
 	const FLIP_TIME := 0.08
-	const BOUNCE_TIME := 0.42
+	const BOUNCE_TIME := 0.35
 
 	var place := 0
 	## Ordinal text such as "1ST", for accessibility and checks.
 	var text := ""
 	var player_tint := false
 	var tint := Color.WHITE
-	var digit_pixels := 150
-	var suffix_pixels := 56
+	var digit_pixels := 168
+	var suffix_pixels := 60
+	## 0 at the corner, 1 at the finish spotlight. The caller eases it.
 	var spotlight := 0.0:
 		set(value):
 			spotlight = value
 			queue_redraw()
 	var spotlight_offset := Vector2.ZERO
-	var spotlight_scale := 1.6
+	var spotlight_scale := 2.2
 	var _digits := ""
 	var _suffix := ""
 	var _old_digits := ""
 	var _old_suffix := ""
+	var _old_place := 0
 	var _digit_width := 0.0
 	var _suffix_width := 0.0
 	var _old_digit_width := 0.0
 	var _old_suffix_width := 0.0
 	var _change := -1.0
-	var _gradient: ShaderMaterial
+	var _gradient := Ink.gradient_material(Color.WHITE, Color.WHITE)
 
 	func _ready() -> void:
-		_gradient = Ink.gradient_material(Color.WHITE, Color.WHITE)
 		material = _gradient
 		set_process(false)
-		_apply_colors()
-		_update_ranges()
+		_apply_colors(place)
 
-	func _notification(what: int) -> void:
-		if what == NOTIFICATION_RESIZED:
-			_update_ranges()
+	func configure(digits: int, suffix: int) -> void:
+		digit_pixels = digits
+		suffix_pixels = suffix
+		_measure()
 
 	func _skin_changed() -> void:
 		_measure()
-		_apply_colors()
+		_apply_colors(place)
 
 	func set_place(value: int, animate := true) -> void:
 		if value == place:
 			return
 		var had_place := place > 0
+		_old_place = place
 		_old_digits = _digits
 		_old_suffix = _suffix
 		_old_digit_width = _digit_width
@@ -856,17 +1039,27 @@ class PlaceBadge extends HudWidget:
 		_digits = str(value)
 		_suffix = Ink.ordinal_suffix(value)
 		text = _digits + _suffix.to_upper()
+		accessibility_name = "Place " + _digits + _suffix
 		_measure()
-		_apply_colors()
 		if animate and had_place and is_visible_in_tree():
 			_change = 0.0
+			_apply_colors(_old_place)
 			set_process(true)
+		else:
+			_change = -1.0
+			_apply_colors(place)
 		queue_redraw()
 
 	func set_player_tint(color: Color, enabled: bool) -> void:
 		tint = color
 		player_tint = enabled
-		_apply_colors()
+		_apply_colors(place)
+
+	## The middle of the numeral and suffix, where the finish spotlight scales from.
+	func visual_center() -> Vector2:
+		var right := size.x - _pad()
+		var left := right - _suffix_width - _digit_width + digit_pixels * 0.03
+		return Vector2((left + right) * 0.5, _baseline() - digit_pixels * 0.36)
 
 	func _measure() -> void:
 		var display := active_font()
@@ -876,32 +1069,29 @@ class PlaceBadge extends HudWidget:
 		_suffix_width = display.get_string_size(_suffix, HORIZONTAL_ALIGNMENT_LEFT, -1, suffix_pixels).x
 		queue_redraw()
 
-	func _apply_colors() -> void:
-		if _gradient == null:
-			return
+	func _apply_colors(for_place: int) -> void:
 		var top: Color
 		var bottom: Color
 		if player_tint:
-			top = tint.lerp(Color.WHITE, 0.62)
-			bottom = Color.from_hsv(tint.h, minf(1.0, tint.s * 1.5 + 0.1), tint.v * 0.92)
+			top = tint.lerp(Color.WHITE, 0.55)
+			bottom = Color.from_hsv(tint.h, minf(1.0, tint.s * 1.4 + 0.15), tint.v * 0.85)
 		else:
-			var pair: Array = PLACE_COLORS[clampi(place - 1, 0, PLACE_COLORS.size() - 1)]
+			var pair: Array = PLACE_COLORS[clampi(for_place - 1, 0, PLACE_COLORS.size() - 1)]
 			top = pair[0]
 			bottom = pair[1]
 		Ink.set_gradient(_gradient, top, bottom, 4 if retro else 0)
 
 	func _baseline() -> float:
-		return size.y - digit_pixels * 0.08
+		return size.y - maxf(12.0, digit_pixels * 0.08)
 
-	func _update_ranges() -> void:
-		if _gradient == null:
-			return
-		var baseline := _baseline()
-		Ink.set_ranges(_gradient, Vector2(baseline - digit_pixels * 0.72, baseline),
-			Vector2(baseline - suffix_pixels * 0.74, baseline))
+	func _pad() -> float:
+		return maxf(8.0, digit_pixels * 0.07)
 
 	func _process(delta: float) -> void:
+		var was_flipping := _change < FLIP_TIME
 		_change += delta
+		if was_flipping and _change >= FLIP_TIME:
+			_apply_colors(place)
 		if _change >= FLIP_TIME + BOUNCE_TIME:
 			_change = -1.0
 			set_process(false)
@@ -922,333 +1112,485 @@ class PlaceBadge extends HudWidget:
 			suffix = _old_suffix
 			digit_width = _old_digit_width
 			suffix_width = _old_suffix_width
-			stretch = Vector2(1.0 + 0.12 * u, maxf(1.0 - u, 0.02))
+			stretch = Vector2(1.0 + 0.1 * u, maxf(1.0 - u, 0.04))
 		elif _change >= FLIP_TIME:
 			var u := (_change - FLIP_TIME) / BOUNCE_TIME
-			var bounce := Ink.spring(u, 0.34)
-			stretch = Vector2(bounce, bounce * minf(1.0, 0.2 + u * 6.0))
+			var bounce := lerpf(1.35, 1.0, Ink.ease_back(u))
+			stretch = Vector2(bounce, bounce * minf(1.0, 0.25 + u * 5.0))
 		var baseline := _baseline()
-		var pad := digit_pixels * 0.06
-		var suffix_x := size.x - suffix_width - pad
-		var digit_x := suffix_x - digit_width + digit_pixels * 0.05
-		var pivot := Vector2((digit_x + size.x) * 0.5, baseline - digit_pixels * 0.36)
-		var spot := smoothstep(0.0, 1.0, spotlight)
-		var scale_now := stretch * lerpf(1.0, spotlight_scale, spot)
-		var offset := reveal_shift() + spotlight_offset * spot
-		draw_set_transform(offset + pivot - pivot * scale_now, 0.0, scale_now)
-		var rim := maxi(6, roundi(digit_pixels * 0.11))
-		var inner := maxi(3, roundi(digit_pixels * 0.05))
-		var suffix_rim := maxi(4, roundi(suffix_pixels * 0.2))
-		var suffix_inner := maxi(2, roundi(suffix_pixels * 0.09))
+		var right := size.x - _pad()
+		var suffix_x := right - suffix_width
+		var digit_x := suffix_x - digit_width + digit_pixels * 0.03
+		var pivot := Vector2((digit_x + right) * 0.5, baseline - digit_pixels * 0.36)
+		var grow := lerpf(1.0, spotlight_scale, spotlight)
+		var offset := reveal_shift() + spotlight_offset * spotlight
+		# Rest at full size on fresh glyphs instead of scaling a texture, so the spotlight stays sharp.
+		var render := grow if spotlight >= 0.999 and stretch == Vector2.ONE else 1.0
+		var scale_now := stretch * grow / render
+		var anchor := offset + pivot
+		var digit_size := roundi(digit_pixels * render)
+		var suffix_size := roundi(suffix_pixels * render)
+		var digit_at := anchor + (Vector2(digit_x, baseline) - pivot) * render
+		var suffix_at := anchor + (Vector2(suffix_x, baseline) - pivot) * render
+		var line := anchor.y + (baseline - pivot.y) * render
+		Ink.set_ranges(_gradient, Vector2(line - digit_size * 0.72, line), Vector2(line - suffix_size * 0.74, line))
+		draw_set_transform(anchor - anchor * scale_now, 0.0, scale_now)
+		var k := digit_pixels * render / 168.0
+		var ks := suffix_pixels * render / 60.0
+		var white := Ink.stroke(4.0 * k)
+		var dark := Ink.stroke(7.0 * k)
+		var suffix_white := Ink.stroke(2.5 * ks)
+		var suffix_dark := Ink.stroke(4.5 * ks)
 		if retro:
-			rim = maxi(4, roundi(digit_pixels * 0.07))
-			inner = 0
-			suffix_rim = maxi(3, roundi(suffix_pixels * 0.12))
-			suffix_inner = 0
-		Ink.layered(self, display, Vector2(digit_x, baseline), digits, digit_pixels, KEY_FILL, rim, inner,
-			digit_pixels * 0.045)
-		Ink.layered(self, display, Vector2(suffix_x, baseline), suffix, suffix_pixels, KEY_SUFFIX, suffix_rim,
-			suffix_inner, suffix_pixels * 0.06)
+			white = 0
+			suffix_white = 0
+			dark = Ink.stroke(maxf(2.0, roundf(4.0 * k)))
+			suffix_dark = Ink.stroke(maxf(2.0, roundf(3.0 * ks)))
+		Ink.layered(self, display, digit_at, digits, digit_size, KEY_FILL, dark, white, Vector2(3.0, 4.0) * k)
+		Ink.layered(self, display, suffix_at, suffix, suffix_size, KEY_SUFFIX, suffix_dark, suffix_white,
+			Vector2(2.0, 3.0) * ks)
 		draw_set_transform(Vector2.ZERO)
 
 
-## Full-view race announcements: the 3-2-1-GO countdown, FINAL LAP, FINISH! and short notes.
+## Full-view race announcements: the 3-2-1-GO countdown, FINAL LAP, FINISH!, the
+## pause notice and short notes. Every announcement has an exit.
 class RaceBanner extends HudWidget:
-	enum Kind { NONE, COUNT, GO, PLAIN, FINAL_LAP, FINISH, NOTE }
-	const COUNT_TIME := 1.0
-	const GO_TIME := 0.95
-	const SWEEP_IN := 0.3
-	const SWEEP_HOLD := 1.3
-	const SWEEP_OUT := 0.28
-	const FINISH_HOLD := 2.5
+	enum Kind { NONE, NOTE, COUNT, GO, PAUSED, FINAL_LAP, FINISH }
+	const COUNT_POP := 0.12
+	const COUNT_SETTLE := 0.06
+	const COUNT_HOLD := 0.6
+	const COUNT_EXIT := 0.15
+	const GO_TIME := 0.7
+	const GO_FADE := 0.45
+	const LAP_IN := 0.28
+	const LAP_HOLD := 1.2
+	const LAP_OUT := 0.22
+	const FINISH_IN := 0.22
+	const FINISH_HOLD := 1.3
+	const FINISH_FADE := 0.2
 	const NOTE_TIME := 1.6
+	const CLEAR_TIME := 0.15
+	const STREAKS := [0.18, 0.34, 0.5, 0.66, 0.82]
 
+	## Split-screen panes use smaller announcements.
 	var compact := false
+	## A plain font for notes and the pause notice. Falls back to the display font.
+	var label_font: Font
 	## The text currently announced, or empty.
 	var text := ""
-	var _kind := Kind.NONE
-	var _display := ""
+	var kind := Kind.NONE
+	var _time := 0.0
+	var _leaving := -1.0
 	var _pixels := 200
 	var _width := 0.0
-	var _time := 0.0
-	var _gradient: ShaderMaterial
+	var _gradient := Ink.gradient_material(Color.WHITE, Color.WHITE)
+	var _plate := PackedVector2Array()
+	var _plate_colors := PackedColorArray()
+	var _gloss := PackedVector2Array()
+	var _gloss_colors := PackedColorArray()
+	var _outline := PackedVector2Array()
 	var _note_style := StyleBoxFlat.new()
 
 	func _ready() -> void:
-		_gradient = Ink.gradient_material(Color.WHITE, Color.WHITE)
 		material = _gradient
-		_note_style.bg_color = Color(0.03, 0.04, 0.1, 0.62)
-		_note_style.set_corner_radius_all(14)
+		_note_style.bg_color = Color(0.0, 0.0, 0.0, 0.5)
+		_note_style.set_corner_radius_all(12)
 		_note_style.anti_aliasing = true
+		_plate.resize(4)
+		_plate_colors.resize(4)
+		_gloss.resize(4)
+		_gloss_colors.resize(4)
+		_outline.resize(5)
 		set_process(false)
 
 	func _skin_changed() -> void:
-		if _kind != Kind.NONE:
+		if kind != Kind.NONE:
 			_measure()
-			var pair := _colors()
-			Ink.set_gradient(_gradient, pair[0], pair[1], 4 if retro else 0)
+			_apply_colors()
 
-	func announce(value: String) -> void:
-		if value == text:
+	static func _priority(value: Kind) -> int:
+		match value:
+			Kind.NOTE:
+				return 1
+			Kind.COUNT, Kind.GO:
+				return 2
+			Kind.FINAL_LAP:
+				return 3
+			Kind.FINISH:
+				return 4
+			Kind.PAUSED:
+				return 5
+		return 0
+
+	## Announce something. Repeating the current announcement does nothing, and a
+	## lesser announcement waits out a greater one: a note never covers FINISH!.
+	func show_banner(next: Kind, value := "") -> void:
+		if next == Kind.NONE:
+			clear_banner()
 			return
+		if next == kind and value == text and _leaving < 0.0:
+			return
+		if kind != Kind.NONE and _leaving < 0.0 and _priority(next) < _priority(kind):
+			return
+		kind = next
 		text = value
 		_time = 0.0
-		if value.is_empty():
-			if _kind == Kind.COUNT or _kind == Kind.GO or _kind == Kind.PLAIN:
-				_kind = Kind.NONE
-			queue_redraw()
-			return
-		var kind := Kind.PLAIN
-		var display := value
-		if value in ["1", "2", "3"]:
-			kind = Kind.COUNT
-		elif value == "GO!":
-			kind = Kind.GO
-		elif value == "FINAL LAP":
-			kind = Kind.FINAL_LAP
-		elif value == "FINISHED":
-			kind = Kind.FINISH
-			display = "FINISH!"
-		_show(kind, display)
-
-	## A short note that fades on its own, for messages without a dedicated cue.
-	func note(value: String) -> void:
-		text = value
-		_time = 0.0
-		_show(Kind.NOTE, value)
-
-	func clear() -> void:
-		text = ""
-		_kind = Kind.NONE
-		set_process(false)
-		queue_redraw()
-
-	func busy_with(value: String) -> bool:
-		return text == value and _kind != Kind.NONE
-
-	func _show(kind: Kind, display: String) -> void:
-		_kind = kind
-		_display = display
+		_leaving = -1.0
 		match kind:
 			Kind.COUNT:
-				_pixels = 150 if compact else 236
+				_pixels = 170 if compact else 340
 			Kind.GO:
-				_pixels = 132 if compact else 210
+				_pixels = 125 if compact else 250
 			Kind.FINAL_LAP:
-				_pixels = 62 if compact else 96
+				_pixels = 46 if compact else 72
 			Kind.FINISH:
-				_pixels = 86 if compact else 136
-			Kind.NOTE:
-				_pixels = 24 if compact else 30
+				_pixels = 84 if compact else 150
+			Kind.PAUSED:
+				_pixels = 36 if compact else 56
 			_:
-				_pixels = 46 if compact else 66
+				_pixels = 22 if compact else 30
 		_measure()
-		var pair := _colors()
-		Ink.set_gradient(_gradient, pair[0], pair[1], 4 if retro else 0)
+		_apply_colors()
 		set_process(true)
 		queue_redraw()
 
-	func _colors() -> Array:
-		match _kind:
-			Kind.COUNT:
-				return COUNT_COLORS.get(_display, PLAIN_COLORS)
-			Kind.GO:
-				return GO_COLORS
-			Kind.FINAL_LAP:
-				return FINAL_LAP_COLORS
-			Kind.FINISH:
-				return FINISH_COLORS
-		return PLAIN_COLORS
+	## Fade out the countdown, the pause notice or a note. FINAL LAP and FINISH! play out on their own.
+	func clear_banner() -> void:
+		if kind == Kind.COUNT or kind == Kind.GO and _time < GO_TIME - GO_FADE:
+			if _leaving < 0.0:
+				_leaving = 0.0
+				set_process(true)
+		elif kind == Kind.PAUSED or kind == Kind.NOTE:
+			if _leaving < 0.0:
+				_leaving = 0.0
+				set_process(true)
+
+	func reset() -> void:
+		kind = Kind.NONE
+		text = ""
+		_leaving = -1.0
+		set_process(false)
+		queue_redraw()
+
+	func _display_font() -> Font:
+		if (kind == Kind.PAUSED or kind == Kind.NOTE) and label_font != null and not retro:
+			return label_font
+		return active_font()
 
 	func _measure() -> void:
-		var display := active_font()
+		var display := _display_font()
 		if display != null:
-			_width = display.get_string_size(_display, HORIZONTAL_ALIGNMENT_LEFT, -1, _pixels).x
+			_width = display.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, _pixels).x
+
+	func _apply_colors() -> void:
+		var pair: Array = WHITE_COLORS
+		match kind:
+			Kind.COUNT:
+				pair = COUNT_COLORS.get(text, FINISH_COLORS)
+			Kind.GO:
+				pair = GO_COLORS
+			Kind.FINISH:
+				pair = FINISH_COLORS
+		Ink.set_gradient(_gradient, pair[0], pair[1], 4 if retro else 0)
+
+	func _length() -> float:
+		match kind:
+			Kind.COUNT:
+				return COUNT_POP + COUNT_SETTLE + COUNT_HOLD + COUNT_EXIT
+			Kind.GO:
+				return GO_TIME
+			Kind.FINAL_LAP:
+				return LAP_IN + LAP_HOLD + LAP_OUT
+			Kind.FINISH:
+				return FINISH_IN + FINISH_HOLD + FINISH_FADE
+			Kind.NOTE:
+				return NOTE_TIME
+			Kind.PAUSED:
+				return INF
+		return 0.0
 
 	func _process(delta: float) -> void:
 		_time += delta
-		var done := false
-		match _kind:
-			Kind.FINAL_LAP:
-				done = _time >= SWEEP_IN + SWEEP_HOLD + SWEEP_OUT
-			Kind.FINISH:
-				done = _time >= FINISH_HOLD + 0.35
-			Kind.NOTE:
-				done = _time >= NOTE_TIME
-			Kind.GO:
-				done = _time >= GO_TIME
-			Kind.NONE:
-				done = true
+		var done := _time >= _length()
+		if _leaving >= 0.0:
+			_leaving += delta
+			done = done or _leaving >= CLEAR_TIME
 		if done:
-			_kind = Kind.NONE
-			if text != "3" and text != "2" and text != "1" and text != "HOST PAUSED":
-				text = ""
+			kind = Kind.NONE
+			text = ""
+			_leaving = -1.0
 			set_process(false)
 		queue_redraw()
 
 	func _draw() -> void:
-		if _kind == Kind.NONE:
+		if kind == Kind.NONE:
 			return
-		var display := active_font()
+		var display := _display_font()
 		if display == null:
 			return
-		var center := size * Vector2(0.5, 0.42)
-		var scale_now := 1.0
-		var alpha := 1.0
-		var spin := 0.0
-		var shift := Vector2.ZERO
-		match _kind:
+		var exit := 1.0
+		if _leaving >= 0.0:
+			exit = 1.0 - _leaving / CLEAR_TIME
+		match kind:
 			Kind.COUNT:
-				center = size * Vector2(0.5, 0.4)
-				if _time < 0.15:
-					scale_now = lerpf(0.25, 1.16, Ink.ease_out(_time / 0.15))
-				elif _time < 0.3:
-					scale_now = lerpf(1.16, 1.0, smoothstep(0.15, 0.3, _time))
-				else:
-					scale_now = 1.0 - 0.07 * smoothstep(0.3, COUNT_TIME, _time)
-				alpha = 1.0 - smoothstep(0.84, COUNT_TIME, _time)
-				_draw_burst(center, _time / 0.42, Color(_colors()[1], 0.55))
+				_draw_count(display, exit)
 			Kind.GO:
-				if _time < 0.16:
-					scale_now = lerpf(0.5, 1.22, Ink.ease_back(_time / 0.16))
-				elif _time < 0.5:
-					scale_now = lerpf(1.22, 1.0, smoothstep(0.16, 0.5, _time))
-				else:
-					scale_now = lerpf(1.0, 1.7, Ink.ease_in((_time - 0.5) / (GO_TIME - 0.5)))
-				alpha = 1.0 - smoothstep(0.55, GO_TIME, _time)
-				_draw_streaks(center, _time / 0.6)
+				_draw_go(display, exit)
 			Kind.FINAL_LAP:
-				center = size * Vector2(0.5, 0.3)
-				var travel := size.x * 0.75
-				if _time < SWEEP_IN:
-					shift.x = travel * (1.0 - Ink.ease_out(_time / SWEEP_IN))
-				elif _time < SWEEP_IN + SWEEP_HOLD:
-					shift.x = -14.0 * (_time - SWEEP_IN) / SWEEP_HOLD
-				else:
-					shift.x = -14.0 - travel * Ink.ease_in((_time - SWEEP_IN - SWEEP_HOLD) / SWEEP_OUT)
-				_draw_ribbon(center + shift, alpha)
+				_draw_final_lap(display)
 			Kind.FINISH:
-				center = size * Vector2(0.5, 0.38)
-				var impact := 0.2
-				if _time < impact:
-					scale_now = lerpf(2.6, 1.0, Ink.ease_in(_time / impact))
-					spin = -0.14 * (1.0 - _time / impact)
-				else:
-					var settle := _time - impact
-					spin = 0.07 * exp(-7.0 * settle) * sin(settle * 30.0)
-					scale_now = 1.0 + 0.08 * exp(-9.0 * settle) * cos(settle * 26.0)
-					_draw_burst(center, settle / 0.35, Color(1.0, 0.9, 0.5, 0.6))
-				alpha = minf(1.0, _time / 0.08) * (1.0 - smoothstep(FINISH_HOLD, FINISH_HOLD + 0.35, _time))
+				_draw_finish(display)
+			Kind.PAUSED:
+				_draw_plain(display, Vector2(size.x * 0.5, size.y * 0.42), minf(1.0, _time / 0.12) * exit, 1.0)
 			Kind.NOTE:
-				center = Vector2(size.x * 0.5, size.y - (64.0 if compact else 104.0))
-				alpha = minf(1.0, _time / 0.12) * (1.0 - smoothstep(NOTE_TIME - 0.3, NOTE_TIME, _time))
-				var plate := Rect2(center - Vector2(_width * 0.5 + 22.0, _pixels * 0.78),
-					Vector2(_width + 44.0, _pixels * 1.5))
-				draw_style_box(_note_style, plate)
-			Kind.PLAIN:
-				alpha = minf(1.0, _time / 0.15)
-				var plate := Rect2(center - Vector2(_width * 0.5 + 34.0, _pixels * 0.74),
-					Vector2(_width + 68.0, _pixels * 1.42))
-				draw_style_box(_note_style, plate)
+				var alpha := minf(1.0, _time / 0.12) * (1.0 - smoothstep(NOTE_TIME - 0.3, NOTE_TIME, _time)) * exit
+				_draw_plain(display, Vector2(size.x * 0.5, size.y - (52.0 if compact else 92.0)), alpha, 1.0)
+
+	## Draw the text centered on center, scaled and turned about it. Text is
+	## rasterized at render times its size so large scales stay sharp.
+	func _draw_text(display: Font, center: Vector2, scale_now: Vector2, angle: float, alpha: float, fill: Color,
+			white_px: float, dark_px: float, drop: float, render := 1.0) -> void:
 		if alpha <= 0.0:
 			return
-		modulate.a = alpha
-		var baseline := center.y + _pixels * 0.36
-		var at := Vector2(center.x - _width * 0.5, baseline) + shift
-		var pivot := center + shift
-		Ink.set_ranges(_gradient, Vector2(baseline - _pixels * 0.74, baseline), Vector2(baseline - _pixels * 0.74, baseline))
-		var transform := Transform2D(spin, Vector2.ONE * scale_now, 0.0, pivot) * Transform2D(0.0, -pivot)
-		draw_set_transform_matrix(transform)
-		var rim := maxi(6, roundi(_pixels * 0.1))
-		var inner := maxi(3, roundi(_pixels * 0.045))
-		if _kind == Kind.NOTE or _kind == Kind.PLAIN:
-			rim = maxi(4, roundi(_pixels * 0.16))
-			inner = 0
+		var pixels := roundi(_pixels * render)
+		var width := _width * render
+		var baseline := center.y + pixels * 0.355
+		Ink.set_ranges(_gradient, Vector2(baseline - pixels * 0.74, baseline), Vector2(baseline - pixels * 0.74, baseline))
+		var shrink := scale_now / render
+		draw_set_transform_matrix(Transform2D(angle, shrink, 0.0, center) * Transform2D(0.0, -center))
+		var white := Ink.stroke(white_px * render)
+		var dark := Ink.stroke(dark_px * render)
 		if retro:
-			rim = maxi(4, roundi(_pixels * 0.07))
-			inner = 0
-		Ink.layered(self, display, at, _display, _pixels, KEY_FILL, rim, inner, _pixels * 0.05)
+			white = 0
+			dark = Ink.stroke(maxf(2.0, roundf(dark_px * 0.6)) * render)
+		Ink.layered(self, display, Vector2(center.x - width * 0.5, baseline), text, pixels, fill, dark, white,
+			Vector2(0.0, drop * render), alpha)
 		draw_set_transform_matrix(Transform2D.IDENTITY)
 
-	func _draw_burst(center: Vector2, progress: float, color: Color) -> void:
-		if progress >= 1.0 or progress < 0.0:
-			return
-		var radius := _pixels * (0.35 + 0.55 * Ink.ease_out(progress))
-		var fade := 1.0 - progress
-		if retro:
-			var box := Rect2(center - Vector2.ONE * radius, Vector2.ONE * radius * 2.0)
-			draw_rect(box, Color(color, color.a * fade), false, 4.0)
-			return
-		draw_arc(center, radius, 0.0, TAU, 64, Color(color, color.a * fade), maxf(2.0, 14.0 * fade), true)
+	func _draw_count(display: Font, exit: float) -> void:
+		var t := _time
+		var grow := 1.0
+		var alpha := exit
+		if t < COUNT_POP:
+			grow = lerpf(0.0, 1.15, Ink.ease_back(t / COUNT_POP))
+		elif t < COUNT_POP + COUNT_SETTLE:
+			grow = lerpf(1.15, 1.0, Ink.ease_out((t - COUNT_POP) / COUNT_SETTLE))
+		elif t >= COUNT_POP + COUNT_SETTLE + COUNT_HOLD:
+			var u := Ink.ease_in((t - COUNT_POP - COUNT_SETTLE - COUNT_HOLD) / COUNT_EXIT)
+			grow = lerpf(1.0, 0.6, u)
+			alpha *= 1.0 - u
+		var k := _pixels / 340.0
+		_draw_text(display, size * Vector2(0.5, 0.4), Vector2.ONE * grow, 0.0, alpha, KEY_FILL,
+			10.0 * k, 14.0 * k, 8.0 * k)
 
-	func _draw_streaks(center: Vector2, progress: float) -> void:
-		if progress >= 1.0:
-			return
-		var reach := _pixels * (0.7 + 1.6 * Ink.ease_out(progress))
-		var fade := 1.0 - progress
+	func _draw_go(display: Font, exit: float) -> void:
+		var u := _time / GO_TIME
+		var grow := lerpf(0.6, 1.3, Ink.ease_out(u))
+		var alpha := (1.0 - smoothstep(GO_TIME - GO_FADE, GO_TIME, _time)) * exit
+		var center := size * Vector2(0.5, 0.4)
+		var k := _pixels / 250.0
+		var reach := _pixels * grow
+		var smooth := not retro
 		for index in 16:
-			var direction := Vector2.from_angle(index * TAU / 16.0 + 0.1)
-			var start := center + direction * reach * 0.62
-			var finish := center + direction * reach
-			draw_line(start, finish, Color(0.85, 1.0, 0.5, 0.75 * fade), maxf(2.0, 7.0 * fade), not retro)
+			var direction := Vector2.from_angle(index * TAU / 16.0 + 0.2)
+			var inner := reach * (0.75 + 0.25 * u)
+			var outer := reach * (1.0 + 0.9 * Ink.ease_out(u))
+			var color := Color(1.0, 1.0, 0.75, 0.85 * alpha) if index % 2 == 0 else Color(0.6, 1.0, 0.5, 0.7 * alpha)
+			draw_line(center + direction * inner, center + direction * outer, color,
+				maxf(2.0, 7.0 * k * (1.0 - u * 0.6)), smooth)
+		_draw_text(display, center, Vector2.ONE * grow, 0.0, alpha, KEY_FILL, 8.0 * k, 12.0 * k, 7.0 * k, 1.3)
 
-	func _draw_ribbon(center: Vector2, alpha: float) -> void:
-		var half := Vector2(_width * 0.5 + _pixels * 0.9, _pixels * 0.62)
-		var slant := _pixels * 0.35
-		var band := PackedVector2Array([
-			center + Vector2(-half.x + slant, -half.y), center + Vector2(half.x + slant, -half.y),
-			center + Vector2(half.x - slant, half.y), center + Vector2(-half.x - slant, half.y),
-		])
-		draw_colored_polygon(band, Color(0.45, 0.02, 0.06, 0.5 * alpha))
-		draw_line(band[0], band[1], Color(1.0, 0.8, 0.3, 0.8 * alpha), 3.0, not retro)
-		draw_line(band[3], band[2], Color(1.0, 0.8, 0.3, 0.8 * alpha), 3.0, not retro)
+	func _draw_final_lap(display: Font) -> void:
+		var t := _time
+		var travel := size.x * 1.1
+		var shift := 0.0
+		var stretch := 1.0
+		var speed := 0.0
+		if t < LAP_IN:
+			var u := t / LAP_IN
+			shift = travel * (1.0 - Ink.quart_out(u))
+			stretch = lerpf(1.06, 1.0, Ink.quart_out(u))
+			speed = travel * 4.0 * pow(1.0 - u, 3.0) / LAP_IN
+		elif t >= LAP_IN + LAP_HOLD:
+			var u := (t - LAP_IN - LAP_HOLD) / LAP_OUT
+			shift = -travel * Ink.ease_in(u)
+			stretch = lerpf(1.0, 1.06, u)
+			speed = travel * 3.0 * u * u / LAP_OUT
+		var center := Vector2(size.x * 0.5 + shift, size.y * 0.22)
+		var half := (Vector2(260.0, 35.0) if compact else Vector2(380.0, 55.0)) * Vector2(stretch, 1.0)
+		var lean := half.y * tan(deg_to_rad(8.0))
+		var smooth := not retro
+		var streak := clampf(speed * 0.03, 0.0, size.x * 0.45)
+		if streak > 2.0:
+			var width := 3.0 if compact else 4.0
+			for index in STREAKS.size():
+				var fraction: float = STREAKS[index]
+				var y := center.y - half.y + half.y * 2.0 * fraction
+				var x := center.x + half.x - lean * (fraction * 2.0 - 1.0) - 6.0
+				var length := streak * (0.55 + 0.45 * fposmod(fraction * 7.3, 1.0))
+				draw_line(Vector2(x, y), Vector2(x + length, y), Color(1.0, 1.0, 1.0, 1.0), width, smooth)
+		_plate[0] = center + Vector2(-half.x + lean, -half.y)
+		_plate[1] = center + Vector2(half.x + lean, -half.y)
+		_plate[2] = center + Vector2(half.x - lean, half.y)
+		_plate[3] = center + Vector2(-half.x - lean, half.y)
+		_plate_colors[0] = FINAL_LAP_PLATE[0]
+		_plate_colors[1] = FINAL_LAP_PLATE[1]
+		_plate_colors[2] = FINAL_LAP_PLATE[1]
+		_plate_colors[3] = FINAL_LAP_PLATE[0]
+		draw_polygon(_plate, _plate_colors)
+		var band := half.y * 0.8
+		_gloss[0] = _plate[0]
+		_gloss[1] = _plate[1]
+		_gloss[2] = center + Vector2(half.x + lean - lean * band / half.y, -half.y + band)
+		_gloss[3] = center + Vector2(-half.x + lean - lean * band / half.y, -half.y + band)
+		_gloss_colors[0] = Color(1.0, 1.0, 1.0, 0.28)
+		_gloss_colors[1] = Color(1.0, 1.0, 1.0, 0.28)
+		_gloss_colors[2] = Color(1.0, 1.0, 1.0, 0.0)
+		_gloss_colors[3] = Color(1.0, 1.0, 1.0, 0.0)
+		draw_polygon(_gloss, _gloss_colors)
+		for index in 4:
+			_outline[index] = _plate[index]
+		_outline[4] = _plate[0]
+		draw_polyline(_outline, OUTLINE, 3.0, smooth)
+		var k := _pixels / 72.0
+		_draw_text(display, center, Vector2(stretch, 1.0), 0.0, 1.0, Color.WHITE, 0.0, 3.5 * k, 3.0 * k)
+
+	func _draw_finish(display: Font) -> void:
+		var t := _time
+		var grow := 1.0
+		var angle := 0.0
+		var alpha := 1.0
+		if t < FINISH_IN:
+			var u := Ink.ease_back(t / FINISH_IN)
+			grow = lerpf(2.0, 1.0, u)
+			angle = lerpf(deg_to_rad(-6.0), 0.0, u)
+			alpha = minf(1.0, t / 0.06)
+		elif t >= FINISH_IN + FINISH_HOLD:
+			alpha = 1.0 - (t - FINISH_IN - FINISH_HOLD) / FINISH_FADE
+		var k := _pixels / 150.0
+		_draw_text(display, size * Vector2(0.5, 0.3), Vector2.ONE * grow, angle, alpha, KEY_FILL,
+			6.0 * k, 9.0 * k, 5.0 * k)
+
+	func _draw_plain(display: Font, center: Vector2, alpha: float, grow: float) -> void:
+		if alpha <= 0.0:
+			return
+		var plate := Rect2(center - Vector2(_width * 0.5 + _pixels * 0.7, _pixels * 0.72),
+			Vector2(_width + _pixels * 1.4, _pixels * 1.44))
+		var shade := Color(0.0, 0.0, 0.0, 0.5 * alpha)
+		if retro:
+			Ink.pixel_plate(self, plate, shade, 2.0)
+		else:
+			_note_style.bg_color = shade
+			_note_style.set_corner_radius_all(roundi(_pixels * 0.36))
+			draw_style_box(_note_style, plate)
+		var k := _pixels / 56.0
+		_draw_text(display, center, Vector2.ONE * grow, 0.0, alpha, Color.WHITE, 0.0, 2.5 * k, 2.0 * k)
 
 
-## The race timer. Time trials show it as large outlined numerals. Battles and
-## Grand Prix deadlines use a plate with a stopwatch at the top of the view.
+## The race timer. Time trials show it as heavy italic numerals at the top right
+## with the ghost split under it. Battles and Grand Prix deadlines use a plate
+## with a stopwatch.
 class RaceClock extends HudWidget:
-	var label: Label
+	const SPLIT_TIME := 3.0
+	const SPLIT_FADE := 0.3
+
+	var text := ""
 	var plate := false
 	var warning := false:
 		set(value):
 			if warning != value:
 				warning = value
-				if label != null:
-					label.add_theme_color_override("font_color", Color("#ff5a5a") if value else Color.WHITE)
 				queue_redraw()
+	## The ghost split as shown, such as "-1.00", or empty once it fades.
+	var split_text := ""
+	var _split_color := Color.WHITE
+	var _split_time := -1.0
+	var _pixels := 30
+	var _split_pixels := 24
+	var _row := 40.0
+	var _width := 0.0
 	var _style := StyleBoxFlat.new()
+	var _watch_clock := 0.0
 
-	func setup(pixels: int, align: HorizontalAlignment) -> void:
+	func setup(pixels: int, row: float) -> void:
+		_pixels = pixels
+		_split_pixels = roundi(pixels * 0.8)
+		_row = row
 		_style.bg_color = PLATE
-		_style.set_corner_radius_all(int(size.y * 0.3))
+		_style.set_corner_radius_all(roundi(row * 0.24))
 		_style.anti_aliasing = true
-		label = Ink.outlined_label(self, Rect2(Vector2.ZERO, size), pixels, active_font())
-		label.horizontal_alignment = align
-		label.text = "0:00.000"
+		set_text("0:00.000")
+
+	func _skin_changed() -> void:
+		_measure()
+
+	func set_text(value: String) -> void:
+		if value == text:
+			return
+		text = value
+		accessibility_name = value
+		_measure()
+		queue_redraw()
 
 	func set_plate(enabled: bool) -> void:
-		if plate == enabled:
-			return
-		plate = enabled
-		label.position.x = size.y * 0.95 if enabled else 0.0
-		label.size.x = size.x - label.position.x - (size.y * 0.3 if enabled else 0.0)
+		if plate != enabled:
+			plate = enabled
+			queue_redraw()
+
+	func show_split(value: String, ahead: bool) -> void:
+		split_text = value
+		_split_color = AHEAD if ahead else BEHIND
+		_split_time = 0.0 if not value.is_empty() else -1.0
+		set_process(_split_time >= 0.0)
+		queue_redraw()
+
+	func _measure() -> void:
+		var display := active_font()
+		if display != null:
+			_width = display.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, _pixels).x
+
+	func _process(delta: float) -> void:
+		_split_time = Ink.advance(_split_time, delta, SPLIT_TIME + SPLIT_FADE)
+		if _split_time < 0.0:
+			split_text = ""
+			set_process(false)
 		queue_redraw()
 
 	func _draw() -> void:
-		if not plate:
+		var display := active_font()
+		if display == null:
 			return
-		if retro:
-			Ink.pixel_plate(self, Rect2(Vector2.ZERO, size), PLATE, 2.0)
+		var shift := reveal_shift()
+		draw_set_transform(shift)
+		var dark := Ink.stroke(2.0 if retro else maxf(2.0, _pixels * 0.08))
+		var drop := Vector2(0.0, maxf(1.5, roundf(_pixels * 0.07)))
+		var baseline := roundf(_row * 0.5 + _pixels * 0.355)
+		var fill := Color("#ff6b6b") if warning else Color.WHITE
+		if plate:
+			var box := Rect2(Vector2(size.x - _width - _row * 1.25, 0.0), Vector2(_width + _row * 1.25, _row))
+			if retro:
+				Ink.pixel_plate(self, box, PLATE, 2.0)
+			else:
+				draw_style_box(_style, box)
+			_draw_watch(box.position + Vector2(_row * 0.5, _row * 0.54), _row * 0.27, fill)
+			Ink.layered(self, display, Vector2(size.x - _width - _row * 0.22, baseline), text, _pixels, fill, dark, 0, drop)
 		else:
-			draw_style_box(_style, Rect2(Vector2.ZERO, size))
-		var center := Vector2(size.y * 0.52, size.y * 0.54)
-		var radius := size.y * 0.27
-		var face := Color("#ff5a5a") if warning else Color.WHITE
-		draw_rect(Rect2(center + Vector2(-radius * 0.22, -radius * 1.5), Vector2(radius * 0.44, radius * 0.38)), face)
-		draw_circle(center, radius + 2.0, OUTLINE, true, -1.0, not retro)
-		draw_circle(center, radius, face, true, -1.0, not retro)
-		draw_line(center, center + Vector2(0.0, -radius * 0.7), OUTLINE, 2.0, not retro)
-		draw_line(center, center + Vector2(radius * 0.5, 0.0), OUTLINE, 2.0, not retro)
+			Ink.layered(self, display, Vector2(size.x - _width - 4.0, baseline), text, _pixels, fill, dark, 0, drop)
+		if not split_text.is_empty() and _split_time >= 0.0:
+			var alpha := 1.0 - clampf((_split_time - SPLIT_TIME) / SPLIT_FADE, 0.0, 1.0)
+			var width := display.get_string_size(split_text, HORIZONTAL_ALIGNMENT_LEFT, -1, _split_pixels).x
+			var split_line := roundf(_row + 4.0 + _split_pixels * 0.8)
+			Ink.layered(self, display, Vector2(size.x - width - 4.0, split_line), split_text, _split_pixels,
+				_split_color, Ink.stroke(2.0 if retro else maxf(2.0, _split_pixels * 0.08)), 0, drop, alpha)
+		draw_set_transform(Vector2.ZERO)
+
+	func _draw_watch(center: Vector2, radius: float, face: Color) -> void:
+		var smooth := not retro
+		draw_rect(Rect2(center + Vector2(-radius * 0.22, -radius * 1.55), Vector2(radius * 0.44, radius * 0.4)), face)
+		draw_circle(center, radius + 2.0, OUTLINE, true, -1.0, smooth)
+		draw_circle(center, radius, face, true, -1.0, smooth)
+		draw_line(center, center + Vector2(0.0, -radius * 0.7), OUTLINE, 2.0, smooth)
+		draw_line(center, center + Vector2(radius * 0.5, 0.0), OUTLINE, 2.0, smooth)
 
 
 ## Chevrons that point toward an upcoming boost lane and brighten as it nears.
@@ -1258,7 +1600,15 @@ class LaneCue extends HudWidget:
 	## 1 for the lane on the left of the chase view, 0 for the right, -1 when hidden.
 	var side := -1
 	var distance := 0
+	## A spoken form of the cue, such as "◀ Boost lane 40 m".
+	var text := ""
 	var _clock := 0.0
+	var _points := PackedVector2Array()
+
+	func _ready() -> void:
+		_points.resize(3)
+		visible = false
+		set_process(false)
 
 	func set_cue(lane: int, metres: int) -> void:
 		var shown := lane >= 0
@@ -1268,6 +1618,11 @@ class LaneCue extends HudWidget:
 		distance = metres
 		visible = shown
 		set_process(shown)
+		if shown:
+			text = ("◀ Boost lane %d m" % metres) if lane == 1 else ("Boost lane %d m ▶" % metres)
+		else:
+			text = ""
+		accessibility_name = text
 		queue_redraw()
 
 	func _process(delta: float) -> void:
@@ -1280,13 +1635,15 @@ class LaneCue extends HudWidget:
 		var direction := -1.0 if side == 1 else 1.0
 		var near := clampf(1.0 - distance / 140.0, 0.3, 1.0)
 		var h := size.y
-		var center := size * 0.5
+		var center := size * 0.5 + reveal_shift()
+		var smooth := not retro
 		for index in 3:
 			var phase := fposmod(_clock * 2.6 - index * 0.28, 1.0)
 			var glow := lerpf(0.35, 1.0, 1.0 - phase) * near
 			var x := center.x + direction * (index - 1) * h * 0.62
 			var tip := Vector2(x + direction * h * 0.28, center.y)
-			var points := PackedVector2Array([tip + Vector2(-direction * h * 0.5, -h * 0.38), tip,
-				tip + Vector2(-direction * h * 0.5, h * 0.38)])
-			draw_polyline(points, Color(OUTLINE, 0.8 * glow + 0.2), h * 0.3, not retro)
-			draw_polyline(points, Color(COLOR, glow), h * 0.17, not retro)
+			_points[0] = tip + Vector2(-direction * h * 0.5, -h * 0.38)
+			_points[1] = tip
+			_points[2] = tip + Vector2(-direction * h * 0.5, h * 0.38)
+			draw_polyline(_points, Color(OUTLINE, 0.8 * glow + 0.2), h * 0.3, smooth)
+			draw_polyline(_points, Color(COLOR, glow), h * 0.17, smooth)
