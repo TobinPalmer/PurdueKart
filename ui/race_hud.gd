@@ -1256,9 +1256,11 @@ class RaceBanner extends HudWidget:
 	const COUNT_PIXELS := 300
 	const COUNT_PIXELS_COMPACT := 112
 	const COUNT_PEAK := 1.15
+	## A digit's pop, settle, hold and exit fill the countdown's whole second, so its exit
+	## ends as the next digit pops and no frame between them is empty.
 	const COUNT_POP := 0.12
 	const COUNT_SETTLE := 0.06
-	const COUNT_HOLD := 0.6
+	const COUNT_HOLD := 0.67
 	const COUNT_EXIT := 0.15
 	## GO! is wider than a digit and zooms past one; at GO_PEAK it still ends above the helmet.
 	const GO_PIXELS := 280

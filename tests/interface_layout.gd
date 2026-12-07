@@ -181,6 +181,7 @@ func _run() -> void:
 	await _check_retro_skin(viewport, ui)
 	await _check_retro_spectator_cue(viewport, ui)
 	_check_finish_opaque()
+	_check_count_fills_second()
 	_check_count_opens_race(ui)
 	_check_minimap_dots(ui)
 	_check_lightning_flash(ui)
@@ -385,6 +386,14 @@ func _check_finish_opaque() -> void:
 	_check(is_equal_approx(RaceHud.RaceBanner.finish_alpha(fade_from + RaceHud.RaceBanner.FINISH_FADE * 0.5), 0.5)
 		and is_zero_approx(RaceHud.RaceBanner.finish_alpha(fade_from + RaceHud.RaceBanner.FINISH_FADE)),
 		"FINISH! fades out over its last %.1f s" % RaceHud.RaceBanner.FINISH_FADE)
+
+
+## A countdown digit's pop, settle, hold and exit fill the second before the next digit, so
+## no frame between two digits is empty.
+func _check_count_fills_second() -> void:
+	var length: float = RaceHud.RaceBanner.COUNT_POP + RaceHud.RaceBanner.COUNT_SETTLE \
+		+ RaceHud.RaceBanner.COUNT_HOLD + RaceHud.RaceBanner.COUNT_EXIT
+	_check(absf(length - 1.0) < 0.005, "a countdown digit plays for the whole second, not %.2f s" % length)
 
 
 ## The race opens on its first countdown digit. The page curtain that fades in the race goes
