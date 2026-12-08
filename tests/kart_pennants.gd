@@ -1,8 +1,10 @@
 extends SceneTree
-## Pennant Survival flies each kart's shields as two-tone pennants that tear away on a hit.
+## Pennant Survival flies each kart's shields as two-tone pennants that tear away on a hit, and a kart that loses
+## its last one coasts through the hit before it poofs away.
 
 const Battle := preload("res://racing/battle_round.gd")
 const Catalog := preload("res://racing/kart_catalog.gd")
+const ItemRules := preload("res://racing/item_rules.gd")
 const Kart := preload("res://racing/kart.gd")
 const TICK := 1.0 / 60.0
 ## WCAG contrast the hoist band must keep against the paint it flies on.
@@ -55,20 +57,25 @@ func _run() -> void:
 	_check(rebuilt._pennant_flags.multimesh.mesh == Kart._pennant_cloth_mesh(Catalog.TEAM_COLORS[3])
 		and _flyers(game).is_empty(), "A new body flies the same pennants in its new paint without tearing any")
 
-	for shields in range(Kart.PENNANTS - 2, -1, -1):
-		game.battle.rules.advance_time(Battle.Match.HIT_GUARD_SECONDS + 0.1)
-		target.item_stagger = 0.0
-		game._apply_item_hit(2, 0, 0.5, 0.5)
-		_check(target.get_pennants() == shields, "Each qualifying hit tears one pennant")
-	_check(not target.visible and target.get_pennants() == 0 and not target._pennant_mast.visible,
-		"A knocked-out kart takes its mast down")
-	_check(_flyers(game).size() == 2, "The last pennants fly on after the kart hides")
+	game.battle.rules.advance_time(Battle.Match.HIT_GUARD_SECONDS + 0.1)
+	target.item_stagger = 0.0
+	game._apply_item_hit(2, 0, 0.5, 0.5)
+	_check(target.get_pennants() == 1, "Each qualifying hit tears one pennant")
 
 	for kart in game.karts:
 		kart._bot = true
 	game._physics_process(game.countdown + 0.01)
-	for _tick in 240:
-		game._physics_process(TICK)
+	# The last shield goes to a shell at speed once the battle is on, so the knockout has a hit to coast through.
+	game.battle.rules.advance_time(Battle.Match.HIT_GUARD_SECONDS + 0.1)
+	target.item_stagger = 0.0
+	target.speed = 12.0
+	game._apply_item_hit(2, 0, 0.95, 0.49, ItemRules.KIND.RICOCHET)
+	_check(target.get_pennants() == 0 and target.knocked_out and target.finished and target.visible
+		and not target._pennant_mast.visible, "A knocked-out kart is out at once, takes its mast down and stays in view")
+	_check(_flyers(game).size() == 2, "The last pennants fly on from the knocked-out kart")
+	_battle_through_knockout(game, target, 240)
+	await create_timer(Kart.KNOCKOUT_SMOKE_TIME + 0.25).timeout
+	_check(_smokes(game).is_empty(), "The knockout smoke clears and frees itself")
 	var matched := true
 	for entry in game.battle.rules.get_standings():
 		var kart = game.karts[entry.driver_id]
@@ -120,6 +127,36 @@ func _check_rig(kart, count: int) -> void:
 func _flyers(game) -> Array:
 	return game.world.get_children().filter(func(child: Node) -> bool:
 		return child is MeshInstance3D and child.material_override == Kart._pennant_cloth)
+
+
+## Runs the battle on for `ticks` while the knocked-out `target` plays out its beat: it coasts on through its hit
+## with the stars out, then pops and shrinks away into a puff of smoke that outlives it, and hides.
+func _battle_through_knockout(game, target, ticks: int) -> void:
+	var start: Vector3 = target.global_position
+	var coasting := true
+	var dizzy := false
+	var coasted := 0.0
+	var shrank := false
+	var smoked := false
+	for _tick in ticks:
+		game._physics_process(TICK)
+		if target.knockout_time < Kart.KNOCKOUT_COAST:
+			coasting = coasting and target.visible and target._knockout_size() == 1.0
+			dizzy = dizzy or target._dizzy_amount() > 0.0
+			coasted = target.global_position.distance_to(start)
+		elif target.visible:
+			shrank = shrank or target._knockout_size() < 0.5
+			smoked = smoked or _smokes(game).size() == 1
+	_check(coasting and dizzy and coasted > 0.5,
+		"A knocked-out kart coasts on through its hit with the stars out (%.1f m)" % coasted)
+	var beat := Kart.KNOCKOUT_COAST + Kart.KNOCKOUT_POOF
+	_check(shrank and smoked and not target.visible and absf(target.knockout_time - beat) < TICK * 1.5,
+		"Then it shrinks away into a puff of smoke and hides %.2f s after the hit" % target.knockout_time)
+
+
+func _smokes(game) -> Array:
+	return game.world.get_children().filter(func(child: Node) -> bool:
+		return child is CPUParticles3D and child.mesh != null and child.mesh == Kart._knockout_quad)
 
 
 ## Vertex colours keep about eight bits a channel.

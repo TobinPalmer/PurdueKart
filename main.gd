@@ -1285,12 +1285,16 @@ func _physics_process(dt):
 
 ## The race keeps running behind the results board for show. Every kart drives on
 ## autopilot and the cameras follow, but nothing that scores can change: no laps,
-## places, records, items, pickups, hazards or race cues. Battles stay still.
+## places, records, items, pickups, hazards or race cues. Battles stay still, but for
+## a kart knocked out at the end, which plays out its knockout beat.
 func _step_results_scene(dt: float) -> void:
 	_results_clock += dt
 	if battle.rules.get_mode() >= 0:
 		for kart in karts:
-			kart.animate_stopped(dt)
+			if kart.knocked_out:
+				kart.step_knockout(dt * race_pace, dt)
+			else:
+				kart.animate_stopped(dt)
 		return
 	if _results_route.size() != karts.size():
 		_results_route.resize(karts.size())
@@ -1358,6 +1362,7 @@ func _step_race(dt: float, wall_dt: float) -> void:
 				kart.animate_stopped(dt)
 			continue
 		if in_battle and kart.finished:
+			kart.step_knockout(dt, wall_dt)
 			continue
 		var cmd:Array = [0,0,false,false,false]
 		if networked and i == 1:
@@ -1523,9 +1528,7 @@ func _apply_item_hit(owner: int, target: int, duration: float, speed_scale: floa
 		if _local_screen_for(owner) >= 0 or _local_screen_for(target) >= 0:
 			audio.battle_hit(kart.global_position, true)
 		if battle.register_hit(owner, target):
-			kart.finished = true
-			kart.speed = 0.0
-			kart.hide()
+			kart.knock_out()
 		_show_battle_pennants()
 
 ## Pennant Survival flies each driver's remaining shields as pennants on their kart. Other battles fly none.
