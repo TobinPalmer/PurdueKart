@@ -4,7 +4,9 @@ extends Node3D
 const ItemCatalog := preload("res://racing/item_catalog.gd")
 const ItemModel := preload("res://racing/item_model.gd")
 const RaceHud := preload("res://ui/race_hud.gd")
-const ATLAS := preload("res://art/ui/campus-item-icons.png")
+## The HUD icon atlas. With ItemModel.CAMPUS_ALTERNATES it is the one with the alternate props' icons.
+const ATLAS: Texture2D = preload("res://art/ui/campus-item-icons-alt.png") if ItemModel.CAMPUS_ALTERNATES \
+		else preload("res://art/ui/campus-item-icons.png")
 const ICON_SIZE := 96
 const COLUMNS := 7
 const STACK_CELLS := {"Turbo Trio": 21, "Marker Trio": 22, "Bank Trio": 23, "Finder Trio": 24}

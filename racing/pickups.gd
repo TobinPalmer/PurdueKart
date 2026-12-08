@@ -8,8 +8,13 @@ const ItemFinish := preload("res://racing/item_finish.gd")
 const ItemModel := preload("res://racing/item_model.gd")
 const Kart = preload("res://racing/kart.gd")
 const CourseRoute = preload("res://map/course_route.gd")
-const BOX_SHADER := preload("res://racing/item_box.gdshader")
-const GLYPH_SHADER := preload("res://racing/item_box_glyph.gdshader")
+## True dresses the item boxes in the campus look (art/items/README.md, "Campus alternates"): a gold gear in amber
+## film that breaks into gold, cream, amber and smoke shards. False keeps the rainbow box and its question mark.
+const CAMPUS_BOX := false
+const BOX_SHADER: Shader = preload("res://racing/item_box_campus.gdshader") if CAMPUS_BOX \
+		else preload("res://racing/item_box.gdshader")
+const GLYPH_SHADER: Shader = preload("res://racing/item_box_campus_glyph.gdshader") if CAMPUS_BOX \
+		else preload("res://racing/item_box_glyph.gdshader")
 const SPARK_SHADER := preload("res://racing/item_spark.gdshader")
 
 const BOX_SIZE := 1.05
@@ -38,6 +43,11 @@ const REGROW_DELAY := 1.5
 const REGROW_TIME := 0.35
 ## Many small shards, so a break reads as glitter rather than paper.
 const SHARDS := 18
+## With CAMPUS_BOX, shards take the box film's colours in turn: bright gold, cream, amber and smoke.
+const SHARD_COLORS: Array[Color] = [Color("#ffc43d"), Color("#fff0c9"), Color("#f29f1f"), Color("#2d241a")]
+## The finish each of those colours gets (vertex alpha, racing/item_finish.gdshader): the gold glows, the cream and
+## amber are lit gloss with an inner glow, and the smoke is plain gloss.
+const SHARD_FINISHES: Array[float] = [0.2, 0.9, 0.9, 1.0]
 const SHARD_LIFETIME := 0.65
 const SHARD_GRAVITY := 14.0
 const MAX_BURSTS := 12
@@ -115,7 +125,7 @@ func build(route: PackedVector3Array, fractions: Array = Kart.PICKUP_FRACTIONS,
 			_add_box(row, lerpf(-span, span, slot / float(count - 1)))
 
 
-## The floating glass box with its question mark, centred on the parent's origin.
+## The floating glass box with its question mark (or campus gear, see CAMPUS_BOX), centred on the parent's origin.
 static func mount_box(parent: Node3D) -> Node3D:
 	if _box_mesh == null:
 		_box_mesh = _rounded_cube(false)
@@ -332,10 +342,16 @@ func _burst(center: Vector3, velocity: Vector3) -> void:
 		if _shard_age[i] < 0.0:
 			_live_shards += 1
 		_shard_age[i] = 0.0
-		var color := Color.from_hsv(fposmod(float(k) / SHARDS + _rng.randf_range(-0.03, 0.03), 1.0), 0.62, 1.0)
-		color = color.srgb_to_linear()
-		# Vertex alpha picks the finish: alternate lit gloss and glowing shards.
-		color.a = 0.9 if k % 2 == 0 else 0.2
+		var color: Color
+		if CAMPUS_BOX:
+			# A small random lift keeps shards of one colour from matching exactly.
+			color = SHARD_COLORS[k % SHARD_COLORS.size()].lightened(_rng.randf_range(0.0, 0.15)).srgb_to_linear()
+			color.a = SHARD_FINISHES[k % SHARD_FINISHES.size()]
+		else:
+			color = Color.from_hsv(fposmod(float(k) / SHARDS + _rng.randf_range(-0.03, 0.03), 1.0), 0.62, 1.0)
+			color = color.srgb_to_linear()
+			# Vertex alpha picks the finish: alternate lit gloss and glowing shards.
+			color.a = 0.9 if k % 2 == 0 else 0.2
 		_shards.multimesh.set_instance_color(i, color)
 	_shards.show()
 

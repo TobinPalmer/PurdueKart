@@ -1279,6 +1279,526 @@ def fireball():
     return m.transformed(R('X', 90.0))
 
 
+# ---------------------------------------------------------------- campus alternates
+# Original alternates for the props that still follow a kart-racer silhouette. Each builds as a new slug beside
+# the old GLB, at the same scale, pivot and +Z front, and keeps the old prop's colour code. racing/item_model.gd
+# does not mount them yet.
+
+
+def _split_twins(mesh):
+    """Give each face that repeats another face's corners corners of its own, so Blender keeps both.
+
+    inflate() shares rim corners between the front and the back, so at a sharp point a front triangle and a
+    back triangle can use the same three corners."""
+    seen = set()
+    for n, face in enumerate(mesh.faces):
+        if frozenset(face) in seen:
+            mesh.faces[n] = tuple(mesh.vert(mesh.verts[i], mesh.aux[i]) for i in face)
+        else:
+            seen.add(frozenset(face))
+    return mesh
+
+
+def _chevron(width, height, thick):
+    """A ">" pointing along +x, centred on the origin."""
+    w, h, t = width * 0.5, height * 0.5, thick
+    return rounded_polygon([(-w, h), (-w + t, h), (w, 0.0), (-w + t, -h), (-w, -h), (w - t, 0.0)],
+                           [0.006, 0.006, 0.01, 0.006, 0.006, 0.004])
+
+
+def _arc_arrow(r_in, r_out, start, sweep, head=0.5, steps=20):
+    """A curved arrow running sweep radians anticlockwise from start between radii r_in and r_out."""
+    w = r_out - r_in
+    end = start + sweep
+    pts = [(r_out * math.cos(start + sweep * i / steps), r_out * math.sin(start + sweep * i / steps))
+           for i in range(steps + 1)]
+    pts.append(((r_out + w * 0.6) * math.cos(end), (r_out + w * 0.6) * math.sin(end)))
+    tip = end + head
+    pts.append((0.5 * (r_in + r_out) * math.cos(tip), 0.5 * (r_in + r_out) * math.sin(tip)))
+    pts.append(((r_in - w * 0.6) * math.cos(end), (r_in - w * 0.6) * math.sin(end)))
+    pts += [(r_in * math.cos(start + sweep * i / steps), r_in * math.sin(start + sweep * i / steps))
+            for i in range(steps, -1, -1)]
+    return pts
+
+
+def puck():
+    """Bank Shot: a chunky green rubber puck with a gold bumper band, flat enough to read as a slider.
+
+    It rests where the green shell did (bottom at y = -0.30). Three cream chevrons chase each other round the
+    top, so its spin shows from the chase camera, and a gold boss caps the centre.
+    """
+    green = paint("#1fa846", GLOSS)
+    deep = paint("#0c6428", GLOSS)
+    light = paint("#5fd472", GLOSS)
+    gold = paint("#f5b625", METAL)
+    gold_light = paint("#ffe07a", METAL)
+    cream = paint("#fbf4dc", GLOSS)
+    profile = [(0.0, -0.30), (0.25, -0.30), (0.34, -0.297), (0.39, -0.29), (0.42, -0.278), (0.437, -0.262),
+               (0.444, -0.24), (0.446, -0.20), (0.446, -0.10), (0.444, -0.06), (0.437, -0.038), (0.42, -0.022),
+               (0.39, -0.010), (0.36, -0.005), (0.335, -0.004), (0.325, -0.013), (0.312, -0.015), (0.30, -0.008),
+               (0.285, 0.0), (0.24, 0.006), (0.17, 0.010), (0.12, 0.012), (0.115, 0.02), (0.108, 0.036),
+               (0.094, 0.055), (0.07, 0.068), (0.04, 0.074), (0.0, 0.076)]
+
+    def body_paint(p, key, a):
+        i = key[0]
+        if i < 6:
+            return deep
+        if i < 14:
+            return green
+        if i < 18:
+            return deep
+        if i < 21:
+            return blend(green, light, smooth(0.28, 0.13, math.hypot(p.x, p.z)))
+        return gold
+
+    body = lathe(profile, body_paint, 40)
+    tree = body.bvh()
+    m = Mesh().extend(body)
+    m.extend(torus((0.0, -0.15, 0.0), 0.446, 0.056,
+                   lambda p, key, a: gold_light if abs(p.y + 0.15) > 0.045 else gold, R('X', 90.0), 40, 12))
+    for k in range(3):
+        a = math.radians(120.0 * k + 15.0)
+        m.extend(decal(body, (0.205 * math.sin(a), 0.0, 0.205 * math.cos(a)), (0.0, 1.0, 0.0), cream,
+                       outline=_chevron(0.085, 0.12, 0.04), spin=a, spacing=0.016, tree=tree))
+    return m
+
+
+GLIDER_DIHEDRAL = 12.0
+
+
+def glider():
+    """Route Finder: a red folded paper glider, nose toward +Z, with white wingtip stripes and folded-up tips.
+
+    A keel hangs under the spine like a folded paper dart's, and an amber tail lamp marks it as it flies away.
+    """
+    red = paint("#e1252b", GLOSS)
+    under = paint("#a5141c", GLOSS)
+    white = paint("#fbfbf4", GLOSS)
+    lamp = paint("#ffc93a", GLOW)
+    # One wing in its own plane: x out along the span and y back along the chord, so the nose is at y = -0.50.
+    wing_shape = rounded_polygon([(0.0, -0.50), (0.48, 0.27), (0.48, 0.40), (0.0, 0.45)], [0.03, 0.04, 0.03, 0.01])
+
+    def wing_paint(p, key, a):
+        if 0.32 < p.x < 0.38:
+            return white
+        return red if key == "front" else under
+
+    wing = _split_twins(inflate(wing_shape, 0.018, 0.03, wing_paint, spacing=0.03))
+    wing = wing.transformed(R('Z', GLIDER_DIHEDRAL) @ R('X', -90.0))
+    tip = R('Z', GLIDER_DIHEDRAL) @ Vector((0.48, 0.0, 0.0))
+    fin_shape = rounded_polygon([(-0.26, 0.0), (-0.41, 0.0), (-0.42, 0.12), (-0.33, 0.11)], [0.01, 0.01, 0.025, 0.03])
+    fin = _split_twins(inflate(fin_shape, 0.014, 0.02, white, spacing=0.025))
+    fin = fin.transformed(T(tip.x - 0.004, tip.y - 0.01, 0.0) @ R('Z', -10.0) @ R('Y', -90.0))
+    m = Mesh()
+    for side in (1.0, -1.0):
+        mirror = S(side, 1.0, 1.0)
+        m.extend(wing.transformed(mirror), fin.transformed(mirror))
+    keel_shape = rounded_polygon([(0.47, 0.0), (-0.45, 0.0), (-0.43, -0.21), (-0.32, -0.23)], [0.02, 0.01, 0.03, 0.04])
+    keel = _split_twins(inflate(keel_shape, 0.02, 0.03, lambda p, key, a: under if p.y < -0.17 else red,
+                                spacing=0.03))
+    m.extend(keel.transformed(T(0.0, 0.006, 0.0) @ R('Y', -90.0)))
+    m.extend(ellipsoid((0.0, -0.035, -0.452), (0.034, 0.03, 0.026), lamp, 12, 6))
+    return m
+
+
+def lantern():
+    """Lead Signal: a blue signal lantern, a glowing core behind bars and lenses, under a domed cap and a carry ring.
+
+    The Lead Signal's wings (shell_blue_wing) mount on its side bosses at x = +-0.40, as they did on the blue shell.
+    """
+    blue = paint("#2a5fe8", GLOSS)
+    deep = paint("#0b2b8a", GLOSS)
+    light = paint("#95b7ff", GLOSS)
+    gold = paint("#f5b625", METAL)
+    gold_light = paint("#ffe07a", METAL)
+    core = paint("#e8fbff", GLOW)
+    core_edge = paint("#5cc8ff", GLOW)
+    base = [(0.0, -0.32), (0.26, -0.32), (0.31, -0.316), (0.34, -0.302), (0.355, -0.282), (0.36, -0.255),
+            (0.36, -0.205), (0.352, -0.185), (0.335, -0.172), (0.30, -0.166), (0.0, -0.166)]
+    m = lathe(base, lambda p, key, a: deep if key[0] < 3 else blue, 32)
+    glass = [(0.0, -0.17), (0.27, -0.17), (0.285, -0.12), (0.292, -0.01), (0.285, 0.10), (0.27, 0.152), (0.0, 0.152)]
+    m.extend(lathe(glass, lambda p, key, a: blend(core, core_edge, smooth(0.06, 0.16, abs(p.y + 0.01))), 32))
+    for k in range(6):
+        a = math.radians(30.0 + 60.0 * k)
+        x, z = 0.296 * math.sin(a), 0.296 * math.cos(a)
+        m.extend(tube([(x, -0.17, z), (x, 0.155, z)], [0.028, 0.028], blue, sides=8, cap0=None, cap1=None))
+    for y in (-0.166, 0.152):
+        m.extend(torus((0.0, y, 0.0), 0.305, 0.026, gold, R('X', 90.0), 32, 8))
+    cap = [(0.0, 0.15), (0.33, 0.15), (0.345, 0.162), (0.342, 0.178)]
+    cap += superdome(0.335, 0.178, 0.135, steps=10, pr=0.8, py=0.9)
+    m.extend(lathe(cap, lambda p, key, a: blend(blue, light, smooth(0.24, 0.30, p.y) * 0.5), 32))
+    m.extend(lathe([(0.0, 0.29), (0.075, 0.29), (0.08, 0.31), (0.072, 0.345), (0.05, 0.36), (0.0, 0.364)], gold, 16))
+    m.extend(torus((0.0, 0.445, 0.0), 0.085, 0.022, gold_light, None, 24, 8))
+    for side in (-1.0, 1.0):
+        m.extend(tube([(side * 0.26, 0.02, -0.06), (side * 0.37, 0.02, -0.06)], [0.045, 0.045], deep, sides=12,
+                      cap0=None, cap1=0.5, cap_rings=2))
+    for sign in (-1.0, 1.0):
+        # A big lens front and back, so the core reads from the chase camera as well as head-on.
+        m.extend(ellipsoid((0.0, -0.01, sign * 0.282), (0.115, 0.115, 0.045), core, 20, 8))
+        m.extend(torus((0.0, -0.01, sign * 0.29), 0.12, 0.022, gold, None, 28, 8))
+    return m
+
+
+def alarm_charge():
+    """Time Charge: a black twin-bell alarm clock wired to a fuse that burns down to the spark at FUSE_TIP.
+
+    Its cream face looks at +Z with the hands at five to twelve, and a black night dial on its back shows the
+    chase camera a clock too. It has no key, eyes or feet.
+    """
+    black = paint("#1d1e28", GLOSS)
+    brass = paint("#f2b22e", METAL)
+    brass_deep = paint("#b9801a", METAL)
+    face_c = paint("#fbf3dc", SATIN)
+    ink = paint("#2a2b33", GLOSS)
+    hand = paint("#d8232c", GLOSS)
+    fuse_c = paint("#e9d6a6", SATIN)
+    spark = paint("#ffd84a", GLOW)
+    cy = -0.02
+    # The drum, profiled along its axis (y here becomes +z): the night dial, a brass bezel, the black band, a
+    # second bezel and the face.
+    drum = [(0.0, -0.095), (0.25, -0.095), (0.255, -0.105), (0.265, -0.116), (0.29, -0.118), (0.31, -0.11),
+            (0.318, -0.095), (0.316, -0.08), (0.31, -0.07), (0.312, -0.05), (0.312, 0.05), (0.31, 0.07),
+            (0.316, 0.08), (0.318, 0.095), (0.31, 0.11), (0.29, 0.118), (0.265, 0.116), (0.255, 0.105),
+            (0.25, 0.095), (0.0, 0.095)]
+
+    def drum_paint(p, key, a):
+        i = key[0]
+        if i == 0 or 8 <= i <= 10:
+            return black
+        if i < 18:
+            return brass
+        return face_c
+
+    body = lathe(drum, drum_paint, 36).transformed(T(0.0, cy, 0.0) @ R('X', 90.0))
+    tree = body.bvh()
+    m = Mesh().extend(body)
+    hour = rounded_polygon([(-0.02, -0.03), (0.02, -0.03), (0.013, 0.10), (0.0, 0.125), (-0.013, 0.10)], 0.006)
+    minute = rounded_polygon([(-0.014, -0.035), (0.014, -0.035), (0.009, 0.16), (0.0, 0.18), (-0.009, 0.16)], 0.005)
+    for z, ticks, minor in ((0.1, ink, ink), (-0.1, face_c, brass)):
+        # Ink ticks on the cream face; cream and brass ticks on the night dial.
+        normal = (0.0, 0.0, 1.0 if z > 0.0 else -1.0)
+        for k in range(12):
+            a = math.tau * k / 12.0
+            size = 0.034 if k % 3 == 0 else 0.022
+            m.extend(decal(body, (0.20 * math.sin(a), cy + 0.20 * math.cos(a), z), normal,
+                           ticks if k % 3 == 0 else minor, (size, size), rings=1, segments=10, tree=tree))
+        m.extend(decal(body, (0.0, cy, z), normal, hand, outline=hour, spacing=0.012, tree=tree))
+        m.extend(decal(body, (0.0, cy, z), normal, hand, outline=minute, spin=math.radians(30.0), lift=0.008,
+                       spacing=0.012, tree=tree))
+        m.extend(ellipsoid((0.0, cy, z * 1.04), (0.026, 0.026, 0.012), brass, 12, 6))
+    for side in (-1.0, 1.0):
+        # Twin bells on short posts, leaning out.
+        lean = R('Z', -side * 28.0)
+        root = Vector((side * 0.13, cy + 0.27, -0.02))
+        m.extend(tube([tuple(root - lean @ Vector((0.0, 0.03, 0.0))), tuple(root + lean @ Vector((0.0, 0.03, 0.0)))],
+                      [0.018, 0.018], brass_deep, sides=8, cap0=None, cap1=None))
+        bell = [(0.0, 0.0), (0.105, 0.0), (0.112, 0.012), (0.108, 0.03)] + superdome(0.105, 0.03, 0.075, steps=8)
+        m.extend(lathe(bell, lambda p, key, a: brass_deep if key[0] < 1 else brass, 20)
+                 .transformed(T(*(root + lean @ Vector((0.0, 0.02, 0.0)))) @ lean))
+    m.extend(lathe([(0.0, 0.0), (0.05, 0.0), (0.05, 0.035), (0.035, 0.05), (0.0, 0.052)], brass, 14)
+             .transformed(T(0.0, cy + 0.28, -0.02)))
+    fuse = catmull([(0.0, cy + 0.32, -0.02), (0.01, 0.40, -0.02), (0.045, 0.48, -0.02), (0.09, 0.515, -0.02)], 4)
+    m.extend(tube(fuse, [0.022] * len(fuse), fuse_c, sides=8, cap0=None, cap1=0.6))
+    m.extend(ellipsoid((0.10, 0.525, -0.02), (0.035, 0.035, 0.035), spark, 10, 6))
+    return m
+
+
+def spirit_torch():
+    """Rally Volley: a brass torch cup on a red-wrapped handle, holding a layered flame that throws sparks."""
+    brass = paint("#f5b625", METAL)
+    brass_deep = paint("#c9851a", METAL)
+    wood = paint("#7a4a22", SATIN)
+    wrap = paint("#d8232c", GLOSS)
+    outer = paint("#ff4512", GLOW)
+    mid = paint("#ffae2a", GLOW)
+    core = paint("#fff4c0", GLOW)
+    sides = 12
+
+    def handle_paint(p, key, u):
+        if 0.12 < u < 0.86 and (u * 5.0 + key[1] / sides) % 1.0 < 0.5:
+            return wrap
+        return wood
+
+    m = tube([(0.0, -0.44, 0.0), (0.0, -0.25, 0.0), (0.0, -0.06, 0.0)], [0.044, 0.048, 0.056], handle_paint,
+             sides=sides, cap0=None, cap1=None)
+    m.extend(ellipsoid((0.0, -0.455, 0.0), (0.066, 0.05, 0.066), brass, 14, 7))
+    m.extend(torus((0.0, -0.40, 0.0), 0.05, 0.014, brass_deep, R('X', 90.0), 16, 6))
+    cup = [(0.0, -0.11), (0.058, -0.11), (0.07, -0.085), (0.10, -0.035), (0.15, 0.02), (0.20, 0.07), (0.222, 0.092),
+           (0.228, 0.108), (0.218, 0.12), (0.195, 0.116), (0.15, 0.10), (0.0, 0.09)]
+    m.extend(lathe(cup, lambda p, key, a: brass_deep if key[0] >= 8 else brass, 28))
+    m.extend(torus((0.0, -0.035, 0.0), 0.102, 0.016, brass_deep, R('X', 90.0), 24, 6))
+    body = [(0.0, 0.08), (0.13, 0.09), (0.155, 0.14), (0.15, 0.21), (0.125, 0.28), (0.09, 0.35), (0.05, 0.42),
+            (0.02, 0.46), (0.0, 0.475)]
+    m.extend(lathe(body, lambda p, key, a: blend(core, mid, smooth(0.24, 0.44, p.y)), 20))
+    for k in range(5):
+        a0 = math.radians(72.0 * k + 10.0)
+        top = 0.40 + 0.12 * ((k * 3) % 5) / 4.0
+        ctrl = []
+        for t in (0.0, 0.3, 0.6, 1.0):
+            a = a0 + math.radians(55.0) * t
+            r = 0.14 * (1.0 - t) ** 0.7 + 0.025 * t + 0.03 * math.sin(math.pi * t)
+            ctrl.append((r * math.sin(a), 0.10 + (top - 0.10) * t, r * math.cos(a)))
+        m.extend(tube(catmull(ctrl, 4), lambda u: 0.07 * (1.0 - u) ** 0.8 + 0.006,
+                      lambda p, key, u: blend(mid, outer, smooth(0.3, 0.9, u)), sides=8, cap0=1.0, cap1=1.5))
+    for x, y, z, r in ((0.21, 0.44, 0.05, 0.03), (-0.19, 0.52, -0.03, 0.026), (0.07, 0.6, 0.06, 0.024),
+                       (-0.06, 0.37, 0.19, 0.022)):
+        m.extend(ellipsoid((x, y, z), (r, r * 1.6, r), core, 4, 2))
+    return m
+
+
+def flying_disc():
+    """Return Disc: a blue flying disc with a white ring and a gold return arrow on its crown.
+
+    It lies flat in the XZ plane, as the boomerang did, with its crown up and a hollow under a deep blue lip.
+    """
+    blue = paint("#2b72f2", GLOSS)
+    deep = paint("#1646a8", GLOSS)
+    white = paint("#fbfbf8", GLOSS)
+    gold = paint("#ffc42a", METAL)
+    profile = [(0.0, -0.012), (0.20, -0.014), (0.31, -0.02), (0.355, -0.03), (0.37, -0.045), (0.375, -0.06),
+               (0.385, -0.068), (0.40, -0.068), (0.415, -0.06), (0.424, -0.045), (0.428, -0.02), (0.425, 0.005),
+               (0.415, 0.025), (0.395, 0.04), (0.36, 0.05), (0.33, 0.053), (0.30, 0.056), (0.265, 0.058),
+               (0.20, 0.061), (0.10, 0.064), (0.0, 0.065)]
+
+    def disc_paint(p, key, a):
+        i = key[0]
+        if i < 8:
+            return deep
+        if i in (14, 15, 16):
+            return white
+        return blue
+
+    body = lathe(profile, disc_paint, 48)
+    tree = body.bvh()
+    m = Mesh().extend(body)
+    m.extend(decal(body, (0.0, 0.1, 0.0), (0.0, 1.0, 0.0), gold, outline=_arc_arrow(0.125, 0.175, math.radians(40.0),
+                                                                                       math.radians(250.0)),
+                   spacing=0.02, tree=tree))
+    m.extend(decal(body, (0.0, 0.1, 0.0), (0.0, 1.0, 0.0), gold, (0.09, 0.09), rings=2, segments=20, tree=tree))
+    return m
+
+
+def pace_car():
+    """Pace Car: a black mini pace car with gold stripes, chunky wheels and a light bar over the cockpit. Nose +Z."""
+    black = paint("#1c1d25", GLOSS)
+    trim = paint("#2b2c34", SATIN)
+    gold = paint("#f5b625", METAL)
+    glass = paint("#22314f", GLOSS)
+    tire = paint("#24252c", MATTE)
+    hub = paint("#d9dce4", METAL)
+    amber = paint("#ffb21e", GLOW)
+    white = paint("#fff8e6", GLOW)
+    red = paint("#ff2a2a", GLOW)
+    # The side profile (z forward, y up), inflated across the car.
+    side = rounded_polygon([(0.47, -0.235), (0.495, -0.15), (0.45, -0.075), (0.22, -0.03), (0.10, -0.01),
+                            (-0.22, 0.0), (-0.46, 0.035), (-0.495, -0.04), (-0.475, -0.235)],
+                           [0.03, 0.05, 0.06, 0.08, 0.06, 0.06, 0.03, 0.04, 0.03])
+    body = inflate(side, 0.17, 0.09, black, spacing=0.034).transformed(R('Y', -90.0))
+    tree = body.bvh()
+    m = Mesh().extend(body)
+    for x in (-0.045, 0.045):
+        stripe = rounded_polygon([(-0.022, -0.5), (0.022, -0.5), (0.022, 0.5), (-0.022, 0.5)], 0.005)
+        m.extend(decal(body, (x, 0.3, 0.0), (0.0, 1.0, 0.0), gold, outline=stripe, spacing=0.03, tree=tree))
+    m.extend(ellipsoid((0.0, 0.03, -0.06), (0.135, 0.105, 0.2), glass, 20, 10))
+    wheel = [(0.0, -0.05), (0.05, -0.052), (0.085, -0.052), (0.105, -0.048), (0.118, -0.035), (0.122, 0.0),
+             (0.118, 0.035), (0.105, 0.048), (0.085, 0.052), (0.05, 0.052), (0.0, 0.05)]
+
+    def wheel_paint(p, key, a):
+        return hub if math.hypot(p.x, p.z) < 0.07 else tire
+
+    wheel_mesh = lathe(wheel, wheel_paint, 18)
+    for x in (-1.0, 1.0):
+        for z in (0.29, -0.31):
+            m.extend(wheel_mesh.transformed(T(x * 0.2, -0.215, z) @ R('Z', 90.0)))
+    for x in (-0.1, 0.1):
+        m.extend(tube([(x, 0.11, -0.07), (x, 0.2, -0.07)], [0.016, 0.016], trim, sides=8, cap0=None, cap1=None))
+    bar = [(-0.17, 0.215, -0.07), (-0.06, 0.215, -0.07), (0.06, 0.215, -0.07), (0.17, 0.215, -0.07)]
+    m.extend(tube(bar, [0.042] * 4, lambda p, key, u: white if abs(p.x) < 0.055 else amber, sides=12, cap0=0.8,
+                  cap1=0.8, section=(0.75, 1.0), up=(0.0, 0.0, 1.0)))
+    m.extend(tube([(-0.17, 0.188, -0.07), (0.17, 0.188, -0.07)], [0.03, 0.03], trim, sides=10, cap0=0.6, cap1=0.6,
+                  section=(0.5, 1.2), up=(0.0, 0.0, 1.0)))
+    for x in (-0.1, 0.1):
+        m.extend(ellipsoid((x, -0.105, 0.465), (0.045, 0.026, 0.022), white, 12, 6))
+        m.extend(ellipsoid((x, -0.035, -0.478), (0.05, 0.022, 0.02), red, 12, 6))
+    wing_shape = rounded_polygon([(-0.2, -0.045), (0.2, -0.045), (0.2, 0.045), (-0.2, 0.045)], 0.02)
+    wing = inflate(wing_shape, 0.012, 0.012, lambda p, key, a: gold if abs(p.y) > 0.03 else black, spacing=0.03)
+    m.extend(wing.transformed(T(0.0, 0.1, -0.43) @ R('X', -90.0)))
+    for x in (-0.12, 0.12):
+        m.extend(tube([(x, 0.0, -0.43), (x, 0.095, -0.43)], [0.014, 0.014], trim, sides=8, cap0=None, cap1=None))
+    return m
+
+
+def hand_bell():
+    """Bell Burst: a brass hand bell on a red handle, its mouth tipped toward +Z so the clapper shows."""
+    brass = paint("#f5b625", METAL)
+    brass_light = paint("#ffe07a", METAL)
+    brass_in = paint("#c9851a", METAL)
+    red = paint("#d8232c", GLOSS)
+    dark = paint("#3a3b46", METAL)
+    bell = [(0.0, 0.125), (0.06, 0.12), (0.10, 0.095), (0.14, 0.035), (0.17, -0.045), (0.20, -0.125),
+            (0.245, -0.205), (0.27, -0.24), (0.285, -0.258), (0.30, -0.264), (0.316, -0.256), (0.323, -0.238),
+            (0.31, -0.212), (0.288, -0.185), (0.27, -0.16), (0.235, -0.09), (0.21, -0.02), (0.19, 0.05),
+            (0.165, 0.11), (0.13, 0.155), (0.08, 0.182), (0.0, 0.19)]
+
+    def bell_paint(p, key, a):
+        i = key[0]
+        if i < 7:
+            return brass_in
+        if i < 12 or i == 13:
+            return brass_light
+        return brass
+
+    m = lathe(bell, bell_paint, 36)
+    m.extend(torus((0.0, 0.19, 0.0), 0.06, 0.018, brass_light, R('X', 90.0), 20, 8))
+    m.extend(tube([(0.0, 0.18, 0.0), (0.0, 0.23, 0.0), (0.0, 0.29, 0.0), (0.0, 0.36, 0.0), (0.0, 0.42, 0.0)],
+                  [0.036, 0.03, 0.045, 0.05, 0.04], red, sides=14, cap0=None, cap1=1.0))
+    m.extend(torus((0.0, 0.225, 0.0), 0.034, 0.012, brass_light, R('X', 90.0), 16, 6))
+    m.extend(tube([(0.0, 0.12, 0.0), (0.0, -0.15, 0.0)], [0.012, 0.012], dark, sides=8, cap0=None, cap1=None))
+    m.extend(ellipsoid((0.0, -0.185, 0.0), (0.055, 0.055, 0.055), dark, 14, 7))
+    return m.transformed(T(0.0, -0.02, 0.06) @ R('X', -40.0))
+
+
+def turbo(golden=False):
+    """Turbo and Turbo Relay: a tall boost canister with a valve wheel on top and a double up-chevron label."""
+    if golden:
+        body, light = paint("#e8a000", METAL), paint("#ffd04a", METAL)
+        band, label = paint("#bd8010", METAL), paint("#fff1c8", LIT)
+        arrow, valve = paint("#e08a00", METAL), paint("#fff1c8", LIT)
+    else:
+        body, light = paint("#14b8d6", GLOSS), paint("#7fe6f5", GLOSS)
+        band, label = paint("#0b6f8a", GLOSS), paint("#fbfbf4", GLOSS)
+        arrow, valve = paint("#ff6e1a", GLOSS), paint("#d8232c", GLOSS)
+    metal = paint("#c4c8d2", METAL)
+    profile = [(0.0, -0.48), (0.16, -0.48), (0.23, -0.468), (0.27, -0.445), (0.29, -0.41), (0.296, -0.37),
+               (0.296, -0.33), (0.296, -0.31), (0.296, -0.17), (0.296, 0.07), (0.296, 0.19), (0.296, 0.21),
+               (0.29, 0.26), (0.27, 0.30), (0.23, 0.335), (0.17, 0.36), (0.10, 0.372), (0.0, 0.375)]
+
+    def body_paint(p, key, a):
+        i = key[0]
+        if i in (6, 10):
+            return band
+        if i in (8,):
+            return label
+        return blend(body, light, smooth(0.0, 0.3, p.y) * 0.6)
+
+    can = lathe(profile, body_paint, 36)
+    tree = can.bvh()
+    m = Mesh().extend(can)
+    for sign in (1.0, -1.0):
+        for dy in (-0.075, 0.0):
+            m.extend(decal(can, (0.0, -0.05 + dy, 0.0), (0.0, 0.0, sign), arrow, outline=_chevron(0.07, 0.17, 0.045),
+                           spin=math.radians(90.0), spacing=0.014, tree=tree))
+    m.extend(tube([(0.0, 0.35, 0.0), (0.0, 0.43, 0.0)], [0.07, 0.07], metal, sides=16, cap0=None, cap1=0.0))
+    m.extend(tube([(0.0, 0.43, 0.0), (0.0, 0.5, 0.0)], [0.025, 0.025], metal, sides=10, cap0=None, cap1=0.5))
+    m.extend(torus((0.0, 0.49, 0.0), 0.115, 0.026, valve, R('X', 90.0), 28, 8))
+    for k in range(4):
+        a = math.radians(45.0 + 90.0 * k)
+        m.extend(tube([(0.0, 0.49, 0.0), (0.11 * math.sin(a), 0.49, 0.11 * math.cos(a))], [0.014, 0.014], valve,
+                      sides=6, cap0=None, cap1=None))
+    return m
+
+
+def safety_flag():
+    """Safety Flag: a yellow flag rippling from a short gold staff, its face toward +Z and its edge glowing."""
+    yellow = paint("#ffd21f", LIT)
+    deep = paint("#ffb000", LIT)
+    glow = paint("#fff3a6", GLOW)
+    gold = paint("#f5b625", METAL)
+    gold_light = paint("#ffe07a", METAL)
+    staff_x = -0.40
+    m = tube([(staff_x, -0.52, 0.0), (staff_x, 0.5, 0.0)], [0.03, 0.03], gold, sides=12, cap0=1.5, cap1=None)
+    m.extend(ellipsoid((staff_x, 0.54, 0.0), (0.05, 0.05, 0.05), gold_light, 14, 7))
+    for y in (0.48, -0.04):
+        m.extend(torus((staff_x, y, 0.0), 0.034, 0.012, gold_light, R('X', 90.0), 14, 6))
+    length, top, bottom = 0.84, 0.47, -0.02
+    shape = rounded_polygon([(0.0, bottom), (length, bottom + 0.03), (length, top - 0.01), (0.0, top)],
+                            [0.01, 0.03, 0.03, 0.01])
+
+    def ripple(x, y, h):
+        u = x / length
+        return (x, y - 0.05 * u * u, h + 0.07 * u ** 0.8 * math.sin(math.tau * (x / 0.5) - 0.6))
+
+    def cloth_paint(p, key, a):
+        if a < 0.14:
+            return glow
+        return blend(deep, yellow, smooth(0.14, 0.4, a))
+
+    cloth = inflate(shape, 0.016, 0.022, cloth_paint, spacing=0.034, warp=ripple)
+    m.extend(cloth.transformed(T(staff_x + 0.025, 0.0, 0.0)))
+    return m
+
+
+def pit_toolbox():
+    """Pit Kit: a small gold pit toolbox with a black handle, latches and a red band.
+
+    It sits inside the ring of eight items (racing/item_model.gd KIT_RING circles them at 0.36 m), so it stays
+    within 0.22 m of the centre in the XY plane.
+    """
+    gold = paint("#ffc42a", METAL)
+    gold_light = paint("#ffdf7a", METAL)
+    red = paint("#d8232c", GLOSS)
+    black = paint("#24252c", GLOSS)
+    body_shape = rounded_polygon([(-0.17, -0.13), (0.17, -0.13), (0.17, 0.06), (-0.17, 0.06)], 0.035)
+    m = inflate(body_shape, 0.09, 0.035, lambda p, key, a: red if -0.075 < p.y < -0.035 else gold, spacing=0.03)
+    lid_shape = rounded_polygon([(-0.176, 0.056), (0.176, 0.056), (0.176, 0.112), (-0.176, 0.112)], 0.025)
+    m.extend(inflate(lid_shape, 0.095, 0.03, gold_light, spacing=0.03))
+    handle = catmull([(-0.085, 0.105, 0.0), (-0.085, 0.15, 0.0), (-0.055, 0.178, 0.0), (0.055, 0.178, 0.0),
+                      (0.085, 0.15, 0.0), (0.085, 0.105, 0.0)], 4)
+    m.extend(tube(handle, [0.017] * len(handle), black, sides=10, cap0=None, cap1=None))
+    for x in (-0.1, 0.1):
+        for z in (-1.0, 1.0):
+            m.extend(ellipsoid((x, 0.058, z * 0.092), (0.028, 0.034, 0.014), black, 12, 6))
+    return m
+
+
+def vault_spring():
+    """Vault: a springboard: an orange pad on a yellow coil spring over a dark base."""
+    orange = paint("#ff6e1a", GLOSS)
+    orange_light = paint("#ffa14a", GLOSS)
+    yellow = paint("#ffd43c", GLOSS)
+    white = paint("#fbfbf4", GLOSS)
+    dark = paint("#2a2b33", SATIN)
+    base = [(0.0, -0.43), (0.24, -0.43), (0.272, -0.424), (0.285, -0.405), (0.284, -0.37), (0.27, -0.352),
+            (0.24, -0.345), (0.0, -0.345)]
+    m = lathe(base, dark, 32)
+    turns, y0, y1, r = 4.25, -0.36, 0.2, 0.2
+    count = int(turns * 18)
+    coil = [(r * math.sin(math.tau * turns * i / count), y0 + (y1 - y0) * i / count,
+             r * math.cos(math.tau * turns * i / count)) for i in range(count + 1)]
+    m.extend(tube(coil, [0.038] * len(coil), yellow, sides=10, cap0=1.0, cap1=1.0))
+    pad = [(0.0, 0.18), (0.25, 0.18), (0.29, 0.186), (0.31, 0.2), (0.316, 0.225), (0.316, 0.26), (0.31, 0.285),
+           (0.29, 0.3), (0.25, 0.307), (0.16, 0.31), (0.0, 0.312)]
+
+    def pad_paint(p, key, a):
+        i = key[0]
+        if i in (4,):
+            return white
+        if i >= 8:
+            return blend(orange, orange_light, smooth(0.25, 0.0, math.hypot(p.x, p.z)) * 0.6)
+        return orange
+
+    pad_mesh = lathe(pad, pad_paint, 32)
+    tree = pad_mesh.bvh()
+    m.extend(pad_mesh)
+    m.extend(decal(pad_mesh, (0.0, 0.4, -0.02), (0.0, 1.0, 0.0), white, outline=_chevron(0.11, 0.22, 0.05),
+                   spin=math.radians(-90.0), spacing=0.016, tree=tree))
+    return m
+
+
+def cone():
+    """Marker: an orange traffic cone with two white bands on a square black base."""
+    orange = paint("#ff6a14", GLOSS)
+    white = paint("#fbfbf4", LIT)
+    black = paint("#24252c", SATIN)
+    base_shape = rounded_polygon([(-0.27, -0.27), (0.27, -0.27), (0.27, 0.27), (-0.27, 0.27)], 0.07)
+    m = inflate(base_shape, 0.03, 0.02, black, spacing=0.05).transformed(T(0.0, -0.27, 0.0) @ R('X', -90.0))
+    profile = [(0.0, -0.245), (0.2, -0.245), (0.228, -0.238), (0.232, -0.225), (0.2, -0.13), (0.186, -0.09),
+               (0.16, -0.01), (0.146, 0.035), (0.124, 0.10), (0.11, 0.145), (0.08, 0.235), (0.058, 0.305),
+               (0.046, 0.345), (0.032, 0.365), (0.016, 0.374), (0.0, 0.376)]
+    m.extend(lathe(profile, lambda p, key, a: white if key[0] in (5, 9) else orange, 32))
+    return m
+
+
 # ---------------------------------------------------------------- export
 
 PROPS = {
@@ -1307,6 +1827,20 @@ PROPS = {
     "grip": grip,
     "slipstream": slipstream,
     "fireball": fireball,
+    "puck": puck,
+    "glider": glider,
+    "lantern": lantern,
+    "alarm_charge": alarm_charge,
+    "spirit_torch": spirit_torch,
+    "flying_disc": flying_disc,
+    "pace_car": pace_car,
+    "hand_bell": hand_bell,
+    "turbo": lambda: turbo(False),
+    "turbo_gold": lambda: turbo(True),
+    "safety_flag": safety_flag,
+    "pit_toolbox": pit_toolbox,
+    "vault_spring": vault_spring,
+    "cone": cone,
 }
 
 
