@@ -13,6 +13,7 @@ const HeldItem := preload("res://racing/held_item.gd")
 const AirborneVisual = preload("res://racing/airborne_visual.gd")
 const KartMotion = preload("res://racing/kart_motion.gd")
 const StarShader := preload("res://racing/star_rainbow.gdshader")
+const SmokeShader := preload("res://racing/rocket_smoke.gdshader")
 const DriverRoster = preload("res://racing/driver_roster.gd")
 const KartCatalog := preload("res://racing/kart_catalog.gd")
 const CourseRoute := preload("res://map/course_route.gd")
@@ -226,6 +227,13 @@ const PENNANT_TEAR_TIME := 0.6
 ## Hoist band tones: each paint takes whichever stands out more from it.
 const PENNANT_DARK := Color("#232838")
 const PENNANT_LIGHT := Color("#fff3da")
+## The hit that takes a kart's last shield puts it out of the battle at once, but it stays in view and coasts
+## undriven through its hit, stars and all, for KNOCKOUT_COAST seconds of real time. Then it pops and shrinks away
+## into a puff of smoke over KNOCKOUT_POOF and hides, and the smoke billows on until KNOCKOUT_SMOKE_TIME.
+const KNOCKOUT_COAST := 1.2
+const KNOCKOUT_POOF := 0.3
+const KNOCKOUT_SMOKE := Color("#bdbab4")
+const KNOCKOUT_SMOKE_TIME := 0.7
 
 static var _unit_sphere: SphereMesh
 static var _star_material: ShaderMaterial
@@ -238,6 +246,8 @@ static var _wheel_grip_material: StandardMaterial3D
 static var _pennant_meshes: Dictionary[Color, ArrayMesh] = {}
 static var _pennant_mast_mesh: ArrayMesh
 static var _pennant_cloth: StandardMaterial3D
+# The puff every knocked-out kart vanishes into.
+static var _knockout_quad: QuadMesh
 
 var _held_item: Node3D
 var _star_original_materials: Dictionary[MeshInstance3D, Material] = {}
@@ -247,6 +257,14 @@ var speed := 0.0
 var lap := 1
 var progress := 0.0
 var finished := false
+## Set with finished by the hit that knocks a kart out of a battle. knockout_time counts the real seconds since,
+## while the kart plays out its knockout beat.
+# Battles run offline only; a LAN battle would need to replicate knocked_out and knockout_time.
+var knocked_out := false
+var knockout_time := 0.0
+## Set by main.gd's hold on a battle won by a knockout: no one drives the winner, which coasts on with no input,
+## items or slide while the last kart's knockout beat plays out.
+var coasting := false
 var item_name := ""
 var reserve_item_name := ""
 var item_charges := 0
@@ -480,6 +498,9 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, _body_
 	speed = 0.0
 	lap = 1
 	finished = false
+	knocked_out = false
+	knockout_time = 0.0
+	coasting = false
 	item_name = ""
 	reserve_item_name = ""
 	item_charges = 0
@@ -1216,7 +1237,13 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 		rotation.y = heading
 		_animate(dt, 0.0)
 		return
-	if _bot and not finished:
+	if knocked_out or coasting:
+		# No one drives a knocked-out kart, or a battle's winner while the last knockout plays out: each coasts on.
+		steer = 0.0
+		throttle = 0.0
+		drift = false
+		item_pressed = false
+	elif _bot and not finished:
 		var input := _drive_bot(dt)
 		steer = input.x
 		throttle = input.y
@@ -1254,7 +1281,8 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 			_:
 				item_requested = not finished
 	var was_drifting := drifting
-	var can_slide := speed > DRIFT_MIN_SPEED and throttle >= 0.0 and _grip_time <= 0.0 and not finished and on_road and not _airborne()
+	var can_slide := speed > DRIFT_MIN_SPEED and throttle >= 0.0 and _grip_time <= 0.0 and not finished and not coasting \
+		and on_road and not _airborne()
 	drifting = drift and can_slide and (was_drifting or absf(steer) > DRIFT_MIN_INPUT)
 	var release_charge := drift_charge if was_drifting and not drift and can_slide else 0.0
 	if drifting and not was_drifting:
@@ -1286,7 +1314,7 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 		speed = move_toward(speed, 0.0 if throttle > -0.1 else -6.0, drive_dt * (31.0 if speed > 0.0 else 11.0))
 	elif throttle > 0.05 or boost_time > 0.0:
 		var boost_floor := 0.0
-		if boost_time > 0.0 and (not _bot or finished):
+		if boost_time > 0.0 and (not _bot or finished or coasting):
 			boost_floor = 1.0
 		var acceleration := 25.0 if boost_time > 0.0 else 13.0 * _chassis_stats.y
 		if launch_bog_time > 0.0 and boost_time <= 0.0:
@@ -1587,7 +1615,7 @@ func update_bot_catchup(gap: float, dt: float) -> void:
 
 
 func _bot_wants_trick(steer: float) -> bool:
-	if not _bot or finished or _bullet_moved:
+	if not _bot or finished or coasting or _bullet_moved:
 		return false
 	if battle_mode:
 		return _air_height > 0.85 and absf(steer) < 0.2
@@ -2358,7 +2386,7 @@ func _pennant_pose(index: int) -> Transform3D:
 
 
 ## A lost shield's pennant spins up and back off the kart and fades out. It flies in the world, so it outlives
-## a knocked-out kart, which hides at once.
+## a knocked-out kart, which poofs away after its knockout beat.
 func _tear_pennant(index: int) -> void:
 	var world := get_parent() as Node3D
 	if world == null or not is_inside_tree():
@@ -2376,6 +2404,88 @@ func _tear_pennant(index: int) -> void:
 	tween.tween_property(flyer, ^"rotation:y", flyer.rotation.y + TAU * 2.0, PENNANT_TEAR_TIME)
 	tween.tween_property(flyer, ^"transparency", 1.0, PENNANT_TEAR_TIME).set_ease(Tween.EASE_IN)
 	tween.chain().tween_callback(flyer.queue_free)
+
+
+## Knocks the kart out of a battle on the hit that takes its last shield. It is out at once, as finished, and
+## step_knockout plays out its knockout beat.
+func knock_out() -> void:
+	finished = true
+	knocked_out = true
+	knockout_time = 0.0
+
+
+## Plays out a knocked-out kart's beat, [param wall_dt] real seconds on: it coasts through its hit for
+## KNOCKOUT_COAST, then pops and shrinks away into a puff of smoke over KNOCKOUT_POOF and hides.
+func step_knockout(dt: float, wall_dt: float) -> void:
+	if not knocked_out or not visible:
+		return
+	var before := knockout_time
+	knockout_time += wall_dt
+	if before < KNOCKOUT_COAST and knockout_time >= KNOCKOUT_COAST:
+		_puff_knockout_smoke()
+	if knockout_time >= KNOCKOUT_COAST + KNOCKOUT_POOF:
+		hide()
+		return
+	step(dt, 0.0, 0.0, false, false, false, false, wall_dt)
+
+
+## The knocked-out kart's size through its poof: full size while it coasts, then a quick pop and a shrink away to
+## nothing inside the smoke.
+func _knockout_size() -> float:
+	if not knocked_out or knockout_time <= KNOCKOUT_COAST:
+		return 1.0
+	var u := minf((knockout_time - KNOCKOUT_COAST) / KNOCKOUT_POOF, 1.0)
+	return maxf((1.0 + 0.15 * sin(PI * minf(u / 0.35, 1.0))) * (1.0 - smoothstep(0.25, 1.0, u)), 0.05)
+
+
+## A burst of grey smoke round the kart as it poofs away. It billows in the world, so it stays on after the kart
+## hides, and frees itself once its last puff fades.
+func _puff_knockout_smoke() -> void:
+	var world := get_parent() as Node3D
+	if world == null or not is_inside_tree():
+		return
+	var smoke := CPUParticles3D.new()
+	smoke.amount = 14
+	smoke.lifetime = KNOCKOUT_SMOKE_TIME
+	smoke.one_shot = true
+	smoke.explosiveness = 0.9
+	smoke.local_coords = true
+	smoke.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	smoke.emission_sphere_radius = 0.45
+	smoke.direction = Vector3.UP
+	smoke.spread = 180.0
+	smoke.initial_velocity_min = 1.0
+	smoke.initial_velocity_max = 2.4
+	smoke.damping_min = 2.0
+	smoke.damping_max = 3.0
+	smoke.gravity = Vector3(0.0, 0.8, 0.0)
+	smoke.angle_min = -180.0
+	smoke.angle_max = 180.0
+	smoke.scale_amount_min = 1.1
+	smoke.scale_amount_max = 1.5
+	var growth := Curve.new()
+	growth.add_point(Vector2(0.0, 0.5))
+	growth.add_point(Vector2(1.0, 1.0))
+	smoke.scale_amount_curve = growth
+	# The smoke takes its grey from the material, so the ramp only fades it in and out.
+	var fade := Gradient.new()
+	fade.offsets = PackedFloat32Array([0.0, 0.1, 0.5, 1.0])
+	fade.colors = PackedColorArray([Color(1, 1, 1, 0.0), Color(1, 1, 1, 0.9), Color(1, 1, 1, 0.75),
+		Color(1, 1, 1, 0.0)])
+	smoke.color_ramp = fade
+	smoke.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	smoke.custom_aabb = AABB(Vector3.ONE * -3.0, Vector3.ONE * 6.0)
+	if _knockout_quad == null:
+		_knockout_quad = QuadMesh.new()
+		var material := ShaderMaterial.new()
+		material.shader = SmokeShader
+		material.set_shader_parameter(&"shade", KNOCKOUT_SMOKE)
+		_knockout_quad.material = material
+	smoke.mesh = _knockout_quad
+	world.add_child(smoke)
+	smoke.global_transform = Transform3D(Basis.from_scale(scale), global_position + Vector3.UP * 0.5 * scale.y)
+	smoke.emitting = true
+	smoke.create_tween().tween_callback(smoke.queue_free).set_delay(KNOCKOUT_SMOKE_TIME + 0.1)
 
 
 func get_driver_model() -> int:
@@ -2898,7 +3008,7 @@ func _hit_flail() -> float:
 
 
 func _dizzy_amount() -> float:
-	if finished or _dizzy_time <= 0.0:
+	if (finished and not knocked_out) or _dizzy_time <= 0.0:
 		return 0.0
 	return minf(minf((DIZZY_TIME - _dizzy_time) / 0.1, _dizzy_time / 0.18), 1.0)
 
@@ -3015,9 +3125,9 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 	if hit_squash != 0.0:
 		_shell.transform = _shell.transform.scaled_local(Vector3(1.0 + hit_squash * 0.5, 1.0 - hit_squash,
 			1.0 + hit_squash * 0.5))
-	var size := LIGHTNING_SCALE if lightning_time > 0.0 and not finished else 1.0
+	var size := LIGHTNING_SCALE if lightning_time > 0.0 and (knocked_out or not finished) else 1.0
 	_lightning_scale = move_toward(_lightning_scale, size, dt * (4.2 if size < 1.0 else 1.3))
-	var visual_scale := Vector3.ONE * _lightning_scale
+	var visual_scale := Vector3.ONE * _lightning_scale * _knockout_size()
 	_shell.transform = _shell.transform.scaled(visual_scale)
 	_wheel_rig.transform = _wheel_rig.transform.scaled(visual_scale)
 	_air_visual.transform = _shell.transform if _gliding else Transform3D.IDENTITY
