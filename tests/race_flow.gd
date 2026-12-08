@@ -110,6 +110,30 @@ func check_race_camera() -> void:
 	game.karts[0].heading = saved_heading
 	game.update_camera(0, 1.0)
 
+## Start on Player 2's pad pauses in Player 2's view, and Escape in the view of Player 1, the driver
+## without a pad.
+func check_split_pause() -> void:
+	var seated: Array = game.driver_pads.duplicate()
+	game.driver_pads[0] = -1
+	game.driver_pads[1] = 7
+	var start := InputEventJoypadButton.new()
+	start.device = 7
+	start.button_index = JOY_BUTTON_START
+	start.pressed = true
+	game._input(start)
+	check(game.state == "paused" and game.ui._modal_view == Rect2(0.0, 0.5, 1.0, 0.5),
+		"Start on Player 2's pad pauses in Player 2's view")
+	game.ui.resume_requested.emit()
+	var escape := InputEventAction.new()
+	escape.action = "ui_cancel"
+	escape.pressed = true
+	game._input(escape)
+	check(game.state == "paused" and game.ui._modal_view == Rect2(0.0, 0.0, 1.0, 0.5),
+		"Escape pauses in the view of Player 1, the driver without a pad")
+	game.ui.resume_requested.emit()
+	game.driver_pads[0] = seated[0]
+	game.driver_pads[1] = seated[1]
+
 func check_split_keyboard():
 	var first = game.karts[0]
 	var second = game.karts[1]
@@ -594,6 +618,7 @@ func run():
 		if track == 0:
 			check_race_camera()
 			check_split_keyboard()
+			check_split_pause()
 		for kart in game.karts: kart._bot=true
 		for i in range(14400):
 			game._physics_process(1.0/60)
@@ -607,6 +632,10 @@ func run():
 			var best: Variant = saved.get_value(game._race_record_section(), "0", INF)
 			check(best is float and is_equal_approx(best, minf(game.finish_times[0], game.finish_times[1])),
 				"Store the faster split-screen finish for Bell Tower Circuit")
+			var rival_row: Dictionary = game._result_row(2, 3)
+			check(rival_row.get("character", -1) == game.karts[2].get_driver_model()
+				and rival_row.name == game._driver_name(2),
+				"A results row names its driver's character, so the board shows that driver's portrait")
 			check_results_hide_boxes()
 		game.ui.restart_requested.emit()
 		check(game.state=="grid" and game.elapsed==0,"Fresh restart")

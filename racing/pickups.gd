@@ -18,10 +18,10 @@ const BEVEL_STEPS := 3
 ## Height of a box's centre above the road.
 const BOX_HEIGHT := 1.0
 ## The spin (about 92 degrees a second) and the bob are big enough to read from the chase camera. At the bottom of
-## the bob the box's lowest edge still clears the road by about 0.2 m.
+## the bob the box's lowest edge still clears the road by about 0.13 m.
 const SPIN_RATE := 1.6
 const TILT := 0.349066
-const BOB_HEIGHT := 0.15
+const BOB_HEIGHT := 0.22
 const BOB_RATE := 2.0
 const ROW_GAP := 1.75
 ## Karts collect items within this share of the road's half-width (kart.gd _follow_surface).

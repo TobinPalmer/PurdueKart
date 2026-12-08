@@ -3,6 +3,7 @@ extends SceneTree
 
 const Game := preload("res://main.tscn")
 const Ghost := preload("res://racing/trial_ghost.gd")
+const RaceHud := preload("res://ui/race_hud.gd")
 const STEP := 1.0 / 60.0
 
 var _failures := 0
@@ -62,6 +63,15 @@ func _run() -> void:
 		_check(game.ui._hud[0].trial_split.split_text == "+0:00.650",
 			"The next split replaces the previous comparison")
 	var best: float = game.records.get_value(game._trial_record_section(), key)
+	# Beating the best names the new record on the HUD once FINISH! clears; a slower run does not.
+	var banner: RaceHud.RaceBanner = game.ui._hud[0].banner
+	for faster: bool in [false, true]:
+		game.finish_times[0] = best + (-1.0 if faster else 1.0)
+		game._start_finish_view(0, 0)
+		var named: bool = RaceHud.RaceBanner.Kind.RECORD in [banner.kind, banner._queued]
+		_check(named == faster, "A %s finish %s a new record" % ["faster" if faster else "slower", "names" if faster else "never names"])
+		banner.reset()
+		game.ui._hud[0].finished = false
 	game.finish_times[0] = best + 1.0
 	game._show_trial_results()
 	if splits.size() == 3:

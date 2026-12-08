@@ -61,13 +61,18 @@ The item boxes, their shards, and the blob shadows are built at runtime in
 ## HUD icons
 
 The HUD item icons in `art/ui/campus-item-icons.png` are flat 2D artwork,
-separate from these props. The tire, bomb, and ink squid icons (cells 3,
-8, and 10) had a legibility pass so that they read on the dark item slot.
+separate from these props. [author_item_icons.py](../ui/source/author_item_icons.py)
+draws it and `art/ui/retro-item-icons.png`. The Chalk Cloud canister, Track
+Hound, and Decoy Pennant icons (cells 10, 15, and 19) match their props. The
+tire and bomb icons (cells 3 and 8) had a legibility pass so that they read
+on the dark item slot.
 [brighten_dark_icons.py](../ui/source/brighten_dark_icons.py) lifts their
 fills, brightens their drawn highlights, and adds a light rim outside each
 outline. The drawings and the other cells are unchanged. The script skips a
 cell that already has its rim, so running it again leaves the atlas as it is.
+Run it after the atlas script, which redraws every cell:
 
 ```sh
+python3 art/ui/source/author_item_icons.py
 python3 art/ui/source/brighten_dark_icons.py --preview=/tmp/icons.png
 ```

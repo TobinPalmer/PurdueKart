@@ -737,8 +737,17 @@ func _input(event):
 			else: ui.hide_pause()
 			return
 		if state in ["grid","race"]:
-			_pause_race()
+			_pause_race(false, _pausing_player(event))
 		elif state == "paused": resume_race()
+
+## Who pressed pause, so a split-screen pause opens in their view: a pad's driver, or on the
+## keyboard the first driver without a pad.
+func _pausing_player(event: InputEvent) -> int:
+	if networked or players < 2:
+		return 0
+	if event is InputEventJoypadButton:
+		return maxi(0, driver_pads.find(event.device))
+	return maxi(0, driver_pads.find(-1))
 
 func _on_window_focus_exited() -> void:
 	if not networked and state in ["grid", "race"]:
@@ -749,7 +758,7 @@ func _on_window_focus_entered() -> void:
 		resume_race()
 	_resume_grid_on_focus = false
 
-func _pause_race(resume_grid_on_focus := false) -> void:
+func _pause_race(resume_grid_on_focus := false, player := 0) -> void:
 	_resume_grid_on_focus = resume_grid_on_focus
 	previous_state = state
 	state = "paused"
@@ -759,7 +768,7 @@ func _pause_race(resume_grid_on_focus := false) -> void:
 		kart.item_trailed = false
 	Kart.update_item_visuals(karts)
 	if networked: lan.clear_feedback()
-	ui.show_pause()
+	ui.show_pause("", player)
 	audio.cue(&"pause")
 	audio.music_scene(&"paused")
 	audio.engine(0,false)
@@ -1674,12 +1683,14 @@ func _projected_finish(driver: int) -> float:
 	return elapsed * Kart.RACE_LAPS * length / kart.progress
 
 ## One driver's line on the results board. Drivers still on course show a
-## projected time, muted, or no time before they have covered a lap.
+## projected time, muted, or no time before they have covered a lap. Its character is
+## the roster driver whose portrait the board shows.
 func _result_row(driver: int, place: int) -> Dictionary:
 	var finished := finish_times.has(driver)
 	var time: float = float(finish_times[driver]) if finished else _projected_finish(driver)
 	var screen := _local_screen_for(driver)
 	return {"driver": driver, "place": place, "name": _driver_name(driver), "player": driver if driver < players else -1,
+		"character": karts[driver].get_driver_model(),
 		"screen": screen, "local": screen >= 0, "tint": karts[driver]._chassis_color, "muted": not finished,
 		"value": Interface.format_race_time(time) if is_finite(time) else Interface.NO_TIME}
 
@@ -1786,25 +1797,26 @@ func _show_trial_results() -> void:
 	var best := INF
 	if (previous is float or previous is int) and is_finite(previous) and previous > 0:
 		best = float(previous)
-	var rows: Array[Dictionary] = [{"name": "TIME", "value": Interface.format_race_time(time), "local": true}]
-	if time < best:
+	var record := time < best
+	if record:
 		records.set_value(section, key, time)
 		var replay := _trial_ghost.record(_ghost_layout, time, _trial_splits) if _trial_laps.size() == Kart.RACE_LAPS else {}
 		records.set_value(_trial_ghost_section(), key, replay)
 		if not records_path.is_empty():
 			records.save(records_path)
-		rows[0].tag = "RECORD"
-	else:
-		rows.append({"name": "PERSONAL BEST", "value": Interface.format_race_time(best)})
+	# The board lists the laps. The finish time, and the best to beat or the record tag,
+	# show once, large beside it.
+	var laps: Array[Dictionary] = []
 	for index in _trial_laps.size():
-		var row := {"name": "LAP %d" % (index + 1), "value": Interface.format_race_time(_trial_laps[index])}
+		var row := {"name": "Lap %d" % (index + 1), "value": Interface.format_race_time(_trial_laps[index])}
 		if index < _trial_splits.size():
 			var delta := _trial_ghost.split_delta(index, _trial_splits[index])
 			if is_finite(delta):
 				row.detail = Interface.format_trial_delta(delta)
 				row.tone = "" if Interface.is_trial_even(delta) else ("ahead" if delta < 0.0 else "behind")
-		rows.append(row)
-	ui.show_trial_results(rows)
+		laps.append(row)
+	ui.show_trial_results(laps, Interface.format_race_time(time), "" if record else Interface.format_race_time(best),
+		record)
 
 func restart():
 	if networked and lan.is_client:
@@ -1975,7 +1987,8 @@ func _start_finish_view(screen: int, _slot: int) -> void:
 
 
 ## The view swings round to the front of the kart and the driver acts out their place.
-## A time trial cheers a new personal best and waves otherwise. Battles act nothing out.
+## A time trial cheers a new personal best, which the HUD names after FINISH!, and waves
+## otherwise. Battles act nothing out.
 func _act_finish(screen: int, slot: int) -> void:
 	if battle.rules.get_mode() >= 0 or screen >= cameras.size() or slot >= karts.size():
 		return
@@ -1986,4 +1999,6 @@ func _act_finish(screen: int, slot: int) -> void:
 		var stored: Variant = records.get_value(_trial_record_section(), _record_key(), INF)
 		var best := float(stored) if (stored is float or stored is int) and is_finite(stored) and stored > 0 else INF
 		place = 1 if float(finish_times.get(slot, INF)) < best else 4
+		if place == 1:
+			ui.announce(screen, Interface.Announcement.RECORD)
 	karts[slot].play_finish_reaction(place, karts.size())

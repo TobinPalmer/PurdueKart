@@ -98,7 +98,8 @@ var _content: Control
 var _backdrop: Rect2
 var _overlay: Control
 var _modal_bounds: Rect2
-## The part of the screen a framed dialog centres in, as fractions of the visible area.
+## The part of the screen a framed dialog centres in, as fractions of the visible area. Its scrim and
+## the guide bar stay inside it too.
 var _modal_view := Rect2(0.0, 0.0, 1.0, 1.0)
 var _modal_framed := true
 ## A closed dialog that is still fading out. It takes no focus or clicks.
@@ -116,8 +117,9 @@ var _race_players := 0
 var _previous_focus: Control
 var _banners: Array[Control] = []
 var _hud: Array[Dictionary] = []
-## True while a dialog over the race hides its HUD, and the fade that hides or shows it again.
-var _hud_covered := false
+## The view of the dialog over the race, as fractions of the visible area, whose players' HUD it
+## hides, or nothing while no dialog is open; and the fade that hides or shows the HUD again.
+var _hud_cover := Rect2()
 var _hud_cover_tween: Tween
 var _track := 0
 var _players := 1
@@ -129,6 +131,8 @@ var _address := ""
 var _handling := Vector3.ONE
 var _handling_readouts: Array[Label] = []
 var _handling_returns_to_pause := false
+## The player who paused. A split-screen pause keeps to their view, back from Handling or Graphics too.
+var _pause_player := 0
 var _selected_cc := EngineClass.DEFAULT_CC
 var _race_cc := EngineClass.DEFAULT_CC
 var _graphics_quality := 1
@@ -779,7 +783,7 @@ func _resize() -> void:
 		_layout_race(safe)
 	_layout_fps_counter(safe)
 	_layout_menu_kit(safe)
-	_cover_race_hud(_page == "race" and is_instance_valid(_overlay))
+	_cover_race_hud(_modal_view if _page == "race" and is_instance_valid(_overlay) else Rect2())
 	if _page == "menu" and _portrait_menu != portrait and not is_instance_valid(_overlay):
 		var focused := get_viewport().gui_get_focus_owner()
 		_render_menu(str(focused.name) if focused else "")
@@ -793,30 +797,37 @@ func _layout_modal(safe: Rect2, portrait: bool) -> void:
 			ratio = maxf(0.1, minf(padded.x / _modal_bounds.size.x, padded.y / _modal_bounds.size.y))
 		_place_overlay(safe.get_center(), ratio)
 		return
-	# A dialog sheet centres in its view, inside the safe area and clear of the guide bar. Portrait
-	# screens show it larger, at the scale of the portrait menu pages, when it fits.
-	var view := Rect2(_backdrop.position + _backdrop.size * _modal_view.position, _backdrop.size * _modal_view.size)
+	# A dialog sheet centres in its view, inside the safe area and clear of the guide bar along the
+	# bottom of the same view. Portrait screens show it larger, at the scale of the portrait menu
+	# pages, when it fits.
+	var view := _modal_view_rect()
 	var room := view.intersection(safe)
 	if not room.has_area():
 		room = safe
-	room.size.y = minf(room.end.y, minf(safe.end.y, _backdrop.end.y) - MenuKit.BAR_HEIGHT) - room.position.y
+	room.size.y = minf(room.end.y, minf(safe.end.y, view.end.y) - MenuKit.BAR_HEIGHT) - room.position.y
 	room = room.grow(-16.0)
 	var target := safe.size.x / PORTRAIT_SIZE.x if portrait else 1.0
 	var fit := minf(room.size.x / _modal_bounds.size.x, room.size.y / _modal_bounds.size.y)
 	_place_overlay(room.get_center(), maxf(0.1, minf(target, fit)))
 
 
-## Scales the open dialog about its bounds, centres it on center and stretches its shade over the
-## whole visible area.
+## The open dialog's view in screen units: the whole visible area, or one player's view.
+func _modal_view_rect() -> Rect2:
+	return Rect2(_backdrop.position + _backdrop.size * _modal_view.position, _backdrop.size * _modal_view.size)
+
+
+## Scales the open dialog about its bounds, centres it on center and stretches its shade over its
+## view, which is the whole visible area unless a split-screen pause keeps to one player's view.
 func _place_overlay(center: Vector2, ratio: float) -> void:
 	_overlay.scale = Vector2.ONE * ratio
 	# Whole-pixel placement keeps the pixel plates and text edges crisp.
 	_overlay.position = (center - _modal_bounds.get_center() * ratio).round()
+	var view := _modal_view_rect()
 	for layer: String in ["Shade", "Scrim"]:
 		var cover := _overlay.get_node_or_null(layer) as Control
 		if cover:
-			cover.position = (_backdrop.position - _overlay.position) / ratio
-			cover.size = _backdrop.size / ratio
+			cover.position = (view.position - _overlay.position) / ratio
+			cover.size = view.size / ratio
 
 
 func _resize_backdrop(node: ColorRect) -> void:
@@ -991,7 +1002,7 @@ func _clear(page: String) -> void:
 	_banners.clear()
 	_race_anchors.clear()
 	_hud.clear()
-	_hud_covered = false
+	_hud_cover = Rect2()
 	_hud_cover_tween = null
 	_minimaps.clear()
 	_page = page
@@ -1049,7 +1060,8 @@ func _apply_menu_skin() -> void:
 		_menu_bar.set_retro(_retro)
 
 
-## Stretches the backdrop over the visible area and pins the guide bar to the bottom of the safe area.
+## Stretches the backdrop over the visible area and pins the guide bar to the bottom of the safe area,
+## or of the open dialog's view when a split-screen pause keeps to Player 1's view.
 func _layout_menu_kit(safe: Rect2) -> void:
 	if not is_instance_valid(_menu_backdrop):
 		return
@@ -1059,7 +1071,7 @@ func _layout_menu_kit(safe: Rect2) -> void:
 	_menu_backdrop.size = _backdrop.size
 	_menu_backdrop.visible = _page == "menu"
 	_menu_cursor.size = _screen.size
-	_menu_bar.fit(_backdrop, safe_frame)
+	_menu_bar.fit(_modal_view_rect() if is_instance_valid(_overlay) else _backdrop, safe_frame)
 	_sync_menu_bar()
 
 
@@ -1952,32 +1964,39 @@ func _anchor_race(node: Control, player: int, anchor: Vector2, fill_view := fals
 		"node": node, "player": player, "anchor": anchor,
 		"position": node.position, "fill_view": fill_view,
 	})
-	if _hud_covered:
+	if _covers_view(_hud_cover, player):
 		# Built while a dialog is open, such as a spectator bar during an online race.
 		for item in _race_hud_items(node):
 			item.self_modulate.a = 0.0
 
 
-## While a dialog is open over the race, the race HUD fades out with the dialog's shade, so no
-## corner widget shows under the guide bar, and it fades back in as the dialog closes. The cover
+## While a dialog is open over the race, the HUD of each view under the dialog fades out with its
+## shade, so no corner widget shows under the guide bar, and it fades back in as the dialog closes.
+## A split-screen pause keeps to Player 1's view, so Player 2's view keeps its HUD in sight. view
+## is the dialog's, as fractions of the visible area, or nothing while no dialog is open. The cover
 ## rides on self_modulate, apart from the reveal, fade and finish tweens that drive modulate.
 ## The views' screen effects and the split divider stay, under the dialog's scrim.
-func _cover_race_hud(covered: bool) -> void:
-	if covered == _hud_covered:
+func _cover_race_hud(view: Rect2) -> void:
+	if view == _hud_cover:
 		return
-	_hud_covered = covered
+	_hud_cover = view
 	if _hud_cover_tween:
 		_hud_cover_tween.kill()
 	_hud_cover_tween = null
 	var items: Array[CanvasItem] = []
+	var hidden: Array[bool] = []
 	for entry in _race_anchors:
 		if is_instance_valid(entry.node):
-			items.append_array(_race_hud_items(entry.node))
+			var covered := _covers_view(view, entry.player)
+			for item in _race_hud_items(entry.node):
+				items.append(item)
+				hidden.append(covered)
 	if items.is_empty():
 		return
 	_hud_cover_tween = _content.create_tween().set_parallel().set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
-	for item in items:
-		_hud_cover_tween.tween_property(item, "self_modulate:a", 0.0 if covered else 1.0,
+	for index in items.size():
+		var covered: bool = hidden[index]
+		_hud_cover_tween.tween_property(items[index], "self_modulate:a", 0.0 if covered else 1.0,
 			DIALOG_FADE_IN if covered else DIALOG_FADE_OUT)
 
 
@@ -1990,6 +2009,12 @@ func _race_hud_items(node: Control) -> Array[CanvasItem]:
 	for child in node.find_children("*", "CanvasItem", true, false):
 		items.append(child as CanvasItem)
 	return items
+
+
+## Whether a dialog in view, as fractions of the visible area, lies over player's race view.
+func _covers_view(view: Rect2, player: int) -> bool:
+	var share := 1.0 / maxi(1, _race_players)
+	return view.has_area() and view.intersects(Rect2(0.0, player * share, 1.0, share))
 
 
 func _layout_race(safe: Rect2) -> void:
@@ -2335,7 +2360,8 @@ func _open_curtain() -> void:
 
 
 ## Per-player announcements. The race shows most events through the HUD itself, so only these
-## kinds have a banner: the countdown, GO!, FINAL LAP, FINISH!, the host pause and short notes.
+## kinds have a banner: the countdown, GO!, FINAL LAP, FINISH!, a new Time Trial record
+## after FINISH!, the host pause and short notes.
 func announce(screen: int, kind: int, value := "") -> void:
 	if screen < 0 or screen >= _hud.size():
 		return
@@ -2363,6 +2389,9 @@ func announce(screen: int, kind: int, value := "") -> void:
 			# The confetti fountains start as FINISH! lands.
 			fields.effects.celebrate(RaceHud.RaceBanner.FINISH_IN)
 			_finish_flourish(fields)
+		Announcement.RECORD:
+			# Shows as FINISH! clears, which it waits for when it arrives first.
+			message.show_banner(kind, "New Record" if value.is_empty() else value)
 		_:
 			message.show_banner(kind, value)
 
@@ -2476,7 +2505,9 @@ func _modal(title: String, cancel := Callable(), bounds := Rect2(384, 156, 512, 
 		var page := MenuKit.Backdrop.new()
 		page.name = "Shade"
 		page.use_retro(_retro_backdrop if _retro else null)
-		page.set_purple(_menu_page == "course", false)
+		# A dialog over course select shares its purple; racer setup, the one full page, keeps the
+		# garage's blue wherever it opens from.
+		page.set_purple(framed and _menu_page == "course", false)
 		page.mouse_filter = Control.MOUSE_FILTER_STOP
 		_overlay.add_child(page)
 	if not framed:
@@ -2526,14 +2557,18 @@ func _sheet_text(value: String, bounds: Rect2, pixels: int, color := Color.WHITE
 	return label
 
 
-func show_pause(focus_name := "") -> void:
+## Pauses the race with a sheet of choices. player is the one who paused: a split-screen pause
+## keeps to their view.
+func show_pause(focus_name := "", player := 0) -> void:
 	if _page != "race" or is_instance_valid(_overlay):
 		return
 	var online := _local_index >= 0
 	var split := _race_players > 1
+	_pause_player = clampi(player, 0, _race_players - 1) if split else 0
 	var width := 360.0 if split else 400.0
-	var row := 44.0 if split else 52.0
-	var gap := 8.0 if split else 12.0
+	# The split sheet fits at full size in its player's half of a 720-line screen, above its guide bar.
+	var row := 42.0 if split else 52.0
+	var gap := 6.0 if split else 12.0
 	var pad := 20.0 if split else 28.0
 	var pixels := 21 if split else 24
 	var entries := [["PauseContinue", "Continue", _resume]]
@@ -2544,8 +2579,10 @@ func show_pause(focus_name := "") -> void:
 	entries.append(["PauseQuit", "Leave Race" if online else "Quit", _menu])
 	var height := pad * 2.0 + entries.size() * row + (entries.size() - 1) * gap
 	var sheet := Rect2(((SIZE - Vector2(width, height)) * 0.5).round(), Vector2(width, height))
-	# Split screen pauses in Player 1's view at the top and leaves Player 2's view of the race clear.
-	var view := Rect2(0.0, 0.0, 1.0, 1.0 / _race_players) if split else Rect2(0.0, 0.0, 1.0, 1.0)
+	# Split screen pauses in the view of the player who paused, guide bar and scrim with it, and
+	# leaves the other view of the race clear, its HUD still in sight.
+	var share := 1.0 / maxi(1, _race_players)
+	var view := Rect2(0.0, _pause_player * share, 1.0, share) if split else Rect2(0.0, 0.0, 1.0, 1.0)
 	_modal("Online Race" if online else "Paused", _resume, sheet, true, view)
 	var rows := []
 	for index in entries.size():
@@ -2604,7 +2641,7 @@ func _adjust_handling(axis: int, amount: float) -> void:
 func _close_handling() -> void:
 	hide_pause()
 	if _handling_returns_to_pause:
-		show_pause("PauseHandling")
+		show_pause("PauseHandling", _pause_player)
 
 
 func set_graphics_quality(value: int, features: Dictionary, supported: Dictionary, custom: bool) -> void:
@@ -2700,7 +2737,7 @@ func _choose_graphics_feature(key: String, enabled: bool) -> void:
 func _close_graphics() -> void:
 	hide_pause()
 	if _graphics_returns_to_pause:
-		show_pause("PauseGraphics")
+		show_pause("PauseGraphics", _pause_player)
 
 
 ## Closes the open dialog and gives the page below its input back. A glass sheet fades out over it.
@@ -2779,6 +2816,8 @@ const RESULTS_AHEAD := Color("#4cb4ff")
 const RESULTS_BEHIND := Color("#ff5a5a")
 ## The opacity of a time that is not final yet, such as a projected time or "--:--.---".
 const RESULTS_MUTED_ALPHA := 0.7
+## A Time Trial record's tag pops in beside the finish time this long after the results open.
+const TRIAL_RECORD_DELAY := 0.75
 ## Whether two local players share the board, so their rows carry P1 and P2 chips.
 var _results_split := false
 ## The menu kit's guide bar along the bottom of the results.
@@ -2809,8 +2848,12 @@ func show_trial_split(delta: float) -> void:
 	_hud[0].time.show_split(format_trial_delta(delta), delta < 0.0 or is_trial_even(delta))
 
 
-func show_trial_results(rows: Array) -> void:
-	_show_results(rows, "Time Trial · %dcc" % _race_cc, _results_course(), "Race Again", true)
+## Time Trial results. The board lists the laps, rows with any of name, value, detail and
+## tone; the finish time shows once, large on the left, with the best to beat under it or,
+## for a new best, a gold RECORD tag beside it.
+func show_trial_results(laps: Array, time: String, best := "", record := false) -> void:
+	_show_results(laps, "Time Trial · %dcc" % _race_cc, _results_course(), "Race Again",
+		{"value": time, "best": best, "record": record})
 
 
 func show_battle_results(rows: Array, title: String) -> void:
@@ -2893,8 +2936,8 @@ func _build_spectator_bar(screen: int, fields: Dictionary) -> Dictionary:
 	return {"bar": bar, "cue": cue}
 
 
-## The driver id behind a spectator label such as "CPU · Rowan", or -1 for a name outside
-## the roster. The cue already knows the driver while the label stays the same.
+## The driver id behind a spectator label such as "Rowan" or "P2 · Juniper", or -1 for a
+## name outside the roster. The cue already knows the driver while the label stays the same.
 func _spectated_driver(cue: ResultsBoard.SpectatorCue, label: String) -> int:
 	if label == cue.text:
 		return cue.portrait.driver
@@ -3039,7 +3082,9 @@ func show_championship_results(entries: Array[Dictionary], round_number: int, ro
 		_results_bar.back_enabled = false
 
 
-func _show_results(rows: Array, tag: String, title: String, retry_label: String, trial := false) -> void:
+## The results board. A Time Trial passes its summary as trial: the finish time, the best
+## to beat and whether this run is a record, shown large on the left in place of places.
+func _show_results(rows: Array, tag: String, title: String, retry_label: String, trial := {}) -> void:
 	var entries := _results_entries(rows)
 	_results_split = entries.filter(func(entry: Dictionary) -> bool: return entry.get("local", false)).size() > 1
 	var handoff := _open_results_page()
@@ -3047,7 +3092,7 @@ func _show_results(rows: Array, tag: String, title: String, retry_label: String,
 	var step := _results_step(entries.size())
 	var height := _results_row_height(step)
 	var locals: Array[Dictionary] = []
-	var celebrate := false
+	var celebrate := bool(trial.get("record", false))
 	for index in entries.size():
 		var entry := entries[index]
 		var top := _results_top(index, step)
@@ -3055,12 +3100,11 @@ func _show_results(rows: Array, tag: String, title: String, retry_label: String,
 		if place > 0:
 			_results_slide_in(_results_numeral(place, top, height), 0.25 + RESULTS_STAGGER * index)
 		_results_slide_in(_results_row(entry, top, height).plate, 0.25 + RESULTS_STAGGER * index)
-		if entry.get("local", false) and not trial:
+		if entry.get("local", false) and trial.is_empty():
 			locals.append(entry)
 			celebrate = celebrate or place == 1
-		celebrate = celebrate or (trial and not str(entry.get("tag", "")).is_empty())
-	if trial:
-		_results_trial_time(entries)
+	if not trial.is_empty():
+		_results_trial_time(trial)
 	else:
 		_results_places(locals, handoff)
 	if celebrate:
@@ -3336,16 +3380,37 @@ func _results_places(locals: Array[Dictionary], handoff: Array[Dictionary], spli
 		_results_fade_in(note, 0.55)
 
 
-## The time-trial result on the left: the finish time, large, and the best to beat. A new
-## record shows once, as the tag on the board's TIME row.
-func _results_trial_time(entries: Array[Dictionary]) -> void:
-	if entries.is_empty():
-		return
-	var finish := entries[0]
+## The Time Trial result on the left: the finish time, large, and under it the best to
+## beat. A new best instead pops a gold RECORD tag in beside the time, where a glint
+## sweeps across it. Neither repeats on the board, which lists the laps.
+func _results_trial_time(summary: Dictionary) -> void:
 	var caption := _results_label(_content, "Finish Time", Rect2(80, 214, 480, 30), 18, ResultsBoard.GOLD)
 	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var time := _results_label(_content, str(finish.get("value", "")), Rect2(40, 246, 560, 96), 72, Color.WHITE, true)
-	time.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	# The time and its tag centre together as one line.
+	var line := HBoxContainer.new()
+	line.name = "TrialTime"
+	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	line.alignment = BoxContainer.ALIGNMENT_CENTER
+	line.add_theme_constant_override("separation", 16)
+	line.position = Vector2(40, 246)
+	line.size = Vector2(560, 96)
+	_content.add_child(line)
+	_results_label(line, str(summary.get("value", "")), Rect2(), 72, Color.WHITE, true)
+	var record := bool(summary.get("record", false))
+	if record:
+		var pill := _results_pill(line, "RECORD", ResultsBoard.RECORD, ResultsBoard.HIGHLIGHT_INK)
+		pill.name = "RecordTag"
+		var shine := ResultsBoard.Shine.new()
+		pill.add_child(shine)
+		pill.move_child(shine, 0)
+		pill.modulate.a = 0.0
+		pill.scale = Vector2.ONE * 0.4
+		pill.resized.connect(func() -> void: pill.pivot_offset = pill.size * 0.5)
+		var tween := pill.create_tween().set_parallel()
+		tween.tween_property(pill, "modulate:a", 1.0, 0.12).set_delay(TRIAL_RECORD_DELAY)
+		tween.tween_property(pill, "scale", Vector2.ONE, 0.32).set_delay(TRIAL_RECORD_DELAY) \
+			.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		shine.delay = TRIAL_RECORD_DELAY + 0.32
 	var note := HBoxContainer.new()
 	note.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	note.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -3353,14 +3418,12 @@ func _results_trial_time(entries: Array[Dictionary]) -> void:
 	note.position = Vector2(80, 348)
 	note.size = Vector2(480, 32)
 	_content.add_child(note)
-	if str(finish.get("tag", "")).is_empty():
-		for entry in entries:
-			if str(entry.get("name", "")) == "PERSONAL BEST":
-				_results_label(note, "Best", Rect2(), 20, Color(1, 1, 1, 0.8))
-				_results_label(note, str(entry.get("value", "")), Rect2(), 20, Color(1, 1, 1, 0.8), true)
-				break
+	var best := str(summary.get("best", ""))
+	if not record and not best.is_empty():
+		_results_label(note, "Best", Rect2(), 20, Color(1, 1, 1, 0.8))
+		_results_label(note, best, Rect2(), 20, Color(1, 1, 1, 0.8), true)
 	for index in 3:
-		_results_fade_in([caption, time, note][index], 0.3 + 0.1 * index)
+		_results_fade_in([caption, line, note][index], 0.3 + 0.1 * index)
 
 
 ## The champion's trophy on the left of the final standings.
