@@ -34,7 +34,7 @@ from driver_kit import Character, UP  # noqa: E402
 from driver_parts import (  # noqa: E402
     SkullMap, PlaneFrame, above_rim, drop_faces, ellipse_outline, seat_blob, shade, shell, skull_blob)
 from author_drivers import (  # noqa: E402
-    GRIN, HEAD_C, SMILE, arc_points, arm_pivot, badge, band, body, closed_tube, face, finish_head, freckles,
+    GRIN, HEAD_C, SMILE, SMIRK, arc_points, arm_pivot, badge, band, body, closed_tube, face, finish_head, freckles,
     gloved_arms, head_base, limbs, lobes, mirrored_add, rim_piping, rounded_polygon, row_at, seated_legs, BUILDS,
     wrap_angle)
 
@@ -193,6 +193,14 @@ BUILDS.setdefault("cast_tall", derive_build(
 BUILDS.setdefault("cast_wide", derive_build(
     "heavy", rx=1.12, rz=1.06, shoulder=(.232, .405, -.012), elbow=(.335, .24, .175),
     arm=(.1, .094, .082, .07), hand=(.104, .098, .112), jaw=(.12, .12), head=(1.45, (0.0, .758, .028))))
+
+# Very tall: a long torso, high narrow shoulders, long arms and big hands, long legs with
+# the knees up, and the head carried high.
+BUILDS.setdefault("cast_giant", derive_build(
+    "heavy", y=1.2, rx=.9, rz=.92, shoulder=(.188, .478, -.012), elbow=(.318, .29, .165),
+    arm=(.076, .07, .062, .055), hand=(.102, .096, .11), head=(1.42, (0.0, .875, .025)), jaw=(.22, .06),
+    legs=dict(hip=.09, knee=(.11, .165, .24), foot=(.1, .03, .36), radii=(.07, .062, .054),
+              shoe_radii=(.062, .056, .096), hip_y=.04)))
 
 
 # ---------------------------------------------------------------------------
@@ -748,12 +756,233 @@ def tank():
 
 
 # ---------------------------------------------------------------------------
+# Stretch (cast/stretch.glb), driver 15, heavyweight (very tall): a basketball centre.
+# A rounded high top of tight curls rising out of a puffy white terry headband over
+# short faded sides, a long friendly face with a sly smile; a sleeveless old-gold
+# jersey with black trim round the neck and armholes and down the sides and a
+# white-edged black 15 on the chest and back, long bare arms with white wristbands,
+# big hands, gold shorts and big white high-tops.
+
+STRETCH_SKIN = "#9c6440"
+STRETCH_SKIN_LIGHT = "#b47a52"
+STRETCH_BLUSH = "#b9573f"
+STRETCH_HAIR = "#1f1612"
+STRETCH_HAIR_LIGHT = "#5f4130"
+STRETCH_BROW = "#120b08"
+STRETCH_GOLD = "#f2b631"
+STRETCH_GOLD_LOW = "#c78a1c"
+STRETCH_BLACK = "#1b1c22"
+STRETCH_WHITE = "#f6f7fa"
+
+STRETCH_EYE = dict(rx=.032, ry=.052, tilt=.03, power=2.1, lid=(0.0, .0125), lashes=((.45, .0045, .2),),
+                   iris=(.022, .044, -.002, .005), iris_colors=("#1d0f08", "#6b3d1f"),
+                   pupil=(.011, .021, 0.0, .001), samples=24)
+
+# High top: the hair stays tight below STRETCH_PUFF_EL[0] (elevation round the authored
+# head centre) and swells by STRETCH_PUFF metres above STRETCH_PUFF_EL[1], with a lump
+# of tight curls round each of STRETCH_CURLS (unit directions from the head centre).
+STRETCH_PUFF = .046
+STRETCH_PUFF_EL = (.56, 1.02)
+STRETCH_CURL_LIFT = .03
+STRETCH_CURL_WIDTH = .016
+
+
+def _curl_directions(n=110):
+    k = np.arange(n) + .5
+    y = 1 - 2 * k / n
+    phi = k * pi * (3 - np.sqrt(5))
+    D = np.column_stack((np.sqrt(1 - y * y) * np.sin(phi), y, np.sqrt(1 - y * y) * np.cos(phi)))
+    return D[D[:, 1] > .15]
+
+
+STRETCH_CURLS = _curl_directions()
+
+# Hair columns: even round the high top for the curls, packed round the sideburns.
+_STRETCH_AZ = np.concatenate((2 * pi * np.arange(56) / 56 - pi,
+                              [s * a for a in (1.04, 1.12, 1.18, 1.24, 1.3, 1.36, 1.44) for s in (1.0, -1.0)]))
+_STRETCH_AZ = np.sort(_STRETCH_AZ)
+STRETCH_HAIR_AZ = _STRETCH_AZ[np.concatenate(([True], np.diff(_STRETCH_AZ) > .025))]
+
+
+def stretch_curls(D):
+    """0..1 curl lumps for unit directions D (N, 3) from the head centre: 1 on a curl,
+    about two fifths in the creases between neighbours."""
+    c = np.clip(np.asarray(D, float) @ STRETCH_CURLS.T, -1.0, 1.0).max(1)
+    return np.exp(-(1.0 - c) / STRETCH_CURL_WIDTH)
+
+
+def stretch_puff(el):
+    return kit.smoothstep(STRETCH_PUFF_EL[0], STRETCH_PUFF_EL[1], el)
+
+
+def stretch_hair_rim(a):
+    """Short faded sides under the high top: under the headband at the front, a short
+    sideburn in front of each ear, clear above the ear, then down round the back."""
+    w = wrap_angle(a)
+    base = .52 - .36 * kit.smoothstep(.45, 1.1, w) - .45 * kit.smoothstep(1.6, pi, w)
+    sideburn = -.2 * np.exp(-((w - 1.2) / .07) ** 2)
+    over_ear = .1 * np.exp(-((w - 1.47) / .12) ** 2)
+    return float(base + sideburn + over_ear)
+
+
+def stretch_band_el(a):
+    """Headband line: across the top of the forehead above the brows, over the ears and
+    a little lower round the back."""
+    w = wrap_angle(a)
+    return .58 - .13 * kit.smoothstep(.5, 1.6, w) - .1 * kit.smoothstep(1.6, pi, w)
+
+
+# Width of each blocky jersey digit as a fraction of its height.
+DIGIT_WIDTH = {"1": .36, "5": .62}
+
+
+def digit_strokes(digit, cx, cy, h, s, pad=0.0):
+    """Blocky jersey digit (1 or 5) as convex strokes of width s, h tall, centred on
+    (cx, cy); pad grows every stroke for an edge layer underneath."""
+    w = h * DIGIT_WIDTH[digit]
+    top, bot = cy + h / 2 - s / 2, cy - h / 2 + s / 2
+    left, right = cx - w / 2, cx + w / 2
+    if digit == "1":
+        x = right - s / 2
+        return [bar((x, cy - h / 2), (x, cy + h / 2), s / 2, pad),
+                bar((x - s * .1, cy + h / 2 - s * .35), (left + s * .4, cy + h / 2 - s * 1.25), s * .42, pad)]
+    mid = cy + h * .06
+    return [bar((left, top), (right, top), s / 2, pad),
+            bar((left + s / 2, cy + h / 2), (left + s / 2, mid - s / 2), s / 2, pad),
+            bar((left, mid), (right - s * .6, mid), s / 2, pad),
+            bar((right - s / 2, mid - s * .1), (right - s / 2, bot + s * .1), s / 2, pad),
+            bar((left, bot), (right - s * .6, bot), s / 2, pad)]
+
+
+def jersey_number(digits, h, stroke, gap, pad):
+    """Edge and fill strokes of a centred multi-digit number, each digit its own width."""
+    widths = [h * DIGIT_WIDTH[d] for d in digits]
+    x = -(sum(widths) + gap * (len(digits) - 1)) / 2
+    edge, fill = [], []
+    for d, w in zip(digits, widths):
+        edge += digit_strokes(d, x + w / 2, 0.0, h, stroke, pad)
+        fill += digit_strokes(d, x + w / 2, 0.0, h, stroke)
+        x += w + gap
+    return edge, fill
+
+
+def junction_loop(arm, body_surface, start, axis, normal, samples=16, reach=.16, steps=40, lift=.003):
+    """Loop where an arm tube leaves the body: for each angle round the arm axis (from
+    `start` along unit `axis`), the first point along the arm whose surface point is
+    outside `body_surface`. Returns (points, normals) lifted off the arm."""
+    binormal = np.cross(axis, normal)
+    P, N = [], []
+    for t in 2 * pi * np.arange(samples) / samples:
+        radial = cos(t) * normal + sin(t) * binormal
+        hit = None
+        for u in np.linspace(0.0, reach, steps):
+            centre = start + axis * u
+            p, n = arm.cast(centre + radial * .3, -radial, .3)
+            if p is None:
+                continue
+            if not body_surface.inside(p[None, :])[0]:
+                hit = (p, n)
+                break
+        if hit is None:
+            p, n = arm.cast(start + axis * reach + radial * .3, -radial, .3)
+            hit = (p, n)
+        P.append(hit[0] + hit[1] * lift)
+        N.append(hit[1])
+    return np.array(P), np.array(N)
+
+
+def stretch():
+    ch = Character("stretch", "Stretch")
+    build = "cast_giant"
+    b = BUILDS[build]
+    C = HEAD_C
+    skull = head_base(ch, STRETCH_SKIN, STRETCH_BLUSH, build, light=STRETCH_SKIN_LIGHT, radii=(.2, .218, .198))
+    face(ch, skull, eye=STRETCH_EYE, el=0.0, skin=STRETCH_SKIN, brow_color=STRETCH_BROW,
+         brow=((-.03, .056), (-.008, .066), (.017, .068), (.042, .061)), brow_widths=(.013, .018, .016, .009),
+         nose=(.03, .026, .019), nose_el=-.17, smile=SMIRK, mouth_el=-.42, smile_scale=(1.1, 1.05))
+    mirrored_add(ch, "Head", skull_blob(skull, 1.42, -.06, (.036, .052, .022), sink=.45, lift=.004), STRETCH_SKIN,
+                 "skin", 1, "ear")
+
+    # Short faded sides and back swelling into a rounded high top of tight curls, the
+    # curl tops catching the light and the creases between them dark.
+    rim = stretch_hair_rim
+
+    def hair_offset(a, s):
+        if s < 0:
+            return -.005
+        el = rim(a) + (pi / 2 - rim(a)) * s
+        p, _n = skull.point(a, el)
+        d = (p - C) / np.linalg.norm(p - C)
+        puff = stretch_puff(el)
+        return .006 + STRETCH_PUFF * puff + STRETCH_CURL_LIFT * stretch_curls(d[None, :])[0] * puff
+
+    def hair(P):
+        d = np.asarray(P, float) - C
+        d = d / np.maximum(np.linalg.norm(d, axis=1), 1e-9)[:, None]
+        el = np.arcsin(np.clip(d[:, 1], -1.0, 1.0))
+        t = stretch_curls(d) * stretch_puff(el)
+        return kit.mix(kit.rgb(STRETCH_HAIR), kit.rgb(STRETCH_HAIR_LIGHT), .75 * t ** 1.5)
+
+    ch.add("Head", shell(skull, rim, hair_offset, samples=(-.04, 0.0, .08, .16, .25, .34, .43, .52, .62, .72, .83,
+                                                             .93), az=STRETCH_HAIR_AZ), hair, "satin", 1, "hair")
+    drop_faces(ch, "skull", above_rim(C, rim, .12))
+
+    # Puffy white terry headband round the hairline.
+    az = 2 * pi * np.arange(32) / 32
+    P, N = skull.points(az, [stretch_band_el(a) for a in az], .017)
+    ch.add("Head", closed_tube(P, (.012, .022), K=6, normals=N), STRETCH_WHITE, "matte", 1, "headband")
+
+    # Sleeveless gold jersey: black crew neck, black side stripes and a white-edged black
+    # 15 on the chest and back.
+    jersey = shade(STRETCH_GOLD, vertical=(.02, .4, STRETCH_GOLD_LOW, STRETCH_GOLD))
+    torso = body(ch, build, [jersey])
+    neck_ring(ch, build, STRETCH_BLACK, drop=.024, thick=(.016, .012), finish="satin", rise=.01, name="collar")
+    rows = b["rows"]
+    for side in (1.0, -1.0):
+        pts = []
+        for y in np.linspace(.47, .06, 7):
+            rx, rz, cz = row_at(rows, y)
+            pts.append((side * (rx + .02), y, cz))
+        band(ch, "Body", torso, pts, .013, .003, STRETCH_BLACK, finish="satin", samples=14, K=8, taper=(0.0, 0.0),
+             name="side_stripe")
+    for point, direction, h, stroke in (((0.0, .35, .3), (0.0, .12, 1.0), .085, .018),
+                                        ((0.0, .34, -.3), (0.0, .1, -1.0), .118, .024)):
+        frame = PlaneFrame(torso, np.array(point), np.array(direction))
+        edge, fill = jersey_number("15", h, stroke, h * .14, .0045)
+        badge(ch, frame, [(o, STRETCH_WHITE, .003, "satin") for o in edge]
+              + [(f, STRETCH_BLACK, .0048, "satin") for f in fill], name="number")
+
+    # Gold shorts and big white high-tops; long bare arms, white wristbands, bare hands.
+    shorts = shade(STRETCH_GOLD, vertical=(0.0, .14, STRETCH_GOLD_LOW, STRETCH_GOLD))
+    seated_legs(ch, shorts, STRETCH_WHITE, sole=STRETCH_BLACK, **b["legs"])
+    wristband = [(.06, 0.0), (.066, .006), (.066, .044), (.06, .05)]
+    _grip, wrist, _M, direction = gloved_arms(
+        ch, sleeve=STRETCH_SKIN, glove=STRETCH_SKIN, shoulder=b["shoulder"], elbow=b["elbow"], size=b["hand"],
+        radii=b["arm"], cuff_profile=wristband, cuff_at=.06, cuff_color=STRETCH_WHITE, sleeve_finish="skin",
+        glove_finish="skin")
+    finish_head(ch, build, STRETCH_SKIN)
+
+    # Black armhole trim where each bare arm leaves the (now lifted) jersey.
+    S = np.asarray(b["shoulder"], float)
+    E = np.asarray(b["elbow"], float)
+    mid = S + (E - S) * .5 + np.array((.012, 0.0, -.01))
+    Pa = kit.catmull([S, mid, E, wrist - direction * .006], 5)
+    T, Na, _B = kit.frames(Pa)
+    arm = kit.Surface(part_geo(ch, "sleeve", "CarryArm"))
+    loop, normals = junction_loop(arm, kit.Surface(part_geo(ch, "torso", "Body")), S, T[0], Na[0])
+    ch.mirror_add(arm_pivot, closed_tube(loop, (.0055, .009), K=8, normals=normals), STRETCH_BLACK, "satin", 1,
+                  "armhole")
+    return ch
+
+
+# ---------------------------------------------------------------------------
 
 # slug: builder. Builders are added as each character lands.
 DRIVERS = {
     "nova": nova,
     "major": major,
     "tank": tank,
+    "stretch": stretch,
 }
 
 
