@@ -3,6 +3,7 @@ extends SceneTree
 const STEP := 1.0 / 60.0
 const ItemField := preload("res://racing/item_field.gd")
 const ItemCatalog := preload("res://racing/item_catalog.gd")
+const ResultsBoard := preload("res://ui/results_board.gd")
 var _failures := 0
 
 
@@ -75,9 +76,16 @@ func _run() -> void:
 	game.finish_times = {0: 45.0, 1: 46.0}
 	game.end_race()
 	var results: Array[Node] = game.ui._content.find_children("*", "Label", true, false)
-	_check(results.any(func(label: Label): return label.text == "--:--.---")
-		and not results.any(func(label: Label): return label.text.begins_with("Racing ·")),
-		"Results label karts still on the course as unfinished")
+	# Each row's time is its last label. Karts still short of a lap show none at all.
+	var times: Array[String] = []
+	for plate: Node in game.ui._content.find_children("*", "Control", true, false):
+		if plate is ResultsBoard.RowPlate:
+			var labels: Array[Node] = plate.find_children("*", "Label", true, false)
+			times.append((labels.back() as Label).text if not labels.is_empty() else "?")
+	_check(times.size() == game.karts.size() and times[0] == "0:45.000" and times[1] == "0:46.000"
+		and times.slice(2).all(func(time: String): return time.is_empty())
+		and not results.any(func(label: Label): return label.text.contains("--") or label.text.begins_with("Racing ·")),
+		"Results leave the time blank for karts still on the course: %s" % [times])
 	game.queue_free()
 	await create_timer(0.3).timeout
 	print("Race input and results verification failures: ", _failures)

@@ -18,6 +18,8 @@ const SIZES := [Vector2i(1280, 720), Vector2i(2560, 1080), Vector2i(1080, 2340)]
 const RESULTS_BAR_WAIT := 1.1
 ## Long enough for a page slide and the springy tile pop-in to settle.
 const SETTLE := 0.6
+## A driver still on course's projected finish, which the results board shows muted.
+const PROJECTED_TIME := "2:14.200"
 
 var _failures := 0
 
@@ -1325,15 +1327,15 @@ func _check_retro_labels(ui: CanvasLayer, name: String) -> void:
 ## arena's, still fits its plate whole. The standard looks keep a 30 px Nunito title.
 func _check_results_heading(viewport: SubViewport, ui: CanvasLayer) -> void:
 	viewport.size = SIZES[0]
-	var arena := BattleArena.TITLE.to_upper()
+	var arena := BattleArena.TITLE
 	var standings: Array[Dictionary] = [{"name": "Purdue Pete", "points": 25, "round_points": 15, "round_place": 1,
 		"rank": 1, "finish": "2:15.555", "local": true, "player": 0, "screen": 0}]
 	for retro: bool in [true, false]:
 		ui.set_graphics_quality(Presentation.Quality.RETRO if retro else Presentation.Quality.BALANCED, {}, {}, false)
 		var look := "Retro Arcade" if retro else "the standard look"
-		for title: String in [arena, "INDOOR CUP"]:
+		for title: String in [arena, "Indoor Cup"]:
 			if title == arena:
-				ui.show_battle_results([{"place": 1, "name": "Purdue Pete", "value": "3 PTS", "local": true}],
+				ui.show_battle_results([{"place": 1, "name": "Purdue Pete", "value": "3", "local": true}],
 					"Pennant Survival")
 			else:
 				ui.show_championship_results(standings, 2, 2, "", "", title)
@@ -1662,67 +1664,87 @@ func _check_item_use_settles_reel(ui: CanvasLayer) -> void:
 
 ## Results text stays legible at 1280×720: nothing on a solo board under 18 px but its
 ## tags (16 px), nothing in split screen under 16 px, and a Title Case caption at 20 px
-## over the header plate. Times still to come dim no further than 70%.
+## over the header plate's Title Case title. A projected time dims no further than 70%, and
+## a driver with no time yet shows none rather than dashes.
 func _check_results_text_floors(viewport: SubViewport, ui: CanvasLayer) -> void:
 	viewport.size = SIZES[0]
 	ui.set_selected_track(0)
 	var course := str(ui._titles[0]) if not ui._titles.is_empty() else ""
 	_check(not course.is_empty() and course != course.to_upper(), "the first course has a Title Case name")
+	_check(Interface.NO_TIME.is_empty(), "a driver with no time yet shows none, not \"%s\"" % Interface.NO_TIME)
 	var cc := "%dcc" % ui._race_cc
 	var driver := {"place": 1, "name": "Purdue Pete", "value": "2:10.645", "local": true, "player": 0, "screen": 0,
 		"tag": "RECORD"}
 	var rival := {"place": 2, "name": "Rowan", "value": "2:11.002", "detail": "+0:00.357", "tone": "behind"}
-	var racing := {"place": 3, "name": "Pace Car", "value": "--:--.---", "muted": true}
-	ui.show_results([driver, rival, racing])
-	await _check_results_text(ui, 18, cc, "solo race results")
+	var racing := {"place": 3, "name": "Pace Car", "value": PROJECTED_TIME, "muted": true}
+	var stalled := {"place": 4, "name": "Ellis", "value": Interface.NO_TIME, "muted": true}
+	ui.show_results([driver, rival, racing, stalled])
+	await _check_results_text(ui, 18, cc, course, "solo race results", PROJECTED_TIME)
 
-	var second := {"place": 4, "name": "Juniper", "value": "--:--.---", "muted": true, "local": true, "player": 1,
+	var second := {"place": 4, "name": "Juniper", "value": Interface.NO_TIME, "muted": true, "local": true, "player": 1,
 		"screen": 1, "detail": "Lap 2/3"}
 	ui.show_results([driver, rival, racing, second])
-	await _check_results_text(ui, 16, cc, "split-screen race results")
+	await _check_results_text(ui, 16, cc, course, "split-screen race results", PROJECTED_TIME)
 
 	var entries: Array[Dictionary] = [
 		{"name": "Purdue Pete", "points": 15, "round_points": 15, "round_place": 1, "rank": 1,
 			"finish": "2:10.645", "local": true, "player": 0, "screen": 0},
 		{"name": "Rowan", "points": 12, "round_points": 12, "round_place": 2, "rank": 2, "finish": "2:11.002"}]
 	ui.show_championship_results(entries, 1, 2, "Union Run", "")
-	await _check_results_text(ui, 18, "Race 1/2 · " + course, "Grand Prix round results")
+	await _check_results_text(ui, 18, "Race 1 of 2", "Grand Prix", "Grand Prix round results")
 	_check(is_instance_valid(ui._results_bar) and ui._results_bar.title == "Next: Union Run",
 		"Grand Prix round results name the next course as \"Next: Union Run\"")
-	ui.show_championship_results(entries, 2, 2, "", "Purdue Pete takes the cup on race wins.")
-	await _check_results_text(ui, 18, "Final Standings", "Grand Prix final standings")
+	ui.show_championship_results(entries, 2, 2, "", "Tiebreak · most wins", "Campus Cup")
+	await _check_results_text(ui, 18, "Final Standings", "Campus Cup", "Grand Prix final standings")
 
 	var laps := [{"name": "Lap 1", "value": "0:43.120", "detail": "−0:00.250", "tone": "ahead"}]
 	ui.show_trial_results(laps, "2:10.645", "", true)
-	await _check_results_text(ui, 18, "Time Trial · " + cc, "time trial results with a record")
+	await _check_results_text(ui, 18, "Time Trial", course, "time trial results with a record")
 	ui.show_trial_results(laps, "2:10.645", "2:09.000")
-	await _check_results_text(ui, 18, "Time Trial · " + cc, "time trial results short of the record")
-	ui.show_battle_results([{"place": 1, "name": "Purdue Pete", "value": "3 PTS", "local": true}],
+	await _check_results_text(ui, 18, "Time Trial", course, "time trial results short of the record")
+	ui.show_battle_results([{"place": 1, "name": "Purdue Pete", "value": "3", "local": true}],
 		"Pennant Survival")
-	await _check_results_text(ui, 18, "Pennant Survival", "battle results")
+	await _check_results_text(ui, 18, "Pennant Survival", BattleArena.TITLE, "battle results")
 
 
-## Every label on the results page is at least floor_pixels, or 16 on a tag, the header
-## caption reads caption at 20 px, and every "--:--.---" shows at 70% or more.
-func _check_results_text(ui: CanvasLayer, floor_pixels: int, caption: String, name: String) -> void:
+## Every label on the results page is at least floor_pixels, or 16 on a tag; the header
+## caption reads caption at 20 px over the title; no time stands in dashes and nothing but the
+## RECORD tag is in capitals; and the projected time, if any, shows at 70% or more.
+func _check_results_text(ui: CanvasLayer, floor_pixels: int, caption: String, title: String, name: String,
+		projected := "") -> void:
 	# The board, its places and the guide bar have all played in by now.
 	await create_timer(RESULTS_BAR_WAIT).timeout
 	var small: Array[String] = []
 	var faint: Array[String] = []
+	var loud: Array[String] = []
 	var captions := 0
+	var titles := 0
+	var projections := 0
 	for label: Label in ui._content.find_children("*", "Label", true, false):
 		if not label.is_visible_in_tree() or label.text.is_empty():
 			continue
+		var text := label.text
 		var pixels := label.get_theme_font_size("font_size")
 		if pixels < (16 if label.get_parent() is PanelContainer else floor_pixels):
-			small.append("\"%s\" %d px" % [label.text, pixels])
-		if label.text == caption and pixels == 20:
+			small.append("\"%s\" %d px" % [text, pixels])
+		if text == caption and pixels == 20:
 			captions += 1
-		if label.text == "--:--.---" and label.modulate.a < 0.7 - 0.001:
-			faint.append("%.2f" % label.modulate.a)
+		if text == title and label.get_parent() == ui._content:
+			titles += 1
+		var capitals := text.length() >= 3 and text == text.to_upper() and text != text.to_lower()
+		if text.contains("--") or (capitals and text != "RECORD"):
+			loud.append("\"%s\"" % text)
+		if text == projected:
+			projections += 1
+			if label.modulate.a < 0.7 - 0.001:
+				faint.append("%.2f" % label.modulate.a)
 	_check(small.is_empty(), "%s letter everything at %d px or more: %s" % [name, floor_pixels, ", ".join(small)])
 	_check(captions == 1, "%s caption the header \"%s\" at 20 px" % [name, caption])
-	_check(faint.is_empty(), "%s show --:--.--- at 70%% or more, not %s" % [name, ", ".join(faint)])
+	_check(titles == 1, "%s title the header plate \"%s\", in Title Case" % [name, title])
+	_check(loud.is_empty(), "%s show no dashed time and nothing in capitals but RECORD: %s" % [name, ", ".join(loud)])
+	if not projected.is_empty():
+		_check(projections > 0 and faint.is_empty(), "%s show the projected time %s at 70%% or more, not %s"
+			% [name, projected, ", ".join(faint) if projections > 0 else "missing"])
 
 
 ## The held item slot measures 104 px with a 7 px stroke in solo at 1280×720 and 72 px or

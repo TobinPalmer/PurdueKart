@@ -1693,7 +1693,7 @@ func _show_battle_results() -> void:
 	var rows: Array[Dictionary] = []
 	for entry in battle.rules.get_standings():
 		var row := _result_row(entry.driver_id, entry.rank)
-		row.value = "%d PTS" % entry.points
+		row.value = str(entry.points)
 		row.muted = false
 		rows.append(row)
 	ui.show_battle_results(rows, BattleRound.TITLES[battle.rules.get_mode()])
@@ -1722,7 +1722,7 @@ func _show_championship_results(round_rows: Array[Dictionary] = []) -> void:
 	if next_course.is_empty() and entries.size() >= 2 and entries[0].points == entries[1].points:
 		var standings := _championship.get_standings()
 		tie_note = _grand_prix_tie_note(standings[0].driver_id, standings[1].driver_id)
-	var cup := "CAMPUS CUP" if lineup[0] < Campus.FEATURED_COURSE_START else "INDOOR CUP"
+	var cup: String = Interface.CUP_NAMES[0 if lineup[0] < Campus.FEATURED_COURSE_START else 1]
 	ui.show_championship_results(entries, round_number, lineup.size(), next_course, tie_note, cup)
 
 func _grand_prix_tie_note(leader: int, challenger: int) -> String:
@@ -1732,8 +1732,8 @@ func _grand_prix_tie_note(leader: int, challenger: int) -> String:
 		for order in finishes:
 			balance += int(order[place] == leader) - int(order[place] == challenger)
 		if balance > 0:
-			return "TIEBREAK  ·  MOST WINS" if place == 0 else "TIEBREAK  ·  MORE FINISHES IN PLACE %d" % (place + 1)
-	return "TIEBREAK  ·  BETTER FINAL-RACE FINISH"
+			return "Tiebreak · most wins" if place == 0 else "Tiebreak · more finishes in place %d" % (place + 1)
+	return "Tiebreak · better final-race finish"
 
 func _trial_pose() -> Vector4:
 	var kart = karts[0]

@@ -33,7 +33,7 @@ func _run() -> void:
 		_check(game.state == "results", "Battle reaches a classification")
 		var arena_named := false
 		for label: Label in game.ui._content.find_children("*", "Label", false, false):
-			arena_named = arena_named or label.text == Battle.Arena.TITLE.to_upper()
+			arena_named = arena_named or label.text == Battle.Arena.TITLE
 		_check(arena_named, "Battle results display the active arena title")
 		var order: Array = game.battle.rules.get_standings()
 		_check(order[0].points > 0, "%s awards points to a driving kart" % Battle.TITLES[mode])

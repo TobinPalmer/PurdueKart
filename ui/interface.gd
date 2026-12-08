@@ -2873,8 +2873,9 @@ func _menu() -> void:
 	menu_requested.emit()
 
 
-## Shown instead of a time for a driver who has not covered enough of the course to project one.
-const NO_TIME := "--:--.---"
+## Shown instead of a time for a driver who has not covered enough of the course to project
+## one: nothing, so the row names the driver without a line of dashes.
+const NO_TIME := ""
 const ResultsBoard := preload("res://ui/results_board.gd")
 const DriverPortraits := preload("res://ui/driver_portraits.gd")
 ## The results rows fill a column on the right of the 1280x720 frame; the local
@@ -2896,7 +2897,7 @@ const RESULTS_ACTIONS_DELAY := 0.55
 const RESULTS_ACTIONS_FADE := 0.25
 const RESULTS_AHEAD := Color("#4cb4ff")
 const RESULTS_BEHIND := Color("#ff5a5a")
-## The opacity of a time that is not final yet, such as a projected time or "--:--.---".
+## The opacity of a time that is not final yet: the projected time of a driver still on course.
 const RESULTS_MUTED_ALPHA := 0.7
 ## A Time Trial record's tag pops in beside the finish time this long after the results open.
 const TRIAL_RECORD_DELAY := 0.75
@@ -2909,7 +2910,7 @@ var _results_bar: MenuKit.BottomBar
 ## Race results. Each row is a dictionary with any of: place, name, value, player,
 ## tint, local, muted, tag, detail, tone and screen. "NAME     VALUE" strings still work.
 func show_results(rows: Array) -> void:
-	_show_results(rows, "%dcc" % _race_cc, _results_course(), "Race Again")
+	_show_results(rows, "%dcc" % _race_cc, _results_course_name(), "Race Again")
 
 ## A Time Trial gap to the best run as a signed race time: "−0:00.456" ahead of it,
 ## "+0:01.234" behind.
@@ -2934,12 +2935,12 @@ func show_trial_split(delta: float) -> void:
 ## tone; the finish time shows once, large on the left, with the best to beat under it or,
 ## for a new best, a gold RECORD tag beside it.
 func show_trial_results(laps: Array, time: String, best := "", record := false) -> void:
-	_show_results(laps, "Time Trial · %dcc" % _race_cc, _results_course(), "Race Again",
+	_show_results(laps, "Time Trial", _results_course_name(), "Race Again",
 		{"value": time, "best": best, "record": record})
 
 
 func show_battle_results(rows: Array, title: String) -> void:
-	_show_results(rows, title, BattleArena.TITLE.to_upper(), "Restart")
+	_show_results(rows, title, BattleArena.TITLE, "Restart")
 
 func show_grand_prix_clock(player: int, remaining: int) -> void:
 	if player < 0 or player >= _hud.size():
@@ -3073,10 +3074,8 @@ func show_championship_results(entries: Array[Dictionary], round_number: int, ro
 	var final := next_course.is_empty()
 	_results_split = entries.filter(func(entry: Dictionary) -> bool: return entry.get("local", false)).size() > 1
 	var handoff := _open_results_page()
-	var tag := "Final Standings" if final else "Race %d/%d" % [round_number, round_count]
-	if not final and not _results_course_name().is_empty():
-		tag += " · " + _results_course_name()
-	_results_header(ResultsBoard.HeaderPlate.Kind.CUP, tag, cup_title if not cup_title.is_empty() else "GRAND PRIX")
+	var tag := "Final Standings" if final else "Race %d of %d" % [round_number, round_count]
+	_results_header(ResultsBoard.HeaderPlate.Kind.CUP, tag, cup_title if not cup_title.is_empty() else "Grand Prix")
 	var count := entries.size()
 	var step := _results_step(count)
 	var height := _results_row_height(step)
@@ -3214,11 +3213,6 @@ func _results_entries(rows: Array) -> Array[Dictionary]:
 ## The course's name as the menus show it, such as "Bell Tower Circuit", or "" without one.
 func _results_course_name() -> String:
 	return str(_titles[_track]) if _track >= 0 and _track < _titles.size() else ""
-
-
-## The course's name in capitals, for the board's header plate.
-func _results_course() -> String:
-	return _results_course_name().to_upper()
 
 
 ## Open the results page over the race, which keeps running behind it. Instead of a
@@ -3398,7 +3392,7 @@ func _results_row(entry: Dictionary, top: float, height: float) -> Dictionary:
 	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	value.custom_minimum_size.x = 118.0
 	if entry.get("muted", false):
-		# A driver still on track has a projected time or "--:--.---", dimmed but readable.
+		# A driver still on track has a projected time, dimmed but readable, or none.
 		value.modulate.a = RESULTS_MUTED_ALPHA
 	return {"plate": plate, "value": value, "tag": pill, "detail": detail_label}
 
@@ -3508,7 +3502,8 @@ func _results_trial_time(summary: Dictionary) -> void:
 		_results_fade_in([caption, line, note][index], 0.3 + 0.1 * index)
 
 
-## The champion's trophy on the left of the final standings.
+## The champion's trophy on the left of the final standings, and the winner's name under it.
+## The trophy says what they won, so no caption spells it out.
 func _results_champion(entry: Dictionary, tie_note: String) -> void:
 	var trophy := ResultsBoard.Trophy.new()
 	_skin_hud_widget(trophy)
@@ -3521,15 +3516,13 @@ func _results_champion(entry: Dictionary, tie_note: String) -> void:
 	var tween := trophy.create_tween().set_parallel()
 	tween.tween_property(trophy, "fade", 1.0, 0.2).set_delay(0.3)
 	tween.tween_property(trophy, "scale", Vector2.ONE, 0.5).set_delay(0.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	var caption := _results_label(_content, "CHAMPION", Rect2(80, 350, 480, 34), 24, ResultsBoard.GOLD)
-	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var winner := _results_label(_content, str(entry.get("name", entry.get("driver", ""))), Rect2(60, 384, 520, 52), 36,
+	var winner := _results_label(_content, str(entry.get("name", entry.get("driver", ""))), Rect2(60, 350, 520, 52), 36,
 		Color.WHITE)
 	winner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	winner.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	var fading: Array[CanvasItem] = [caption, winner]
+	var fading: Array[CanvasItem] = [winner]
 	if not tie_note.is_empty():
-		var note := _results_label(_content, tie_note, Rect2(60, 438, 520, 56), 18, Color(1, 1, 1, 0.85))
+		var note := _results_label(_content, tie_note, Rect2(60, 404, 520, 56), 18, Color(1, 1, 1, 0.85))
 		note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		fading.append(note)
