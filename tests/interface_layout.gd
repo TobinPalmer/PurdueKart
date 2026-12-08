@@ -918,18 +918,77 @@ func _check_count_sizes(ui: CanvasLayer) -> void:
 					% [cap, settled])
 
 
-## The course map draws computer drivers as 6 px dots (5 px on a split map) inside a dark
-## rim, so they show on the light ribbon, and this player's own marker stays the largest.
+## The course map draws computer drivers as 7 px dots (6 px on a split map) inside a 2 px rim
+## of #1b1b2a, so they read on the light ribbon at 1280×720 and per pane, and this player's own
+## marker stays the largest.
 func _check_minimap_dots(ui: CanvasLayer) -> void:
+	_check(Interface.Minimap.RIVAL_RIM == 2.0 and Interface.Minimap.RIVAL_RIM_COLOR == Color("#1b1b2a"),
+		"computer drivers' map dots keep a 2 px #1b1b2a rim")
 	for players: int in [1, 2]:
 		ui.show_race(players)
-		var dot := 5.0 if players > 1 else 6.0
+		var dot := 6.0 if players > 1 else 7.0
 		for player in players:
 			var minimap: Interface.Minimap = ui._minimaps[player]
+			var who := "player %d of %d" % [player + 1, players]
 			_check(minimap.rival_radius() == dot,
-				"player %d of %d draws %.0f px rival dots, not %.1f" % [player + 1, players, dot, minimap.rival_radius()])
+				"%s draws %.0f px rival dots, not %.1f" % [who, dot, minimap.rival_radius()])
 			_check(minimap.local_radius() > minimap.rival_radius() + 0.8 * minimap._badge_unit(),
-				"player %d of %d keeps their own map marker larger than any rival's" % [player + 1, players])
+				"%s keeps their own map marker larger than any rival's" % who)
+			_check_minimap_pack(minimap, who)
+
+
+## Eight karts piled on one spot, as on the start grid, fan out on the map so each rival dot
+## shows over half its disc and clears this player's ring, within SPREAD_REACH of the spot,
+## while this player's marker stays on its kart; eight karts apart all stay on their spots.
+func _check_minimap_pack(minimap: Interface.Minimap, who: String) -> void:
+	var saved_route := minimap.route
+	var saved_bounds := minimap._bounds
+	var saved_karts := minimap.karts
+	var saved_items := minimap.kart_items
+	var square := PackedVector2Array()
+	for corner: Vector2 in [Vector2(0, 0), Vector2(400, 0), Vector2(400, 400), Vector2(0, 400)]:
+		square.append(corner)
+	minimap.set_route(square)
+	minimap.kart_items = PackedInt32Array()
+	var pile := PackedVector2Array()
+	pile.resize(8)
+	pile.fill(Vector2(200, 0))
+	minimap.karts = pile
+	var home := minimap._fit_point(pile[0])
+	var points := minimap.marker_points()
+	var local := minimap.local_index
+	var dot := minimap.rival_radius() + Interface.Minimap.RIVAL_RIM
+	var closest := INF
+	var nearest := INF
+	var strays := 0
+	for first in pile.size():
+		if first == local:
+			continue
+		nearest = minf(nearest, points[first].distance_to(home))
+		if points[first].distance_to(home) > Interface.Minimap.SPREAD_REACH * minimap.marker_radius(first) + 0.01:
+			strays += 1
+		for second in range(first + 1, pile.size()):
+			if second != local:
+				closest = minf(closest, points[first].distance_to(points[second]))
+	_check(points[local] == home, "%s's own map marker stays on their kart in a pack" % who)
+	_check(closest >= dot, "%s's piled map dots sit at least a dot's %.0f px radius apart, not %.1f px"
+		% [who, dot, closest])
+	_check(nearest >= minimap.marker_radius(local),
+		"%s's piled map dots clear their own %.1f px marker, not %.1f px" % [who, minimap.marker_radius(local), nearest])
+	_check(strays == 0, "%s's piled map dots stay near their karts' spot, but %d stray" % [who, strays])
+	var apart := PackedVector2Array()
+	for index in 8:
+		apart.append(Vector2(200.0 * ((index + 1) % 3), 200.0 * floorf(index / 3.0)))
+	minimap.karts = apart
+	points = minimap.marker_points()
+	var moved := 0.0
+	for index in apart.size():
+		moved = maxf(moved, points[index].distance_to(minimap._fit_point(apart[index])))
+	_check(moved == 0.0, "%s's map markers apart stay on their karts' spots, not %.1f px off" % [who, moved])
+	minimap._bounds = saved_bounds
+	minimap.set_route(saved_route)
+	minimap.karts = saved_karts
+	minimap.kart_items = saved_items
 
 
 ## A lightning strike flashes only the struck player's view, and like MK8D's flash it never
