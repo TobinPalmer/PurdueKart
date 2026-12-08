@@ -1280,6 +1280,8 @@ func _unify_menu_faces() -> void:
 	MenuKit.Tile.unify_faces(_menu_tiles, texts)
 
 
+## The guide bar's title for the open menu page. The title page has none, as the logo above it
+## names the game.
 func _menu_page_title() -> String:
 	match _menu_page:
 		"options":
@@ -1294,7 +1296,7 @@ func _menu_page_title() -> String:
 			return CUP_NAMES[_menu_cup]
 		"battle":
 			return "Battle"
-	return "Campus Circuit"
+	return ""
 
 
 ## Opens a menu page. The title page and pages already behind this one count as going back.
@@ -2648,7 +2650,8 @@ func _sheet_text(value: String, bounds: Rect2, pixels: int, color := Color.WHITE
 
 
 ## Pauses the race with a sheet of choices. player is the one who paused: a split-screen pause
-## keeps to their view.
+## keeps to their view. The guide bar carries no title, as in MK8D, except online, where it reads
+## "Online Race" because the race goes on behind the sheet.
 func show_pause(focus_name := "", player := 0) -> void:
 	if _page != "race" or is_instance_valid(_overlay):
 		return
@@ -2673,7 +2676,7 @@ func show_pause(focus_name := "", player := 0) -> void:
 	# leaves the other view of the race clear, its HUD still in sight.
 	var share := 1.0 / maxi(1, _race_players)
 	var view := Rect2(0.0, _pause_player * share, 1.0, share) if split else Rect2(0.0, 0.0, 1.0, 1.0)
-	_modal("Online Race" if online else "Paused", _resume, sheet, true, view)
+	_modal("Online Race" if online else "", _resume, sheet, true, view)
 	var rows := []
 	for index in entries.size():
 		var entry: Array = entries[index]

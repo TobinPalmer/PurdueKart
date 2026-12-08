@@ -39,6 +39,8 @@ func _run() -> void:
 	ui.set_course_previews(campus.course_previews())
 	ui.show_menu(campus.titles)
 	await create_timer(SETTLE).timeout
+	_check(ui._menu_bar.visible and ui._menu_bar.title.is_empty(),
+		"the title page leaves the guide bar untitled under the logo, not \"%s\"" % ui._menu_bar.title)
 	for glyph in "←→◀▶":
 		_check(ui._heading_font.has_char(glyph.unicode_at(0)), "heading font includes " + glyph)
 	await _check_page_slide(ui)
@@ -95,6 +97,7 @@ func _run() -> void:
 	_press(ui._content.find_child("MenuOptions", true, false) as BaseButton)
 	await create_timer(SETTLE).timeout
 	_check(ui._menu_page == "options", "Options opens its own page")
+	_check(ui._menu_bar.title == "Options", "the Options page titles the guide bar, not \"%s\"" % ui._menu_bar.title)
 	var handling := ui._content.find_child("MenuHandling", true, false) as Button
 	handling.grab_focus()
 	handling.pressed.emit()
@@ -206,7 +209,7 @@ func _run() -> void:
 		ui.show_pause()
 		_check_focus(viewport, ui._overlay, "pause")
 		_check_overlay_clear_of_bar(ui, "pause")
-		_check_dialog_chrome(ui, "pause")
+		_check_dialog_chrome(ui, "pause", true)
 		# Split screen pauses in Player 1's view, guide bar and scrim with it, and leaves Player 2's
 		# race and HUD in sight.
 		var first_view := Rect2(Vector2.ZERO, Vector2(viewport.size) / Vector2(1, players))
@@ -224,6 +227,8 @@ func _run() -> void:
 		ui.hide_pause()
 		await create_timer(Interface.DIALOG_FADE_OUT + 0.1).timeout
 		_check_hud_covered(ui, no_view, "the %d-player pause closes" % players)
+		if players == 1:
+			await _check_online_pause(ui)
 		if players == 2:
 			await _check_second_player_pause(viewport, ui)
 
@@ -1957,10 +1962,15 @@ func _check_clear_of_bar(ui: CanvasLayer, name: String) -> void:
 
 
 ## A dialog names itself in the guide bar, whose Back and OK plates answer it, so its sheet repeats
-## no Back, OK or Done button. A failed connection keeps its OK in the sheet.
-func _check_dialog_chrome(ui: CanvasLayer, name: String) -> void:
-	_check(ui._menu_bar.visible and not ui._menu_bar.title.is_empty() and ui._menu_bar.title == ui._overlay_title,
-		"%s titles the guide bar" % name)
+## no Back, OK or Done button. A failed connection keeps its OK in the sheet. An untitled dialog,
+## such as the offline pause, leaves the bar's title empty, as in MK8D.
+func _check_dialog_chrome(ui: CanvasLayer, name: String, untitled := false) -> void:
+	if untitled:
+		_check(ui._menu_bar.visible and ui._menu_bar.title.is_empty() and ui._overlay_title.is_empty(),
+			"%s leaves the guide bar untitled, as in MK8D, not \"%s\"" % [name, ui._menu_bar.title])
+	else:
+		_check(ui._menu_bar.visible and not ui._menu_bar.title.is_empty() and ui._menu_bar.title == ui._overlay_title,
+			"%s titles the guide bar" % name)
 	for button: BaseButton in ui._overlay.find_children("*", "BaseButton", true, false):
 		var label := str(button.get("text")).strip_edges().to_lower()
 		_check(label not in ["back", "ok", "done"], "%s repeats the guide bar's %s in its sheet" % [name, label])
@@ -2100,6 +2110,18 @@ func _check_pause_view(ui: CanvasLayer, view: Rect2, name: String) -> void:
 	var scrim := ui._overlay.get_node_or_null("Scrim") as Control
 	_check(scrim != null and _bounds(scrim).grow(0.5).encloses(view) and view.grow(0.5).encloses(_bounds(scrim)),
 		"%s dims its view %s and nothing more" % [name, view])
+
+
+## Offline the pause leaves the guide bar untitled; online, where the race goes on behind the
+## sheet, the bar reads "Online Race".
+func _check_online_pause(ui: CanvasLayer) -> void:
+	ui.set_local_index(0)
+	ui.show_pause()
+	_check(ui._menu_bar.visible and ui._menu_bar.title == "Online Race",
+		"an online pause titles the guide bar \"Online Race\", not \"%s\"" % ui._menu_bar.title)
+	ui.hide_pause()
+	ui.set_local_index(-1)
+	await create_timer(Interface.DIALOG_FADE_OUT + 0.1).timeout
 
 
 ## Player 2's split-screen pause keeps to Player 2's view, back from Graphics too, leaving Player
