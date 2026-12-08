@@ -995,7 +995,7 @@ func _clear(page: String) -> void:
 			_content.remove_meta("kit_cursor")
 			_content.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
 			_content.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_DISABLED
-			MenuKit.Motion.page_out(_content, slide)
+			MenuKit.Motion.page_out(_content, slide, _menu_frame().x)
 		else:
 			_content.hide()
 			_content.queue_free()
@@ -1020,7 +1020,7 @@ func _clear(page: String) -> void:
 		# Menu pages sit on the kit backdrop, and the bracket cursor follows their focus.
 		_content.set_meta("kit_cursor", true)
 		if slide != 0:
-			MenuKit.Motion.page_in(_content, slide)
+			MenuKit.Motion.page_in(_content, slide, _menu_frame().x)
 	elif page != "race":
 		var background := _rect(_content, _backdrop, INK)
 		background.name = "Background"
@@ -1160,7 +1160,8 @@ func show_menu(titles: Array) -> void:
 	_render_menu("" if _menu_page == "course" else str(_menu_focus.get(_menu_page, "")), true)
 
 
-## Builds the current menu page. entering pops the tiles in, as does sliding from another page.
+## Builds the current menu page. entering pops the tiles in. A page opened from another slides in
+## a whole frame across as the old one slides out, as in MK8D, its tiles riding along at full size.
 func _render_menu(focus_name := "", entering := false) -> void:
 	_portrait_menu = _safe_viewport().size.aspect() < 0.98
 	var slid := _menu_slide != 0 and _page == "menu"
@@ -1197,8 +1198,8 @@ func _render_menu(focus_name := "", entering := false) -> void:
 		target = fallback
 	if _can_focus(target):
 		target.grab_focus()
-	if entering or slid:
-		MenuKit.Motion.pop_in(_menu_tiles, 0.05 if slid else 0.0)
+	if entering and not slid:
+		MenuKit.Motion.pop_in(_menu_tiles)
 	_sync_menu_bar()
 
 

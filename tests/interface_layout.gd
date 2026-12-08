@@ -38,6 +38,7 @@ func _run() -> void:
 	await create_timer(SETTLE).timeout
 	for glyph in "←→◀▶":
 		_check(ui._heading_font.has_char(glyph.unicode_at(0)), "heading font includes " + glyph)
+	await _check_page_slide(ui)
 	campus.free()
 	ui.set_racer_selection(
 		PackedInt32Array([DriverRoster.PETE, 9]),
@@ -345,6 +346,46 @@ func _check_menu_flow(viewport: SubViewport, ui: CanvasLayer) -> void:
 		"Back from the address returns to the LAN page")
 	ui._menu_go("title")
 	await create_timer(SETTLE).timeout
+
+
+## Menu pages push each other sideways, as in MK8D: going forward, the new page comes in a whole
+## frame from the right as the old one leaves to the left, and going back reverses that. The push
+## takes PAGE_TIME, 0.25 s or less, the new page's tiles ride it at full size with no pop, and
+## the old page frees itself.
+func _check_page_slide(ui: CanvasLayer) -> void:
+	_check(MenuKit.PAGE_TIME <= 0.25, "a menu page slides in 0.25 s or less, not %.2f" % MenuKit.PAGE_TIME)
+	for step: Array in [["mode", 1, "forward"], ["title", -1, "back"]]:
+		var direction: int = step[1]
+		var outgoing: Control = ui._content
+		ui._menu_go(step[0])
+		var incoming: Control = ui._content
+		var width: float = ui._menu_frame().x
+		_check(incoming != outgoing and is_equal_approx(incoming.position.x, width * direction),
+			"going %s, the new page starts a whole frame to the %s, not at %.0f"
+			% [step[2], "right" if direction > 0 else "left", incoming.position.x])
+		var steady := true
+		var away := true
+		var popped := ""
+		var last := incoming.position.x
+		var start := Time.get_ticks_msec()
+		while not is_zero_approx(incoming.position.x) and Time.get_ticks_msec() - start < 1500:
+			await process_frame
+			var x := incoming.position.x
+			steady = steady and x * direction >= -0.01 and absf(x) <= absf(last) + 0.01
+			last = x
+			if is_instance_valid(outgoing) and not outgoing.is_queued_for_deletion():
+				away = away and outgoing.position.x * direction <= 0.01
+			for tile: Control in ui._menu_tiles:
+				if is_instance_valid(tile) and (not tile.scale.is_equal_approx(Vector2.ONE) or tile.modulate.a < 0.999):
+					popped = str(tile.name)
+		_check(is_zero_approx(incoming.position.x) and steady,
+			"going %s, the new page slides steadily home, not stopping at %.0f" % [step[2], incoming.position.x])
+		_check(away, "going %s, the old page slides out the other side" % step[2])
+		_check(popped.is_empty(), "going %s, tile %s rides the slide at full size with no pop" % [step[2], popped])
+		await create_timer(MenuKit.PAGE_TIME).timeout
+		_check(not is_instance_valid(outgoing) or outgoing.is_queued_for_deletion(),
+			"going %s, the old page frees itself once the slide is over" % step[2])
+		await create_timer(SETTLE).timeout
 
 
 ## The course panel hugs the shown cup's cards, as MK8D's does: every cup's cards lie inside it

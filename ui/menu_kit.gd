@@ -28,8 +28,8 @@ const RETRO_PIXELS := 33
 const FOCUS_TIME := 0.12
 const PULSE_TIME := 0.8
 const PULSE_SCALE := 0.04
+## How long a menu page takes to push the last one aside, as quick as MK8D's.
 const PAGE_TIME := 0.25
-const PAGE_SHIFT := 64.0
 const POP_STAGGER := 0.03
 const POP_TIME := 0.3
 const PRESS_SCALE := 0.95
@@ -1496,20 +1496,27 @@ class Motion:
 			tween.tween_property(node, "modulate:a", 1.0, 0.12).set_delay(start)
 			index += 1
 
-	## Slides a page in from the side it was pushed from; direction is 1 for forward, -1 for back.
-	static func page_in(node: Control, direction: int) -> void:
-		node.position.x = PAGE_SHIFT * direction
-		node.modulate.a = 0.0
-		var tween := node.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-		tween.tween_property(node, "position:x", 0.0, PAGE_TIME)
-		tween.tween_property(node, "modulate:a", 1.0, PAGE_TIME * 0.8)
+	## Slides a page in from the side it was pushed from, distance across, which is a whole frame so
+	## the page arrives from off screen; direction is 1 for forward, -1 for back.
+	static func page_in(node: Control, direction: int, distance: float) -> void:
+		node.position.x = distance * direction
+		_page_tween(node).tween_property(node, "position:x", 0.0, PAGE_TIME)
 
-	## Slides a page away and frees it.
-	static func page_out(node: Control, direction: int) -> void:
-		var tween := node.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-		tween.tween_property(node, "position:x", -PAGE_SHIFT * direction, PAGE_TIME)
-		tween.tween_property(node, "modulate:a", 0.0, PAGE_TIME * 0.7)
-		tween.chain().tween_callback(node.queue_free)
+	## Pushes a page out the other side, distance across, and frees it.
+	static func page_out(node: Control, direction: int, distance: float) -> void:
+		var tween := _page_tween(node)
+		tween.tween_property(node, "position:x", -distance * direction, PAGE_TIME)
+		tween.tween_callback(node.queue_free)
+
+	## A fresh slide for a page, cancelling the one it may still be in, so a page pushed out
+	## mid-arrival does not also keep sliding home.
+	static func _page_tween(node: Control) -> Tween:
+		var running: Tween = node.get_meta(&"page_tween") if node.has_meta(&"page_tween") else null
+		if running and running.is_valid():
+			running.kill()
+		var tween := node.create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		node.set_meta(&"page_tween", tween)
+		return tween
 
 	## Squashes a pressed button and springs it back on release.
 	static func squash(node: Control, down: bool) -> void:
