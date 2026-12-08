@@ -42,6 +42,8 @@ const SHARD_LIFETIME := 0.65
 const SHARD_GRAVITY := 14.0
 const MAX_BURSTS := 12
 const HIDDEN_SHARD := Transform3D(Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO)
+## Seconds the boxes take to shrink away once the results open.
+const RESULTS_FADE := 0.2
 
 static var _box_mesh: ArrayMesh
 static var _inside_mesh: ArrayMesh
@@ -73,6 +75,8 @@ var _shard_spin := PackedFloat32Array()
 var _shard_position := PackedVector3Array()
 var _shard_velocity := PackedVector3Array()
 var _shard_axis := PackedVector3Array()
+## Seconds since the results opened, or -1 while the boxes are out for a race or the menu.
+var _results_age := -1.0
 
 
 func build(route: PackedVector3Array, fractions: Array = Kart.PICKUP_FRACTIONS,
@@ -151,17 +155,59 @@ func set_box_state(station: int, box: int, broken_age: float, velocity := Vector
 		_burst(_box_center[index], velocity)
 
 
+## Shrinks every box away within RESULTS_FADE once the results open. The cameras behind the results board follow
+## karts on autopilot, so this keeps them from sweeping through a row, and those karts break no boxes on the way.
+## Each peer runs it from its own end of the race, so it needs no LAN data.
+func fade_for_results() -> void:
+	if _results_age < 0.0:
+		_results_age = 0.0
+	_last_positions.clear()
+
+
+## Brings every box back whole, for the next race or the menu backdrop.
+func restore_boxes() -> void:
+	_results_age = -1.0
+	_last_positions.clear()
+	for row in _rows:
+		row.show()
+	for index in _boxes.size():
+		_broken_at[index] = -1.0
+		_flashes[index].hide()
+		_animate_box(index)
+
+
 func _process(dt: float) -> void:
 	_time += dt
 	if not is_visible_in_tree():
 		_last_positions.clear()
 		return
-	if not _karts.is_empty():
-		_watch_karts(dt)
-	for index in _boxes.size():
-		_animate_box(index)
+	if _results_age >= 0.0:
+		_shrink_for_results(dt)
+	else:
+		if not _karts.is_empty():
+			_watch_karts(dt)
+		for index in _boxes.size():
+			_animate_box(index)
 	if _live_shards > 0:
 		_animate_shards(dt)
+
+
+## The boxes keep spinning as they shrink to nothing, then their rows hide until restore_boxes().
+func _shrink_for_results(dt: float) -> void:
+	if _results_age >= RESULTS_FADE:
+		return
+	_results_age = minf(_results_age + dt, RESULTS_FADE)
+	if _results_age >= RESULTS_FADE:
+		for row in _rows:
+			row.hide()
+		return
+	var keep := 1.0 - smoothstep(0.0, RESULTS_FADE, _results_age)
+	for index in _boxes.size():
+		_animate_box(index)
+		var box := _boxes[index]
+		if box.visible:
+			box.basis = box.basis.scaled(Vector3.ONE * keep)
+			_shadows[index].scale *= keep
 
 
 func _add_box(row: Node3D, lateral: float) -> void:

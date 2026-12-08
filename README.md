@@ -30,7 +30,7 @@ Run `./tests/track_audit.sh` from the repository root. If needed, point `GODOT` 
 
 It uses keyboard events to measure acceleration, steering response and return to neutral, and the travel angle under full drift countersteer. Then twelve automated racers run every course through the real race loop. The report flags stalls, missing laps, missed gliders, repeated hard rail hits, absent pickups, and pace outside the expected range. A corner check enters each detected bend at normal top speed and looks for a clean, full-throttle drift line. Focused checks also cover boost lanes, takeoff and landing, hazards, coins, launch timing, and all three battle modes.
 
-Results go to `build/qa/track-audit/report.json` with a log for each check. The command returns a nonzero status if a check fails. Set `TRACK_SEED` to try a different race seed, `TRACK_CC` to audit another engine class, or `TRACK_REPORT_DIR` to keep reports from separate runs. The timing ranges catch handling regressions. Controller feel and visual quality still need playtesting.
+Results go to `build/qa/track-audit/report.json` with a log for each check. The command returns a nonzero status if a check fails. Set `TRACK_SEED` to try a different race seed, `TRACK_CC` to audit another engine class, or `TRACK_REPORT_DIR` to keep reports from separate runs. Each check stops after `TRACK_TIMEOUT` (default `60m`, any `timeout` duration), and `TRACK_SKIP_IMPORT=1` skips the asset import when it has already run. The timing ranges catch handling regressions. Controller feel and visual quality still need playtesting.
 
 ## Controls
 

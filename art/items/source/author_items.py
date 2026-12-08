@@ -986,8 +986,9 @@ HOUND_HINGE = (0.0, -0.06, 0.16)
 
 
 def _hound_paints():
+    # A darker, bronzed brass than the gold props, so the head stands off a yellow kart.
     return {
-        "brass": paint("#d39a1c", METAL), "deep": paint("#9c6d14", METAL), "light": paint("#f2cc5a", METAL),
+        "brass": paint("#b8791a", METAL), "deep": paint("#805210", METAL), "light": paint("#deac4a", METAL),
         "black": paint("#1c1d24", GLOSS), "bellows": paint("#26272e", SATIN), "mouth": paint("#2a1418", SATIN),
         "tooth": paint("#f3efe2", SATIN), "tongue": paint("#e5485a", GLOSS), "lamp": paint("#59f3ff", GLOW),
     }
@@ -1021,15 +1022,18 @@ def _hound_tooth(root, tip, spec):
 
 
 def hound():
-    """The Track Hound: an original clockwork hound's head on a bellows neck, with lamp eyes and alert ears.
+    """The Track Hound: an original clockwork hound's head on a tall bellows neck, with lamp eyes and alert ears.
 
-    Its pivot is the base of the neck, the lowest point of the mesh, where the head sits on the bumper. The lower
+    Its pivot is the base of the neck, the lowest point of the mesh, where the head sits on the bumper. The neck
+    stands the head about as high as the driver's, so it shows over the kart from the chase camera. The lower
     jaw is the separate hound_jaw prop, which the game swings open about HOUND_HINGE.
     """
     c = _hound_paints()
-    flange = [(0.0, -0.46), (0.15, -0.46), (0.168, -0.454), (0.176, -0.44), (0.174, -0.425), (0.16, -0.415),
-              (0.118, -0.41)]
-    folds = [(0.115 - 0.009 * math.cos(math.tau * 6.0 * k / 24.0), -0.405 + 0.275 * k / 24.0) for k in range(25)]
+    flange = [(0.0, -0.71), (0.15, -0.71), (0.168, -0.704), (0.176, -0.69), (0.174, -0.675), (0.16, -0.665),
+              (0.118, -0.66)]
+    # Six deep folds, tapering a little towards the head, still read as folds from the chase camera.
+    folds = [(0.12 - 0.007 * k / 24.0 - 0.015 * math.cos(math.tau * 6.0 * k / 24.0), -0.655 + 0.525 * k / 24.0)
+             for k in range(25)]
     neck = flange + folds + [(0.10, -0.12), (0.10, 0.04), (0.0, 0.06)]
     m = lathe(neck, lambda p, key, a: c["brass"] if key[0] < len(flange) - 1 else c["bellows"], 20)
     # A glowing collar rings the top of the neck, so the hound reads from behind as well as from the front.
@@ -1045,7 +1049,10 @@ def hound():
     tree = cranium.bvh()
 
     def snout_paint(p, key, a):
-        return c["mouth"] if p.y < -0.032 and abs(p.z) < 0.055 else c["brass"]
+        # A dark muzzle tip outlines the snout against a bright kart.
+        if p.y < -0.032 and abs(p.z) < 0.055:
+            return c["mouth"]
+        return c["black"] if p.x > 0.47 else c["brass"]
 
     snout_shape = rounded_polygon([(0.12, 0.13), (0.30, 0.112), (0.47, 0.09), (0.535, 0.04), (0.515, -0.04),
                                    (0.30, -0.048), (0.12, -0.048)], [0.0, 0.08, 0.05, 0.04, 0.025, 0.04, 0.0])
@@ -1061,8 +1068,9 @@ def hound():
     ear_shape = rounded_polygon([(-0.085, 0.0), (0.085, 0.0), (0.0, 0.26)], [0.025, 0.025, 0.02])
     plate_shape = rounded_polygon([(-0.05, 0.03), (0.05, 0.03), (0.0, 0.20)], [0.015, 0.015, 0.012])
     for side in (-1.0, 1.0):
-        ear = inflate(ear_shape, 0.026, 0.03, lambda p, key, a: c["brass"] if a < 0.3 else c["black"], spacing=0.024)
-        ear.extend(inflate(plate_shape, 0.012, 0.012, c["brass"], spacing=0.02).transformed(T(0.0, 0.0, 0.02)))
+        # Dark rims outline the ears from either side, around bronze faces and a deep inner plate.
+        ear = inflate(ear_shape, 0.026, 0.03, lambda p, key, a: c["black"] if a < 0.3 else c["brass"], spacing=0.024)
+        ear.extend(inflate(plate_shape, 0.012, 0.012, c["deep"], spacing=0.02).transformed(T(0.0, 0.0, 0.02)))
         m.extend(ear.transformed(T(side * 0.115, 0.245, 0.03) @ R('Y', side * 15.0) @ R('Z', -side * 14.0)
                                  @ R('X', -10.0)))
     hx, hy, hz = HOUND_HINGE
