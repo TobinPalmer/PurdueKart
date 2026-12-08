@@ -32,11 +32,11 @@ import numpy as np  # noqa: E402
 import driver_kit as kit  # noqa: E402
 from driver_kit import Character, UP  # noqa: E402
 from driver_parts import (  # noqa: E402
-    SkullMap, PlaneFrame, above_rim, drop_faces, ellipse_outline, seat_blob, shade, shell, skull_blob)
+    SkullMap, PlaneFrame, above_rim, add_eyes, drop_faces, ellipse_outline, seat_blob, shade, shell, skull_blob)
 from author_drivers import (  # noqa: E402
-    GRIN, HEAD_C, SMILE, SMIRK, arc_points, arm_pivot, badge, band, body, closed_tube, face, finish_head, freckles,
-    gloved_arms, head_base, limbs, lobes, mirrored_add, rim_piping, rounded_polygon, row_at, seated_legs, BUILDS,
-    wrap_angle)
+    GRIN, HEAD_C, SMILE, SMIRK, arc_points, arm_pivot, badge, band, body, brows, closed_tube, face, finish_head,
+    freckles, front_azimuths, gloved_arms, head_base, limbs, lobes, mirrored_add, rim_piping, rounded_polygon, row_at,
+    seated_legs, smile_mouth, tip_dips, BUILDS, wrap_angle)
 
 OUT = SOURCE.parent / "cast"
 
@@ -201,6 +201,14 @@ BUILDS.setdefault("cast_giant", derive_build(
     arm=(.076, .07, .062, .055), hand=(.102, .096, .11), head=(1.42, (0.0, .875, .025)), jaw=(.22, .06),
     legs=dict(hip=.09, knee=(.11, .165, .24), foot=(.1, .03, .36), radii=(.07, .062, .054),
               shoe_radii=(.062, .056, .096), hip_y=.04)))
+
+# Toddler: a short, round torso with a little tummy, low narrow shoulders, short chubby
+# arms reaching up to the wheel, short legs and a big round head set low on the collar.
+BUILDS.setdefault("cast_baby", derive_build(
+    "light", y=.84, rx=1.05, rz=1.1, shoulder=(.126, .3, -.012), elbow=(.232, .178, .19),
+    arm=(.072, .068, .062, .057), hand=(.09, .085, .099), head=(1.6, (0.0, .69, .045)), jaw=(.07, .03),
+    legs=dict(hip=.072, knee=(.088, .1, .19), foot=(.082, .03, .31), radii=(.066, .058, .05),
+              shoe_radii=(.056, .05, .08), hip_y=.035)))
 
 
 # ---------------------------------------------------------------------------
@@ -976,6 +984,219 @@ def stretch():
 
 
 # ---------------------------------------------------------------------------
+# Poppy (cast/poppy.glb), driver 3, lightweight (baby): a toddler cheer kid. A big round
+# head with huge hazel-green eyes, rosy cheeks and a happy open smile; a chestnut bob
+# ending in soft locks, with a short scalloped fringe and two high pigtails that curl
+# down beside the head, each tied with a shaggy gold-and-white cheer pom-pom; a
+# sleeveless gold cheer dress with a white-edged black chevron on the chest and back and
+# black trim round the neck and armholes, a pleated black skirt with gold pleats, bare
+# chubby arms with gold wristbands and white sneakers.
+
+POPPY_SKIN = "#f3c6a2"
+POPPY_SKIN_LIGHT = "#fad8bd"
+POPPY_BLUSH = "#f2706c"
+POPPY_HAIR = "#5c301c"
+POPPY_HAIR_LIGHT = "#9c5d36"
+POPPY_HAIR_LOW = "#3e1f12"
+POPPY_BROW = "#3b1f14"
+POPPY_GOLD = "#f6bb2f"
+POPPY_GOLD_LOW = "#cc8d1d"
+POPPY_BLACK = "#1c1d24"
+POPPY_WHITE = "#f8f8fb"
+
+POPPY_EYE = dict(rx=.036, ry=.058, tilt=.06, power=2.1, lid=(0.0, .009), lashes=((.35, .007, .2), (.62, .0065, .18)),
+                 iris=(.025, .0495, -.002, .006), iris_colors=("#21452a", "#68a650"),
+                 pupil=(.0125, .0235, 0.0, .001), samples=24)
+
+# Hair clump tips (az, depth, left width, right width): a short fringe of five soft
+# scallops, and a ring of broad locks round the bob so its edge never reads as a bowl;
+# grooves run up the bob between the locks.
+POPPY_FRINGE = [(-.5, .036, .13, .13), (-.25, .042, .13, .13), (0.0, .046, .13, .13), (.25, .042, .13, .13),
+                (.5, .036, .13, .13)]
+POPPY_LOCK_AZ = (1.02, 1.42, 1.82, 2.22, 2.62, 3.02)
+POPPY_BOB = ([(s * a, .075, .21, .21) for a in POPPY_LOCK_AZ for s in (1.0, -1.0)])
+POPPY_GROOVE_AZ = [s * a for a in (1.22, 1.62, 2.02, 2.42, 2.82) for s in (1.0, -1.0)] + [pi]
+
+# Pigtails: where each one leaves the bob (az, el on the hair, left side), the way it
+# sticks out (out, up, back) before it curls down beside the head, the pom-pom tie's
+# radius and the tail's reach.
+POPPY_TAIL_AT = (1.5, .5)
+POPPY_TAIL_DIR = (.9, .3, -.3)
+POPPY_POMPOM_R = .056
+POPPY_TAIL_LEN = .12
+
+
+def poppy_hair_base(a):
+    """Bob hairline without the clump tips: a fringe across the forehead above the brows,
+    down past the cheeks over the ears, and round the back to the nape."""
+    w = wrap_angle(a)
+    return .45 - .66 * kit.smoothstep(.55, 1.15, w) - .2 * kit.smoothstep(1.5, pi, w)
+
+
+def poppy_hair_rim(a):
+    return poppy_hair_base(a) - tip_dips(a, POPPY_FRINGE) - tip_dips(a, POPPY_BOB)
+
+
+def pompom(center, axis, R, colors, streamers=150, seed=7, accent=.25, spread=-.42):
+    """Shaggy cheer pom-pom: a small core hidden in a dense mop of narrow pointed streamers
+    of uneven length that fan out every way except back into the head (directions further
+    than `spread` along -axis are skipped), so it reads as a fluffy ball with a ragged edge.
+    Each streamer is a thin three-sided blade, cheap enough to pack densely. Meant for
+    levels=0 so every streamer keeps a crisp point. Most streamers take colors[0] and about
+    one in four colors[1], scattered rather than striped; all darken toward the core.
+    Returns (cage, per-tag colour functions in authored space)."""
+    center = np.asarray(center, float)
+    axis = np.asarray(axis, float) / np.linalg.norm(axis)
+    rng = np.random.default_rng(seed)
+    k = np.arange(streamers) + .5
+    z = 1 - 2 * k / streamers
+    phi = k * pi * (3 - np.sqrt(5))
+    D = np.column_stack((np.sqrt(1 - z * z) * np.cos(phi), np.sqrt(1 - z * z) * np.sin(phi), z))
+    geos = [kit.blob(center, (R * .6,) * 3, n=4, tag=0)]
+    for d in D:
+        if d @ axis < spread:
+            continue
+        d = d + rng.normal(0.0, .06, 3)
+        d /= np.linalg.norm(d)
+        L = R * rng.uniform(.88, 1.18)
+        u = np.cross(d, rng.normal(size=3))
+        u /= np.linalg.norm(u)
+        v = np.cross(d, u)
+        w, t = R * .15, R * .065
+        bend = (u * rng.uniform(-1, 1) + v * rng.uniform(-1, 1)) * R * .06
+        b0 = center + d * R * .45
+        m = center + d * L * .72 + bend
+        r0 = np.array([b0 + u * w, b0 + v * t, b0 - u * w])
+        r1 = np.array([m + u * w * .8, m + v * t * .8, m - u * w * .8])
+        streamer = kit.loft([r0, r1], True, True, end_pole=center + d * L + bend * 1.6)
+        geos.append(streamer.tagged(1 if rng.random() < accent else 0))
+
+    def tone(c):
+        base = kit.rgb(c)
+
+        def color(P):
+            r = np.linalg.norm(np.asarray(P, float) - center, axis=1) / R
+            return base * (.6 + .4 * kit.smoothstep(.35, 1.0, r))[:, None]
+
+        return color
+
+    return kit.Geo.join(geos), [tone(colors[0]), tone(colors[1])]
+
+
+def chevron(w, h, half, pad=0.0):
+    """A V chevron as two convex strokes meeting at the bottom point, w wide and h tall."""
+    return [bar((-w / 2, h / 2), (0.0, -h / 2), half, pad), bar((w / 2, h / 2), (0.0, -h / 2), half, pad)]
+
+
+def poppy():
+    ch = Character("poppy", "Poppy")
+    build = "cast_baby"
+    b = BUILDS[build]
+    C = HEAD_C
+    skull = head_base(ch, POPPY_SKIN, POPPY_BLUSH, build, light=POPPY_SKIN_LIGHT, radii=(.212, .202, .206),
+                      blush_y=.47, blush_amount=.8)
+
+    # Face: big low-set eyes with lashes, little arched brows, a button nose and a
+    # toothless open smile.
+    el = -.04
+    add_eyes(ch, skull, .25, el, POPPY_EYE)
+    brows(ch, skull, .25, el, ((-.024, .066), (-.006, .075), (.014, .077), (.034, .07)), (.007, .01, .009, .005),
+          POPPY_BROW, height=.007, bevel=.0065)
+    p, n = skull.point(0.0, -.21)
+    ch.add("Head", skull_blob(skull, 0.0, -.21, (.02, .016, .011), sink=.42, n=2),
+           shade(POPPY_SKIN, spots=[(p + n * .03, .025, POPPY_BLUSH, .3)]), "skin", 1, "nose")
+    smile_mouth(ch, skull, -.4, SMILE, (.84, .9), teeth=False)
+
+    # Dark-brown bob: one shell whose fringe ends in three soft scallops above the brows.
+    rim = poppy_hair_rim
+
+    def hair_offset(a, s):
+        if s < 0:
+            return -.006
+        el_ = rim(a) + (pi / 2 - rim(a)) * s
+        tips = tip_dips(a, POPPY_FRINGE) / .046 + tip_dips(a, POPPY_BOB) / .075
+        hang = .016 * kit.smoothstep(.25, -.3, el_) * kit.smoothstep(-.02, .1, s)
+        groove = sum(np.exp(-(np.arctan2(sin(a - g), cos(a - g)) / .085) ** 2) for g in POPPY_GROOVE_AZ)
+        return (.006 + .014 * kit.smoothstep(0, .4, s) + hang + .004 * tips * (1 - s) ** 2
+                - .008 * groove * kit.smoothstep(.7, .05, s))
+
+    hair = shade(POPPY_HAIR, vertical=(.45, .66, POPPY_HAIR_LOW, POPPY_HAIR),
+                 spots=[((.1, .74, .13), .085, POPPY_HAIR_LIGHT, .5), ((-.1, .74, .13), .085, POPPY_HAIR_LIGHT, .5),
+                        ((0.0, .69, -.15), .1, POPPY_HAIR_LIGHT, .4)])
+    hair_geo = ch.add("Head", shell(skull, rim, hair_offset, samples=(-.04, 0.0, .05, .13, .28, .5, .75),
+                                    az=front_azimuths(72, .15)), hair, "satin", 1, "hair")
+    drop_faces(ch, "skull", above_rim(C, poppy_hair_base, .12))
+    top = SkullMap(hair_geo, C)
+
+    # Two high pigtails springing out from the sides and curling down beside the head,
+    # each tied with a shaggy gold-and-white cheer pom-pom.
+    R = POPPY_POMPOM_R
+    tail_hair = shade(POPPY_HAIR, spots=[((0.0, .62, 0.0), .5, POPPY_HAIR_LIGHT, .2)])
+    for side in (1.0, -1.0):
+        p, n = top.point(side * POPPY_TAIL_AT[0], POPPY_TAIL_AT[1])
+        d = np.array(POPPY_TAIL_DIR) * (side, 1.0, 1.0)
+        d = d / np.linalg.norm(d)
+        down = np.array((0.0, -1.0, 0.0))
+        L = POPPY_TAIL_LEN
+        tail = [p - d * .012, p + d * L * .4, p + d * L * .78 + down * L * .2, p + d * L * .92 + down * L * .58,
+                p + d * L * .86 + down * L * .95]
+        ch.add("Head", fluted(tail, (.026, .033, .037, .038, .035, .029, .021, .012), K=15, flutes=5, depth=.16,
+                              twist=.35), tail_hair, "satin", 1, "pigtail")
+        cage, colors = pompom(p + d * R * .5, d, R, (POPPY_GOLD, POPPY_WHITE))
+        ch.add("Head", cage, colors, "satin", 0, "pompom")
+
+    # Sleeveless gold cheer dress: black neckline, a white-edged black chevron on the
+    # chest and a bigger one on the back for the chase camera.
+    dress = shade(POPPY_GOLD, vertical=(.02, .34, POPPY_GOLD_LOW, POPPY_GOLD))
+    torso = body(ch, build, [dress])
+    neck_ring(ch, build, POPPY_BLACK, drop=.02, thick=(.013, .01), finish="satin", rise=.01, name="collar")
+    for point, direction, w, h, half in (((0.0, .25, .3), (0.0, .15, 1.0), .15, .075, .0125),
+                                         ((0.0, .25, -.3), (0.0, .1, -1.0), .17, .085, .014)):
+        frame = PlaneFrame(torso, np.array(point), np.array(direction))
+        badge(ch, frame, [(o, POPPY_WHITE, .003, "satin") for o in chevron(w, h, half, .0045)]
+              + [(f, POPPY_BLACK, .0048, "satin") for f in chevron(w, h, half)], name="chevron")
+
+    # Pleated skirt flaring over the lap from the waist: black panels round gold pleats.
+    rows = b["rows"]
+    rx, rz, cz = row_at(rows, .125)
+    sz = rz / rx
+    top_r = rx - .006
+    prof = [(top_r - .02, .128), (top_r * 1.16 - .012, .045), (top_r * 1.2, .028), (top_r * 1.16, .05),
+            (top_r * 1.06, .1), (top_r, .128)]
+    pleats = 14
+
+    def skirt_color(P):
+        d = np.asarray(P, float) - (0.0, 0.0, cz)
+        a = np.arctan2(d[:, 0], d[:, 2] / sz)
+        gold = np.cos(pleats * a) < -.35
+        return np.where(gold[:, None], kit.rgb(POPPY_GOLD), kit.rgb(POPPY_BLACK))
+
+    ch.add("Body", kit.lathe(prof, K=pleats * 3, center=(0.0, 0.0, cz), sz=sz,
+                             radial=lambda t: 1 + .05 * np.cos(pleats * t)), skirt_color, "satin", 1, "skirt")
+
+    # Bare chubby arms with gold wristbands, white sneakers with gold soles.
+    seated_legs(ch, POPPY_SKIN, POPPY_WHITE, sole=POPPY_GOLD, **b["legs"])
+    wristband = [(.05, 0.0), (.056, .005), (.056, .026), (.05, .031)]
+    _grip, wrist, _M, direction = gloved_arms(
+        ch, sleeve=POPPY_SKIN, glove=POPPY_SKIN, shoulder=b["shoulder"], elbow=b["elbow"], size=b["hand"],
+        radii=b["arm"], cuff_profile=wristband, cuff_at=.045, cuff_color=POPPY_GOLD, sleeve_finish="skin",
+        glove_finish="skin")
+    finish_head(ch, build, POPPY_SKIN)
+
+    # Black armhole trim where each arm leaves the (now lifted) dress.
+    S = np.asarray(b["shoulder"], float)
+    E = np.asarray(b["elbow"], float)
+    mid = S + (E - S) * .5 + np.array((.012, 0.0, -.01))
+    Pa = kit.catmull([S, mid, E, wrist - direction * .006], 5)
+    T, Na, _B = kit.frames(Pa)
+    arm = kit.Surface(part_geo(ch, "sleeve", "CarryArm"))
+    loop, normals = junction_loop(arm, kit.Surface(part_geo(ch, "torso", "Body")), S, T[0], Na[0], samples=24)
+    ch.mirror_add(arm_pivot, closed_tube(loop, (.0055, .0085), K=6, normals=normals), POPPY_BLACK, "satin", 0,
+                  "armhole")
+    return ch
+
+
+# ---------------------------------------------------------------------------
 
 # slug: builder. Builders are added as each character lands.
 DRIVERS = {
@@ -983,6 +1204,7 @@ DRIVERS = {
     "major": major,
     "tank": tank,
     "stretch": stretch,
+    "poppy": poppy,
 }
 
 
