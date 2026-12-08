@@ -27,7 +27,7 @@ func check_interior_routes(track: int) -> void:
 		room_lengths[room] = room_lengths.get(room, 0.0) + a.distance_to(b)
 	var expected := {InteriorRoutes.Room.WALC: 45.0} if track == 0 else (
 		{InteriorRoutes.Room.STEWART: 75.0, InteriorRoutes.Room.UNION: 55.0} if track == 1 else {})
-	if track >= Campus.FEATURED_COURSE_START:
+	if track >= Campus.FEATURED_COURSE_START and track < Campus.BOILERMAKER_COURSE_START:
 		var featured_room := track - Campus.FEATURED_COURSE_START + InteriorRoutes.Room.WALC
 		expected = {featured_room: [45.0, 75.0, 55.0][featured_room - InteriorRoutes.Room.WALC]}
 		var sample: int = game.campus.dynamic_sample
@@ -494,8 +494,9 @@ func run():
 				var bounds := card.get_global_rect()
 				cards_fit = cards_fit and screen.encloses(bounds) and bounds.end.y <= bar_top
 	listed.sort()
-	check(game.campus.titles.size() == 8 and listed == [0, 1, 5, 6, 7], "Retired courses never appear in the course selector")
+	check(game.campus.titles.size() == 9 and listed == [0, 1, 5, 6, 7, 8], "Retired courses never appear in the course selector")
 	check(Campus.prix_lineup(6, game.campus.titles.size()) == [6, 7, 5], "Indoor Cup starts on the selected course")
+	check(Campus.prix_lineup(8, game.campus.titles.size()) == [8], "Boilermaker Cup starts on the selected course")
 	check(Campus.prix_lineup(4, game.campus.titles.size()).is_empty(), "A retired course cannot open a Grand Prix")
 	check(cards_fit, "Course cards fit on screen above the guide bar")
 	game.ui._menu_go("title")

@@ -461,10 +461,7 @@ func load_course(index:int):
 	if built_course == index: return
 	campus.build(index)
 	var course_index := posmod(index, campus.titles.size())
-	var lighting := course_index
-	if course_index >= Campus.FEATURED_COURSE_START:
-		lighting = [0, 1, Presentation.UNION_DUSK][course_index - Campus.FEATURED_COURSE_START]
-	presentation.set_course_lighting(lighting)
+	presentation.set_course_lighting(Campus.course_lighting(course_index))
 	built_course = index
 	if is_instance_valid(pads):
 		world.remove_child(pads)
@@ -1727,7 +1724,7 @@ func _show_championship_results(round_rows: Array[Dictionary] = []) -> void:
 	if next_course.is_empty() and entries.size() >= 2 and entries[0].points == entries[1].points:
 		var standings := _championship.get_standings()
 		tie_note = _grand_prix_tie_note(standings[0].driver_id, standings[1].driver_id)
-	var cup := "CAMPUS CUP" if lineup[0] < Campus.FEATURED_COURSE_START else "INDOOR CUP"
+	var cup := Campus.cup_title(lineup[0])
 	ui.show_championship_results(entries, round_number, lineup.size(), next_course, tie_note, cup)
 
 func _grand_prix_tie_note(leader: int, challenger: int) -> String:

@@ -80,7 +80,7 @@ Racer setup lists the 19-racer roster. Split screen saves a separate choice for 
 
 ## Courses and coins
 
-All courses run three laps. The courses and battle arena use a more compact scale, and the karts are smaller relative to the surrounding buildings. Bell Tower Circuit and Union Run make up the Campus Cup. Atrium Dash, Stewart Switchback, and Union After Hours make up the Indoor Cup. Course select groups the courses by cup.
+All courses run three laps. The courses and battle arena use a more compact scale, and the karts are smaller relative to the surrounding buildings. Bell Tower Circuit and Union Run make up the Campus Cup. Atrium Dash, Stewart Switchback, and Union After Hours make up the Indoor Cup. Skywalk Sprint opens the Boilermaker Cup, which races the streets around the engineering and science buildings on race day. Course select groups the courses by cup.
 
 | Course | Approx. lap | Highlights |
 | --- | ---: | --- |
@@ -89,6 +89,7 @@ All courses run three laps. The courses and battle arena use a more compact scal
 | Atrium Dash | 460 m | WALC reading atrium, rising east sweep, Bell Tower return |
 | Stewart Switchback | 357 m | Stewart Center gallery hairpin, Memorial Mall S-bends |
 | Union After Hours | 499 m | PMU’s stained-glass arcade at dusk, banked bend, Grant Street trick crest |
+| Skywalk Sprint | 1,022 m | Stadium Avenue tailgates, University Street underpass, Engineering Mall glider, Physics skywalk passage |
 
 Cyan edge strips mark magnetic banks. A kart-to-kart bump on the bank gives both drivers a short boost. Narrow speed strips reward lining up on the correct side of the track. Watch for marked service crossings where vehicles move across the driving line. On Indoor Cup courses, the green boost lane swaps sides every 3.5 race seconds. The HUD arrow predicts which side will be active when you reach the pad at your current speed. Drive over the lit chevrons to earn one boost per lap.
 

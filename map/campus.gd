@@ -29,7 +29,9 @@ const UnderpassDressing := preload("res://map/underpass_dressing.gd")
 const Spectators := preload("res://race_day/spectators.gd")
 const CAMPUS_COURSE_COUNT := CourseCatalog.CAMPUS_COURSE_COUNT
 const FEATURED_COURSE_START := CourseCatalog.FEATURED_COURSE_START
-const FEATURED_ACCENTS := [Color("#e7bc81"), Color("#a7b8d8"), Color("#78c5bf")]
+const BOILERMAKER_COURSE_START := CourseCatalog.BOILERMAKER_COURSE_START
+# Kerb and turn paint accents from course 5 on; Skywalk Sprint runs in old gold.
+const FEATURED_ACCENTS := [Color("#e7bc81"), Color("#a7b8d8"), Color("#78c5bf"), Color("#ddb447")]
 const FOLIAGE_SHADER := preload("res://map/foliage_cards.gdshader")
 const STEAM_GANTRY := Vector2(56, 0)
 const FOUNTAIN_GARDEN := Vector2(48, -16.5)
@@ -121,18 +123,28 @@ static func is_course_selectable(index: int) -> bool:
 static func prix_lineup(index: int, count: int) -> Array:
 	if not is_course_selectable(index):
 		return []
-	var first := 0
-	var end := CAMPUS_COURSE_COUNT
-	if index >= FEATURED_COURSE_START:
-		first = FEATURED_COURSE_START
-		end = count
-	var size := mini(count, end) - first
+	var span: Vector2i = CourseCatalog.CUP_SPANS[cup_of(index)]
+	var size := mini(count, span.y) - span.x
 	var lineup := []
 	for offset in size:
-		var course := first + posmod(index - first + offset, size)
+		var course := span.x + posmod(index - span.x + offset, size)
 		if is_course_selectable(course):
 			lineup.append(course)
 	return lineup
+
+
+## The cup that holds a course: 0 Campus, 1 Indoor, 2 Boilermaker.
+static func cup_of(index: int) -> int:
+	return CourseCatalog.cup_of(index)
+
+
+static func cup_title(index: int) -> String:
+	return CourseCatalog.CUP_TITLES[cup_of(index)]
+
+
+## The presentation lighting style for a course.
+static func course_lighting(index: int) -> int:
+	return CourseCatalog.LIGHTING.get(index, 0)
 
 
 func course_previews() -> Array:
@@ -217,6 +229,10 @@ func _build_campus_scenery(course_index: int, reservations: Array[Rect2]) -> voi
 	preload("res://map/set_pieces/set_pieces.gd").new().build(self, course_index, reservations)
 	_build_tree_inventory(reservations)
 	_build_landscape(course_index, reservations)
+	# Boilermaker Cup festivals fill around the GIS trees and beds, and the
+	# trackside dressing then keeps off what they claimed.
+	if course_index >= BOILERMAKER_COURSE_START:
+		preload("res://map/courses/boilermaker_scenery.gd").new().build(self, course_index, reservations)
 	_build_dressing(course_index, reservations)
 
 

@@ -1115,9 +1115,9 @@ func _logo(parent: Control, x: float, y: float) -> void:
 
 
 ## Cups group the selectable courses on course select; a Grand Prix races a whole cup.
-const CUP_NAMES := ["Campus Cup", "Indoor Cup"]
-const CUP_ICONS := ["campus", "indoor"]
-const CUP_PALETTES := ["teal", "orange"]
+const CUP_NAMES := ["Campus Cup", "Indoor Cup", "Boilermaker Cup"]
+const CUP_ICONS := ["campus", "indoor", "campus"]
+const CUP_PALETTES := ["teal", "orange", "yellow"]
 const CARD_PALETTES := ["blue", "green", "orange", "pink", "teal", "purple", "red", "navy"]
 ## Guide bar titles for the event being set up.
 const EVENT_TITLES := {"gp": "Grand Prix", "vs": "VS Race", "tt": "Time Trial", "battle": "Battle",
@@ -1528,7 +1528,7 @@ func _is_prix() -> bool:
 
 
 func _cup_of(course: int) -> int:
-	return 1 if course >= Campus.FEATURED_COURSE_START else 0
+	return Campus.cup_of(course)
 
 
 func _cup_courses(cup: int) -> Array[int]:

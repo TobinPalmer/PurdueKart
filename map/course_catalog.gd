@@ -2,6 +2,7 @@ extends RefCounted
 ## Assemble each authored course once and share its resolved samples between
 ## previews, road meshes, scenery, and the authoritative race route.
 
+const BoilermakerCourses := preload("res://map/courses/boilermaker_courses.gd")
 const CampusExtensions := preload("res://map/campus_extensions.gd")
 const CourseFeatures := preload("res://map/course_features.gd")
 const CourseRoute := preload("res://map/course_route.gd")
@@ -23,9 +24,16 @@ const BULLET_EXITS := [
 	[0.240, 0.490, 0.740, 0.990], # Atrium Dash
 	[0.155, 0.450, 0.700, 0.955], # Stewart Switchback
 	[0.210, 0.450, 0.685, 0.945], # Union After Hours
+	[0.025, 0.270, 0.510, 0.755], # Skywalk Sprint
 ]
 const CAMPUS_PICKUP_FRACTIONS := [[0.18, 0.41, 0.77], [0.23, 0.48, 0.76]]
 const FEATURED_COURSE_START := InteriorRoutes.FEATURED_COURSE_START
+const BOILERMAKER_COURSE_START := 8
+# Each cup holds the course IDs from x up to, but not including, y.
+const CUP_SPANS: Array[Vector2i] = [Vector2i(0, 2), Vector2i(5, 8), Vector2i(8, 9)]
+const CUP_TITLES := ["CAMPUS CUP", "INDOOR CUP", "BOILERMAKER CUP"]
+# Presentation lighting style for each course; unlisted courses use Bell Tower's.
+const LIGHTING := {0: 0, 1: 1, 5: 0, 6: 1, 7: 5, 8: 2}
 # Segment ranges for the inside kerb, from turn-in through the opening of the exit.
 const CORNER_SPANS := [
 	[Vector3i(6, 16, -1), Vector3i(47, 66, -1), Vector3i(81, 92, -1),
@@ -48,8 +56,16 @@ func _init(layout: Dictionary) -> void:
 static func titles() -> Array[String]:
 	var result: Array[String] = []
 	result.assign(["Bell Tower Circuit", "Union Run", "Retired Course", "Retired Course", "Retired Course"]
-		+ FeaturedCourses.TITLES)
+		+ FeaturedCourses.TITLES + BoilermakerCourses.TITLES)
 	return result
+
+
+## The cup that holds `index`, or the Campus Cup for unknown IDs.
+static func cup_of(index: int) -> int:
+	for cup in CUP_SPANS.size():
+		if index >= CUP_SPANS[cup].x and index < CUP_SPANS[cup].y:
+			return cup
+	return 0
 
 
 func course(index: int) -> Dictionary:
@@ -57,7 +73,9 @@ func course(index: int) -> Dictionary:
 		index = 0
 	if not _courses.has(index):
 		var data: Dictionary
-		if index >= FEATURED_COURSE_START:
+		if index >= BOILERMAKER_COURSE_START:
+			data = BoilermakerCourses.make(index - BOILERMAKER_COURSE_START)
+		elif index >= FEATURED_COURSE_START:
 			data = FeaturedCourses.make(index - FEATURED_COURSE_START, _campus_base(0), _campus_base(1))
 		else:
 			data = _campus_base(index).duplicate()
