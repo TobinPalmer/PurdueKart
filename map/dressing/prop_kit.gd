@@ -3,8 +3,9 @@ extends RefCounted
 ## banners, benches, students, bike racks, picnic tables, planters, hedges,
 ## railings, market tents, kiosks, flag pairs, bleachers, wall posters,
 ## windows and trees from a few shared primitives. Every part is one instance
-## in a MultiMesh per kind (and per spatial cell when `cell` is set), so a few
-## hundred props cost a handful of draw calls and add no physics bodies.
+## in a MultiMesh per kind (and per spatial cell when `cell` or `cells` is
+## set), so a few hundred props cost a handful of draw calls and add no
+## physics bodies.
 ## Recipes work in a local frame whose -Z faces the road; people face -Z.
 
 const DRESSING_SHADER := preload("res://map/dressing.gdshader")
@@ -47,6 +48,11 @@ var style: Dictionary
 var cell := 0.0
 ## Batch visibility range end in world metres. Zero keeps batches at any distance.
 var reach := 0.0
+## Optional per-kind overrides of `cell` and `reach`, indexed by Kind, so
+## small parts can batch in small cells that drop out with distance while
+## sparse kinds keep a few large batches.
+var cells: Array = []
+var ranges: Array = []
 var census := {"props": 0, "parts": {}, "batches": 0}
 ## Clearance tests set `auditing` to collect every part as [kind, transform,
 ## mesh bounds] in the flush parent's space, since a headless MultiMesh keeps
@@ -72,26 +78,29 @@ func _init(palette: Dictionary, batch_cell := 0.0, batch_reach := 0.0, fine_fade
 func _prepare(fine_fade: Vector2) -> void:
 	var box := BoxMesh.new()
 	var ball := SphereMesh.new()
-	ball.radial_segments = 10
-	ball.rings = 5
+	ball.radial_segments = 8
+	ball.rings = 4
 	var cloth := PlaneMesh.new()
 	cloth.size = Vector2.ONE
 	cloth.orientation = PlaneMesh.FACE_Z
 	cloth.subdivide_width = 3
 	cloth.subdivide_depth = 6
-	var fine_ball := SphereMesh.new()
-	fine_ball.radial_segments = 6
-	fine_ball.rings = 4
 	var trunk := CylinderMesh.new()
 	trunk.top_radius = 0.10
 	trunk.bottom_radius = 0.18
 	trunk.radial_segments = 6
 	trunk.rings = 0
 	trunk.height = 1.0
+	# The crown hides the trunk's top and the ground its foot.
+	trunk.cap_top = false
+	trunk.cap_bottom = false
 	var crown := SphereMesh.new()
 	crown.radial_segments = 8
-	crown.rings = 5
-	_meshes = [box, ball, pyramid(), cloth, box, fine_ball, trunk, crown, trunk, crown]
+	crown.rings = 4
+	# Heads, knobs and far crowns are small on screen, where an icosahedron
+	# reads as round for under half a sphere's triangles.
+	var small_round := icosahedron(0.56)
+	_meshes = [box, ball, pyramid(), cloth, box, small_round, trunk, crown, trunk, small_round]
 	for mesh in _meshes:
 		_mesh_bounds.append(mesh.get_aabb())
 	_mesh_bounds[Kind.CLOTH] = _mesh_bounds[Kind.CLOTH].grow(0.2)
@@ -150,6 +159,34 @@ static func pyramid() -> ArrayMesh:
 	return surface.commit()
 
 
+## A smooth-shaded icosahedron centred on the origin with its corners
+## `radius` out: 20 triangles that stand in for a sphere at a distance.
+static func icosahedron(radius: float) -> ArrayMesh:
+	var t := (1.0 + sqrt(5.0)) * 0.5
+	var corners: Array[Vector3] = [
+		Vector3(-1, t, 0), Vector3(1, t, 0), Vector3(-1, -t, 0), Vector3(1, -t, 0),
+		Vector3(0, -1, t), Vector3(0, 1, t), Vector3(0, -1, -t), Vector3(0, 1, -t),
+		Vector3(t, 0, -1), Vector3(t, 0, 1), Vector3(-t, 0, -1), Vector3(-t, 0, 1),
+	]
+	const FACES := [
+		[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6],
+		[7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10],
+		[8, 6, 7], [9, 8, 1],
+	]
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for face: Array in FACES:
+		var a := corners[face[0]].normalized()
+		var b := corners[face[1]].normalized()
+		var c := corners[face[2]].normalized()
+		# Godot's front faces wind clockwise as seen from outside.
+		var order := [a, c, b] if (b - a).cross(c - a).dot(a + b + c) > 0.0 else [a, b, c]
+		for corner: Vector3 in order:
+			surface.set_normal(corner)
+			surface.add_vertex(corner * radius)
+	return surface.commit()
+
+
 # --- Parts -------------------------------------------------------------------
 
 func part(kind: Kind, frame: Transform3D, offset: Vector3, size: Vector3, color: Color,
@@ -171,9 +208,10 @@ func cloth(frame: Transform3D, offset: Vector3, size: Vector2, field: Color, tri
 
 
 func emit(kind: Kind, xform: Transform3D, color: Color, custom: Color) -> void:
+	var size := _kind_cell(kind)
 	var key := Vector3i(0, 0, kind)
-	if cell > 0.0:
-		key = Vector3i(floori(xform.origin.x / cell), floori(xform.origin.z / cell), kind)
+	if size > 0.0:
+		key = Vector3i(floori(xform.origin.x / size), floori(xform.origin.z / size), kind)
 	if not _batches.has(key):
 		_batches[key] = []
 		_counts[key] = 0
@@ -195,9 +233,18 @@ func emit(kind: Kind, xform: Transform3D, color: Color, custom: Color) -> void:
 
 
 func _cell_centre(key: Vector3i) -> Vector3:
-	if cell <= 0.0:
+	var size := _kind_cell(key.z)
+	if size <= 0.0:
 		return Vector3.ZERO
-	return Vector3((key.x + 0.5) * cell, 0.0, (key.y + 0.5) * cell)
+	return Vector3((key.x + 0.5) * size, 0.0, (key.y + 0.5) * size)
+
+
+func _kind_cell(kind: int) -> float:
+	return float(cells[kind]) if kind < cells.size() else cell
+
+
+func _kind_reach(kind: int) -> float:
+	return float(ranges[kind]) if kind < ranges.size() else reach
 
 
 ## Adds one MultiMesh node per batch under `parent` and clears the batches.
@@ -216,14 +263,15 @@ func flush(parent: Node3D) -> void:
 		multimesh.buffer = PackedFloat32Array(_batches[key])
 		multimesh.custom_aabb = _bounds[key]
 		var node := MultiMeshInstance3D.new()
-		node.name = "%s %d %d" % [KIND_NAMES[kind], key.x, key.y] if cell > 0.0 else str(KIND_NAMES[kind])
+		node.name = "%s %d %d" % [KIND_NAMES[kind], key.x, key.y] if _kind_cell(kind) > 0.0 else str(KIND_NAMES[kind])
 		node.multimesh = multimesh
 		node.material_override = _materials[kind]
 		node.position = _cell_centre(key)
 		if not KIND_SHADOW[kind]:
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		if reach > 0.0:
-			node.visibility_range_end = reach
+		var limit := _kind_reach(kind)
+		if limit > 0.0:
+			node.visibility_range_end = limit
 		parent.add_child(node)
 		parts[KIND_NAMES[kind]] = int(parts.get(KIND_NAMES[kind], 0)) + _counts[key]
 	census.batches = int(census.batches) + keys.size()
