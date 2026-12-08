@@ -9,7 +9,11 @@ const GHOST_SHADER := preload("res://racing/item_ghost.gdshader")
 const SPARK_SHADER := preload("res://racing/item_spark.gdshader")
 const SHADOW_SHADER := preload("res://racing/item_shadow.gdshader")
 const GLINT_SHADER := preload("res://racing/item_glint.gdshader")
-const PROPS := {
+## True swaps the fourteen props that echo kart-racer silhouettes, and the Pit Kit's ring, for their campus
+## alternates (art/items/README.md, "Campus alternates"). Both sets ship, so this one line picks what a race mounts.
+const CAMPUS_ALTERNATES := false
+## Each item role's prop in the kart-racer set.
+const KART_PROPS := {
 	Role.BOOST: &"mushroom",
 	Role.BOOST_RELAY: &"mushroom_golden",
 	Role.SLIPSTREAM: &"slipstream",
@@ -32,9 +36,39 @@ const PROPS := {
 	Role.STEAL: &"pennant",
 	Role.HOP: &"feather",
 }
-## The eight items a Pit Kit hands out, circling its emblem in the same order.
-const KIT_RING: Array[StringName] = [&"banana", &"shell_green", &"mushroom", &"shell_red", &"coin", &"bob_omb",
-	&"chalk_canister", &"star"]
+## The same roles with the campus alternates. The seven props that were already campus originals stay.
+const CAMPUS_PROPS := {
+	Role.BOOST: &"turbo",
+	Role.BOOST_RELAY: &"turbo_gold",
+	Role.SLIPSTREAM: &"slipstream",
+	Role.GRIP: &"grip",
+	Role.TRAP: &"cone",
+	Role.RICOCHET: &"puck",
+	Role.SEEKER: &"glider",
+	Role.LEADER_SEEKER: &"lantern",
+	Role.BLAST: &"alarm_charge",
+	Role.AUTOPILOT: &"pace_car",
+	Role.OBSCURE: &"chalk_canister",
+	Role.GLOBAL_SLOW: &"lightning",
+	Role.IMMUNITY: &"safety_flag",
+	Role.RAPID_FIRE: &"spirit_torch",
+	Role.RETURN_THROW: &"flying_disc",
+	Role.BITE: &"hound",
+	Role.SWEEP: &"hand_bell",
+	Role.KIT: &"pit_toolbox",
+	Role.TOKEN: &"coin",
+	Role.STEAL: &"pennant",
+	Role.HOP: &"vault_spring",
+}
+## The prop each item role mounts.
+const PROPS: Dictionary = CAMPUS_PROPS if CAMPUS_ALTERNATES else KART_PROPS
+## The eight items a Pit Kit hands out, circling its emblem in the same order, as kart-racer props and as campus
+## alternates. KIT_RING is the ring a race mounts.
+const KART_KIT_RING: Array[StringName] = [&"banana", &"shell_green", &"mushroom", &"shell_red", &"coin",
+	&"bob_omb", &"chalk_canister", &"star"]
+const CAMPUS_KIT_RING: Array[StringName] = [&"cone", &"puck", &"turbo", &"glider", &"coin", &"alarm_charge",
+	&"chalk_canister", &"safety_flag"]
+const KIT_RING: Array[StringName] = CAMPUS_KIT_RING if CAMPUS_ALTERNATES else KART_KIT_RING
 const FUSE_TIP := Vector3(0.10, 0.525, -0.02)
 ## The Track Hound's lower jaw swings about this hinge in the head's space (author_items.py HOUND_HINGE). It
 ## drops JAW_OPEN radians at its widest.
@@ -44,11 +78,13 @@ const JAW_PATH := ^"Hound/HoundJaw"
 ## A jaw nobody drives with set_bite snaps on its own at the Track Hound's beat (held_item.gd BITE_EVERY).
 const JAW_BEAT := 0.85
 ## Small props that must read at a glance from the chase camera carry a stronger rim and glow from inside.
-const BRIGHT_PROPS: Array[StringName] = [&"star", &"fire_flower", &"chalk_canister"]
+const BRIGHT_PROPS: Array[StringName] = [&"star", &"fire_flower", &"chalk_canister", &"spirit_torch",
+	&"safety_flag"]
 ## Gold props catch the light: the centre and radius of the ball their glints twinkle in.
 const GOLD_GLINTS := {
 	&"mushroom_golden": [Vector3(0.0, 0.12, 0.0), 0.34],
 	&"coin": [Vector3.ZERO, 0.26],
+	&"turbo_gold": [Vector3(0.0, 0.05, 0.0), 0.30],
 }
 ## About six pale gold glints a second, each open for a quarter of a second and GLINT_SIZE across (prop-scaled),
 ## so one draws about 13-17 px wide on a held prop from the chase camera at 720p: big enough to read on a gold
