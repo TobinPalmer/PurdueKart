@@ -43,6 +43,10 @@ const WEIGHTS := [
 	Weight.MIDDLE,
 ]
 const CONTACT_MASS := [0.82, 1.0, 1.22]
+## Cast scenes stay loaded once used, so a race start or a racer preview doesn't read the file
+## again. warm() starts the rest loading on worker threads.
+static var _scenes := {}
+static var _warming := {}
 
 
 static func name_for(driver: int) -> String:
@@ -55,9 +59,30 @@ static func model_for(driver: int) -> PackedScene:
 	if driver < 0 or driver >= TOTAL:
 		return null
 	var path: String = CHARACTER_MODELS % SLUGS[driver]
+	if _scenes.has(path):
+		return _scenes[path]
 	if ResourceLoader.exists(path):
-		return load(path)
+		var scene: PackedScene
+		if _warming.has(path):
+			# Waits for a load warm() started, if it's still running.
+			_warming.erase(path)
+			scene = ResourceLoader.load_threaded_get(path) as PackedScene
+		if scene == null:
+			scene = load(path) as PackedScene
+		_scenes[path] = scene
+		return scene
 	return MODELS[driver - BUILTIN_COUNT] if driver >= BUILTIN_COUNT else null
+
+
+## Starts loading every cast model on worker threads, so racer select and the first race find
+## them ready. The menu calls it; repeat calls skip models already loaded or loading.
+static func warm() -> void:
+	for slug: String in SLUGS:
+		var path := CHARACTER_MODELS % slug
+		if _scenes.has(path) or _warming.has(path) or not ResourceLoader.exists(path):
+			continue
+		if ResourceLoader.load_threaded_request(path) == OK:
+			_warming[path] = true
 
 
 static func contact_mass_for(driver: int) -> float:
