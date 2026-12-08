@@ -72,11 +72,21 @@ on the dark item slot.
 fills, brightens their drawn highlights, and adds a light rim outside each
 outline. The drawings and the other cells are unchanged. The script skips a
 cell that already has its rim, so running it again leaves the atlas as it is.
-Run it after the atlas script, which redraws every cell:
+
+The atlas script also draws `art/ui/campus-item-icons-alt.png` and
+`art/ui/retro-item-icons-alt.png`. They hold icons for the campus alternates
+(below) in the cells of the items they replace, in each prop's colours, and
+every other cell as in the main atlases. With `--alternates` the legibility
+pass treats the alternate atlas, where it rims the tire and the black pace car
+(cell 9). That atlas's cell 8 is the cream-faced alarm clock, which reads on
+the slot as drawn.
+
+Run the legibility pass after the atlas script, which redraws every cell:
 
 ```sh
 python3 art/ui/source/author_item_icons.py
 python3 art/ui/source/brighten_dark_icons.py --preview=/tmp/icons.png
+python3 art/ui/source/brighten_dark_icons.py --alternates --preview=/tmp/icons-alt.png
 ```
 
 ## Campus alternates
@@ -117,5 +127,7 @@ and the box breaks into gold, cream, amber, and smoke shards.
 `CAMPUS_BOX` at the top of `racing/pickups.gd` turns it on. It is `false`
 for now, so races still draw the rainbow box.
 
-Neither switch changes the HUD icons or the item names and descriptions in
-`racing/item_catalog.gd`. Those still describe the kart-racer props.
+The alternates' HUD icons are in `art/ui/campus-item-icons-alt.png` (see HUD
+icons), but neither switch picks that atlas yet. Neither changes the item
+names and descriptions in `racing/item_catalog.gd` either. Those still
+describe the kart-racer props.
