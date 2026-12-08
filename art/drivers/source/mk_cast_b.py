@@ -1317,6 +1317,282 @@ def frosh():
 
 
 # ---------------------------------------------------------------------------
+# 11 nutmeg: Nutmeg, the campus fox squirrel (light, small). Cinnamon fur with a cream face,
+# chin, belly and eye rings; big dark glossy eyes; a short cream snout with a dark button
+# nose and a buck-tooth grin; round ears poking up through a scaly acorn-cap helmet with a
+# stubby stem; a tiny green knit scarf with cream-striped tails; dark brown paws and feet;
+# and a huge bushy tail that rises behind the left shoulder and curls back over at the top,
+# frosted pale along its edges.
+
+NU_FUR = "#cd6a2f"
+NU_FUR_LOW = "#9a4520"
+NU_CREAM = "#f8e2bb"
+NU_CREAM_LOW = "#e6c48f"
+NU_CREAM_LIGHT = "#fff3dc"
+NU_BLUSH = "#f39a8a"
+NU_LID = "#6a3218"
+NU_NOSE = "#3a221c"
+NU_NOSE_SHEEN = "#8a5c50"
+NU_TOOTH = "#fffaf0"
+NU_EAR_IN = "#f2a78e"
+NU_CAP_DARK = "#4f2c14"
+NU_CAP_LIGHT = "#bd8649"
+NU_CAP_LIP = "#c79459"
+NU_CAP_LIP_LOW = "#8c5a2b"
+NU_STEM = "#6a4322"
+NU_PAW = "#5a321f"
+NU_PAW_LOW = "#3d2015"
+NU_SCARF = "#2e9a54"
+NU_SCARF_LOW = "#1e6e3a"
+NU_STRIPE = "#f6eedb"
+NU_TAIL = "#c8662d"
+NU_TAIL_LOW = "#93431e"
+NU_FROST = "#f4d29e"
+
+NU_SKULL = (.214, .2, .198)
+NU_EYE = dict(rx=.036, ry=.054, tilt=.05, power=2.1, lid=(0.0, .008), lid_color=NU_LID, lashes=((.5, .006, .18),),
+              iris=(.0305, .05, -.001, .003), iris_colors=("#1b100b", "#6b4228"),
+              pupil=(.016, .029, 0.0, .001), samples=24)
+NU_EYE_AZ, NU_EYE_EL = .3, .06
+NU_RING = (.049, .068)  # cream eye ring half axes round each eye
+NU_EYE_RAISE = .0024  # the eyes ride over the rings
+NU_SNOUT_C = np.array((0.0, .44, .222))
+NU_SNOUT_R = (.072, .046, .058)
+NU_SNOUT_TURN = Rx(.14)
+NU_NOSE_AT = (0.0, .42)  # snout (az, el)
+NU_MOUTH_EL = -.3
+# Buck teeth (snout frame metres): the left tooth, mirrored for the right.
+NU_TOOTH_BOX = [(.0012, .006), (.0122, .006), (.0122, -.017), (.0012, -.017)]
+NU_EAR_AT = (1.0, .7)  # skull (az, el) of the left ear root, under the cap
+NU_EAR = (.032, .046, .014)  # half width, half height, half thickness
+# Acorn cap: rim keys (wrap angle from the front, elevation), shell rows, and the scale grid
+# (rows from the lip to the crown, scales round each row).
+NU_RIM = ((0.0, .5), (.7, .47), (1.3, .36), (1.9, .23), (2.5, .13), (pi, .09))
+NU_CAP_S = (-.04, 0.0, .035, .07, .12, .19, .27, .35, .44, .53, .63, .74, .86, 1.0)
+NU_CAP_ROWS = 6
+NU_CAP_COLS = 16
+NU_HEAD = (1.4, (0.0, .722, .035))  # a touch smaller than the light build's 1.45
+# Scarf: the knot over the front gap of the loop and its two striped tails.
+NU_KNOT = (.012, .437, .094)
+NU_SCARF_TAILS = ([(.02, .425, .1), (.042, .37, .095), (.058, .31, .105)],
+                  [(.004, .425, .1), (-.014, .372, .095), (-.022, .33, .1)])
+NU_BELLY = ((0.0, .2, .2), (0.0, .12, 1.0), (.085, .118))  # point, direction, half axes
+# Tail spine in driver space (added after finish_head, so it is not stretched): out of the
+# small of the back, up between the back and the seat, rising behind the left shoulder and
+# curling back over at the top, its plume flaring out past the head so it reads from the front
+# and from the chase camera. Radii along the spine (the section is NU_TAIL_WIDE wider across
+# than it is deep, widening up the plume).
+NU_TAIL_PATH = [(.02, .07, -.1), (.05, .085, -.2), (.09, .16, -.262), (.13, .3, -.29), (.165, .47, -.315),
+                (.215, .645, -.34), (.248, .81, -.37), (.262, .95, -.42), (.262, 1.04, -.5), (.256, 1.045, -.592),
+                (.25, .97, -.652), (.246, .88, -.645), (.246, .845, -.588)]
+NU_TAIL_R = (.03, .04, .055, .075, .096, .114, .124, .122, .112, .098, .078, .06, .042)
+NU_TAIL_WIDE = (.9, 1.15, 1.3)  # depth, then width at the root and from the middle up
+NU_TUFTS = (5, .17)  # tufts round the tail and how far they swell
+
+
+def nutmeg_rim(a):
+    """Acorn cap rim elevation at azimuth a, eased key to key."""
+    w = wrap_angle(a)
+    e = NU_RIM[-1][1]
+    for (w0, e0), (w1, e1) in zip(NU_RIM, NU_RIM[1:]):
+        if w <= w1:
+            e = e0 + (e1 - e0) * ss(w0, w1, w)
+            break
+    return e
+
+
+def nutmeg_cap_offset(a, s):
+    """A thick rolled lip, then the scaly bowl stepping out a little at each row of scales."""
+    if s < 0:
+        return -.004
+    lip = .03 * ss(0.0, .04, s) - .008 * ss(.06, .12, s)
+    f = max(s - .1, 0.0) / .9 * NU_CAP_ROWS
+    return lip + .004 * ss(.2, .7, s) + .004 * (1 - f % 1.0) * ss(.1, .14, s)
+
+
+def nutmeg_cap_color(P):
+    """Light lip, then overlapping scales: each lit at its lower tip and shaded up under the
+    next row, darker in the seams between scales; the rows stagger by half a scale."""
+    P = np.asarray(P, float)
+    D = P - HEAD_C
+    a = np.arctan2(D[:, 0], D[:, 2])
+    el = np.arcsin(np.clip(D[:, 1] / np.maximum(np.linalg.norm(D, axis=1), 1e-9), -1.0, 1.0))
+    rim = np.array([nutmeg_rim(x) for x in a])
+    s = (el - rim) / (pi / 2 - rim)
+    f = np.clip(s - .1, 0.0, None) / .9 * NU_CAP_ROWS
+    row, fv = np.floor(f), f % 1.0
+    fu = (a / (2 * pi) * NU_CAP_COLS + .5 * row) % 1.0
+    across = 1 - ((fu - .5) / .5) ** 2
+    tone = (.25 + .75 * across) * (1 - .75 * fv)
+    dark, light = kit.rgb(NU_CAP_DARK), kit.rgb(NU_CAP_LIGHT)
+    scales = dark + (light - dark) * tone[:, None]
+    low, lip = kit.rgb(NU_CAP_LIP_LOW), kit.rgb(NU_CAP_LIP)
+    rim_color = low + (lip - low) * ss(-.02, .04, s)[:, None]
+    return np.where((s < .1)[:, None], rim_color, scales)
+
+
+def acorn_cap(ch, skull):
+    """Scaly acorn-cap helmet over the top of the head with a stubby bent stem."""
+    cage = shell(skull, nutmeg_rim, nutmeg_cap_offset, samples=NU_CAP_S, K=36)
+    ch.add("Head", cage, nutmeg_cap_color, "satin", 1, "cap")
+    top, n = skull.point(0.0, pi / 2)
+    base = top + n * .026
+    knots = [base - n * .012, base + n * .022, base + n * .045 + np.array((.004, 0.0, -.01)),
+             base + n * .06 + np.array((.012, 0.0, -.024))]
+    cage = kit.tube(kit.catmull(knots, 8), kit.resample([.014, .012, .01, .0085], 8), K=8, dome=1,
+                    ends=(False, True))
+    ch.add("Head", cage, shade(NU_STEM, vertical=(base[1], base[1] + .07, NU_STEM, NU_CAP_DARK)), "satin", 1,
+           "stem")
+
+
+def nutmeg_snout(ch):
+    """Short cream snout with soft whisker pads, a dark button nose, an open grin and two buck
+    teeth; returns its SkullMap."""
+    c = NU_SNOUT_C
+    color = shade(NU_CREAM, spots=[(c + (0.0, .03, .05), .05, NU_CREAM_LIGHT, .45)],
+                  vertical=(c[1] - .06, c[1] + .02, NU_CREAM_LOW, NU_CREAM))
+    pads = [((.6, -.25, .75), .12, .5), ((-.6, -.25, .75), .12, .5)]
+    geo = ch.add("Head", blob(c, NU_SNOUT_R, n=4, turn=NU_SNOUT_TURN, bumps=pads), color, "satin", 1, "snout")
+    snout = SkullMap(geo, c)
+    p, n = snout.point(*NU_NOSE_AT)
+    M = frame_matrix((1.0, 0.0, 0.0), n)
+
+    def wedge(Q):
+        return Q * np.column_stack((.72 + .28 * ss(-.015, .015, Q[:, 1]), np.ones(len(Q)), np.ones(len(Q))))
+
+    nose = blob(p + n * .004, (.022, .015, .013), n=2, turn=M, warp=wedge)
+    ch.add("Head", nose, shade(NU_NOSE, spots=[(p + n * .014 + UP * .007, .011, NU_NOSE_SHEEN, .55)]), "gloss", 1,
+           "nose")
+    smile_mouth(ch, snout, NU_MOUTH_EL, SMILE, (.9, .8), teeth=False)
+    frame = snout.anchor(0.0, NU_MOUTH_EL)
+    for side in (1.0, -1.0):
+        outline = rounded_polygon(np.asarray(NU_TOOTH_BOX) * (side, 1.0), .0035)
+        geo, _ = pillow(frame, outline, height=.0058, bevel=.0016, base=.0028, rings=2, cluster=1.2,
+                        center=tuple(np.asarray(outline).mean(0)))
+        ch.add_final("Head", geo, NU_TOOTH, "gloss", "teeth")
+    return snout
+
+
+def squirrel_ears(ch, skull):
+    """Round upright ears tipped a little out, rising through the cap, with pink-tan insides."""
+    p, _ = skull.point(*NU_EAR_AT)
+    d = norm(np.array((.45, 1.0, -.1)))
+    f = np.array((.3, 0.0, 1.0))
+    f = norm(f - np.dot(f, d) * d)
+    M = frame_matrix(np.cross(d, f), f)
+    rx, ry, rz = NU_EAR
+    c = p + d * .05
+
+    def point(Q):
+        out = Q.copy()
+        out[:, 0] *= 1 - .38 * ss(-.1, 1.0, Q[:, 1] / ry)
+        return out
+
+    mirrored_add(ch, "Head", blob(c, NU_EAR, n=3, turn=M, warp=point), NU_FUR, "satin", 1, "ear")
+    pad = blob(c + M @ np.array((0.0, -.002, rz * .62)), (rx * .6, ry * .62, .005), n=2, turn=M, warp=point)
+    mirrored_add(ch, "Head", pad, NU_EAR_IN, "satin", 1, "ear_pad")
+
+
+def nutmeg_scarf(ch, suit):
+    """Tiny green knit scarf: a loop round the neck, a knot over its front gap and two short
+    tails striped in cream (before finish_head, so it rises with the chest)."""
+    green = shade(NU_SCARF, vertical=(.4, .47, NU_SCARF_LOW, NU_SCARF))
+    collar(ch, "light", green, drop=.01, thick=(.028, .024), start=.25, rise=.02, name="scarf")
+    ch.add("Body", blob(NU_KNOT, (.026, .022, .02), n=2), green, "matte", 1, "scarf")
+    stripe, base, low = kit.rgb(NU_STRIPE), kit.rgb(NU_SCARF), kit.rgb(NU_SCARF_LOW)
+
+    def striped(P):
+        P = np.asarray(P, float)
+        cream = ((P[:, 1] - .3) / .026) % 1.0 < .42
+        green = base + (low - base) * (.4 * (1 - ss(.3, .42, P[:, 1])))[:, None]
+        return np.where(cream[:, None], stripe, green)
+
+    for path in NU_SCARF_TAILS:
+        band(ch, "Body", suit, path, .019, .006, striped, "matte", samples=10, lift=.008, name="scarf_tail",
+             taper=(0.0, 0.0))
+
+
+def tuft_ring(phase, amount, lobes):
+    """Radial swell for one tail ring: `lobes` soft tufts, turned by phase."""
+    def radial(t):
+        return 1 + amount * (np.maximum(np.cos(lobes * t + phase), 0.0) ** 2 - .3)
+    return radial
+
+
+def bushy_tail(ch, samples=38, K=14):
+    """Huge bushy tail on Body: a swept section swelling into staggered tufts, wider across than
+    deep, cinnamon darkening to the root and frosted pale along its edges and tip."""
+    P = kit.catmull(NU_TAIL_PATH, samples)
+    R = kit.resample(NU_TAIL_R, samples)
+    T, N, B = kit.frames(P)
+    u = np.linspace(0.0, 1.0, samples)
+    deep, root, plume = NU_TAIL_WIDE
+    wide = root + (plume - root) * ss(.3, .5, u)
+    lobes, swell = NU_TUFTS
+    rings = []
+    for i in range(samples):
+        amount = swell * ss(.08, .25, u[i]) * (1 - .5 * ss(.9, 1.0, u[i]))
+        rings.append(kit.ring(P[i], N[i], B[i], R[i] * deep, R[i] * wide[i], K,
+                              radial=tuft_ring(2.1 * i, amount, lobes)))
+    for k in (1, 2):
+        a = k / 3 * pi / 2
+        rings.append(kit.ring(P[-1] + T[-1] * R[-1] * sin(a) * .9, N[-1], B[-1], R[-1] * deep * cos(a),
+                              R[-1] * wide[-1] * cos(a), K))
+    cage = kit.loft(rings, True, True, end_pole=P[-1] + T[-1] * R[-1] * .9)
+    low, mid, frost = kit.rgb(NU_TAIL_LOW), kit.rgb(NU_TAIL), kit.rgb(NU_FROST)
+
+    def color(V):
+        V = np.asarray(V, float)
+        i = ((V[:, None, :] - P[None, :, :]) ** 2).sum(2).argmin(1)
+        D = V - P[i]
+        across = np.abs((D * B[i]).sum(1)) / (R[i] * wide[i])
+        q = np.hypot((D * N[i]).sum(1) / (R[i] * deep), across)
+        base = low + (mid - low) * ss(.05, .3, u[i])[:, None]
+        f = np.clip(.9 * ss(.55, .95, across) + .5 * ss(.95, 1.08, q) + .6 * ss(.84, 1.0, u[i]), 0.0, 1.0)
+        return base + (frost - base) * f[:, None]
+
+    ch.add("Body", cage, color, "satin", 1, "tail")
+
+
+def nutmeg():
+    ch = Character("nutmeg", "Nutmeg")
+    ch.ao_strength.update(snout=.2, ear_pad=.2)
+    spots = [((.1, .45, .2), .085, NU_CREAM, .92), ((-.1, .45, .2), .085, NU_CREAM, .92),
+             ((0.0, .38, .19), .08, NU_CREAM, .92), ((.125, .47, .19), .032, NU_BLUSH, .45),
+             ((-.125, .47, .19), .032, NU_BLUSH, .45)]
+    cage = jaw(blob(HEAD_C, NU_SKULL, n=5, bumps=SKULL_BUMPS), HEAD_C, taper=.14, chin=.06)
+    skull = SkullMap(ch.add("Head", cage, shade(NU_FUR, spots=spots), "satin", 1, "skull"), HEAD_C)
+
+    # Face: a cream snout, cream eye rings under big dark eyes, ears and the acorn cap.
+    snout = nutmeg_snout(ch)
+    for side in (1.0, -1.0):
+        ring_geo, _ = pillow(skull.anchor(side * NU_EYE_AZ, NU_EYE_EL), ellipse_outline(*NU_RING, 36, tilt=side * .05),
+                             height=.0012, bevel=.002, base=-.001, rings=3, cluster=1.3, center=(0.0, 0.0))
+        ch.add_final("Head", ring_geo, NU_CREAM, "satin", "eye_ring")
+    raised_eyes(ch, skull, NU_EYE_AZ, NU_EYE_EL, NU_EYE, (NU_EYE_RAISE, NU_EYE_RAISE))
+    squirrel_ears(ch, skull)
+    acorn_cap(ch, skull)
+    drop_faces(ch, "skull", above_rim(HEAD_C, nutmeg_rim, .12))
+    ch.cull(("skull",), Surface(snout.geo), .002)
+
+    # Body: cinnamon fur with a cream belly, dark paws and feet, and the scarf.
+    fur = shade(NU_FUR, vertical=(0.0, .36, NU_FUR_LOW, NU_FUR))
+    suit = body(ch, "light", fur, "satin")
+    point, direction, (rx, ry) = NU_BELLY
+    patch(ch, suit, point, direction, ellipse_outline(rx, ry, 40), NU_CREAM, "satin", height=.004, name="belly")
+    paw = shade(NU_PAW, vertical=(.06, .24, NU_PAW_LOW, NU_PAW))
+    limbs(ch, "light", sleeve=fur, glove=paw, pants=fur, shoe=NU_PAW, cuff_color=NU_PAW,
+          cuff_profile=[(.05, 0.0), (.06, .006), (.062, .02), (.054, .03)], glove_finish="satin", shoe_finish="satin")
+    nutmeg_scarf(ch, suit)
+    finish_head(ch, "light", NU_CREAM, scale=NU_HEAD[0], center=NU_HEAD[1])
+    for q in ch.parts:
+        if q.name in ("neck", "sleeve", "leg"):
+            q.finishes = ["satin"] * len(q.finishes)
+    bushy_tail(ch)
+    return ch
+
+
+# ---------------------------------------------------------------------------
 
 # slug (racing/driver_roster.gd SLUGS): builder. Builders are added as each character lands.
 DRIVERS = {
@@ -1325,6 +1601,7 @@ DRIVERS = {
     "gusto": gusto,
     "bessie": bessie,
     "frosh": frosh,
+    "nutmeg": nutmeg,
 }
 
 
