@@ -6,6 +6,8 @@ body tones a step, adds a crisp highlight in the atlas's own cel style, and rims
 outside its dark outline. The drawings, their outlines and every other cell stay as they are.
 
 Run from the project root:  python3 art/ui/source/brighten_dark_icons.py [--preview=out.png]
+With --alternates it treats art/ui/campus-item-icons-alt.png instead, where the tire stays in cell 3 and the
+black pace car in cell 9 takes the bomb's place (that atlas's cell 8 is the cream-faced alarm clock).
 A cell that already carries the rim is left alone, so running it twice changes nothing.
 """
 import argparse
@@ -16,6 +18,7 @@ from PIL import Image, ImageDraw
 from scipy import ndimage
 
 ATLAS = "art/ui/campus-item-icons.png"
+ALT_ATLAS = "art/ui/campus-item-icons-alt.png"
 CELL = 96
 COLUMNS = 7
 RIM_WIDTH = 2.0
@@ -35,6 +38,11 @@ HIGHLIGHT_BOOST = 0.45
 CELLS = {
     3: (0.24, 0.0),
     8: (0.30, 0.0),
+}
+# The same for campus-item-icons-alt.png.
+ALT_CELLS = {
+    3: (0.24, 0.0),
+    9: (0.30, 0.0),
 }
 
 
@@ -118,9 +126,9 @@ def add_rim(tile):
     return out
 
 
-def process(atlas):
+def process(atlas, cells=None):
     pixels = np.asarray(atlas.convert("RGBA"), dtype=np.float64) / 255.0
-    for cell, (lift, small_lift) in CELLS.items():
+    for cell, (lift, small_lift) in (CELLS if cells is None else cells).items():
         x0 = (cell % COLUMNS) * CELL
         y0 = (cell // COLUMNS) * CELL
         tile = pixels[y0:y0 + CELL, x0:x0 + CELL].copy()
@@ -152,8 +160,7 @@ def slot_disc(size):
     return disc
 
 
-def preview(before, after, path):
-    cells = [3, 8, 10, 0, 5]
+def preview(before, after, path, cells=(3, 8, 10, 0, 5)):
     sizes = [104, 72]
     pad = 12
     width = pad + len(cells) * 2 * (104 + pad)
@@ -178,16 +185,20 @@ def preview(before, after, path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--atlas", default=ATLAS)
+    parser.add_argument("--atlas", default="", help="the atlas to treat (default %s, or %s with --alternates)"
+                        % (ATLAS, ALT_ATLAS))
+    parser.add_argument("--alternates", action="store_true", help="treat the cells of the alternate-icon atlas")
     parser.add_argument("--out", default="", help="write here instead of over the atlas")
     parser.add_argument("--preview", default="", help="also save a before/after sheet on the slot disc")
     args = parser.parse_args()
-    before = Image.open(args.atlas).convert("RGBA")
-    after = process(before)
-    after.save(args.out or args.atlas, optimize=True)
+    path = args.atlas or (ALT_ATLAS if args.alternates else ATLAS)
+    cells = ALT_CELLS if args.alternates else CELLS
+    before = Image.open(path).convert("RGBA")
+    after = process(before, cells)
+    after.save(args.out or path, optimize=True)
     if args.preview:
-        preview(before, after, args.preview)
-    print("wrote", os.path.abspath(args.out or args.atlas))
+        preview(before, after, args.preview, (3, 9, 8, 0, 5) if args.alternates else (3, 8, 10, 0, 5))
+    print("wrote", os.path.abspath(args.out or path))
 
 
 if __name__ == "__main__":

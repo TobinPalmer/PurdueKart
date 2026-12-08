@@ -72,9 +72,63 @@ on the dark item slot.
 fills, brightens their drawn highlights, and adds a light rim outside each
 outline. The drawings and the other cells are unchanged. The script skips a
 cell that already has its rim, so running it again leaves the atlas as it is.
-Run it after the atlas script, which redraws every cell:
+
+The atlas script also draws `art/ui/campus-item-icons-alt.png` and
+`art/ui/retro-item-icons-alt.png`. They hold icons for the campus alternates
+(below) in the cells of the items they replace, in each prop's colours, and
+every other cell as in the main atlases. With `--alternates` the legibility
+pass treats the alternate atlas, where it rims the tire and the black pace car
+(cell 9). That atlas's cell 8 is the cream-faced alarm clock, which reads on
+the slot as drawn.
+
+Run the legibility pass after the atlas script, which redraws every cell:
 
 ```sh
 python3 art/ui/source/author_item_icons.py
 python3 art/ui/source/brighten_dark_icons.py --preview=/tmp/icons.png
+python3 art/ui/source/brighten_dark_icons.py --alternates --preview=/tmp/icons-alt.png
 ```
+
+## Campus alternates
+
+These props are original alternates for the items that still follow a
+kart-racer silhouette. Each builds as its own GLB beside the prop it would
+replace, at the same scale, pivot, and +Z front, and keeps that prop's
+colour code. Both sets ship. `CAMPUS_ALTERNATES` at the top of
+`racing/item_model.gd` picks the set a race mounts. Setting it to `true`
+swaps in the alternates below, and the Pit Kit ring changes with them. It
+is `false` for now, so races still mount the kart-racer props.
+
+| Item | Current | Alternate | Design |
+| --- | --- | --- | --- |
+| Bank Shot | `shell_green` | `puck` | Green rubber puck with a gold bumper band and three cream chevrons that show its spin |
+| Route Finder | `shell_red` | `glider` | Red folded-paper glider with white wingtip stripes, a keel, and an amber tail lamp |
+| Lead Signal | `shell_blue` | `lantern` | Blue signal lantern with a glowing core behind bars and lenses, and side bosses for the wings |
+| Time Charge | `bob_omb` | `alarm_charge` | Black twin-bell alarm clock with a night dial on its back, wired to a fuse that burns down to the same spark point |
+| Rally Volley | `fire_flower` | `spirit_torch` | Brass torch cup on a red-wrapped handle, holding a layered flame |
+| Return Disc | `boomerang` | `flying_disc` | Blue flying disc with a white ring and a gold return arrow |
+| Pace Car | `bullet_bill` | `pace_car` | Black mini pace car with gold stripes and a light bar |
+| Bell Burst | `super_horn` | `hand_bell` | Brass hand bell on a red handle, its mouth tipped forward |
+| Turbo | `mushroom` | `turbo` | Cyan boost canister with a red valve wheel and orange up-chevrons |
+| Turbo Relay | `mushroom_golden` | `turbo_gold` | The same canister in gold |
+| Safety Flag | `star` | `safety_flag` | Yellow flag with a glowing edge on a gold staff |
+| Pit Kit | `crazy_eight` | `pit_toolbox` | Gold pit toolbox with a red band, latches, and a black handle |
+| Vault | `feather` | `vault_spring` | Orange springboard pad on a yellow coil |
+| Marker | `banana` | `cone` | Orange traffic cone with two white bands |
+
+The torch and the safety flag get the stronger rim and glow of the props
+they replace, and the gold canister twinkles like the other gold props.
+
+The gear-and-film item box is an alternate too. Its glass and glyph shaders
+are `racing/item_box_campus.gdshader` and
+`racing/item_box_campus_glyph.gdshader`. A gold, cream, and smoke film
+slides across the glass, a turning gold gear replaces the question mark,
+and the box breaks into gold, cream, amber, and smoke shards.
+`CAMPUS_BOX` at the top of `racing/pickups.gd` turns it on. It is `false`
+for now, so races still draw the rainbow box.
+
+`CAMPUS_ALTERNATES` also picks the HUD atlas. While it is `true`,
+`racing/held_item.gd` cuts the item icons from
+`art/ui/campus-item-icons-alt.png` (see HUD icons). Neither switch changes
+the item names and descriptions in `racing/item_catalog.gd`. Those still
+describe the kart-racer props.
