@@ -34,9 +34,9 @@ from driver_kit import Character, UP  # noqa: E402
 from driver_parts import (  # noqa: E402
     SkullMap, PlaneFrame, above_rim, add_eyes, drop_faces, ellipse_outline, seat_blob, shade, shell, skull_blob)
 from author_drivers import (  # noqa: E402
-    GRIN, HEAD_C, SMILE, SMIRK, arc_points, arm_pivot, badge, band, body, brows, closed_tube, face, finish_head,
-    freckles, front_azimuths, gloved_arms, head_base, limbs, lobes, mirrored_add, rim_piping, rounded_polygon, row_at,
-    seated_legs, smile_mouth, tip_dips, BUILDS, wrap_angle)
+    GRIN, HEAD_C, SKULL_BUMPS, SMILE, SMIRK, arc_points, arm_pivot, badge, band, body, brows, closed_tube, face,
+    finish_head, freckles, front_azimuths, gloved_arms, head_base, jaw, limbs, lobes, mirrored_add, rim_piping,
+    rounded_polygon, row_at, seated_legs, smile_mouth, tip_dips, BUILDS, wrap_angle)
 
 OUT = SOURCE.parent / "cast"
 
@@ -1197,6 +1197,318 @@ def poppy():
 
 
 # ---------------------------------------------------------------------------
+# Tinker (cast/tinker.glb), driver 16, lightweight (baby): a toddler builder. A big round
+# head with chubby cheeks swelling out beside a wide open grin, warm brown eyes and short
+# dark hair flicking out in tufts under a tiny glossy yellow hard hat (low centre ridge,
+# rolled rim, a short front peak and a black gear sticker); a safety-orange romper with a
+# reflective silver band, a white crew neck and two white buttons, a chest pocket with a
+# pencil, a black gear patch on the back; a brown tool belt with a gold buckle and two
+# pouches, a chunky sky-blue toy wrench tucked in at the back for the chase camera;
+# oversized tan work gloves and brown work boots. No goggles (Pip owns goggles), no
+# denim, no checks.
+
+TINKER_SKIN = "#c68a5e"
+TINKER_SKIN_LIGHT = "#d9a479"
+TINKER_BLUSH = "#de6f58"
+TINKER_HAIR = "#2b1c16"
+TINKER_HAIR_LIGHT = "#5e4232"
+TINKER_BROW = "#1c120e"
+TINKER_HAT = "#ffc51f"
+TINKER_HAT_LOW = "#e29c0b"
+TINKER_ORANGE = "#ff7a2a"
+TINKER_ORANGE_LOW = "#d85514"
+TINKER_REFLECT = "#e3e8ee"
+TINKER_WHITE = "#f7f7fa"
+TINKER_BLACK = "#1c1d22"
+TINKER_BELT = "#6c3e1f"
+TINKER_BELT_LOW = "#4a2913"
+TINKER_GOLD = "#f2b632"
+TINKER_GLOVE = "#d8ad73"
+TINKER_GLOVE_LOW = "#b5874f"
+TINKER_BOOT = "#8a5528"
+TINKER_SOLE = "#3a281c"
+TINKER_TOY = "#2f9fe0"
+TINKER_PENCIL = "#ffd23a"
+TINKER_ERASER = "#f08a9a"
+
+TINKER_EYE = dict(rx=.035, ry=.055, tilt=.04, power=2.1, lid=(0.0, .011), lashes=((.45, .0045, .2),),
+                  iris=(.025, .047, -.002, .006), iris_colors=("#2a170d", "#7a4b27"),
+                  pupil=(.0125, .0225, 0.0, .001), samples=24)
+
+# Round toddler cheeks swell out of the skull itself, low and wide beside the grin, so
+# they blend in with no seam: (direction from the head centre, amount, width) like
+# SKULL_BUMPS.
+TINKER_CHEEKS = [((s * .6, -.45, .66), .075, .24) for s in (1.0, -1.0)]
+
+# Hard hat: lathe profile (radius, height) about its own axis, the base's centre in head
+# space, how far it tips back and over to the driver's right, and its depth scale.
+TINKER_HAT_PROFILE = ((.156, -.022), (.163, -.006), (.164, .012), (.158, .036), (.142, .062), (.116, .085),
+                      (.08, .101), (.04, .109), (0.0, .112))
+TINKER_HAT_BASE = (0.0, .667, .04)
+TINKER_HAT_TILT = (-.11, .05)
+TINKER_HAT_SZ = 1.05
+
+# Short tufty hair: a zigzag of small tufts across the forehead under the peak, a pointed
+# sideburn in front of each ear and a row of pointed tufts of mixed lengths behind the
+# ears and round the back that flick out from under the rim.
+TINKER_TUFTS = ([(a, .055, .11, .11) for a in (-.44, -.22, 0.0, .22, .44)]
+                + [(s * a, d, w, w) for a, d, w in ((1.2, .09, .11), (1.72, .07, .15), (2.06, .1, .16),
+                                                    (2.41, .075, .16), (2.76, .1, .16)) for s in (1.0, -1.0)]
+                + [(pi, .08, .16, .16)])
+
+
+def tinker_skull(ch, radii=(.216, .2, .21)):
+    """head_base() for the cast_baby build with TINKER_CHEEKS added to the skull's swells:
+    blush on the cheeks and a light patch on the brow."""
+    jt, jc = BUILDS["cast_baby"]["jaw"]
+    spots = [((s * .14, .44, .2), .06, TINKER_BLUSH, .7) for s in (1.0, -1.0)]
+    spots.append(((0.0, .6, .24), .08, TINKER_SKIN_LIGHT, .3))
+    cage = jaw(kit.blob(HEAD_C, radii, n=5, bumps=SKULL_BUMPS + TINKER_CHEEKS), HEAD_C, taper=jt, chin=jc)
+    return SkullMap(ch.add("Head", cage, shade(TINKER_SKIN, spots=spots), "skin", 1, "skull"), HEAD_C)
+
+
+def tinker_hair_base(a):
+    """Hairline without the tufts: across the forehead under the hat's peak, down to the
+    top of each ear, over the ear and round the back to the nape."""
+    w = wrap_angle(a)
+    base = .42 - .28 * kit.smoothstep(.5, 1.1, w) - .32 * kit.smoothstep(1.6, pi, w)
+    over_ear = .14 * np.exp(-((w - 1.47) / .14) ** 2)
+    return float(base + over_ear)
+
+
+def tinker_hair_rim(a):
+    return tinker_hair_base(a) - tip_dips(a, TINKER_TUFTS, round_=0.0)
+
+
+def gear_outline(R, r, teeth=8, per_tooth=8, center=(0.0, 0.0), spin=0.0):
+    """Closed outline of a gear with `teeth` rounded teeth between radii r and R."""
+    t = spin + 2 * pi * np.arange(teeth * per_tooth) / (teeth * per_tooth)
+    s = np.clip((np.cos(teeth * (t - spin)) + .15) * 2.2, 0.0, 1.0)
+    rr = r + (R - r) * s * s * (3 - 2 * s)
+    return np.column_stack((center[0] + rr * np.cos(t), center[1] + rr * np.sin(t)))
+
+
+def hard_hat(K=28):
+    """Tiny glossy hard hat: a dome with a rolled rim all round and a short drooping peak
+    at the front. Built round local +Y, tipped by TINKER_HAT_TILT and moved to
+    TINKER_HAT_BASE. Returns (parts, at, up) like shako()."""
+    M = kit.Rz(TINKER_HAT_TILT[1]) @ kit.Rx(TINKER_HAT_TILT[0])
+    base = np.asarray(TINKER_HAT_BASE, float)
+    up = M @ UP
+    sz = TINKER_HAT_SZ
+
+    def at(p):
+        return M @ np.asarray(p, float) + base
+
+    def place(geo):
+        return geo.turned(M).moved(base)
+
+    prof = TINKER_HAT_PROFILE
+    hs, rs = [p[1] for p in prof], [p[0] for p in prof]
+    color = shade(TINKER_HAT, vertical=(base[1] - .02, base[1] + .1, TINKER_HAT_LOW, TINKER_HAT),
+                  spots=[(at((.05, .1, .06)), .06, "#fff1b8", .45)])
+    parts = [(place(kit.lathe(prof, K, sz=sz)), color, "gloss", 1, "hard_hat")]
+
+    # Rolled rim round the base.
+    r = float(np.interp(.0, hs, rs)) + .012
+    t = 2 * pi * np.arange(28) / 28
+    loop = np.column_stack((r * np.sin(t), np.full(len(t), -.002), r * sz * np.cos(t)))
+    radial = kit.norm(np.column_stack((np.sin(t), np.zeros(len(t)), sz * np.cos(t))))
+    parts.append((place(closed_tube(loop, (.016, .0075), K=6, normals=radial)), TINKER_HAT, "gloss", 1, "hat_rim"))
+
+    # Short peak at the front, drooping toward its rounded edge.
+    r0 = r + .008
+    droop = tan(.3)
+
+    def peak_at(a, s):
+        rr = r0 + s
+        return at((rr * sin(a), -.002 - max(s, 0.0) * droop, rr * cos(a) * sz))
+
+    def span(a):
+        return -.016, max(.006, .05 * np.sqrt(max(0.0, 1 - (a / 1.05) ** 2)))
+
+    peak = surface_plate(Sheet(peak_at, up), np.linspace(-1.05, 1.05, 11), span, 0.0, .008, rows=4)
+    parts.append((peak, TINKER_HAT, "gloss", 1, "hat_peak"))
+    return parts, at, up
+
+
+def torso_loop(torso, y, lift, samples=40, tilt=0.0):
+    """Closed loop on the torso surface at height y (rising by `tilt` toward the back):
+    each point cast in from outside, so bands hug the body. Returns (points, normals)."""
+    P, N = [], []
+    for t in 2 * pi * np.arange(samples) / samples:
+        d = np.array((sin(t), 0.0, cos(t)))
+        h = y + tilt * (1 - cos(t)) / 2
+        p, n = torso.cast(np.array((0.0, h, 0.0)) + d * .6, -d, .6)
+        if p is None:
+            p, n = torso.nearest(np.array((0.0, h, 0.0)) + d * .2)
+        P.append(p + n * lift)
+        N.append(n)
+    return np.array(P), np.array(N)
+
+
+def torso_point(torso, az, y):
+    """Point and normal on the torso at azimuth az (0 in front, pi behind) and height y."""
+    d = np.array((sin(az), 0.0, cos(az)))
+    p, n = torso.cast(np.array((0.0, y, 0.0)) + d * .6, -d, .6)
+    if p is None:
+        p, n = torso.nearest(np.array((0.0, y, 0.0)) + d * .2)
+    return p, n
+
+
+def toy_wrench(bottom, direction, side_dir, length=.12, jaw=.025):
+    """Chunky toy wrench from the round end of its handle at `bottom` along `direction`,
+    its open jaw ring (centre-line radius `jaw`) lying in the plane of `direction` and
+    `side_dir`; one cage list."""
+    d = kit.norm(np.asarray(direction, float))
+    s = kit.norm(np.asarray(side_dir, float) - np.dot(side_dir, d) * d)
+    b = np.asarray(bottom, float)
+    handle = kit.tube([b, b + d * length * .4, b + d * length * .8], (.0125, .0142, .0125), K=8)
+    # Jaw: a thick ring round the top end, closed against the handle and open on the far
+    # side.
+    jc = b + d * (length * .8 + jaw)
+    a = np.linspace(-2.35, 2.35, 9)
+    arc = [jc - d * jaw * np.cos(x) + s * jaw * np.sin(x) for x in a]
+    jaw_ring = kit.tube(arc, np.full(len(arc), .012), K=8)
+    return [handle, jaw_ring]
+
+
+def tinker():
+    ch = Character("tinker", "Tinker")
+    build = "cast_baby"
+    b = BUILDS[build]
+    C = HEAD_C
+    skull = tinker_skull(ch)
+
+    # Face: big warm eyes, short thick brows, a button nose and a wide open grin between
+    # the chubby cheeks, and little ears.
+    el = -.05
+    add_eyes(ch, skull, .26, el, TINKER_EYE)
+    brows(ch, skull, .26, el, ((-.026, .064), (-.008, .074), (.014, .076), (.034, .068)), (.011, .015, .013, .007),
+          TINKER_BROW, height=.008, bevel=.007)
+    p, n = skull.point(0.0, -.22)
+    ch.add("Head", skull_blob(skull, 0.0, -.22, (.024, .019, .013), sink=.45, n=2),
+           shade(TINKER_SKIN, spots=[(p + n * .03, .028, TINKER_BLUSH, .25)]), "skin", 1, "nose")
+    smile_mouth(ch, skull, -.41, GRIN, (.9, .95), teeth=False)
+    mirrored_add(ch, "Head", skull_blob(skull, 1.44, -.08, (.03, .044, .02), sink=.45, lift=.004), TINKER_SKIN,
+                 "skin", 1, "ear")
+
+    # Short dark hair: one shell whose rim breaks into pointed tufts; behind the temples
+    # the tuft tips flick out from the head. Under the hat the shell settles back onto the
+    # skull so the dome's base covers it.
+    rim = tinker_hair_rim
+
+    def hair_offset(a, s):
+        if s < 0:
+            return -.005
+        tips = tip_dips(a, TINKER_TUFTS, round_=0.0) / .08
+        flare = .003 + .011 * kit.smoothstep(.6, 1.2, wrap_angle(a))
+        return (.007 + .006 * kit.smoothstep(0, .3, s) - .005 * kit.smoothstep(.35, .55, s)
+                + flare * tips * (1 - kit.smoothstep(0, .3, s)))
+
+    hair = shade(TINKER_HAIR, spots=[((0.0, .6, -.2), .1, TINKER_HAIR_LIGHT, .4),
+                                     ((.0, .62, .19), .08, TINKER_HAIR_LIGHT, .3)])
+    ch.add("Head", shell(skull, rim, hair_offset, samples=(-.04, 0.0, .1, .25, .45, .7), az=front_azimuths(60, .25)),
+           hair, "satin", 1, "hair")
+    drop_faces(ch, "skull", above_rim(C, tinker_hair_base, .12))
+
+    # Hard hat; the hair and skull inside the dome go, then the dome's hidden base.
+    parts, at, up = hard_hat()
+    for geo, colors, finish, levels, name in parts:
+        smooth = ch.add("Head", geo, colors, finish, levels, name)
+        if name == "hard_hat":
+            dome = kit.Surface(smooth)
+    ch.cull(("hair", "skull"), dome, margin=.002)
+    base = np.asarray(TINKER_HAT_BASE, float)
+    drop_faces(ch, "hard_hat", lambda V: (V - base) @ up < -.016)
+
+    # Low centre ridge from just above the gear sticker over the crown to the back of the
+    # rim, following the dome's profile so it hugs the shell.
+    hs = [q[1] for q in TINKER_HAT_PROFILE]
+    rs = [q[0] for q in TINKER_HAT_PROFILE]
+    ridge = [at((0.0, h, float(np.interp(h, hs, rs)) * TINKER_HAT_SZ * c))
+             for h, c in ((.088, 1), (.1, 1), (.108, 1), (.112, 0), (.108, -1), (.1, -1), (.088, -1), (.07, -1),
+                          (.05, -1), (.03, -1), (.014, -1))]
+    band(ch, "Head", dome, ridge, .016, .0055, TINKER_HAT, finish="gloss", samples=32, K=8, taper=(.3, 0.0),
+         name="hat_ridge")
+
+    # Gear sticker on the front of the dome, under the ridge's tapered end.
+    forward = kit.Rz(TINKER_HAT_TILT[1]) @ kit.Rx(TINKER_HAT_TILT[0]) @ np.array((0.0, 0.0, 1.0))
+    frame = PlaneFrame(dome, at((.0, .046, .16)), forward, up=up)
+    badge(ch, frame, [(gear_outline(.034, .025, teeth=8), TINKER_BLACK, .003, "satin"),
+                      (ellipse_outline(.0115, .0115, 20), TINKER_HAT, .0045, "gloss")], pivot="Head",
+          name="hat_gear")
+
+    # Safety-orange romper: white crew neck, two white buttons, a reflective band.
+    romper = shade(TINKER_ORANGE, vertical=(.02, .34, TINKER_ORANGE_LOW, TINKER_ORANGE))
+    torso = body(ch, build, [romper])
+    neck_ring(ch, build, TINKER_WHITE, drop=.02, thick=(.013, .01), finish="satin", rise=.01, name="collar")
+    loop, normals = torso_loop(torso, .215, .001, samples=28)
+    ch.add("Body", closed_tube(loop, (.0045, .016), K=4, normals=normals), TINKER_REFLECT, "satin", 1, "reflector")
+    rows = b["rows"]
+    for y in (.33, .285):
+        rx, rz, cz = row_at(rows, y)
+        p, n = torso.seat(np.array((0.0, y, cz + rz)), np.array((0.0, .1, 1.0)))
+        ch.add("Body", seat_blob(p, n, (.011, .011, .006), sink=.3, n=2), TINKER_WHITE, "satin", 1, "button")
+
+    # Chest pocket with a stubby pencil, on the driver's left.
+    frame = PlaneFrame(torso, np.array((.075, .27, .2)), np.array((.3, .1, 1.0)))
+    badge(ch, frame, [(rounded_polygon([(-.026, -.024), (.026, -.024), (.026, .02), (-.026, .02)], .007),
+                       TINKER_ORANGE_LOW, .003, "matte")], name="pocket")
+    tip, nrm = frame((.009, .016))[0][0], frame.n
+    pencil_dir = kit.norm(np.array((.15, 1.0, 0.0)) + nrm * .15)
+    p0 = tip - pencil_dir * .02 - nrm * .004
+    ch.add("Body", kit.tube([p0, p0 + pencil_dir * .045], (.0058, .0058), K=6), TINKER_PENCIL, "satin", 1,
+           "pencil")
+    ch.add("Body", kit.tube([p0 + pencil_dir * .044, p0 + pencil_dir * .056], (.006, .006), K=6), TINKER_ERASER,
+           "matte", 1, "eraser")
+
+    # Black gear patch on the back for the chase camera.
+    frame = PlaneFrame(torso, np.array((0.0, .29, -.3)), np.array((0.0, .1, -1.0)))
+    badge(ch, frame, [(gear_outline(.06, .046, teeth=8, per_tooth=6), TINKER_WHITE, .003, "satin"),
+                      (gear_outline(.054, .041, teeth=8, per_tooth=6), TINKER_BLACK, .0045, "satin"),
+                      (ellipse_outline(.019, .019, 24), TINKER_ORANGE, .006, "satin")], name="gear_patch")
+
+    # Brown tool belt with a gold buckle and two pouches.
+    belt_y = .118
+    loop, normals = torso_loop(torso, belt_y, .002, samples=28)
+    ch.add("Body", closed_tube(loop, (.007, .017), K=4, normals=normals), TINKER_BELT, "satin", 1, "belt")
+    rx, rz, cz = row_at(rows, belt_y)
+    frame = PlaneFrame(torso, np.array((0.0, belt_y, cz + rz + .02)), np.array((0.0, 0.0, 1.0)))
+    badge(ch, frame, [(rounded_polygon([(-.022, -.019), (.022, -.019), (.022, .019), (-.022, .019)], .006),
+                       TINKER_GOLD, .011, "metal"),
+                      (rounded_polygon([(-.012, -.009), (.012, -.009), (.012, .009), (-.012, .009)], .003),
+                       TINKER_BELT, .0125, "satin")], name="buckle")
+    pouch = shade(TINKER_BELT, vertical=(.05, .12, TINKER_BELT_LOW, TINKER_BELT))
+    for side in (1.0, -1.0):
+        p, n = torso_point(torso, side * 1.05, belt_y - .028)
+        ch.add("Body", seat_blob(p, n, (.036, .036, .024), sink=.2, n=2, exps=(2.6, 2.6, 2.0)), pouch, "satin", 1,
+               "pouch")
+        ch.add("Body", seat_blob(p + np.array((0.0, .03, 0.0)) + n * .004, n, (.038, .012, .026), sink=.2, n=2),
+               TINKER_BELT_LOW, "satin", 1, "pouch_flap")
+
+    # Sky-blue toy wrench tucked behind the belt at the back on the driver's right, leaning
+    # out along the back with its open jaw up by the shoulder blade, flat to the chase
+    # camera.
+    lo, n_lo = torso_point(torso, 3.75, belt_y - .008)
+    hi, n_hi = torso_point(torso, 3.97, belt_y + .14)
+    lo, hi = lo + n_lo * .017, hi + n_hi * .022
+    d = kit.norm(hi - lo)
+    side = np.cross(kit.norm(n_lo + n_hi), d)
+    for cage in toy_wrench(lo, d, side):
+        ch.add("Body", cage, TINKER_TOY, "gloss", 1, "toy_wrench")
+
+    # Orange legs and brown work boots; orange sleeves with oversized tan work gloves.
+    seated_legs(ch, romper, TINKER_BOOT, sole=TINKER_SOLE, **b["legs"])
+    gauntlet = [(.054, 0.0), (.063, .006), (.066, .03), (.062, .036)]
+    gloved_arms(ch, sleeve=TINKER_ORANGE, glove=TINKER_GLOVE, shoulder=b["shoulder"], elbow=b["elbow"],
+                size=tuple(np.asarray(b["hand"]) * 1.06), radii=b["arm"], cuff_profile=gauntlet, cuff_at=.04,
+                cuff_color=TINKER_GLOVE_LOW, sleeve_finish="matte", glove_finish="satin")
+    finish_head(ch, build, TINKER_SKIN)
+    return ch
+
+
+# ---------------------------------------------------------------------------
 
 # slug: builder. Builders are added as each character lands.
 DRIVERS = {
@@ -1205,6 +1517,7 @@ DRIVERS = {
     "tank": tank,
     "stretch": stretch,
     "poppy": poppy,
+    "tinker": tinker,
 }
 
 
