@@ -1136,6 +1136,312 @@ def pip():
 
 
 # ---------------------------------------------------------------------------
+# 2 Sprocket: a little tin wind-up robot in cherry-red lithographed tin. A drum head lying
+# on its side, its round navy screen ringed in chrome showing cyan pixel eyes, a pixel grin
+# and pink pixel cheeks; chrome dial ears, a springy antenna with a yellow ball and a chrome
+# back plate with speaker slots. A small tin barrel body with a cream chest plate carrying a
+# brass gear badge and three indicator lights, a chrome waist band, ribbed chrome hose arms
+# under red shoulder caps with cream mitts, and a brass wind-up key between the shoulder
+# blades whose bow is a toothed gear ring.
+
+SPROCKET_RED = "#e8352e"
+SPROCKET_RED_DARK = "#a81f1f"
+SPROCKET_RED_LIGHT = "#ff6a5a"
+SPROCKET_CREAM = "#f6ead0"
+SPROCKET_CREAM_LOW = "#dccba6"
+SPROCKET_CHROME = "#cfd6df"
+SPROCKET_CHROME_DARK = "#8a94a3"
+SPROCKET_BRASS = "#e3ad46"
+SPROCKET_SCREEN = "#1d2d4f"
+SPROCKET_SCREEN_EDGE = "#0b1222"
+SPROCKET_SHEEN = "#4d6aa8"
+SPROCKET_PIXEL = "#7ff6ff"
+SPROCKET_PIXEL_LOW = "#3fcfe8"
+SPROCKET_GLINT = "#ffffff"
+SPROCKET_BLUSH = "#ff6aa8"
+SPROCKET_BALL = "#ffd23a"
+SPROCKET_SLOT = "#262c3a"
+SPROCKET_LIGHTS = ("#ff5a3c", "#ffd23a", "#4fe07a")
+
+# Head drum profile [(radius, depth)] from the back face to the front face, revolved round
+# the forward axis.
+SPROCKET_DRUM = [(.1, -.128), (.148, -.124), (.172, -.116), (.186, -.104), (.192, -.089), (.194, -.05),
+                 (.194, .05), (.192, .089), (.186, .104), (.172, .116), (.148, .124), (.1, .128)]
+
+# Screen radius and pixel art on a .017 m grid, top row first: each eye (G is the white
+# glint), the grin and a cheek.
+SPROCKET_SCREEN_R = .128
+SPROCKET_PITCH = .017
+SPROCKET_EYE = [".XX.", "XGXX", "XXXX", "XXXX", ".XX."]
+SPROCKET_GRIN = ["X....X", ".XXXX."]
+SPROCKET_CHEEK = ["XX"]
+
+# Chrome dial ear [(radius, height)] with the red knob on top (tags 0 dial, 1 knob).
+SPROCKET_DIAL = [(.05, -.014), (.056, -.002), (.056, .01), (.05, .016), (.03, .019), (.03, .033), (.024, .041),
+                 (.01, .043)]
+SPROCKET_DIAL_TAGS = [0, 0, 0, 0, 1, 1, 1]
+
+# Body rows (y, rx, rz, cz): a little tin barrel, straight-sided with rounded ends.
+SPROCKET_ROWS = [(-.005, .1, .09, -.025), (.03, .148, .132, -.015), (.075, .166, .148, -.006),
+                 (.15, .172, .154, 0.0), (.24, .172, .154, 0.0), (.31, .166, .147, -.004),
+                 (.365, .145, .128, -.01), (.405, .108, .095, -.01), (.435, .065, .058, 0.0)]
+
+
+class BulgedFrame:
+    """A decal frame whose lift rises by bulge(uv): decals on a domed screen glass."""
+
+    def __init__(self, frame, bulge):
+        self.frame = frame
+        self.bulge = bulge
+
+    def __call__(self, uv, lift=0.0):
+        uv = np.asarray(uv, float).reshape(-1, 2)
+        return self.frame(uv, np.broadcast_to(np.asarray(lift, float), (len(uv),)) + self.bulge(uv))
+
+
+def gear_outline(root, tip, teeth, per_tooth=6):
+    """Closed 2D gear outline with flat-topped teeth, a root gap on the +x axis."""
+    t = 2 * pi * np.arange(teeth * per_tooth) / (teeth * per_tooth)
+    w = np.clip(1.8 * np.cos(teeth * (t - pi / teeth)) + .45, 0.0, 1.0)
+    r = root + (tip - root) * w
+    return np.column_stack((np.cos(t) * r, np.sin(t) * r))
+
+
+def gear_ring(center, normal, axis, inner, root, tip, teeth, thick, per_tooth=5):
+    """Flat toothed ring facing `normal` (a key bow) as a closed cage; `axis` lies in its
+    plane and points at a root gap."""
+    n = norm(normal)
+    a = norm(np.asarray(axis, float) - np.dot(axis, n) * n)
+    b = np.cross(n, a)
+    outline = gear_outline(root, tip, teeth, per_tooth)
+    t = np.arctan2(outline[:, 1], outline[:, 0])
+    hole = np.column_stack((np.cos(t), np.sin(t))) * inner
+    M = len(outline)
+
+    def place(Q, h):
+        return center + np.outer(Q[:, 0], a) + np.outer(Q[:, 1], b) + n * h
+
+    V = np.vstack([place(outline, thick / 2), place(outline, -thick / 2), place(hole, -thick / 2),
+                   place(hole, thick / 2)])
+    F = [(k * M + i, (k + 1) % 4 * M + i, (k + 1) % 4 * M + (i + 1) % M, k * M + (i + 1) % M)
+         for k in range(4) for i in range(M)]
+    return Geo(V, F).outward()
+
+
+def pixel_cells(rows, center, pitch):
+    """Pixel art rows (top first) as [(u, v, char)] cell centres round `center`."""
+    h, w = len(rows), max(len(r) for r in rows)
+    return [(center[0] + (i - (w - 1) / 2) * pitch, center[1] + ((h - 1) / 2 - j) * pitch, c)
+            for j, row in enumerate(rows) for i, c in enumerate(row) if c != "."]
+
+
+def pixels(frame, cells, size, height=.0034, base=.0012, corner=.0034):
+    """Raised square pixels with rounded corners at cell centres, as one decal."""
+    half = size / 2
+    geos = []
+    for u, v, _ in cells:
+        outline = rounded_polygon([(u - half, v - half), (u + half, v - half), (u + half, v + half),
+                                   (u - half, v + half)], corner, 2)
+        geo, _ = pillow(frame, outline, height=height, bevel=.0011, base=base, rings=2, cluster=3.0,
+                        center=(u, v))
+        geos.append(geo)
+    return Geo.join(geos)
+
+
+def axial_loop(surface, center, depth, count):
+    """Points and normals round a forward-facing drum at `depth` in front of its centre."""
+    P, N = [], []
+    for t in 2 * pi * np.arange(count) / count:
+        d = np.array((sin(t), cos(t), 0.0))
+        p, n = surface.cast(center + np.array((0.0, 0.0, depth)) + d * .5, -d, .6)
+        P.append(p)
+        N.append(n)
+    return np.array(P), np.array(N)
+
+
+def hose_arms(ch, *, shoulder, elbow, phi, size, radii, ribs, hose, mitt, cuff_color, cap, K=6):
+    """Both arms on the wheel: a ribbed chrome hose under a round tin shoulder cap, a chrome
+    cuff and a mitt, pivoting at the visual shoulder (left authored, right mirrored)."""
+    S = np.asarray(shoulder, float)
+    ch.pivots["CarryArm"] = S.copy()
+    ch.pivots["WheelArm"] = S * (-1.0, 1.0, 1.0)
+    E = np.asarray(elbow, float)
+    cages, wrist, M = fist(phi, 1.0, size)
+    direction = norm(wrist - E)
+    mid = S + (E - S) * .5 + np.array((.02, 0.0, -.012))
+    count = 2 * ribs + 1
+    P = kit.catmull(np.array([S, mid, E, wrist - direction * .02]), count)
+    R = np.linspace(radii[0], radii[1], count) * np.where(np.arange(count) % 2 == 0, 1.0, .82)
+    ch.mirror_add(arm_pivot, kit.tube(P, R, K=K, dome=1), hose, "metal", 1, "arm")
+    ch.mirror_add(arm_pivot, cuff(wrist - direction * .046, direction,
+                                  [(.046, 0.0), (.054, .007), (.055, .028), (.047, .036)], K=8),
+                  cuff_color, "metal", 1, "cuff")
+    for name, cage in cages:
+        ch.mirror_add(arm_pivot, cage, mitt, "satin", 0 if name == "core" else 1, name)
+    ch.mirror_add(arm_pivot, blob(S + np.array((.014, .018, 0.0)), (.07, .064, .068), n=2), cap, "gloss", 1,
+                  "shoulder")
+    return wrist, M
+
+
+def sprocket():
+    ch = Character("sprocket", "Sprocket")
+    C = np.array((0.0, .53, .05))
+    H = np.array((0.0, .72, .03))
+
+    # Head: a red tin drum lying on its side, authored at the common skull size, a touch
+    # wider than tall and lighter on top.
+    drum = lathe(SPROCKET_DRUM, K=24, center=C, sz=1.04, turn=axis_to((0.0, 0.0, 1.0)))
+    tin_head = vertical([(C[1] - .19, SPROCKET_RED_DARK), (C[1] - .02, SPROCKET_RED),
+                         (C[1] + .17, SPROCKET_RED_LIGHT)])
+    skull = SkullMap(ch.add("Head", drum, tin_head, "gloss", 1, "skull"), C)
+
+    # Chrome trim round both lids of the drum.
+    for depth in (.11, -.11):
+        P, N = axial_loop(skull.surface, C, depth, 36)
+        ch.add("Head", closed_tube(P + N * .003, (.0062, .0085), K=6, normals=N), SPROCKET_CHROME, "metal", 0,
+               "trim")
+
+    # The screen: domed navy glass in a chrome bezel, with a soft sheen at the top left.
+    sf = PlaneFrame(skull.surface, C + np.array((0.0, 0.0, .3)), np.array((0.0, 0.0, 1.0)))
+    R = SPROCKET_SCREEN_R
+
+    def dome(uv):
+        return .0075 * np.clip(1 - (np.linalg.norm(uv, axis=1) / R) ** 2, 0.0, 1.0)
+
+    glass = BulgedFrame(sf, dome)
+    screen, uv = pillow(glass, circle(R, 64), height=.002, bevel=.006, base=-.001, rings=6, cluster=2.0,
+                        center=(0.0, 0.0))
+    ch.add_final("Head", screen, "#ffffff", "eye", "screen",
+                 vertex_colors=gradient(np.linalg.norm(uv, axis=1), [(.06, SPROCKET_SCREEN),
+                                                                     (R, SPROCKET_SCREEN_EDGE)]))
+    sheen, _ = ribbon(glass, [(-.094, .03), (-.083, .058), (-.062, .083), (-.036, .097)],
+                      [.0025, .0065, .0065, .0025], height=.0032, bevel=.0015, base=.0012, across=2, samples=12)
+    ch.add_final("Head", sheen, SPROCKET_SHEEN, "eye", "sheen")
+    P, N = sf(circle(R + .0035, 48), .0022)
+    ch.add("Head", closed_tube(P, (.0072, .0105), K=6, normals=N), SPROCKET_CHROME, "metal", 0, "bezel")
+
+    # Pixel face: cyan eyes with a white glint (on the Eyes pivot so they blink), a pixel
+    # grin and pink cheeks.
+    size = SPROCKET_PITCH * .8
+    eye_cells = (pixel_cells(SPROCKET_EYE, (.052, .022), SPROCKET_PITCH)
+                 + pixel_cells(SPROCKET_EYE, (-.052, .022), SPROCKET_PITCH))
+    lit = [c for c in eye_cells if c[2] == "X"]
+    ch.add_final("Eyes", pixels(glass, lit, size), vertical([(C[1] - .03, SPROCKET_PIXEL_LOW),
+                                                              (C[1] + .02, SPROCKET_PIXEL)]), "eye", "pixel")
+    ch.add_final("Eyes", pixels(glass, [c for c in eye_cells if c[2] == "G"], size, height=.0038), SPROCKET_GLINT,
+                 "eye", "glint")
+    P, _ = sf(np.array([(0.0, .022)]), dome(np.array([(0.0, .022)])) + .003)
+    ch.eyes_center = P[0]
+    ch.add_final("Head", pixels(glass, pixel_cells(SPROCKET_GRIN, (0.0, -.056), SPROCKET_PITCH), size),
+                 SPROCKET_PIXEL, "eye", "grin")
+    cheeks = (pixel_cells(SPROCKET_CHEEK, (.098, -.03), SPROCKET_PITCH)
+              + pixel_cells(SPROCKET_CHEEK, (-.098, -.03), SPROCKET_PITCH))
+    ch.add_final("Head", pixels(glass, cheeks, size), SPROCKET_BLUSH, "eye", "cheek")
+
+    # Chrome dial ears with red knobs.
+    p, n = skull.point(pi / 2, 0.0)
+    mirrored_add(ch, "Head", lathe(SPROCKET_DIAL, K=12, center=p - n * .004, turn=axis_to(n),
+                                   tags=SPROCKET_DIAL_TAGS, radial=lambda t: 1 + .035 * np.cos(8 * t)),
+                 [SPROCKET_CHROME, SPROCKET_RED], ["metal", "gloss"], 1, "ear")
+
+    # A springy antenna off the top, leaning out to the driver's left, with a yellow ball.
+    top, _ = skull.surface.cast(C + np.array((.06, .4, -.03)), np.array((0.0, -1.0, 0.0)), .6)
+    up = norm((.2, 1.0, -.14))
+    side = norm(np.cross(up, (0.0, 0.0, 1.0)))
+    fore = np.cross(side, up)
+    ch.add("Head", lathe([(.02, -.008), (.022, .004), (.017, .012), (.008, .014)], K=10, center=top,
+                         turn=axis_to(up)), SPROCKET_CHROME, "metal", 1, "antenna_base")
+    t = np.linspace(0.0, 1.0, 43)
+    coil = (top + np.outer(.012 + .03 * t, up) + .0105 * (np.outer(np.cos(7 * pi * t), side)
+                                                          + np.outer(np.sin(7 * pi * t), fore)))
+    ch.add("Head", kit.tube(coil, .0032, K=6, dome=1), SPROCKET_CHROME, "metal", 0, "spring")
+    s0 = top + up * .04
+    rod = kit.catmull(np.array([s0, s0 + up * .035 + side * .004, s0 + up * .07 + side * .002 - fore * .004,
+                                s0 + up * .088]), 8)
+    ch.add("Head", kit.tube(rod, .0045, K=6, dome=1), SPROCKET_CHROME, "metal", 1, "antenna")
+    ch.add("Head", blob(s0 + up * .108, (.022, .022, .022), n=2), SPROCKET_BALL, "gloss", 1, "ball")
+
+    # Back plate: a chrome disc with three speaker slots and four brass screws.
+    bf = PlaneFrame(skull.surface, C + np.array((0.0, 0.0, -.3)), np.array((0.0, 0.0, -1.0)))
+    plate, uv = pillow(bf, circle(.086, 48), height=.003, bevel=.003, base=-.001, rings=3, cluster=2.0,
+                       center=(0.0, 0.0))
+    ch.add_final("Head", plate, "#ffffff", "metal", "back_plate",
+                 vertex_colors=gradient(uv[:, 1], [(-.086, SPROCKET_CHROME_DARK), (.086, SPROCKET_CHROME)]))
+    slots = []
+    for y in (.026, 0.0, -.026):
+        geo, _ = ribbon(bf, [(-.05, y), (-.025, y), (0.0, y), (.025, y), (.05, y)], [.004, .0085, .0085, .0085, .004],
+                        height=.0044, bevel=.002, base=.0018, across=2, samples=11)
+        slots.append(geo)
+    ch.add_final("Head", Geo.join(slots), SPROCKET_SLOT, "satin", "slot")
+    P, N = bf(circle(.068, 4, pi / 4), .003)
+    ch.add("Head", rivet_cage(P, N, .0085), SPROCKET_BRASS, "metal", 1, "screw")
+
+    # Body: a red tin barrel with a cream chest plate, a brass gear badge, three lights and a
+    # chrome waist band.
+    body = kit.Surface(ch.add("Body", torso(SPROCKET_ROWS, K=16, e=2.2),
+                              vertical([(.02, SPROCKET_RED_DARK), (.2, SPROCKET_RED), (.4, SPROCKET_RED_LIGHT)]),
+                              "gloss", 1, "torso"))
+    pf = PlaneFrame(body, (0.0, .245, .2), (0.0, .08, 1.0))
+    outline = rounded_polygon([(-.072, -.058), (.072, -.058), (.072, .058), (-.072, .058)], .022, 5)
+    geo, uv = pillow(pf, outline, height=.0032, bevel=.003, base=-.001, rings=4, cluster=2.2, center=(0.0, 0.0))
+    ch.add_final("Body", geo, "#ffffff", "satin", "chest_plate",
+                 vertex_colors=gradient(uv[:, 1], [(-.058, SPROCKET_CREAM_LOW), (.03, SPROCKET_CREAM)]))
+    geo, _ = pillow(pf, gear_outline(.024, .032, 10) + (0.0, .014), height=.0066, bevel=.002, base=.002, rings=3,
+                    cluster=2.0, center=(0.0, .014))
+    ch.add_final("Body", geo, SPROCKET_BRASS, "metal", "badge")
+    geo, _ = pillow(pf, circle(.0095, 16) + (0.0, .014), height=.0078, bevel=.0015, base=.0052, rings=2, cluster=2.0,
+                    center=(0.0, .014))
+    ch.add_final("Body", geo, SPROCKET_RED, "gloss", "badge_hub")
+    for x, color in zip((-.032, 0.0, .032), SPROCKET_LIGHTS):
+        geo, _ = pillow(pf, circle(.0075, 16) + (x, -.035), height=.0058, bevel=.002, base=.002, rings=2,
+                        cluster=2.0, center=(x, -.035))
+        ch.add_final("Body", geo, color, "eye", "light")
+    P, N = pf(np.array([(-.058, .044), (.058, .044), (-.058, -.044), (.058, -.044)]), .003)
+    ch.add("Body", rivet_cage(P, N, .0058), SPROCKET_CHROME, "metal", 1, "rivet")
+    P, N = surface_loop(body, .09, (0.0, -.004), 28)
+    ch.add("Body", closed_tube(P + N * .004, (.0085, .016), K=6, normals=N), SPROCKET_CHROME, "metal", 0, "band")
+    ch.add("Body", lathe([(.058, .37), (.068, .395), (.058, .415), (.068, .435), (.058, .455), (.068, .475),
+                          (.06, .5)], K=10, center=(0.0, 0.0, -.005)), SPROCKET_CHROME, "metal", 1, "neck")
+
+    # The wind-up key between the shoulder blades: a brass gear plate, a shaft and collar,
+    # and a bow shaped like a toothed gear ring. A key straight out of the back shows the
+    # chase camera only its edge, so this one points up and back at a jaunty 40 degrees with
+    # its bow rolled nearly flat: the chase camera sees the ring face, the side views its teeth.
+    kf = PlaneFrame(body, (0.0, .3, -.2), (0.0, .12, -1.0))
+    geo, _ = pillow(kf, gear_outline(.038, .048, 10), height=.0045, bevel=.0025, base=-.001, rings=3, cluster=2.0,
+                    center=(0.0, 0.0))
+    ch.add_final("Body", geo, SPROCKET_BRASS, "metal", "key_plate")
+    P, _ = kf(np.zeros((1, 2)), .0045)
+    d = norm((0.0, .84, -1.0))
+    shaft = kit.tube(np.array([P[0] - d * .012, P[0] + d * .056]), .012, K=8, ends=(False, True), dome=1)
+    collar = lathe([(.018, -.007), (.024, -.0045), (.025, 0.0), (.024, .0045), (.018, .007)], K=10,
+                   center=P[0] + d * .046, turn=axis_to(d))
+    roll = 1.25
+    face = np.array((1.0, 0.0, 0.0)) * cos(roll) + np.array((0.0, d[2], -d[1])) * sin(roll)
+    bow = gear_ring(P[0] + d * .11, face, -d, .033, .059, .075, 8, .018, per_tooth=4)
+    ch.add("Body", Geo.join([shaft, collar, bow]), SPROCKET_BRASS, "metal", 1, "key")
+
+    # Ribbed chrome hose arms under red shoulder caps, cream mitts on the wheel, chrome legs
+    # and red boots.
+    hose_arms(ch, shoulder=(.145, .345, -.01), elbow=(.258, .2, .19), phi=1.01, size=(.09, .085, .099),
+              radii=(.056, .046), ribs=9, hose=vertical([(.15, SPROCKET_CHROME_DARK), (.36, SPROCKET_CHROME)]),
+              mitt=SPROCKET_CREAM, cuff_color=SPROCKET_CHROME, cap=SPROCKET_RED)
+    iron_legs(ch, SPROCKET_CHROME, SPROCKET_RED, hip=.075, hip_y=.035, knee=(.09, .11, .21), foot=(.085, .03, .34),
+              radii=(.058, .052, .044), boot=(.056, .042, .078), finish="metal")
+    for part in ch.parts:
+        if part.name == "boot":
+            part.finishes = ["gloss"]
+
+    # Push the head to its big size, settled onto the neck.
+    ch.scale_parts(1.38, about=C, lift=H - C, pivots=("Head", "Eyes"))
+    ch.pivots["Head"] = np.array((0.0, .6, .015))
+    ch.ao_strength.update({"screen": .1, "pixel": .05, "glint": .05, "grin": .05, "cheek": .05, "sheen": .05,
+                           "chest_plate": .15, "badge": .2, "light": .1, "back_plate": .2, "slot": .1,
+                           "trim": .2, "bezel": .2, "key": .25})
+    return ch
+
+
+# ---------------------------------------------------------------------------
 
 # slug: (GLB filename, builder), added as each character lands.
 DRIVERS = {
@@ -1143,6 +1449,7 @@ DRIVERS = {
     "kernel": ("kernel.glb", kernel),
     "boulder": ("boulder.glb", boulder),
     "pip": ("pip.glb", pip),
+    "sprocket": ("sprocket.glb", sprocket),
 }
 
 
