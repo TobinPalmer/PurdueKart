@@ -391,8 +391,24 @@ func _check_committed_drifts() -> bool:
 	passed = _check(ultra_frames >= 20 and peak_charge <= Kart.MAX_DRIFT_CHARGE and ultra_tier == 3,
 		"A long clean drift should reach the pink tier and hold its charge at the cap (peak %.2f, tier %d)"
 			% [peak_charge, ultra_tier]) and passed
-	passed = _check(kart.boost_time >= 1.4 and kart._release_tier == 3,
-		"Releasing a pink-tier drift should pay the long mini-turbo (boost %.2f)" % kart.boost_time) and passed
+	passed = _check(kart.boost_time >= 1.4 and Kart._mini_turbo_tier(kart.boost_time) == 3
+		and kart._flames._tier_tint.a > 0.0,
+		"Releasing a pink-tier drift should pay the long mini-turbo in its tier colour (boost %.2f)"
+			% kart.boost_time) and passed
+	# A Turbo used just after a drift ends burns plain orange. Only the drift's own payout wears the tier
+	# colour, even when a LAN guest sees it a snapshot late.
+	kart._release_window = Kart.MINI_TURBO_WINDOW
+	kart._flame_boost = 0.0
+	kart.boost_time = 1.55
+	kart._animate_boost(STEP, true)
+	var turbo_tint: Color = kart._flames._tier_tint
+	kart._release_window = Kart.MINI_TURBO_WINDOW
+	kart._flame_boost = 0.0
+	kart.boost_time = Kart.MINI_TURBO_PAYOUTS[2] - 0.03
+	kart._animate_boost(STEP, true)
+	passed = _check(turbo_tint.a == 0.0 and kart._flames._tier_tint.a > 0.0
+		and Kart._mini_turbo_tier(1.15) == 0 and Kart._mini_turbo_tier(1.9) == 0,
+		"A Turbo lit just after a drift should burn plain, while a late-seen orange payout keeps its tint") and passed
 
 	kart.setup(straight, 0, Color.ORANGE, false)
 	_stage_kart(kart, 35.0, kart._corridor_radius() - 0.02, 17.0)

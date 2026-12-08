@@ -30,6 +30,8 @@ const GOLD_INK := Color("#4b2d06")
 const RETRO_GLASS := Color("#1c2148e6")
 const RETRO_CUP := Color("#b81d26")
 const RETRO_DROP := Color(0.0, 0.0, 0.0, 0.5)
+## The gold of a new Time Trial record's tag, as on the HUD's New Record note.
+const RECORD := Color("#ffd23a")
 ## Horizontal slant of plates, as the fraction of their height that the top edge leans right.
 const SLANT := 0.22
 
@@ -67,6 +69,70 @@ class Styles:
 		style.content_margin_bottom = 1.0
 		style.anti_aliasing = true
 		return style
+
+
+## A glint that sweeps across its parent tag from left to right, SWEEP seconds long,
+## first after delay and then every PERIOD seconds. Placed as the tag's first child, it
+## draws over the tag's fill but under its lettering, and stays inside its round ends.
+class Shine extends Control:
+	const SWEEP := 0.4
+	const PERIOD := 3.0
+	## The glint's width across, and how far its top leans right of its foot.
+	const WIDTH := 12.0
+	const LEAN := 10.0
+	const COLOR := Color(1.0, 1.0, 1.0, 0.7)
+	const CAP_STEPS := 8
+	## Seconds before the first sweep.
+	var delay := 0.0
+	var _time := 0.0
+
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _process(delta: float) -> void:
+		var was := progress() >= 0.0
+		_time += delta
+		if was or progress() >= 0.0:
+			queue_redraw()
+
+	## How far through a sweep the glint is, 0 to 1, or -1 between sweeps.
+	func progress() -> float:
+		var t := _time - delay
+		if t < 0.0:
+			return -1.0
+		t = fmod(t, PERIOD)
+		return t / SWEEP if t < SWEEP else -1.0
+
+	## The glint's outline in this node's coordinates, cut to the tag, or none between sweeps.
+	func glint() -> Array[PackedVector2Array]:
+		var pieces: Array[PackedVector2Array] = []
+		var u := progress()
+		var tag := get_parent() as Control
+		if u < 0.0 or tag == null:
+			return pieces
+		# The tag's margins inset this node, so the tag's own box starts at -position.
+		var box := Rect2(-position, tag.size)
+		var x := lerpf(box.position.x - WIDTH - LEAN, box.end.x, Ink.ease_in_out(u))
+		var band := PackedVector2Array([Vector2(x + LEAN, box.position.y), Vector2(x + LEAN + WIDTH, box.position.y),
+			Vector2(x + WIDTH, box.end.y), Vector2(x, box.end.y)])
+		pieces.assign(Geometry2D.intersect_polygons(band, capsule(box.grow(-1.0))))
+		return pieces
+
+	func _draw() -> void:
+		for piece in glint():
+			draw_colored_polygon(piece, COLOR)
+
+	## A box with round ends as tall as it is, the shape of a tag.
+	static func capsule(box: Rect2) -> PackedVector2Array:
+		var radius := box.size.y * 0.5
+		var left := box.position + Vector2(radius, radius)
+		var right := Vector2(box.end.x - radius, box.position.y + radius)
+		var points := PackedVector2Array()
+		for index in CAP_STEPS + 1:
+			points.append(left + Vector2.from_angle(PI * 0.5 + PI * index / CAP_STEPS) * radius)
+		for index in CAP_STEPS + 1:
+			points.append(right + Vector2.from_angle(-PI * 0.5 + PI * index / CAP_STEPS) * radius)
+		return points
 
 
 ## Darkens the stopped race behind the results: light on the left, where the local
@@ -503,7 +569,7 @@ class SpectatorCue extends RaceHud.HudWidget:
 	const FACE := Color(0.06, 0.06, 0.08)
 	const RETRO_EDGE := Color("#8d8a78")
 	const RETRO_RIM := Color("#406988")
-	## The driver being followed, such as "CPU · Ellis".
+	## The driver being followed, such as "Ellis" or "P2 · Juniper".
 	var text := ""
 	## The keys for the previous and next driver, such as "A" and "D" or "Left" and "Right".
 	var keys := PackedStringArray()

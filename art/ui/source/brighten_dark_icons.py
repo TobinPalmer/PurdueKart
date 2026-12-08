@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Legibility pass on the darkest HUD item icons in art/ui/campus-item-icons.png.
 
-The tire (cell 3), bomb (cell 8) and ink squid (cell 10) are drawn in slate and plum tones that sink into the dark
-item slot. This lifts their body tones a step, adds a crisp highlight in the atlas's own cel style, and rims each
-silhouette in light grey outside its dark outline. The drawings, their outlines and every other cell stay as they are.
+The tire (cell 3) and bomb (cell 8) are drawn in slate tones that sink into the dark item slot. This lifts their
+body tones a step, adds a crisp highlight in the atlas's own cel style, and rims each silhouette in light grey
+outside its dark outline. The drawings, their outlines and every other cell stay as they are.
 
 Run from the project root:  python3 art/ui/source/brighten_dark_icons.py [--preview=out.png]
 A cell that already carries the rim is left alone, so running it twice changes nothing.
@@ -23,7 +23,7 @@ RIM_COLOR = np.array([214, 222, 233]) / 255.0
 RIM_ALPHA = 0.92
 # Ink lines and outlines stay as drawn; only the fills above this luminance are lifted.
 INK_LUMA = 0.16
-# Parts smaller than this, such as ink drops, get a fainter rim so they stay dots rather than rings.
+# Parts smaller than this get a fainter rim so they stay dots rather than rings.
 SMALL_PART = 260
 # Pale, low-saturation strokes that stand out from the fill around them are the drawn highlights.
 HIGHLIGHT_CONTRAST = 0.1
@@ -35,7 +35,6 @@ HIGHLIGHT_BOOST = 0.45
 CELLS = {
     3: (0.24, 0.0),
     8: (0.30, 0.0),
-    10: (0.16, 0.75),
 }
 
 
