@@ -49,9 +49,9 @@ from driver_parts import (  # noqa: E402
     ellipse_outline, eye_layers, frame_matrix, grip_point, lift_profile, orient_like, orient_out, pillow, rim_dir,
     rim_radial, rim_section, ribbon, seat_blob, shade, shell, skull_blob)
 from author_drivers import (  # noqa: E402
-    BUILDS, GRIN, HEAD_C, SKULL_BUMPS, SMILE, SMIRK, arm_pivot, badge, body, closed_tube, collar, finish_head,
-    gloved_arms, head_base, jaw, limbs, lock, mirrored_add, mouth, patch, rounded_polygon, smile_mouth, strap_path,
-    trim_tube, wrap_angle)
+    BUILDS, GRIN, HEAD_C, SKULL_BUMPS, SMILE, SMIRK, arm_pivot, badge, band, body, closed_tube, collar, finish_head,
+    gloved_arms, head_base, jaw, limbs, lock, mirrored_add, mouth, patch, rounded_polygon, row_at, smile_mouth,
+    strap_path, trim_tube, wrap_angle)
 
 OUT = SOURCE.parent / "cast"
 # Finishes beyond driver_kit.FINISHES (registered in main before the shared materials).
@@ -1099,6 +1099,224 @@ def bessie():
 
 
 # ---------------------------------------------------------------------------
+# 6 frosh: Frosh, the first-week freshman (light, big head). An oversized knit beanie in
+# old gold with a folded black cuff and a black stripe, slouching to the back under a big
+# cream pompom; chestnut tufts poking out under the cuff; wide hazel eyes under raised
+# brows, rosy cheeks and a big open grin; a puffy quilted teal jacket with a stand-up
+# collar, a gold zip and a lanyard with a blank ID card; gold knit mittens with black
+# cuffs; charcoal joggers and white high-tops with gold soles.
+
+FR_SKIN = "#f1c29e"
+FR_SKIN_LIGHT = "#f8d6ba"
+FR_BLUSH = "#f2877a"
+FR_HAIR = "#6e3b21"
+FR_HAIR_LIGHT = "#a8653b"
+FR_BROW = "#4c2614"
+FR_GOLD = "#e9b93a"
+FR_GOLD_LOW = "#bb8a22"
+FR_BLACK = "#24232b"
+FR_POM = "#fbf4e4"
+FR_POM_LOW = "#e1cfae"
+FR_TEAL = "#16a6a1"
+FR_TEAL_LOW = "#0c6f72"
+FR_ZIP = "#f2c450"
+FR_CARD = "#fbfbf7"
+FR_PHOTO = "#7fc6e8"
+FR_TEXT = "#9aa1ad"
+FR_PANTS = "#3b3f4b"
+FR_SHOE = "#f6f6f3"
+
+FR_EYE = dict(rx=.034, ry=.056, tilt=-.03, power=2.15, lid=(0.0, .0085), lashes=((.5, .0055, .2),),
+              iris=(.025, .048, -.002, .005), iris_colors=("#2e3d16", "#93b04c"),
+              pupil=(.0125, .024, 0.0, .001), samples=24)
+FR_EYE_AZ, FR_EYE_EL = .27, -.02
+FR_BROW_CURVE = ((-.032, .066), (-.009, .078), (.016, .081), (.04, .071))
+FR_HEAD = (1.55, (0.0, .748, .035))  # a bigger head than the light build's 1.45
+FR_ARM = (.086, .082, .074, .066)  # puffy sleeves
+
+# Beanie, authored on the head before place_head. Cuff line as (wrap angle from the front,
+# elevation) keys: low on the forehead, above the ears and down over the nape. Shell rows
+# (s from the cuff edge to the crown), the top of the folded cuff and the stripe in s.
+FR_RIM = ((0.0, .44), (.6, .41), (1.1, .3), (1.45, .22), (1.9, .06), (2.5, -.1), (pi, -.16))
+FR_BEANIE_S = (-.04, 0.0, .05, .12, .18, .23, .3, .38, .44, .5, .58, .7, .84, 1.0)
+FR_CUFF = .205
+FR_STRIPE = (.41, .53)
+FR_SLOUCH = (.05, .045)  # crown height everywhere, extra toward the back
+FR_POM_R = .05
+# Hair tufts as skull (az, el) paths, root (under the cuff) to tip: a fringe swept to the
+# driver's left, a tuft in front of each ear and three at the nape.
+FR_FRINGE = ([(-.04, .56), (.03, .43), (.13, .33)], [(.15, .55), (.21, .45), (.3, .38)],
+             [(-.2, .55), (-.25, .46), (-.31, .4)])
+FR_SIDE = [(.94, .44), (1.02, .26), (1.1, .07)]
+FR_NAPE = ([(pi, .02), (pi, -.15), (pi + .03, -.29)], [(pi - .38, .05), (pi - .43, -.1), (pi - .48, -.22)],
+           [(pi + .38, .05), (pi + .43, -.1), (pi + .48, -.22)])
+# Puffer: first seam height and channel pitch (torso rows land four to a channel).
+FR_QUILT = (.04, .09)
+
+
+def quilt(q):
+    """Quilted channel profile, -1 in the stitched seams at whole q, rounding up to 1 midway."""
+    f = np.asarray(q, float) % 1.0
+    return 2 * np.sin(pi * f) ** .5 - 1
+
+
+def frosh_rim(a):
+    """Beanie cuff elevation at azimuth a, eased key to key."""
+    w = wrap_angle(a)
+    e = FR_RIM[-1][1]
+    for (w0, e0), (w1, e1) in zip(FR_RIM, FR_RIM[1:]):
+        if w <= w1:
+            e = e0 + (e1 - e0) * ss(w0, w1, w)
+            break
+    return e
+
+
+def frosh_beanie_offset(a, s):
+    """A folded cuff, a small step up onto the crown, then the roomy crown slouching back."""
+    if s < 0:
+        return -.004
+    back = .5 - .5 * cos(a)
+    cuff = .016 + .016 * ss(0.0, .06, s) - .012 * ss(.17, .23, s)
+    return cuff + FR_SLOUCH[0] * ss(.25, .9, s) + FR_SLOUCH[1] * back * ss(.35, 1.0, s)
+
+
+def frosh_beanie_color(P):
+    """Black cuff and stripe on old gold, the gold deepening just above the cuff."""
+    P = np.asarray(P, float)
+    D = P - HEAD_C
+    a = np.arctan2(D[:, 0], D[:, 2])
+    el = np.arcsin(np.clip(D[:, 1] / np.maximum(np.linalg.norm(D, axis=1), 1e-9), -1.0, 1.0))
+    rim = np.array([frosh_rim(x) for x in a])
+    s = (el - rim) / (pi / 2 - rim)
+    gold, low = kit.rgb(FR_GOLD), kit.rgb(FR_GOLD_LOW)
+    color = gold + (low - gold) * (.7 * (1 - ss(.22, .4, s)))[:, None]
+    black = (s < FR_CUFF) | ((s > FR_STRIPE[0]) & (s < FR_STRIPE[1]))
+    return np.where(black[:, None], kit.rgb(FR_BLACK), color)
+
+
+def beanie(ch, skull):
+    """Oversized knit beanie with a big fluffy pompom on the crown."""
+    pole = .016 + .004 + FR_SLOUCH[0] + FR_SLOUCH[1] * .5
+    cage = shell(skull, frosh_rim, frosh_beanie_offset, samples=FR_BEANIE_S, K=40, pole_offset=pole)
+    ch.add("Head", cage, frosh_beanie_color, "matte", 1, "beanie")
+    top, n_top = skull.point(0.0, pi / 2)
+    c = top + n_top * pole + np.array((0.0, FR_POM_R * .62, -.035))
+    t = np.linspace(-.85, .85, 14)
+    ring = np.sqrt(1 - t ** 2)
+    turn = 2.4 * np.arange(14)
+    bumps = [((ring[i] * sin(turn[i]), t[i], ring[i] * cos(turn[i])), .13, .42) for i in range(14)]
+    color = shade(FR_POM, vertical=(c[1] - FR_POM_R, c[1] + .02, FR_POM_LOW, FR_POM))
+    ch.add("Head", blob(c, (FR_POM_R, FR_POM_R * .94, FR_POM_R), n=3, bumps=bumps), color, "matte", 1, "pompom")
+
+
+def frosh_rows():
+    """Light torso rows puffed into a quilted jacket that pinches in at each seam."""
+    base = BUILDS["light"]["rows"]
+    rows = []
+    for y in np.linspace(-.005, .445, 21):
+        rx, rz, cz = row_at(base, y)
+        k = 1.07 + .04 * float(quilt((y - FR_QUILT[0]) / FR_QUILT[1])) * ss(0.0, .05, y) * (1 - ss(.36, .42, y))
+        rows.append((float(y), rx * k, rz * k, cz))
+    return rows
+
+
+def frosh_jacket(P):
+    """Teal, deepening toward the hem and into the stitched seams."""
+    P = np.asarray(P, float)
+    y = P[:, 1]
+    f = ((y - FR_QUILT[0]) / FR_QUILT[1]) % 1.0
+    seam = (1 - ss(0.0, .16, np.minimum(f, 1 - f))) * ss(0.0, .05, y) * (1 - ss(.36, .42, y))
+    teal, low = kit.rgb(FR_TEAL), kit.rgb(FR_TEAL_LOW)
+    color = teal + (low - teal) * (.55 * (1 - ss(.02, .3, y)))[:, None]
+    return color + (low - color) * (.55 * seam)[:, None]
+
+
+def puffer_sleeves(ch, build, colors, wrist, direction, radii, puffs=4, depth=.06, samples=21):
+    """Swap the shared sleeves for quilted ones: the same path with more rings, pinched in
+    between `puffs` puffs and smooth at the shoulder and the wrist."""
+    b = BUILDS[build]
+    S, E = np.asarray(b["shoulder"], float), np.asarray(b["elbow"], float)
+    mid = S + (E - S) * .5 + np.array((.012, 0.0, -.01))
+    P = kit.catmull([S, mid, E, wrist - direction * .006], samples)
+    t = np.linspace(0.0, 1.0, samples)
+    R = kit.resample(radii, samples) * (1 + depth * quilt(t * puffs + .5) * ss(.06, .2, t) * (1 - ss(.84, .96, t)))
+    ch.parts = [q for q in ch.parts if q.name != "sleeve"]
+    ch.mirror_add(arm_pivot, kit.tube(P, R, K=8, ends=(True, False), dome=1), colors, "satin", 1, "sleeve")
+
+
+def lanyard(ch, suit):
+    """Black lanyard from under the collar to a blank ID card (photo and two text bars)."""
+    for side in (1.0, -1.0):
+        band(ch, "Body", suit, [(side * .06, .43, .08), (side * .042, .385, .12), (side * .014, .35, .14)], .0052,
+             .0022, FR_BLACK, "satin", samples=10, name="lanyard", taper=(0.0, 0.0))
+    card = rounded_polygon([(-.026, .034), (.026, .034), (.026, -.034), (-.026, -.034)], .007)
+    frame = patch(ch, suit, (0.0, .31, .2), (0.0, .2, 1.0), card, FR_CARD, "gloss", height=.005, name="id_card")
+    marks = [(rounded_polygon([(-.018, .025), (-.002, .025), (-.002, .003), (-.018, .003)], .003), FR_PHOTO),
+             (rounded_polygon([(.004, .02), (.019, .02), (.019, .013), (.004, .013)], .002), FR_TEXT),
+             (rounded_polygon([(-.018, -.008), (.019, -.008), (.019, -.015), (-.018, -.015)], .002), FR_TEXT)]
+    for outline, color in marks:
+        geo, _ = pillow(frame, outline, height=.0064, bevel=.001, base=.0042, rings=1, cluster=1.0,
+                        center=tuple(np.asarray(outline).mean(0)))
+        ch.add_final("Body", geo, color, "gloss", "id_card")
+
+
+def frosh():
+    ch = Character("frosh", "Frosh")
+    skull = head_base(ch, FR_SKIN, FR_BLUSH, "light", light=FR_SKIN_LIGHT, blush_y=.455, blush_amount=.62)
+
+    # Face: wide hazel eyes, raised brows peeking under the cuff, a button nose, a big grin.
+    add_eyes(ch, skull, FR_EYE_AZ, FR_EYE_EL, FR_EYE)
+    for side in (1.0, -1.0):
+        geo, _ = ribbon(skull.anchor(side * FR_EYE_AZ, FR_EYE_EL), np.asarray(FR_BROW_CURVE) * (side, 1.0),
+                        (.01, .014, .013, .007), height=.0075, bevel=.007, base=-.001, across=4, samples=10)
+        ch.add_final("Head", geo, FR_BROW, "satin", "brow")
+    p, n = skull.point(0.0, -.17)
+    ch.add("Head", skull_blob(skull, 0.0, -.17, (.026, .02, .0145), sink=.42, n=2),
+           shade(FR_SKIN, spots=[(p + n * .028, .022, FR_BLUSH, .35)]), "skin", 1, "nose")
+    smile_mouth(ch, skull, -.39, GRIN, (1.08, 1.05))
+    mirrored_add(ch, "Head", skull_blob(skull, 1.42, -.12, (.034, .047, .021), sink=.45, lift=.012), FR_SKIN, "skin",
+                 1, "ear")
+
+    # Hair tufts under the cuff, then the beanie over the top of the skull.
+    hair = shade(FR_HAIR, spots=[((0.0, .64, .2), .07, FR_HAIR_LIGHT, .45)])
+    for path in FR_FRINGE:
+        lock(ch, skull, path, width=.024, thickness=.012, curl=.016, color=hair, name="hair", K=8)
+    lock(ch, skull, FR_SIDE, width=.02, thickness=.011, curl=.012, color=hair, name="hair", mirror=True)
+    for path in FR_NAPE:
+        lock(ch, skull, path, width=.022, thickness=.011, curl=.014, color=hair, name="hair")
+    beanie(ch, skull)
+    drop_faces(ch, "skull", above_rim(HEAD_C, frosh_rim, .12))
+
+    # Puffer jacket: quilted torso and sleeves, a stand-up collar, a gold zip and the lanyard.
+    suit = body(ch, "light", frosh_jacket, "satin", rows=frosh_rows())
+    frame = PlaneFrame(suit, (0.0, .25, .2), (0.0, .15, 1.0))
+    line = [frame(np.array([(0.0, v)]), .004)[0][0] for v in (.17, .12, .06, 0.0, -.06, -.12, -.18)]
+    trim_tube(ch, "Body", suit, line, .0042, FR_ZIP, "gloss", samples=24, lift=.003, name="zip")
+    P, N = frame(np.array([(0.0, .155)]))
+    ch.add("Body", seat_blob(P[0], N[0], (.008, .013, .005), sink=.15, n=1), FR_ZIP, "gloss", 1, "zip")
+    mitt = shade(FR_GOLD, vertical=(.06, .24, FR_GOLD_LOW, FR_GOLD))
+    _, wrist, _, direction = limbs(ch, "light", sleeve=frosh_jacket, glove=mitt, pants=FR_PANTS, shoe=FR_SHOE,
+                                   sole=FR_GOLD, cuff_color=FR_BLACK,
+                                   cuff_profile=[(.05, 0.0), (.068, .007), (.074, .025), (.062, .036)],
+                                   glove_finish="matte")
+    puffer_sleeves(ch, "light", shade(FR_TEAL, vertical=(.1, .36, FR_TEAL_LOW, FR_TEAL)), wrist, direction, FR_ARM)
+    # Knit mittens: one padded pouch over the rim instead of the four fingers.
+    ch.parts = [q for q in ch.parts if q.name != "finger"]
+    ch.mirror_add(arm_pivot, mitten(1.01, BUILDS["light"]["hand"][0] / .08), mitt, "matte", 1, "mitt")
+    collar(ch, "light", shade(FR_TEAL, vertical=(.42, .47, FR_TEAL_LOW, FR_TEAL)), drop=.012, thick=(.036, .03),
+           start=.2, rise=.02, name="collar")
+    lanyard(ch, suit)
+
+    finish_head(ch, "light", FR_SKIN, scale=FR_HEAD[0], center=FR_HEAD[1])
+    for q in ch.parts:
+        if q.name == "collar":
+            q.finishes = ["satin"] * len(q.finishes)
+        elif q.name == "cuff":
+            q.finishes = ["matte"] * len(q.finishes)
+    return ch
+
+
+# ---------------------------------------------------------------------------
 
 # slug (racing/driver_roster.gd SLUGS): builder. Builders are added as each character lands.
 DRIVERS = {
@@ -1106,6 +1324,7 @@ DRIVERS = {
     "wisp": wisp,
     "gusto": gusto,
     "bessie": bessie,
+    "frosh": frosh,
 }
 
 
