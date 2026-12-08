@@ -1572,6 +1572,7 @@ func _play_race_cue(cue: int, slot: int, point: Vector3, item: String, impact: i
 		Session.RaceCue.ITEM_USED:
 			_race_sparks.burst(point + Vector3.UP * 0.56, Kart.ItemCatalog.get_tint(item), 8, 0.8)
 			audio.item_used(item, point, screen >= 0)
+			karts[slot].show_item_used(item)
 		Session.RaceCue.ITEM_IMPACT:
 			if impact == ItemField.LIGHTNING_HIT:
 				var field := guest_item_field if networked and lan.is_client else item_field
