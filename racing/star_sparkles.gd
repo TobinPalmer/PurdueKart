@@ -1,18 +1,24 @@
 extends CPUParticles3D
-## Gold sparkles that twinkle round a kart under the Safety Flag, about twenty a second. Each is a four-point star
-## 0.25 m across that opens white and closes gold within 0.3 s, somewhere in the box round the kart and driver.
-## They ride along with the kart.
+## Gold sparkles that stream back off a kart under the Safety Flag, about twenty-four a second. Each is a
+## four-point star SIZE across that opens white and closes gold within LIFE, thrown back from the rear corners of
+## the box round the kart and driver, so the chase camera sees them trail up to a metre behind. They ride along
+## with the kart, so none is left on the road to fly into the camera.
 
 const GLINT_SHADER := preload("res://racing/item_glint.gdshader")
-const RATE := 20.0
+const RATE := 24.0
 const LIFE := 0.3
-const SIZE := 0.25
+const SIZE := 0.45
+## Where the sparkles start up each rear corner, as fractions of the box's height.
+const CORNER_HEIGHTS: Array[float] = [0.25, 0.45, 0.65, 0.85]
+## How far inside the box the sparkles start, in metres.
+const CORNER_INSET := 0.05
 
 static var _quad: QuadMesh
 static var _fade: Gradient
 
 
-## Fills the box round the visible `parts` (MeshInstance3D) under `body`, the node the sparkles are added to.
+## Starts the sparkles at the rear corners of the box round the visible `parts` (MeshInstance3D) under `body`,
+## the node the sparkles are added to.
 func _init(body: Node3D, parts: Array) -> void:
 	name = "StarSparkles"
 	if _quad == null:
@@ -35,19 +41,28 @@ func _init(body: Node3D, parts: Array) -> void:
 	# Sparkles come at uneven moments rather than on a beat.
 	randomness = 0.5
 	local_coords = true
-	var bounds := _bounds(body, parts)
-	position = bounds.get_center()
-	emission_shape = EMISSION_SHAPE_BOX
-	emission_box_extents = bounds.size * 0.5
-	direction = Vector3.UP
-	spread = 180.0
-	initial_velocity_min = 0.2
-	initial_velocity_max = 0.6
+	emission_shape = EMISSION_SHAPE_POINTS
+	emission_points = _rear_corners(_bounds(body, parts))
+	# Back off the kart, whose nose faces +Z, and a little up.
+	direction = Vector3(0.0, 0.3, -1.0)
+	spread = 25.0
+	initial_velocity_min = 1.5
+	initial_velocity_max = 3.0
 	gravity = Vector3.ZERO
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# The shader draws each sparkle nearer the camera than the particle.
 	extra_cull_margin = 0.6
 	emitting = false
+
+
+## Points up both rear corners of `bounds`, CORNER_INSET inside it.
+static func _rear_corners(bounds: AABB) -> PackedVector3Array:
+	var points := PackedVector3Array()
+	var rear := bounds.position.z + CORNER_INSET
+	for side: float in [bounds.position.x + CORNER_INSET, bounds.end.x - CORNER_INSET]:
+		for height in CORNER_HEIGHTS:
+			points.append(Vector3(side, bounds.position.y + bounds.size.y * height, rear))
+	return points
 
 
 ## The box round the shown `parts` under `body`, in `body`'s space.

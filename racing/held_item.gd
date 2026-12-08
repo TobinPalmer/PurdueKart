@@ -60,9 +60,21 @@ const WISP_SHADER := preload("res://racing/rocket_smoke.gdshader")
 ## The user turns see-through (alpha 0.35) for the steal's 2 s guard (item_rules.gd ROLE.STEAL).
 const HAUNT_TIME := 2.0
 const HAUNT_FADE := 0.65
+## A Chalk Cloud puffs chalk dust out of the user's hand while a cloud of it streaks off ahead: CHALK_REACH ahead and
+## CHALK_RISE up within CHALK_FLIGHT, slowing all the way, then billowing out as it fades over CHALK_FADE. Every
+## peer plays it from the use cue, whether or not a rival is ahead to blind. It rides with the kart rather than
+## hanging where it was thrown, which at racing speed would blow it back through the chase camera.
+const CHALK_FLIGHT := 0.5
+const CHALK_FADE := 0.45
+const CHALK_REACH := 14.0
+const CHALK_RISE := 1.6
+## The cloud slows as it goes, covering 86 % of its flight in its first two CHALK_EASE seconds.
+const CHALK_EASE := 0.25
+const CHALK_SHADE := Color("#d9d3c5")
 static var _icons: Dictionary = {}
 static var _gleam_mesh: BoxMesh
 static var _wisp_quad: QuadMesh
+static var _chalk_quad: QuadMesh
 ## Every carried prop in the scene, so a ghost can find the rival who just lost the item it stole.
 static var _carriers: Array = []
 
@@ -121,6 +133,16 @@ var _haunt_own := PackedFloat32Array()
 var _haunt_applied := false
 ## Seconds into the user's see-through guard; below zero when there is none.
 var _haunt_age := -1.0
+## A Chalk Cloud's dust rides in _chalk, which follows the kart (_chalk_frame), and its cloud flies out from
+## _chalk_from, the hand in the kart's space, to _chalk_to.
+var _chalk: Node3D
+var _chalk_frame: Node3D
+var _chalk_cloud: Node3D
+var _chalk_streak: CPUParticles3D
+var _chalk_from := Vector3.ZERO
+var _chalk_to := Vector3.ZERO
+## Seconds since the Chalk Cloud went; below zero when there is none.
+var _chalk_age := -1.0
 
 static func icon_for(role: ItemCatalog.Role, item := "") -> AtlasTexture:
 	if role == ItemCatalog.Role.NONE:
@@ -151,12 +173,14 @@ func _exit_tree() -> void:
 	if is_instance_valid(_ghost):
 		_ghost.queue_free()
 	_end_haunt()
+	_end_chalk()
 
 
 func _process(delta: float) -> void:
 	_reveal_left = maxf(0.0, _reveal_left - delta)
 	_animate_plant(delta)
 	_animate_ghost(delta)
+	_animate_chalk(delta)
 	if is_instance_valid(_ring):
 		_pose_ring(delta)
 	if _haunt_age >= 0.0:
@@ -171,7 +195,7 @@ func _process(delta: float) -> void:
 
 func _busy() -> bool:
 	return (_reveal_left > 0.0 or is_instance_valid(_plant) or is_instance_valid(_ring) or _steal_age >= 0.0
-		or _haunt_age >= 0.0)
+		or _haunt_age >= 0.0 or _chalk_age >= 0.0)
 
 
 func _pose_model(delta: float) -> void:
@@ -710,6 +734,136 @@ static func _wisps(burst: bool) -> CPUParticles3D:
 		_wisp_quad.material = material
 	wisps.mesh = _wisp_quad
 	return wisps
+
+
+## Puffs chalk dust out of the hand and sends a cloud of it streaking off ahead of `frame`, the kart. The cloud
+## follows the kart's place and heading but not its body, so a hit's tumble doesn't fling it about, and being top
+## level keeps the kart's see-through fades off it.
+func launch_chalk(frame: Node3D) -> void:
+	_end_chalk()
+	if not is_instance_valid(frame) or not is_inside_tree():
+		return
+	_chalk_frame = frame
+	_chalk = Node3D.new()
+	_chalk.name = "ChalkCloud"
+	_chalk.top_level = true
+	frame.add_child(_chalk)
+	var place := _chalk_place()
+	_chalk.global_transform = place
+	_chalk_from = place.affine_inverse() * global_position
+	_chalk_to = Vector3(0.0, _chalk_from.y + CHALK_RISE, CHALK_REACH)
+	var puff := _chalk_dust(8, 0.5, 0.65, 0.6)
+	puff.name = "HandPuff"
+	puff.position = _chalk_from
+	puff.emission_sphere_radius = 0.15
+	puff.direction = Vector3(0.0, 0.6, 1.0)
+	puff.spread = 60.0
+	puff.initial_velocity_min = 0.8
+	puff.initial_velocity_max = 1.8
+	_chalk.add_child(puff)
+	_chalk_cloud = Node3D.new()
+	_chalk_cloud.name = "Cloud"
+	_chalk_cloud.position = _chalk_from
+	_chalk.add_child(_chalk_cloud)
+	# The cloud billows out as it slows.
+	var dust := _chalk_dust(7, CHALK_FLIGHT + CHALK_FADE, 1.6, 0.85)
+	dust.name = "Dust"
+	dust.emission_sphere_radius = 0.4
+	dust.spread = 180.0
+	dust.initial_velocity_min = 0.4
+	dust.initial_velocity_max = 1.0
+	dust.damping_min = 0.5
+	dust.damping_max = 1.0
+	_chalk_cloud.add_child(dust)
+	# A short streak of dust falls back off the cloud while it flies.
+	_chalk_streak = _chalk_dust(12, 0.25, 0.75, 0.5)
+	_chalk_streak.name = "Streak"
+	_chalk_streak.one_shot = false
+	_chalk_streak.explosiveness = 0.0
+	_chalk_streak.emission_sphere_radius = 0.3
+	_chalk_streak.direction = Vector3.BACK
+	_chalk_streak.spread = 12.0
+	_chalk_streak.initial_velocity_min = 7.0
+	_chalk_streak.initial_velocity_max = 11.0
+	_chalk_cloud.add_child(_chalk_streak)
+	_chalk_age = 0.0
+	set_process(true)
+
+
+func _animate_chalk(delta: float) -> void:
+	if _chalk_age < 0.0:
+		return
+	if not is_instance_valid(_chalk) or not is_instance_valid(_chalk_frame):
+		_end_chalk()
+		return
+	_chalk_age += delta
+	if _chalk_age >= CHALK_FLIGHT + CHALK_FADE:
+		_end_chalk()
+		return
+	_chalk.global_transform = _chalk_place()
+	_chalk_cloud.position = _chalk_from.lerp(_chalk_to, _chalk_glide(_chalk_age))
+	# The streak stops a puff's life before the cloud arrives, so none trails a cloud that has stopped.
+	_chalk_streak.emitting = _chalk_age < CHALK_FLIGHT - _chalk_streak.lifetime
+
+
+func _end_chalk() -> void:
+	if is_instance_valid(_chalk):
+		_chalk.queue_free()
+	_chalk = null
+	_chalk_frame = null
+	_chalk_cloud = null
+	_chalk_streak = null
+	_chalk_age = -1.0
+
+
+## The kart's place on the road, turned to its heading, without its body's lean, tumble or scale.
+func _chalk_place() -> Transform3D:
+	var frame := _chalk_frame.global_transform
+	return Transform3D(Basis(Vector3.UP, atan2(frame.basis.z.x, frame.basis.z.z)), frame.origin)
+
+
+## How far along its flight the cloud is `age` seconds in: 0 at the hand, 1 at CHALK_FLIGHT, and drifting on a
+## little as it fades.
+static func _chalk_glide(age: float) -> float:
+	return (1.0 - exp(-age / CHALK_EASE)) / (1.0 - exp(-CHALK_FLIGHT / CHALK_EASE))
+
+
+## A one-shot burst of cream chalk dust, `size` metres across when grown and at most `alpha` opaque, that rides
+## with its parent.
+static func _chalk_dust(amount: int, lifetime: float, size: float, alpha: float) -> CPUParticles3D:
+	var dust := CPUParticles3D.new()
+	dust.amount = amount
+	dust.lifetime = lifetime
+	dust.one_shot = true
+	dust.explosiveness = 1.0
+	dust.local_coords = true
+	dust.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	dust.gravity = Vector3(0.0, 0.4, 0.0)
+	dust.angle_min = -180.0
+	dust.angle_max = 180.0
+	dust.scale_amount_min = size * 0.8
+	dust.scale_amount_max = size * 1.2
+	var growth := Curve.new()
+	growth.add_point(Vector2(0.0, 0.35))
+	growth.add_point(Vector2(1.0, 1.0))
+	dust.scale_amount_curve = growth
+	# The dust takes its cream from the material, so the ramp only fades it in and out.
+	var fade := Gradient.new()
+	fade.offsets = PackedFloat32Array([0.0, 0.08, 0.55, 1.0])
+	fade.colors = PackedColorArray([Color(1, 1, 1, 0.0), Color(1, 1, 1, alpha), Color(1, 1, 1, alpha),
+		Color(1, 1, 1, 0.0)])
+	dust.color_ramp = fade
+	dust.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	dust.custom_aabb = AABB(Vector3.ONE * -4.0, Vector3.ONE * 8.0)
+	if _chalk_quad == null:
+		_chalk_quad = QuadMesh.new()
+		var material := ShaderMaterial.new()
+		material.shader = WISP_SHADER
+		material.set_shader_parameter(&"shade", CHALK_SHADE)
+		_chalk_quad.material = material
+	dust.mesh = _chalk_quad
+	dust.emitting = true
+	return dust
 
 
 ## Turns the user see-through for a steal's guard: every mesh under `rigs`, but not under `skip` or the effects

@@ -68,6 +68,14 @@ func _run() -> void:
 		_check_focus(viewport, ui._content, "course select")
 		_check_controls_fit(viewport, ui._content, "course select")
 		_check_clear_of_bar(ui, "course select")
+	# Racer setup keeps the garage's blue backdrop even when it opens over course select.
+	ui._show_drivers(0)
+	await process_frame
+	var shade := ui._overlay.get_node_or_null("Shade") if is_instance_valid(ui._overlay) else null
+	_check(shade != null and is_zero_approx(float(shade.get("_purple"))),
+		"racer setup over course select keeps the garage's blue backdrop")
+	ui.hide_pause()
+	await process_frame
 	_joypad_press(viewport, JOY_BUTTON_B)
 	await create_timer(SETTLE).timeout
 	_check(ui._menu_page == "title" and ui._menu_stack.is_empty(), "Controller Back returns from course select to the title")
@@ -122,9 +130,19 @@ func _run() -> void:
 	var second := setup.get_node("Player2") as Button
 	_check(first.get_node(first.focus_neighbor_left) == second
 		and second.get_node(second.focus_neighbor_right) == first, "racer tabs wrap in player order")
+	_check(first.get("caption") == "P1" and second.get("caption") == "P2", "the racer tabs read P1 and P2")
+	_check(not first.get("done") and not second.get("done"), "no racer tab is checked off before OK")
 	_check_focus(viewport, ui._overlay, "racer setup")
-	var pick := viewport.gui_get_focus_owner()
-	_check(pick != null and ui._menu_bar.title == str(pick.get("caption")), "racer setup titles the guide bar with the focused pick")
+	var pick := viewport.gui_get_focus_owner() as Garage.Pick
+	_check(pick != null and ui._menu_bar.visible and not pick.caption.is_empty() and ui._menu_bar.title == pick.caption,
+		"racer setup titles the guide bar with the focused pick, the one place its name shows")
+	if pick != null:
+		await _check_racer_title_follows_focus(ui, setup, pick, first)
+	var checked := 0
+	for column: Garage.Column in setup.get("_columns"):
+		for each: Garage.Pick in column.picks:
+			checked += int(each.marked)
+	_check(checked == 0, "no garage pick carries a check before OK, not %d" % checked)
 	for resolution in SIZES:
 		viewport.size = resolution
 		await process_frame
@@ -136,10 +154,19 @@ func _run() -> void:
 	ui._menu_bar.accept_pressed.emit()
 	await process_frame
 	_check(_racer_setup_open(ui) and setup.get("_slot") == 1, "OK on Player 1's racer setup passes it to Player 2")
+	_check(first.get("done") and not second.get("done"), "Player 1's tab checks off once they confirm, while Player 2 picks")
+	var tab := first as Garage.PlayerTab
+	var tab_check := tab.check_box()
+	_check(Rect2(Vector2.ZERO, tab.size).encloses(tab_check) and tab.label_box().end.x < tab_check.position.x
+		and MenuKit.Pen.text_width(MenuKit.Pen.font(800), tab.caption, tab.label_pixels) <= tab.label_box().size.x,
+		"Player 1's check sits inside their tab, right of the whole tag")
+	_check(ui._menu_bar.title == str(viewport.gui_get_focus_owner().get("caption")),
+		"Player 2's racer setup titles the guide bar with their focused pick, not \"%s\"" % ui._menu_bar.title)
 	_check_focus(viewport, ui._overlay, "player 2 racer setup")
 	ui._menu_bar.back_pressed.emit()
 	await process_frame
 	_check(_racer_setup_open(ui) and setup.get("_slot") == 0, "Back on Player 2's racer setup returns to Player 1")
+	_check(not first.get("done"), "Back to Player 1's racer setup clears their check")
 	ui.hide_pause()
 
 	var hud_sizes := SIZES.duplicate()
@@ -167,20 +194,25 @@ func _run() -> void:
 		_check_focus(viewport, ui._overlay, "pause")
 		_check_overlay_clear_of_bar(ui, "pause")
 		_check_dialog_chrome(ui, "pause")
-		# Split screen pauses in Player 1's view and leaves Player 2's race in sight.
-		var sheet := ui._overlay.get_node_or_null("Sheet") as Control
+		# Split screen pauses in Player 1's view, guide bar and scrim with it, and leaves Player 2's
+		# race and HUD in sight.
 		var first_view := Rect2(Vector2.ZERO, Vector2(viewport.size) / Vector2(1, players))
-		_check(sheet != null and first_view.grow(0.5).encloses(_bounds(sheet)),
-			"the %d-player pause lies outside Player 1's view" % players)
+		var first_only: Array[int] = [0]
+		var no_view: Array[int] = []
+		_check_pause_view(ui, first_view, "the %d-player pause" % players)
 		await create_timer(Interface.DIALOG_FADE_IN + 0.1).timeout
-		_check_hud_covered(ui, true, "the %d-player pause" % players)
+		_check_hud_covered(ui, first_only, "the %d-player pause" % players)
 		ui._show_handling(true)
 		ui._close_handling()
 		_check(viewport.gui_get_focus_owner().name == "PauseHandling", "pause keeps focus when returning from handling")
-		_check_hud_covered(ui, true, "the %d-player pause back from Handling" % players)
+		_check_pause_view(ui, first_view, "the %d-player pause back from Handling" % players)
+		await create_timer(Interface.DIALOG_FADE_OUT + 0.1).timeout
+		_check_hud_covered(ui, first_only, "the %d-player pause back from Handling" % players)
 		ui.hide_pause()
 		await create_timer(Interface.DIALOG_FADE_OUT + 0.1).timeout
-		_check_hud_covered(ui, false, "the %d-player pause closes" % players)
+		_check_hud_covered(ui, no_view, "the %d-player pause closes" % players)
+		if players == 2:
+			await _check_second_player_pause(viewport, ui)
 
 	await _check_results_bar(viewport, ui)
 	await _check_grand_prix_results_escape(viewport, ui)
@@ -188,6 +220,8 @@ func _run() -> void:
 	await _check_split_results_divider(viewport, ui)
 	await _check_results_record_once(viewport, ui)
 	await _check_trial_best(ui)
+	await _check_trial_board(ui)
+	await _check_record_shine(ui)
 	_check_item_use_settles_reel(ui)
 	await _check_results_text_floors(viewport, ui)
 	await _check_item_slot(viewport, ui)
@@ -196,11 +230,13 @@ func _run() -> void:
 	await _check_retro_spectator_cue(viewport, ui)
 	_check_pixel_b()
 	await _check_retro_faces(viewport, ui)
-	_check_garage_names()
+	await _check_garage_art(ui)
 	await _check_garage_chevrons(ui)
 	_check_finish_opaque()
 	_check_finish_glide()
+	_check_record_banner(ui)
 	_check_count_fills_second()
+	_check_count_pop()
 	_check_count_opens_race(ui)
 	_check_count_sizes(ui)
 	_check_minimap_dots(ui)
@@ -403,7 +439,7 @@ func _check_retro_skin(viewport: SubViewport, ui: CanvasLayer) -> void:
 func _check_retro_spectator_cue(viewport: SubViewport, ui: CanvasLayer) -> void:
 	viewport.size = SIZES[0]
 	ui.show_race(1)
-	ui.show_grand_prix_spectator(0, "CPU · Rowan", "Next Race", PackedStringArray(["A", "D"]), KEY_ENTER, false, 1)
+	ui.show_grand_prix_spectator(0, "Rowan", "Next Race", PackedStringArray(["A", "D"]), KEY_ENTER, false, 1)
 	await process_frame
 	var cue: ResultsBoard.SpectatorCue = ui._hud[0].spectator.cue
 	var nunito := MenuKit.Pen.font(900)
@@ -486,68 +522,118 @@ func _retro_faces(ui: CanvasLayer) -> Array[bool]:
 	return faces
 
 
-## Garage names letter in Nunito 800 at 18 px, and none shrinks or spills: a name too wide for
-## one line splits in two, and each line fits its box whole with its ink inside the caption box,
-## under the art.
-func _check_garage_names() -> void:
-	var font := MenuKit.Pen.font(800)
-	for category in RacerSelect.COLUMN_NAMES.size():
-		for id: int in RacerSelect._ids(category):
-			var pick := Garage.Pick.new()
-			pick.setup(RacerSelect._caption(category, id))
-			pick.size = Garage.PICK_SIZE
-			var box := pick.caption_box()
-			_check(pick.label_pixels == 18, "the garage letters \"%s\" at %d px, not 18" % [pick.caption, pick.label_pixels])
-			var lines := pick.caption_lines()
-			_check(lines.size() <= 2, "the garage name \"%s\" takes %d lines, not one or two" % [pick.caption, lines.size()])
-			for line: Array in lines:
-				var text: String = line[0]
-				var line_box: Rect2 = line[1]
-				var width := MenuKit.Pen.text_width(font, text, pick.label_pixels)
-				var ink := _label_ink(font, text, line_box, pick.label_pixels)
-				_check(width <= line_box.size.x and ink.x >= box.position.y and ink.y <= box.end.y,
-					"the garage name line \"%s\" fits whole at %d px: %.0f px wide in %.0f, ink rows %.1f..%.1f in %.0f..%.0f"
-					% [text, pick.label_pixels, width, line_box.size.x, ink.x, ink.y, box.position.y, box.end.y])
-			pick.free()
+## Garage picks carry no names, as in MK8D, where the guide bar names the focused pick: every
+## pick's art, in both skins, sits centred in its pick and stands at least 0.58 of the row pitch
+## tall, which leaves no room for a line of text under it. Each kind fills the art box: a portrait
+## or helmet as tall as it, a kart as long or as tall, and a paint chip nearly as tall.
+func _check_garage_art(ui: CanvasLayer) -> void:
+	ui._choose_players(1)
+	for quality: int in [Presentation.Quality.BALANCED, Presentation.Quality.RETRO]:
+		ui.set_graphics_quality(quality, {}, {}, false)
+		ui._show_drivers(0)
+		await process_frame
+		var setup: Control = ui._overlay.get_node("RacerSelect")
+		for column: Garage.Column in setup.get("_columns"):
+			for pick: Garage.Pick in column.picks:
+				var art := pick.art_bounds()
+				var box := pick.art_box()
+				var middle := pick.size * 0.5
+				var fills := box.size.y
+				if pick.kind == Garage.KART:
+					fills = minf(box.size.x / 2.6, box.size.y / 1.4) * 1.4
+				elif pick.kind == Garage.PAINT:
+					fills = box.size.y * 0.94
+				_check(pick.retro == (quality == Presentation.Quality.RETRO) and Rect2(Vector2.ZERO, pick.size).encloses(art)
+					and absf(art.get_center().x - middle.x) <= 3.0 and absf(art.get_center().y - middle.y) <= 4.0
+					and art.size.y >= Garage.PITCH * 0.58 and art.size.y >= fills - 1.0,
+					"the garage's %s art fills %s centred in its %s pick, at least %.0f px tall, with no name under it"
+					% [pick.caption, art, pick.size, maxf(Garage.PITCH * 0.58, fills - 1.0)])
+		ui.hide_pause()
+		await process_frame
+	ui.set_graphics_quality(Presentation.Quality.BALANCED, {}, {}, false)
+	await process_frame
 
 
-## The garage frame marks more rows above and below with flat chevrons, a yellow face of 32 x 9
-## in an outline of 40 x 12, each with its base on the frame's edge. At the pulse's peak the up
-## chevron's outline, soft edge and all, stays at least 3 px clear of the ink of the name on the
-## row above, on every row of every column in both skins.
+## The racer setup's guide bar title follows focus: to the next driver down the Driver column, to
+## the equipped kart and paint, and onto Player 1's tab, where it names their equipped driver.
+## Focus then returns to the first pick, which equips that driver again.
+func _check_racer_title_follows_focus(ui: CanvasLayer, setup: Control, pick: Garage.Pick, tab: Button) -> void:
+	var columns: Array = setup.get("_columns")
+	var drivers: Garage.Column = columns[Garage.DRIVER]
+	var other := drivers.picks[(pick.row + 1) % drivers.picks.size()]
+	other.grab_focus()
+	await process_frame
+	_check(ui._menu_bar.title == other.caption and other.caption != pick.caption,
+		"the racer setup's guide bar follows focus to %s, not \"%s\"" % [other.caption, ui._menu_bar.title])
+	for category: int in [Garage.KART, Garage.PAINT]:
+		var equipped: Garage.Pick = setup.call("_equipped", category)
+		equipped.grab_focus()
+		await process_frame
+		_check(ui._menu_bar.title == equipped.caption, "the racer setup's guide bar names the focused %s, %s, not \"%s\""
+			% [RacerSelect.COLUMN_NAMES[category], equipped.caption, ui._menu_bar.title])
+	tab.grab_focus()
+	await process_frame
+	_check(ui._menu_bar.title == other.caption, "with Player 1's tab focused the guide bar names their driver, %s, not \"%s\""
+		% [other.caption, ui._menu_bar.title])
+	pick.grab_focus()
+	await process_frame
+	_check(ui._menu_bar.title == pick.caption and ui._selected_drivers[0] == pick.id,
+		"the racer setup's guide bar names %s again once focus returns to them, not \"%s\"" % [pick.caption, ui._menu_bar.title])
+
+
+## The garage frame marks more rows above and below with flat chevrons, each shape based on the
+## frame's edge: in the default skin a pale 60 x 12 face over a darker-gold underside spreading
+## 3 px past each base corner, under the down chevron at most 4 px deeper and under the up one
+## sharing its tip; in Retro Arcade a yellow face of 32 x 9 in an outline of 40 x 12. At the
+## pulse's peak the up chevron's outermost shape, soft edge and all, stays at least 3 px clear of
+## the art on the row above, and the down chevron ends at least 2 px short of the art on the row
+## below, on every row of every column in both skins.
 func _check_garage_chevrons(ui: CanvasLayer) -> void:
 	ui._choose_players(1)
 	ui._show_drivers(0)
 	await process_frame
 	var setup: Control = ui._overlay.get_node("RacerSelect")
 	var highlight: Control = setup.get("_highlight")
-	var font := MenuKit.Pen.font(800)
+	var up_shapes := Garage.Highlight.chevron_shapes(false, -1.0)
+	var down_shapes := Garage.Highlight.chevron_shapes(false, 1.0)
+	var face := Garage.Highlight.CHEVRON
+	_check(up_shapes.size() == 2 and down_shapes.size() == 2 and up_shapes[1] == face and down_shapes[1] == face
+		and is_equal_approx(up_shapes[0].x - face.x, 6.0) and is_equal_approx(down_shapes[0].x - face.x, 6.0)
+		and is_equal_approx(up_shapes[0].y, face.y) and down_shapes[0].y > face.y and down_shapes[0].y - face.y <= 4.0
+		and Garage.Highlight.CHEVRON_UNDERSIDE.is_equal_approx(Color("#c9a800", 0.5)),
+		"the garage chevrons lie on a #c9a800 underside at half opacity, %s up and %s down, under a %s face"
+			% [up_shapes[0], down_shapes[0], face])
 	for snap: bool in [false, true]:
 		# Retro Arcade fills chevrons without antialiasing; otherwise the soft edge reaches under
 		# 2 px past the chevron's outermost shape.
 		var soft := 0.0 if snap else 2.0
-		var shapes := Garage.Highlight.chevron_shapes(snap)
 		for column: Garage.Column in setup.get("_columns"):
 			var frame := Garage.Highlight.pulsed(Garage.Highlight.frame_for(column), 1.0 + MenuKit.PULSE_SCALE, snap)
 			for direction: float in [-1.0, 1.0]:
 				var edge := frame.position.y if direction < 0.0 else frame.end.y
-				for shape: Vector2 in shapes:
+				for shape: Vector2 in Garage.Highlight.chevron_shapes(snap, direction):
 					var bounds := _polygon_bounds(Garage.Highlight.chevron(frame, direction, shape))
 					var base := bounds.end.y if direction < 0.0 else bounds.position.y
 					_check(bounds.size.is_equal_approx(shape) and is_equal_approx(base, edge)
 						and is_equal_approx(bounds.get_center().x, frame.get_center().x),
 						"the %s garage chevron is %s based at y %.1f, not %s on the frame's edge at %.1f"
 						% ["up" if direction < 0.0 else "down", bounds.size, base, shape, edge])
-			var tip := Garage.Highlight.chevron(frame, -1.0, shapes[0])[2].y - soft
+			var tip := Garage.Highlight.chevron(frame, -1.0, Garage.Highlight.chevron_shapes(snap, -1.0)[0])[2].y - soft
 			for row in range(1, column.picks.size()):
 				column.centre_on(row, false)
 				var above := column.picks[row - 1]
-				var top := (column.position + column.strip.position + above.position - highlight.position).y
-				var lowest := -INF
-				for line: Array in above.caption_lines():
-					lowest = maxf(lowest, top + _label_ink(font, line[0], line[1], above.label_pixels).y)
-				_check(tip - lowest >= 3.0, "the garage's up chevron%s reaches y %.1f, %.1f px under \"%s\" above, not 3"
+				var lowest := (column.position + column.strip.position + above.position - highlight.position).y
+				lowest += above.art_bounds().end.y
+				_check(tip - lowest >= 3.0, "the garage's up chevron%s reaches y %.1f, %.1f px under the art of %s above, not 3"
 					% [" in Retro Arcade" if snap else "", tip, tip - lowest, above.caption])
+			var reach := Garage.Highlight.chevron(frame, 1.0, Garage.Highlight.chevron_shapes(snap, 1.0)[0])[2].y + soft
+			for row in column.picks.size() - 1:
+				column.centre_on(row, false)
+				var below := column.picks[row + 1]
+				var art := below.art_bounds().position.y
+				art += (column.position + column.strip.position + below.position - highlight.position).y
+				_check(art - reach >= 2.0, "the garage's down chevron%s reaches y %.1f, %.1f px over the art of %s below, not 2"
+					% [" in Retro Arcade" if snap else "", reach, art - reach, below.caption])
 	setup.call("_centre_columns")
 	ui.hide_pause()
 
@@ -557,25 +643,6 @@ func _polygon_bounds(points: PackedVector2Array) -> Rect2:
 	for point in points:
 		bounds = bounds.expand(point)
 	return bounds
-
-
-## The top and bottom ink rows of text set by MenuKit.Pen.label without a rim: shrunk to fit the
-## box's width and centred on its height, from the glyph outlines.
-func _label_ink(font: Font, text: String, box: Rect2, pixels: int) -> Vector2:
-	var size := pixels
-	var width := MenuKit.Pen.text_width(font, text, pixels)
-	if width > box.size.x and width > 0.0:
-		size = maxi(9, floori(pixels * box.size.x / width))
-	var baseline := box.position.y + (box.size.y + font.get_ascent(size) - font.get_descent(size)) * 0.5
-	var server := TextServerManager.get_primary_interface()
-	var rid: RID = font.get_rids()[0]
-	var rows := Vector2(INF, -INF)
-	for index in text.length():
-		var glyph := server.font_get_glyph_index(rid, size, text.unicode_at(index), 0)
-		var outline: Dictionary = server.font_get_glyph_contours(rid, size, glyph)
-		for point: Vector3 in outline.get("points", PackedVector3Array()):
-			rows = Vector2(minf(rows.x, baseline + point.y), maxf(rows.y, baseline + point.y))
-	return rows
 
 
 ## The retro check is one mark at two sizes: a 2 px ink frame around a green face of 6 x 6 cells,
@@ -652,6 +719,35 @@ func _check_finish_glide() -> void:
 	_check(settled <= 2.4, "the final place settles in the middle by 2.4 s, not %.2f s" % settled)
 
 
+## A new Time Trial record names itself after FINISH!, as MK8D's does. Announced with
+## FINISH!, it waits for FINISH! to play out, then shows "New Record" in gold at 46 px over
+## the finish view and is gone before the results open. Lesser notes still give way.
+func _check_record_banner(ui: CanvasLayer) -> void:
+	var cut: float = (load("res://main.gd") as GDScript).get_script_constant_map().get("FINISH_HOLD", 0.0)
+	var step := 1.0 / 60.0
+	for kind: int in [Interface.Announcement.RECORD, Interface.Announcement.NOTE]:
+		ui.show_race(1)
+		var banner: RaceHud.RaceBanner = ui._hud[0].banner
+		ui.announce(0, Interface.Announcement.FINISH)
+		ui.announce(0, kind, "" if kind == Interface.Announcement.RECORD else "Item")
+		_check(banner.kind == RaceHud.RaceBanner.Kind.FINISH, "FINISH! stays up when %s arrives" % RaceHud.RaceBanner.Kind.keys()[kind])
+		var elapsed := 0.0
+		while banner.kind == RaceHud.RaceBanner.Kind.FINISH and elapsed < 5.0:
+			banner._process(step)
+			elapsed += step
+		if kind == Interface.Announcement.NOTE:
+			_check(banner.kind == RaceHud.RaceBanner.Kind.NONE, "a note that arrives during FINISH! never shows")
+			continue
+		_check(banner.kind == RaceHud.RaceBanner.Kind.RECORD and banner.text == "New Record" and banner._pixels == 46,
+			"a record shows \"New Record\" at 46 px as FINISH! clears, not \"%s\" at %d px" % [banner.text, banner._pixels])
+		_check(RaceHud.RaceBanner.RECORD_COLOR == Color("#ffd23a"), "the New Record note letters in gold")
+		while banner.kind == RaceHud.RaceBanner.Kind.RECORD and elapsed < 5.0:
+			banner._process(step)
+			elapsed += step
+		_check(banner.kind == RaceHud.RaceBanner.Kind.NONE and elapsed < cut,
+			"the New Record note is gone before the results open %.2f s after the line, not at %.2f s" % [cut, elapsed])
+
+
 ## A countdown digit shows from its first frame and is still on screen when the next digit
 ## takes over, even a frame late, so no frame between two digits is empty.
 func _check_count_fills_second() -> void:
@@ -672,6 +768,34 @@ func _check_count_fills_second() -> void:
 	var length: float = RaceHud.RaceBanner.COUNT_POP + RaceHud.RaceBanner.COUNT_SETTLE \
 		+ RaceHud.RaceBanner.COUNT_HOLD + RaceHud.RaceBanner.COUNT_EXIT
 	_check(length > late, "a countdown digit outlasts a late next digit, not just %.2f s" % length)
+
+
+## A split pane's digit pops to full size with at most a 5% overshoot, so at its biggest it
+## stays off the helmet of a driver on a back grid slot, while a solo digit keeps its bigger
+## pop. The box each covers at its biggest grows with its own pop.
+func _check_count_pop() -> void:
+	var solo := 0.0
+	var split := 0.0
+	var t := 0.0
+	while t <= RaceHud.RaceBanner.COUNT_POP + RaceHud.RaceBanner.COUNT_SETTLE:
+		solo = maxf(solo, RaceHud.RaceBanner.count_pose(t).x)
+		split = maxf(split, RaceHud.RaceBanner.count_pose(t, true).x)
+		t += 1.0 / 960.0
+	var settled := RaceHud.RaceBanner.count_pose(RaceHud.RaceBanner.COUNT_POP + RaceHud.RaceBanner.COUNT_SETTLE, true)
+	_check(split >= 1.04 and split <= 1.05 + 0.001 and is_equal_approx(settled.x, 1.0) and solo > 1.15,
+		"a split countdown digit pops to at most 1.05 and settles at 1, solo's further, not %.3f, %.3f and %.3f"
+		% [split, settled.x, solo])
+	# Every part of the box scales with the digit's size, so only the pop sets the ratio.
+	var banner := RaceHud.RaceBanner.new()
+	banner.size = Vector2(Interface.SIZE.x, Interface.SIZE.y * 0.5)
+	banner.compact = true
+	var split_box := banner.count_bounds("3").size.y
+	banner.compact = false
+	var solo_box := banner.count_bounds("3").size.y
+	banner.free()
+	var expected := RaceHud.RaceBanner.COUNT_PIXELS_COMPACT * split / (RaceHud.RaceBanner.COUNT_PIXELS * solo)
+	_check(absf(split_box / solo_box - expected) < 0.01,
+		"a countdown digit's biggest box follows its pop, %.1f px split against %.1f px solo" % [split_box, solo_box])
 
 
 ## The race opens on its first countdown digit. The page curtain that fades in the race goes
@@ -848,7 +972,7 @@ func _check_driver_portraits(viewport: SubViewport, ui: CanvasLayer) -> void:
 	_check_row_portrait(plates.get("Guest"), 7, "", "a standings row that names its driver id")
 
 	ui.show_race(1)
-	ui.show_grand_prix_spectator(0, "CPU · " + rival, "Next Race", PackedStringArray(["A", "D"]), KEY_ENTER, false, 1)
+	ui.show_grand_prix_spectator(0, rival, "Next Race", PackedStringArray(["A", "D"]), KEY_ENTER, false, 1)
 	await process_frame
 	var cue: ResultsBoard.SpectatorCue = ui._hud[0].spectator.cue
 	_check(cue.portrait.visible and _shows_portrait(cue.portrait, 5),
@@ -858,7 +982,7 @@ func _check_driver_portraits(viewport: SubViewport, ui: CanvasLayer) -> void:
 	_check(cue._label_box.position.x >= cue.portrait.get_rect().end.x and cue.portrait.size == Vector2(32, 32)
 		and cue.portrait.position.y >= plate_top and cue.portrait.get_rect().end.y <= plate_bottom,
 		"the spectator portrait, 32 px, sits on the cue's plate left of the name")
-	ui.show_grand_prix_spectator(0, "CPU · Rowan", "Next Race", PackedStringArray(["A", "D"]), KEY_ENTER, false, 2)
+	ui.show_grand_prix_spectator(0, "Rowan", "Next Race", PackedStringArray(["A", "D"]), KEY_ENTER, false, 2)
 	await process_frame
 	_check(not cue.portrait.visible and cue.portrait.texture == null,
 		"the spectator bar drops the portrait for a driver without one")
@@ -874,11 +998,26 @@ func _check_driver_portraits(viewport: SubViewport, ui: CanvasLayer) -> void:
 				_check(pick.portrait == null, "the garage's %s pick has no portrait" % pick.caption)
 				continue
 			shown += int(_shows_portrait(pick.portrait, pick.id))
-			_check(pick.portrait != null and pick.portrait.get_rect().end.y <= pick.caption_box().position.y + 1.0
-				and pick.portrait.position.y >= 0.0, "the garage portrait of %s sits over its name" % pick.caption)
+			_check_garage_portrait(pick)
 	_check(shown == DriverRoster.TOTAL, "the garage's Driver column shows all %d portraits, not %d"
 		% [DriverRoster.TOTAL, shown])
 	ui.hide_pause()
+
+
+## A garage driver's portrait fills its pick's portrait box: a square as tall as the art box,
+## centred in the pick.
+func _check_garage_portrait(pick: Garage.Pick) -> void:
+	var portrait := pick.portrait
+	if portrait == null:
+		_check(false, "the garage's %s pick has a portrait" % pick.caption)
+		return
+	var box := portrait.get_rect()
+	var middle := pick.size * 0.5
+	_check(box == pick.portrait_box() and is_equal_approx(box.size.x, pick.art_box().size.y)
+		and is_equal_approx(box.size.x, box.size.y) and absf(box.get_center().x - middle.x) <= 0.5
+		and absf(box.get_center().y - middle.y) <= 0.5,
+		"the garage portrait of %s fills %s, a square as tall as the art box centred in its %s pick"
+		% [pick.caption, box, pick.size])
 
 
 ## The results rows on screen by the name they show.
@@ -1211,7 +1350,7 @@ func _check_split_results_divider(viewport: SubViewport, ui: CanvasLayer) -> voi
 
 
 ## A record shows once per board, as a readable tag on the driver's row, and not at all
-## without one. Time Trial keeps it on the board's TIME row rather than under the big time.
+## without one. Time Trial shows it beside the big finish time, never on a lap row.
 func _check_results_record_once(viewport: SubViewport, ui: CanvasLayer) -> void:
 	viewport.size = SIZES[0]
 	var driver := {"place": 1, "name": "Purdue Pete", "value": "2:10.645", "local": true, "player": 0, "screen": 0}
@@ -1220,12 +1359,17 @@ func _check_results_record_once(viewport: SubViewport, ui: CanvasLayer) -> void:
 	await _check_record_tags(ui, 1, "race results with a record")
 	ui.show_results([driver, rival])
 	await _check_record_tags(ui, 0, "race results without a record")
-	ui.show_trial_results([{"name": "TIME", "value": "2:10.645", "local": true, "tag": "RECORD"},
-		{"name": "LAP 1", "value": "0:43.120"}])
-	await _check_record_tags(ui, 1, "time trial results with a record")
+	var laps := [{"name": "Lap 1", "value": "0:43.120"}]
+	ui.show_trial_results(laps, "2:10.645", "", true)
+	await _check_record_tags(ui, 1, "time trial results with a record", true)
+	ui.show_trial_results(laps, "2:10.645", "2:09.000")
+	await _check_record_tags(ui, 0, "time trial results without a record", true)
 
 
-func _check_record_tags(ui: CanvasLayer, expected: int, name: String) -> void:
+## RECORD letters at 16 px or more on a 24 px pill. A race tags the driver's row with it.
+## A Time Trial (beside_time) tags its big finish time instead: a gold tag right of the
+## digits and level with them.
+func _check_record_tags(ui: CanvasLayer, expected: int, name: String, beside_time := false) -> void:
 	await process_frame
 	var tags: Array[Label] = []
 	for label: Label in ui._content.find_children("*", "Label", true, false):
@@ -1236,14 +1380,27 @@ func _check_record_tags(ui: CanvasLayer, expected: int, name: String) -> void:
 		var pill := label.get_parent() as Control
 		_check(label.get_theme_font_size("font_size") >= 16 and pill.size.y >= 24.0,
 			"%s letter RECORD at 16 px or more on a 24 px pill" % name)
-		_check(pill.get_parent().get_parent() is ResultsBoard.RowPlate, "%s tag RECORD on the driver's row" % name)
+		if not beside_time:
+			_check(pill.get_parent().get_parent() is ResultsBoard.RowPlate, "%s tag RECORD on the driver's row" % name)
+			continue
+		var line := pill.get_parent() as Control
+		var time := line.get_child(0) as Label
+		_check(line.name == "TrialTime" and time != null and time.text == "2:10.645",
+			"%s tag the big finish time with RECORD, not a row" % name)
+		if time == null:
+			continue
+		var gap := pill.position.x - time.get_rect().end.x
+		var drift := absf(pill.get_rect().get_center().y - time.get_rect().get_center().y)
+		_check(gap >= 8.0 and drift <= 4.0,
+			"%s set RECORD right of the time and level with it, not %.0f px after it and %.0f px off" % [name, gap, drift])
+		_check(ui._flat_style(pill, "panel").bg_color.is_equal_approx(ResultsBoard.RECORD),
+			"%s fill the RECORD tag in the record gold" % name)
 
 
 ## A Time Trial without a record captions its big time "Finish Time" and shows the best to
 ## beat as a "Best" label and the time, set apart by the row's gap rather than by spaces.
 func _check_trial_best(ui: CanvasLayer) -> void:
-	ui.show_trial_results([{"name": "TIME", "value": "2:10.645", "local": true},
-		{"name": "PERSONAL BEST", "value": "2:09.000"}])
+	ui.show_trial_results([{"name": "Lap 1", "value": "0:43.120"}], "2:10.645", "2:09.000")
 	await process_frame
 	await process_frame
 	var caption := false
@@ -1258,6 +1415,67 @@ func _check_trial_best(ui: CanvasLayer) -> void:
 		time = best.get_parent().get_child(best.get_index() + 1) as Label
 	_check(time != null and time.text == "2:09.000" and time.position.x - best.get_rect().end.x >= 8.0,
 		"Time Trial results show \"Best\" and the time to beat as two labels with a gap")
+
+
+## Time Trial results list the laps on the board, in Title Case, and show the finish time
+## once, large beside it, as MK8D does. The board repeats neither the time nor the best:
+## "Best" and the time to beat show under the big time, and only on a run with no record.
+func _check_trial_board(ui: CanvasLayer) -> void:
+	var laps: Array[Dictionary] = []
+	for lap in 3:
+		laps.append({"name": "Lap %d" % (lap + 1), "value": "0:4%d.120" % (lap + 1)})
+	for record: bool in [true, false]:
+		var run := "a record run" if record else "a run short of the record"
+		ui.show_trial_results(laps, "2:10.645", "" if record else "2:11.000", record)
+		await process_frame
+		var rows: Array[String] = []
+		var repeats: Array[String] = []
+		var times := 0
+		var bests := 0
+		for control: Control in ui._content.find_children("*", "Control", true, false):
+			if control is ResultsBoard.RowPlate:
+				var labels := control.find_children("*", "Label", true, false)
+				rows.append((labels[0] as Label).text if not labels.is_empty() else "")
+			elif control is Label and control.is_visible_in_tree():
+				var text := (control as Label).text
+				times += int(text == "2:10.645")
+				bests += int(text == "Best" or text == "2:11.000")
+				if text.to_upper() in ["TIME", "PERSONAL BEST"]:
+					repeats.append(text)
+		_check(rows == ["Lap 1", "Lap 2", "Lap 3"], "%s's Time Trial board lists Lap 1 to 3 alone, not %s" % [run, rows])
+		_check(repeats.is_empty(), "%s's Time Trial results repeat the time as %s" % [run, repeats])
+		_check(times == 1, "%s's Time Trial results show the finish time once, not %d times" % [run, times])
+		_check(bests == (0 if record else 2), "%s's Time Trial results show the best to beat %s"
+			% [run, "nowhere" if record else "once, as \"Best\" and its time"])
+
+
+## A record's tag pops in beside the finish time, and once it has, a glint sweeps across
+## it under its lettering: 0.4 s long, then again every 3 s, never past its round ends.
+func _check_record_shine(ui: CanvasLayer) -> void:
+	ui.show_trial_results([{"name": "Lap 1", "value": "0:43.120"}], "2:10.645", "", true)
+	await process_frame
+	await process_frame
+	var tag := ui._content.find_child("RecordTag", true, false) as Control
+	var shine: ResultsBoard.Shine = null
+	if tag != null and tag.get_child_count() > 0:
+		shine = tag.get_child(0) as ResultsBoard.Shine
+	_check(shine != null, "a record's tag carries a glint under its lettering")
+	if shine == null:
+		return
+	_check(shine.delay >= Interface.TRIAL_RECORD_DELAY + 0.3, "a record's glint waits for its tag to pop in")
+	var box := Rect2(-shine.position, tag.size).grow(0.01)
+	var strays := 0
+	var pieces := 0
+	for at: float in [-0.01, 0.0, 0.2, 0.39, 0.41, 2.9, 3.1]:
+		shine._time = shine.delay + at
+		var sweeping := fmod(maxf(at, 0.0), ResultsBoard.Shine.PERIOD) < ResultsBoard.Shine.SWEEP and at >= 0.0
+		_check((shine.progress() >= 0.0) == sweeping,
+			"a record's glint %s %.2f s after its delay" % ["sweeps" if sweeping else "rests", at])
+		for piece in shine.glint():
+			pieces += 1
+			for point in piece:
+				strays += int(not box.has_point(point))
+	_check(pieces > 0 and strays == 0, "a record's glint stays inside its tag, not %d points outside" % strays)
 
 
 ## Using an item settles the HUD roulette on it, even when the use spends no charge, as a
@@ -1308,10 +1526,11 @@ func _check_results_text_floors(viewport: SubViewport, ui: CanvasLayer) -> void:
 	ui.show_championship_results(entries, 2, 2, "", "Purdue Pete takes the cup on race wins.")
 	await _check_results_text(ui, 18, "Final Standings", "Grand Prix final standings")
 
-	ui.show_trial_results([{"name": "TIME", "value": "2:10.645", "local": true, "tag": "RECORD"},
-		{"name": "LAP 1", "value": "0:43.120", "detail": "−0:00.250", "tone": "ahead"},
-		{"name": "PERSONAL BEST", "value": "2:11.000"}])
-	await _check_results_text(ui, 18, "Time Trial · " + cc, "time trial results")
+	var laps := [{"name": "Lap 1", "value": "0:43.120", "detail": "−0:00.250", "tone": "ahead"}]
+	ui.show_trial_results(laps, "2:10.645", "", true)
+	await _check_results_text(ui, 18, "Time Trial · " + cc, "time trial results with a record")
+	ui.show_trial_results(laps, "2:10.645", "2:09.000")
+	await _check_results_text(ui, 18, "Time Trial · " + cc, "time trial results short of the record")
 	ui.show_battle_results([{"place": 1, "name": "Purdue Pete", "value": "3 PTS", "local": true}],
 		"Pennant Survival")
 	await _check_results_text(ui, 18, "Pennant Survival", "battle results")
@@ -1479,26 +1698,74 @@ func _check_overlay_clear_of_bar(ui: CanvasLayer, name: String) -> void:
 			_check(shown.end.y <= bar_top + 0.5, "%s control %s sits under the guide bar" % [name, control.name])
 
 
-## While a dialog is open over the race, every view's HUD is hidden, the coins and laps and the
-## place under the guide bar among them; once the dialog closes, it all shows again. The cover
-## rides on self_modulate, so it never fights the reveal and finish fades on modulate.
-func _check_hud_covered(ui: CanvasLayer, covered: bool, name: String) -> void:
+## A pause keeps to the view of the player who paused: its sheet at full size, its guide bar along
+## the foot of the view and its scrim over the whole view and nothing more, so a split screen leaves
+## the other player's view clear.
+func _check_pause_view(ui: CanvasLayer, view: Rect2, name: String) -> void:
+	var sheet := ui._overlay.get_node_or_null("Sheet") as Control
+	_check(sheet != null and view.grow(0.5).encloses(_bounds(sheet)), "%s lies outside its view %s" % [name, view])
+	if (ui.get_viewport() as SubViewport).size == Vector2i(1280, 720):
+		_check(is_equal_approx(ui._overlay.scale.x, 1.0), "%s shrinks its sheet to %.3f at 1280x720"
+			% [name, ui._overlay.scale.x])
+	var bar := _bounds(ui._menu_bar)
+	_check(view.grow(0.5).encloses(bar) and absf(bar.end.y - view.end.y) <= 0.5
+		and absf(bar.size.x - view.size.x) <= 0.5,
+		"%s keeps its guide bar %s along the foot of its view %s" % [name, bar, view])
+	var scrim := ui._overlay.get_node_or_null("Scrim") as Control
+	_check(scrim != null and _bounds(scrim).grow(0.5).encloses(view) and view.grow(0.5).encloses(_bounds(scrim)),
+		"%s dims its view %s and nothing more" % [name, view])
+
+
+## Player 2's split-screen pause keeps to Player 2's view, back from Graphics too, leaving Player
+## 1's race and HUD in sight.
+func _check_second_player_pause(viewport: SubViewport, ui: CanvasLayer) -> void:
+	var half := Vector2(viewport.size) / Vector2(1, 2)
+	var second_view := Rect2(Vector2(0.0, half.y), half)
+	var second_only: Array[int] = [1]
+	var no_view: Array[int] = []
+	ui.show_pause("", 1)
+	_check_focus(viewport, ui._overlay, "Player 2's pause")
+	_check_overlay_clear_of_bar(ui, "Player 2's pause")
+	_check_pause_view(ui, second_view, "Player 2's pause")
+	await create_timer(Interface.DIALOG_FADE_IN + 0.1).timeout
+	_check_hud_covered(ui, second_only, "Player 2's pause")
+	ui._show_graphics(true)
+	ui._close_graphics()
+	_check(viewport.gui_get_focus_owner().name == "PauseGraphics", "Player 2's pause keeps focus back from Graphics")
+	_check_pause_view(ui, second_view, "Player 2's pause back from Graphics")
+	await create_timer(Interface.DIALOG_FADE_OUT + 0.1).timeout
+	_check_hud_covered(ui, second_only, "Player 2's pause back from Graphics")
+	ui.hide_pause()
+	await create_timer(Interface.DIALOG_FADE_OUT + 0.1).timeout
+	_check_hud_covered(ui, no_view, "Player 2's pause closes")
+
+
+## While a dialog is open over the race, the HUD of each view under it is hidden, the coins and
+## laps and the place under the guide bar among them, and any other view keeps its HUD in sight,
+## clear of the bar; once the dialog closes, it all shows again. The cover rides on
+## self_modulate, so it never fights the reveal and finish fades on modulate.
+func _check_hud_covered(ui: CanvasLayer, covered: Array[int], name: String) -> void:
 	var wrong: Array[String] = []
 	var bar := _bounds(ui._menu_bar)
 	var under_bar := 0
 	for view in ui._hud.size():
 		var fields: Dictionary = ui._hud[view]
+		var hidden: bool = view in covered
 		for key: String in ["item", "reserve", "strip", "place", "time", "lane_panel", "shell_alert", "minimap",
 				"banner"]:
 			var widget: Control = fields[key]
 			var alpha := widget.self_modulate.a
-			if (alpha > 0.01) if covered else (alpha < 0.99):
+			if (alpha > 0.01) if hidden else (alpha < 0.99):
 				wrong.append("P%d %s at α %.2f" % [view + 1, key, alpha])
-			if covered and key in ["strip", "place"] and _bounds(widget).intersects(bar):
+			if covered.is_empty() or not _bounds(widget).grow(-0.5).intersects(bar):
+				continue
+			if hidden and key in ["strip", "place"]:
 				under_bar += 1
-	if covered:
+			elif not hidden and widget.is_visible_in_tree():
+				wrong.append("P%d %s under the guide bar" % [view + 1, key])
+	if not covered.is_empty():
 		_check(ui._menu_bar.visible and under_bar > 0, "%s shows the guide bar over the HUD it hides" % name)
-		_check(wrong.is_empty(), "the race HUD shows under %s: %s" % [name, ", ".join(wrong)])
+		_check(wrong.is_empty(), "the race HUD shows wrongly under %s: %s" % [name, ", ".join(wrong)])
 	else:
 		_check(wrong.is_empty(), "the race HUD stays hidden after %s: %s" % [name, ", ".join(wrong)])
 
