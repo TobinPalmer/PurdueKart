@@ -394,7 +394,8 @@ func _check_page_slide(ui: CanvasLayer) -> void:
 
 ## The course panel hugs the shown cup's cards, as MK8D's does: every cup's cards lie inside it
 ## with COURSE_PANEL_PAD of glass or less round them, the same on the left and right, and the
-## panel stays centred on the screen under cups that do not move.
+## panel stays centred on the screen under cups that do not move. A cup that changes under a
+## focused card hands the cursor to its own course rather than letting it go with the old card.
 func _check_course_panel(ui: CanvasLayer) -> void:
 	var panel: Control = ui._course_panel
 	var shown: int = ui._shown_cup
@@ -406,6 +407,9 @@ func _check_course_panel(ui: CanvasLayer) -> void:
 	var checked := 0
 	for cup in Interface.CUP_NAMES.size():
 		ui._show_cup(cup, false)
+		var holder := ui.get_viewport().gui_get_focus_owner()
+		_check(holder != null and holder.get_parent() == panel and not holder.is_queued_for_deletion(),
+			"showing cup %d under a focused card keeps the cursor on one of its cards" % cup)
 		var cards := Rect2()
 		var count := 0
 		for card: Control in panel.get_children():
@@ -434,11 +438,9 @@ func _check_course_panel(ui: CanvasLayer) -> void:
 			_check(tile == null or tile.position.is_equal_approx(cup_spots[other]),
 				"cup %d's tile stays put while cup %d shows" % [other, cup])
 	_check(checked == Interface.CUP_NAMES.size(), "every cup shows course cards in the course panel")
-	# Showing another cup frees the focused card, so focus the shown cup's course again.
 	ui._show_cup(shown, false)
-	var target: Control = ui._course_target()
-	if target:
-		target.grab_focus()
+	_check(ui.get_viewport().gui_get_focus_owner() == ui._course_target(),
+		"back on cup %d, the cursor lands on its selected course" % shown)
 
 
 ## Presses each named tile on the current page in turn.

@@ -1632,10 +1632,13 @@ func _course_panel_size(cup: int) -> Vector2:
 
 
 ## Fills the course panel with one cup's courses and names the cup in the guide bar. In a Grand
-## Prix the cards only preview the cup; the cup itself starts the series.
+## Prix the cards only preview the cup; the cup itself starts the series. If a card held the
+## cursor, the cursor moves onto the new cup's course instead of going with the old card.
 func _show_cup(cup: int, animate := true) -> void:
 	if cup == _shown_cup or not is_instance_valid(_course_panel):
 		return
+	var focused := get_viewport().gui_get_focus_owner()
+	var held := focused != null and _course_panel.is_ancestor_of(focused)
 	for child in _course_panel.get_children():
 		_menu_tiles.erase(child)
 		_course_panel.remove_child(child)
@@ -1688,6 +1691,8 @@ func _show_cup(cup: int, animate := true) -> void:
 			if other and target:
 				other.focus_neighbor_top = other.get_path_to(target)
 				other.focus_neighbor_bottom = other.get_path_to(target)
+		if held and _can_focus(target):
+			target.grab_focus()
 	if animate:
 		MenuKit.Motion.pop_in(cards)
 
