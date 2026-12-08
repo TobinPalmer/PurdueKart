@@ -127,7 +127,8 @@ and the box breaks into gold, cream, amber, and smoke shards.
 `CAMPUS_BOX` at the top of `racing/pickups.gd` turns it on. It is `false`
 for now, so races still draw the rainbow box.
 
-The alternates' HUD icons are in `art/ui/campus-item-icons-alt.png` (see HUD
-icons), but neither switch picks that atlas yet. Neither changes the item
-names and descriptions in `racing/item_catalog.gd` either. Those still
+`CAMPUS_ALTERNATES` also picks the HUD atlas. While it is `true`,
+`racing/held_item.gd` cuts the item icons from
+`art/ui/campus-item-icons-alt.png` (see HUD icons). Neither switch changes
+the item names and descriptions in `racing/item_catalog.gd`. Those still
 describe the kart-racer props.
