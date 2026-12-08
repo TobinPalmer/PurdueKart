@@ -10,6 +10,7 @@ const LANDMARKS_PATH := "res://map/campus_buildings.glb"
 const SURFACE_SHADER := preload("res://map/campus_surface.gdshader")
 const CAMPUS_DETAIL := preload("res://art/surface/campus-detail.png")
 const ContextArchitecture := preload("res://map/context_architecture.gd")
+const PurdueMapBuildings := preload("res://map/purduemap_buildings.gd")
 const CampusEvent := preload("res://map/campus_event.gd")
 const CampusStreetscape := preload("res://map/campus_streetscape.gd")
 const CourseFeatures := preload("res://map/course_features.gd")
@@ -32,7 +33,7 @@ const FEATURED_COURSE_START := CourseCatalog.FEATURED_COURSE_START
 const FEATURED_ACCENTS := [Color("#e7bc81"), Color("#a7b8d8"), Color("#78c5bf")]
 const FOLIAGE_SHADER := preload("res://map/foliage_cards.gdshader")
 const STEAM_GANTRY := Vector2(56, 0)
-const FOUNTAIN_GARDEN := Vector2(48, -16.5)
+const FOUNTAIN_GARDEN := Vector2(54, 20.0)
 const UNION_GATEWAY := Vector2(24, 0)
 const FLIGHT_HALL := Vector2(70, -14.5)
 # Approach cues and exhibit sites at the garden bend and exposition turn.
@@ -110,6 +111,15 @@ var _tree_cells: Dictionary[Vector2i, PackedInt32Array] = {}
 var _every_building := PackedInt32Array()
 var _every_road := PackedInt32Array()
 var _race_shells: Dictionary[int, Array] = {}
+## Finished PurdueMap buildings, mounted once with the static context and shown per course.
+var _exports: PurdueMapBuildings
+## Layout buildings that an export shown on the current course covers. Their facades
+## are hidden there, and course dressing keeps off their walls.
+var _export_covered: Dictionary[int, bool] = {}
+## Outlines of the layout buildings that an export covers on any course.
+var _export_candidates: Dictionary[int, PackedVector2Array] = {}
+## Facade nodes of the ContextArchitecture buildings covered on some courses only.
+var _export_facades: Dictionary[int, Array] = {}
 var _start_lamps: Array[MeshInstance3D] = []
 var _start_lamp_finishes: Array[Material] = []
 
@@ -558,6 +568,7 @@ func _build_static_context() -> void:
 
 
 func _build_context(layout: Dictionary) -> void:
+	_exports = PurdueMapBuildings.new(SCALE_METERS)
 	if ResourceLoader.exists(LANDMARKS_PATH):
 		var asset := load(LANDMARKS_PATH) as PackedScene
 		if asset:
@@ -565,9 +576,28 @@ func _build_context(layout: Dictionary) -> void:
 			campus.name = "PurdueMap Buildings"
 			campus.scale = Vector3.ONE * SCALE_METERS
 			_content.add_child(campus)
+			_exports.remove_replaced(campus)
 			_finish_landmarks(campus)
-
+	_exports.mount(_content, _purduemap_materials())
 	_build_context_facades(layout["buildings"])
+
+
+## Campus finishes for the pm_* palette of the PurdueMap exports. Their vertex colours
+## hold each source material's baked colour, so every finish is tinted.
+func _purduemap_materials() -> Dictionary:
+	var paint := _surface_material("PurdueMap paint", Color.WHITE, Finish.PRESERVED, true, false, false)
+	paint.set_shader_parameter("source_roughness", 0.75)
+	var light := _surface_material("PurdueMap light", Color.WHITE, Finish.PRESERVED, true, false, false)
+	light.set_shader_parameter("source_roughness", 0.5)
+	light.set_shader_parameter("source_emission", Color(1.0, 0.82, 0.55) * 0.35)
+	return {
+		"pm_brick": _surface_material("Context brick", Color.WHITE, Finish.BRICK, true),
+		"pm_stone": _surface_material("Context trim", Color.WHITE, Finish.LIMESTONE, true),
+		"pm_glass": _surface_material("Context glazing", Color.WHITE, Finish.GLASS, true),
+		"pm_metal": _surface_material("Architectural metal", Color.WHITE, Finish.ENAMEL, true),
+		"pm_paint": paint,
+		"pm_light": light,
+	}
 
 
 func _build_course_ground(reservations: Array[Rect2]) -> void:
@@ -720,6 +750,22 @@ func _update_race_shells(course: int) -> void:
 				if material:
 					material.set_shader_parameter("race_cut_min", Vector4(minimum.x, minimum.y, minimum.z, enabled))
 					material.set_shader_parameter("race_cut_max", Vector4(maximum.x, maximum.y, maximum.z, 0))
+	_show_course_exports(course)
+
+
+## Shows the exports that `course` mounts, hides the facades they cover and brings
+## back those of the exports the course skips.
+func _show_course_exports(course: int) -> void:
+	_export_covered.clear()
+	if not _exports:
+		return
+	_exports.show_course(course)
+	for index: int in _export_candidates:
+		if _exports.covers(_export_candidates[index], course):
+			_export_covered[index] = true
+	for index: int in _export_facades:
+		for facade: Node3D in _export_facades[index]:
+			facade.visible = not _export_covered.has(index)
 
 
 func _surface() -> SurfaceTool:
@@ -749,6 +795,21 @@ func _build_context_facades(buildings: Array) -> void:
 		for i in range(1, building.size()):
 			var point: Array = building[i]
 			outline.append(Vector2(point[0], point[1]))
+		if _exports and _exports.covers(outline, PurdueMapBuildings.ANY_COURSE):
+			_export_candidates[index] = outline
+			# A building covered on every course gets no facade. One covered on some
+			# courses only keeps its ContextArchitecture facade for the others, as nodes
+			# _show_course_exports can hide. Generic facades share their meshes, so a
+			# generic building covered on some courses only has none anywhere.
+			if _exports.covers(outline, PurdueMapBuildings.EVERY_COURSE):
+				continue
+			if not ContextArchitecture.BUILDINGS.has(index):
+				push_warning("Layout building %d has no facade on the courses that skip the PurdueMap export over it." % index)
+				continue
+			var first := _content.get_child_count()
+			architecture.build(index, outline)
+			_export_facades[index] = _content.get_children().slice(first)
+			continue
 		if ContextArchitecture.BUILDINGS.has(index):
 			architecture.build(index, outline)
 			continue
@@ -1264,6 +1325,9 @@ func _context_clear(point: Vector2, clearance: float, paving_blocks := true) -> 
 			var nearest := Geometry2D.get_closest_point_to_segment(point, outline[i], outline[(i + 1) % outline.size()])
 			if point.distance_squared_to(nearest) < clearance_squared:
 				return false
+	# The PurdueMap exports shown on this course reach past the layout outlines.
+	if _exports and not _exports.clear_of(point, clearance):
+		return false
 	if not paving_blocks:
 		return true
 	for road: int in roads:
