@@ -7,8 +7,10 @@ extends Node3D
 ## planters; the utility trench gets poster bays, pilasters, a coping and lip
 ## railings with bunting, and its covered gallery gets posters, bands and
 ## ceiling lights; and parkland and a campus horizon close the views beyond.
-## PropKit batches every part and nothing here collides. Coordinates are the
-## arena's authored units: the arena scales itself to the world afterwards.
+## PropKit batches every part in the per-kind cells of KIT_CELLS, so the
+## camera culls the busy kinds by region, and nothing here collides.
+## Coordinates are the arena's authored units: the arena scales itself to
+## the world afterwards.
 
 const PropKit := preload("res://map/dressing/prop_kit.gd")
 const CampusHorizon := preload("res://map/campus_horizon.gd")
@@ -150,6 +152,11 @@ const BUILDINGS := [
 ]
 
 const CLAIM_CELL := 8.0
+## PropKit batch cells per kind in authored units, in Kind order: box, round,
+## roof, banner, fine part, fine round, trunk, crown, far trunk and far crown.
+## Busy kinds batch in cells the camera frustum can cull; sparse ones (0) keep
+## one batch, since each cell costs a draw wherever it shows.
+const KIT_CELLS: Array[float] = [128.0, 128.0, 0.0, 0.0, 128.0, 128.0, 0.0, 64.0, 0.0, 256.0]
 
 ## The utility trench. Its walls run from the road edge up to GRADE; the wall
 ## kit stands at most 0.17 proud of them, keeps above the guardrail and under
@@ -186,6 +193,7 @@ var _pennants := 0
 func build(route := PackedVector3Array(), edges := PackedVector3Array(), trench := Vector2i.ZERO) -> void:
 	_rng.seed = SEED
 	_kit = PropKit.new(STYLE)
+	_kit.cells = KIT_CELLS
 	var first := PropKit.audit.size()
 	_trench(route, edges, trench)
 	trench_parts = Vector2i(first, PropKit.audit.size())
@@ -947,7 +955,7 @@ func _parkland() -> void:
 			var r := 1.2 if shrub else 1.5
 			if not (_free(p, r) and _building_free(p, spread * 0.55)):
 				continue
-			_kit.tree(_xz(p, LAWN), total - 0.55 * spread, spread, 2 if shrub else 3, tree_seed, 0.26, false)
+			_kit.tree(_xz(p, LAWN), total - 0.55 * spread, spread, 1 if shrub else 2, tree_seed, 0.26, false)
 			_claim(p, r)
 
 

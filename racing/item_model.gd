@@ -50,10 +50,13 @@ const GOLD_GLINTS := {
 	&"mushroom_golden": [Vector3(0.0, 0.12, 0.0), 0.34],
 	&"coin": [Vector3.ZERO, 0.26],
 }
-## About six white glints a second, each open for a quarter of a second.
+## About six pale gold glints a second, each open for a quarter of a second and GLINT_SIZE across (prop-scaled),
+## so one draws about 13-17 px wide on a held prop from the chase camera at 720p: big enough to read on a gold
+## prop, and under the 24 px where a glint starts to look like a lens flare.
 const GLINT_RATE := 6.0
 const GLINT_TIME := 0.25
-const GLINT_SIZE := 0.45
+const GLINT_SIZE := 0.25
+const GLINT_TINT := Color("#ffe7a0")
 ## Props draw on their own render layer, so the contact shadows under thrown items skip them.
 const PROP_LAYER := 1 << 10
 ## The height of the box a contact shadow projects through. It sits mostly below the item's resting point.
@@ -245,8 +248,9 @@ static func _flare(model: Node3D, finish: StringName, at: Vector3, width: float)
 	return flare
 
 
-## White four-point glints that twinkle over a gold prop. Each particle lives two glints' length and shines
-## in the first (see item_glint.gdshader), so the emitter keeps both the rate and the length.
+## Pale gold four-point glints that twinkle over a gold prop and ride along with it, so none is left behind on the
+## road. Each particle lives two glints' length and shines in the first (see item_glint.gdshader), so the emitter
+## keeps both the rate and the length.
 static func _glints(model: Node3D, slug: StringName) -> CPUParticles3D:
 	if _glint_quad == null:
 		_glint_quad = QuadMesh.new()
@@ -259,6 +263,9 @@ static func _glints(model: Node3D, slug: StringName) -> CPUParticles3D:
 	glints.lifetime = GLINT_TIME * 2.0
 	# Glints come at uneven moments rather than on a beat.
 	glints.randomness = 0.6
+	glints.local_coords = true
+	# Particle colours reach the shader as they are, so the tint is given in linear light.
+	glints.color = GLINT_TINT.srgb_to_linear()
 	glints.position = GOLD_GLINTS[slug][0]
 	glints.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
 	glints.emission_sphere_radius = GOLD_GLINTS[slug][1]

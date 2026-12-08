@@ -1246,7 +1246,7 @@ class PlaceBadge extends HudWidget:
 ## Full-view race announcements: the 3-2-1-GO countdown, FINAL LAP, FINISH!, the
 ## pause notice and short notes. Every announcement has an exit.
 class RaceBanner extends HudWidget:
-	enum Kind { NONE, NOTE, COUNT, GO, PAUSED, FINAL_LAP, FINISH }
+	enum Kind { NONE, NOTE, COUNT, GO, PAUSED, FINAL_LAP, FINISH, RECORD }
 	## The countdown sits above the chase camera's driver, the way MK8D's numbers sit above
 	## the kart, and as low under the start gantry's name as the driver allows. Digits and
 	## GO! centre on this fraction of the view's height. From any grid slot the tallest
@@ -1260,6 +1260,9 @@ class RaceBanner extends HudWidget:
 	const COUNT_PIXELS_COMPACT := 150
 	const COUNT_START := 0.5
 	const COUNT_PEAK := 1.15
+	## A split pane's digit pops straight to full size instead, so its overshoot tops out at
+	## 1.05 and a digit at its biggest stays off the helmet of a driver on a back grid slot.
+	const COUNT_PEAK_COMPACT := 1.0
 	## A digit's pop, settle, hold and exit. The next digit replaces it a second after it
 	## arrives, during an exit that runs past that second, so a frame where the next digit
 	## lands late still shows this one. Starting the pop at COUNT_START shows the next digit
@@ -1293,6 +1296,17 @@ class RaceBanner extends HudWidget:
 	const CONFETTI_COLORS := [Color("#ff3b4e"), Color("#ffd23f"), Color("#36d17a"), Color("#3aa8ff"),
 		Color("#ffffff"), Color("#ff8a1f"), Color("#b46bff")]
 	const NOTE_TIME := 1.6
+	## A new Time Trial record follows FINISH! with a gold note over the finish view. It
+	## pops in as FINISH! clears, 1.8 s after the line, and is gone by 3.15 s, before the
+	## results open 3.2 s after the line.
+	const RECORD_IN := 0.15
+	const RECORD_HOLD := 1.0
+	const RECORD_OUT := 0.2
+	const RECORD_FROM := 0.7
+	## The note centres on this fraction of the view's height, above the driver's head as
+	## the finish view swings round to face them.
+	const RECORD_LINE := 0.25
+	const RECORD_COLOR := Color("#ffd23a")
 	const CLEAR_TIME := 0.15
 	const STREAKS := [0.18, 0.34, 0.5, 0.66, 0.82]
 	## Announcement text has its baseline TEXT_DROP of its size below its centre. Capitals and
@@ -1311,6 +1325,9 @@ class RaceBanner extends HudWidget:
 	var kind := Kind.NONE
 	var _time := 0.0
 	var _leaving := -1.0
+	## A record waits here for FINISH! to end. Other lesser announcements are dropped.
+	var _queued := Kind.NONE
+	var _queued_text := ""
 	var _pixels := 200
 	var _width := 0.0
 	var _gradient := Ink.gradient_material(Color.WHITE, Color.WHITE)
@@ -1344,7 +1361,7 @@ class RaceBanner extends HudWidget:
 				return 1
 			Kind.COUNT, Kind.GO:
 				return 2
-			Kind.FINAL_LAP:
+			Kind.FINAL_LAP, Kind.RECORD:
 				return 3
 			Kind.FINISH:
 				return 4
@@ -1353,7 +1370,8 @@ class RaceBanner extends HudWidget:
 		return 0
 
 	## Announce something. Repeating the current announcement does nothing, and a
-	## lesser announcement waits out a greater one: a note never covers FINISH!.
+	## lesser announcement gives way to a greater one: a note never covers FINISH!. A
+	## record waits for FINISH! to end and then shows; anything else lesser is dropped.
 	func show_banner(next: Kind, value := "") -> void:
 		if next == Kind.NONE:
 			clear_banner()
@@ -1361,6 +1379,9 @@ class RaceBanner extends HudWidget:
 		if next == kind and value == text and _leaving < 0.0:
 			return
 		if kind != Kind.NONE and _leaving < 0.0 and _priority(next) < _priority(kind):
+			if next == Kind.RECORD:
+				_queued = next
+				_queued_text = value
 			return
 		kind = next
 		text = value
@@ -1377,6 +1398,8 @@ class RaceBanner extends HudWidget:
 				_pixels = 84 if compact else 150
 			Kind.PAUSED:
 				_pixels = 36 if compact else 56
+			Kind.RECORD:
+				_pixels = 30 if compact else 46
 			_:
 				_pixels = 22 if compact else 30
 		_measure()
@@ -1390,7 +1413,7 @@ class RaceBanner extends HudWidget:
 			if _leaving < 0.0:
 				_leaving = 0.0
 				set_process(true)
-		elif kind == Kind.PAUSED or kind == Kind.NOTE:
+		elif kind == Kind.PAUSED or kind == Kind.NOTE or kind == Kind.RECORD:
 			if _leaving < 0.0:
 				_leaving = 0.0
 				set_process(true)
@@ -1399,6 +1422,8 @@ class RaceBanner extends HudWidget:
 		kind = Kind.NONE
 		text = ""
 		_leaving = -1.0
+		_queued = Kind.NONE
+		_queued_text = ""
 		set_process(false)
 		queue_redraw()
 
@@ -1419,7 +1444,7 @@ class RaceBanner extends HudWidget:
 		var go := not value.is_valid_int()
 		var pixels := count_pixels(go)
 		var rims := _count_rims(go, pixels)
-		var grow := GO_PEAK if go else lerpf(COUNT_START, COUNT_PEAK, Ink.BACK_PEAK)
+		var grow := GO_PEAK if go else lerpf(COUNT_START, count_peak(compact), Ink.BACK_PEAK)
 		var width := float(pixels)
 		var display := face_for(value, pixels)
 		if display != null:
@@ -1435,10 +1460,10 @@ class RaceBanner extends HudWidget:
 			return Vector3(8.0, 12.0, 7.0) * (pixels / 250.0)
 		return Vector3(10.0, 14.0, 8.0) * (pixels / 340.0)
 
-	## The face for the current announcement. In the retro skin the countdown digits and
-	## small notes keep the display font; GO!, FINAL LAP, FINISH! and PAUSED stay pixel.
+	## The face for the current announcement. Notes, the record note and the pause notice
+	## use the plain label font, or pixel lettering in the retro skin where it fits.
 	func _display_font() -> Font:
-		if (kind == Kind.PAUSED or kind == Kind.NOTE) and label_font != null and not retro:
+		if (kind == Kind.PAUSED or kind == Kind.NOTE or kind == Kind.RECORD) and label_font != null and not retro:
 			return label_font
 		return face_for(text, _pixels)
 
@@ -1472,6 +1497,8 @@ class RaceBanner extends HudWidget:
 				return FINISH_IN + FINISH_HOLD + FINISH_FADE
 			Kind.NOTE:
 				return NOTE_TIME
+			Kind.RECORD:
+				return RECORD_IN + RECORD_HOLD + RECORD_OUT
 			Kind.PAUSED:
 				return INF
 		return 0.0
@@ -1487,6 +1514,10 @@ class RaceBanner extends HudWidget:
 			text = ""
 			_leaving = -1.0
 			set_process(false)
+			if _queued != Kind.NONE:
+				var next := _queued
+				_queued = Kind.NONE
+				show_banner(next, _queued_text)
 		queue_redraw()
 
 	func _draw() -> void:
@@ -1512,6 +1543,9 @@ class RaceBanner extends HudWidget:
 			Kind.NOTE:
 				var alpha := minf(1.0, _time / 0.12) * (1.0 - smoothstep(NOTE_TIME - 0.3, NOTE_TIME, _time)) * exit
 				_draw_plain(display, Vector2(size.x * 0.5, size.y - (52.0 if compact else 92.0)), alpha, 1.0)
+			Kind.RECORD:
+				var pose := record_pose(_time)
+				_draw_plain(display, size * Vector2(0.5, RECORD_LINE), pose.y * exit, pose.x, RECORD_COLOR)
 
 	## Draw the text centered on center, scaled and turned about it. Text is
 	## rasterized at render times its size so large scales stay sharp.
@@ -1535,14 +1569,21 @@ class RaceBanner extends HudWidget:
 			Vector2(0.0, drop * render), alpha)
 		draw_set_transform_matrix(Transform2D.IDENTITY)
 
-	## A countdown digit's scale (x) and opacity (y) t seconds after it arrives.
-	static func count_pose(t: float) -> Vector2:
+	## The size a countdown digit pops up to in a split pane (compact) or a full view, before
+	## ease_back overshoots it by a tenth of the pop.
+	static func count_peak(compact: bool) -> float:
+		return COUNT_PEAK_COMPACT if compact else COUNT_PEAK
+
+	## A countdown digit's scale (x) and opacity (y) t seconds after it arrives, in a split pane
+	## when compact.
+	static func count_pose(t: float, compact := false) -> Vector2:
+		var peak := count_peak(compact)
 		var grow := 1.0
 		var alpha := 1.0
 		if t < COUNT_POP:
-			grow = lerpf(COUNT_START, COUNT_PEAK, Ink.ease_back(t / COUNT_POP))
+			grow = lerpf(COUNT_START, peak, Ink.ease_back(t / COUNT_POP))
 		elif t < COUNT_POP + COUNT_SETTLE:
-			grow = lerpf(COUNT_PEAK, 1.0, Ink.ease_out((t - COUNT_POP) / COUNT_SETTLE))
+			grow = lerpf(peak, 1.0, Ink.ease_out((t - COUNT_POP) / COUNT_SETTLE))
 		elif t >= COUNT_POP + COUNT_SETTLE + COUNT_HOLD:
 			var u := Ink.ease_in((t - COUNT_POP - COUNT_SETTLE - COUNT_HOLD) / COUNT_EXIT)
 			grow = lerpf(1.0, 0.6, u)
@@ -1550,7 +1591,7 @@ class RaceBanner extends HudWidget:
 		return Vector2(grow, alpha)
 
 	func _draw_count(display: Font, exit: float) -> void:
-		var pose := count_pose(_time)
+		var pose := count_pose(_time, compact)
 		var rims := _count_rims(false, _pixels)
 		_draw_text(display, count_center(), Vector2.ONE * pose.x, 0.0, pose.y * exit, KEY_FILL, rims.x, rims.y, rims.z)
 
@@ -1695,20 +1736,28 @@ class RaceBanner extends HudWidget:
 			draw_rect(Rect2(piece * -0.5, piece), color)
 		draw_set_transform_matrix(Transform2D.IDENTITY)
 
-	func _draw_plain(display: Font, center: Vector2, alpha: float, grow: float) -> void:
+	## The record note's scale (x) and opacity (y) t seconds after it arrives: it pops up
+	## from RECORD_FROM with a slight overshoot, holds, then fades.
+	static func record_pose(t: float) -> Vector2:
+		var grow := lerpf(RECORD_FROM, 1.0, Ink.ease_back(minf(t / RECORD_IN, 1.0)))
+		var alpha := minf(1.0, t / RECORD_IN) * (1.0 - clampf((t - RECORD_IN - RECORD_HOLD) / RECORD_OUT, 0.0, 1.0))
+		return Vector2(grow, alpha)
+
+	## Text in fill on a dark rounded plate, both scaled by grow about center.
+	func _draw_plain(display: Font, center: Vector2, alpha: float, grow: float, fill := Color.WHITE) -> void:
 		if alpha <= 0.0:
 			return
-		var plate := Rect2(center - Vector2(_width * 0.5 + _pixels * 0.7, _pixels * 0.72),
-			Vector2(_width + _pixels * 1.4, _pixels * 1.44))
+		var half := Vector2(_width * 0.5 + _pixels * 0.7, _pixels * 0.72) * grow
+		var plate := Rect2(center - half, half * 2.0)
 		var shade := Color(0.0, 0.0, 0.0, 0.5 * alpha)
 		if retro:
 			Ink.pixel_plate(self, plate, shade, 2.0)
 		else:
 			_note_style.bg_color = shade
-			_note_style.set_corner_radius_all(roundi(_pixels * 0.36))
+			_note_style.set_corner_radius_all(roundi(_pixels * 0.36 * grow))
 			draw_style_box(_note_style, plate)
 		var k := _pixels / 56.0
-		_draw_text(display, center, Vector2.ONE * grow, 0.0, alpha, Color.WHITE, 0.0, 2.5 * k, 2.0 * k)
+		_draw_text(display, center, Vector2.ONE * grow, 0.0, alpha, fill, 0.0, 2.5 * k, 2.0 * k)
 
 
 ## The race timer. Time trials show it as heavy italic numerals at the top right
