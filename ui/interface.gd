@@ -2908,6 +2908,15 @@ const RESULTS_AHEAD := RaceHud.AHEAD
 const RESULTS_BEHIND := RaceHud.BEHIND
 ## The opacity of a time that is not final yet: the projected time of a driver still on course.
 const RESULTS_MUTED_ALPHA := 0.7
+## The header plate, and the box its title letters in. MK8D never cuts a course name short,
+## so a title too long for the box shrinks a pixel at a time from 30 px, to 24 px at least,
+## and a name too long even then widens the plate and box to the left, by up to 172 px,
+## which keeps them clear of the places and trophy on the left of the page.
+const RESULTS_HEADER := Rect2(652, 40, 576, 56)
+const RESULTS_TITLE_BOX := Rect2(684, 40, 500, 56)
+const RESULTS_TITLE_PIXELS := 30
+const RESULTS_TITLE_FLOOR := 24
+const RESULTS_TITLE_WIDEN := 172.0
 ## A Time Trial record's tag pops in beside the finish time this long after the results open.
 const TRIAL_RECORD_DELAY := 0.75
 ## Whether two local players share the board, so their rows carry P1 and P2 chips.
@@ -3304,6 +3313,11 @@ func _results_face(value: String, pixels: int, digits := false) -> Font:
 	return _digits_font if digits else _display_font
 
 
+## How wide title letters at pixels in the face a results label gives it.
+func _results_title_width(title: String, pixels: int) -> float:
+	return _results_face(title, pixels).get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x
+
+
 ## A small rounded tag such as RECORD or +15, 24 px tall with 16 px lettering.
 func _results_pill(parent: Control, value: String, fill: Color, ink: Color) -> PanelContainer:
 	var pill := PanelContainer.new()
@@ -3323,19 +3337,28 @@ func _results_pill(parent: Control, value: String, fill: Color, ink: Color) -> P
 	return pill
 
 
+## The slanted plate at the top right of the results, with a gold caption such as 150cc
+## over the course, arena or cup title, which always shows whole.
 func _results_header(kind: ResultsBoard.HeaderPlate.Kind, tag: String, title: String) -> void:
+	# Retro Arcade letters the title at the smallest size that keeps Pixelify, which turns
+	# Nunito below that, so it widens the plate before it gives up a pixel.
+	var pixels: int = RaceHud.HudWidget.PIXEL_FONT_MIN if _retro else RESULTS_TITLE_PIXELS
+	var room := RESULTS_TITLE_BOX.size.x + (RESULTS_TITLE_WIDEN if _retro else 0.0)
+	while pixels > RESULTS_TITLE_FLOOR and _results_title_width(title, pixels) > room:
+		pixels -= 1
+	var widen := clampf(ceilf(_results_title_width(title, pixels) - RESULTS_TITLE_BOX.size.x), 0.0,
+		RESULTS_TITLE_WIDEN)
 	var plate := ResultsBoard.HeaderPlate.new()
 	_skin_hud_widget(plate)
-	plate.position = Vector2(652, 40)
-	plate.size = Vector2(576, 56)
+	plate.position = RESULTS_HEADER.position - Vector2(widen, 0)
+	plate.size = RESULTS_HEADER.size + Vector2(widen, 0)
 	_content.add_child(plate)
 	plate.kind = kind
-	var caption := _results_label(_content, tag, Rect2(684, 10, 528, 28), 20, ResultsBoard.GOLD)
+	var caption := _results_label(_content, tag, Rect2(684 - widen, 10, 528 + widen, 28), 20, ResultsBoard.GOLD)
 	caption.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	# The title stays a direct child of the page so checks can find it. Retro Arcade
-	# letters it at the smallest size that keeps Pixelify, which turns Nunito below that.
-	var pixels: int = RaceHud.HudWidget.PIXEL_FONT_MIN if _retro else 30
-	var heading := _results_label(_content, title, Rect2(684, 40, 500, 56), pixels, Color.WHITE)
+	# The title stays a direct child of the page so checks can find it.
+	var heading := _results_label(_content, title, RESULTS_TITLE_BOX.grow_side(SIDE_LEFT, widen), pixels,
+		Color.WHITE)
 	heading.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	heading.add_theme_constant_override("outline_size", 8)
 	heading.add_theme_color_override("font_outline_color",

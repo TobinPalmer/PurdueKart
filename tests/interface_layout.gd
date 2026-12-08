@@ -244,6 +244,7 @@ func _run() -> void:
 	await _check_record_shine(ui)
 	_check_item_use_settles_reel(ui)
 	await _check_results_text_floors(viewport, ui)
+	await _check_results_titles_fit(viewport, ui)
 	await _check_item_slot(viewport, ui)
 	_check_shell_badge()
 	_check_battle_strip(ui)
@@ -1783,6 +1784,123 @@ func _check_results_text(ui: CanvasLayer, floor_pixels: int, caption: String, ti
 	if not projected.is_empty():
 		_check(projections > 0 and faint.is_empty(), "%s show the projected time %s at 70%% or more, not %s"
 			% [name, projected, ", ".join(faint) if projections > 0 else "missing"])
+
+
+## Every results title shows whole, with no ellipsis, inside the slanted header plate at
+## 1280×720, with solo and split-screen rows, in the standard look and Retro Arcade: each
+## selectable course over race and Time Trial results, the battle arena, and each cup and
+## the Grand Prix over the final standings. A name longer than any in the catalog shrinks
+## to the floor and then widens the plate, which stays clear of the trophy on the left.
+func _check_results_titles_fit(viewport: SubViewport, ui: CanvasLayer) -> void:
+	viewport.size = SIZES[0]
+	var cc := "%dcc" % ui._race_cc
+	var pete := {"place": 1, "name": "Purdue Pete", "value": "2:10.645", "local": true, "player": 0, "screen": 0}
+	var rowan := {"place": 2, "name": "Rowan", "value": "2:11.002"}
+	var juniper := {"place": 3, "name": "Juniper", "value": "2:12.400", "local": true, "player": 1, "screen": 1}
+	var laps := [{"name": "Lap 1", "value": "0:43.120", "detail": "−0.250", "tone": "ahead"}]
+	var solo_standings: Array[Dictionary] = [
+		{"name": "Purdue Pete", "points": 15, "round_points": 15, "round_place": 1, "rank": 1,
+			"finish": "2:10.645", "local": true, "player": 0, "screen": 0},
+		{"name": "Rowan", "points": 12, "round_points": 12, "round_place": 2, "rank": 2, "finish": "2:11.002"}]
+	var split_standings: Array[Dictionary] = []
+	split_standings.append_array(solo_standings)
+	split_standings.append({"name": "Juniper", "points": 10, "round_points": 10, "round_place": 3, "rank": 3,
+		"finish": "2:12.400", "local": true, "player": 1, "screen": 1})
+	# The cup names, the Grand Prix a cupless standings page shows, and a name longer than any.
+	var cups: Array[String] = []
+	for cup: String in Interface.CUP_NAMES:
+		cups.append(cup)
+	cups.append("")
+	var long_cup := "Engineering Mall Showdown Invitational Cup"
+	cups.append(long_cup)
+	var courses: Array[int] = []
+	for index in ui._titles.size():
+		if Campus.is_course_selectable(index):
+			courses.append(index)
+	_check(courses.size() >= 2, "the results title checks cover the selectable courses, not %d" % courses.size())
+	for retro: bool in [false, true]:
+		ui.set_graphics_quality(Presentation.Quality.RETRO if retro else Presentation.Quality.BALANCED, {}, {}, false)
+		for split: bool in [false, true]:
+			var view := "%s %s" % ["Retro Arcade" if retro else "standard", "split-screen" if split else "solo"]
+			var rows := [pete, rowan, juniper] if split else [pete, rowan]
+			for index in courses:
+				var course := str(ui._titles[index])
+				ui.set_selected_track(index)
+				ui.show_results(rows)
+				await _check_results_title(ui, cc, course, retro, "%s race results" % view)
+				if not split:
+					ui.show_trial_results(laps, "2:10.645", "2:09.000")
+					await _check_results_title(ui, "Time Trial", course, retro, "%s Time Trial results" % view)
+			ui.show_battle_results(rows, "Pennant Survival")
+			await _check_results_title(ui, "Pennant Survival", BattleArena.TITLE, retro, "%s battle results" % view)
+			for cup: String in cups:
+				ui.show_championship_results(split_standings if split else solo_standings, 2, 2, "", "", cup)
+				await _check_results_title(ui, "Final Standings", cup if not cup.is_empty() else "Grand Prix", retro,
+					"%s final standings" % view, cup == long_cup)
+	ui.set_graphics_quality(Presentation.Quality.BALANCED, {}, {}, false)
+
+
+## The results page's header shows title whole inside its slanted plate, under caption whole.
+## The title takes the largest size, from 30 px (33 px Pixelify in Retro Arcade) down to the
+## 24 px floor, that fits its box, which Retro Arcade first widens to keep Pixelify; the plate
+## widens only by what a title still too long needs, by no more than the allowance, and
+## never over the trophy or places on the left. stretched says the plate must have widened.
+func _check_results_title(ui: CanvasLayer, caption: String, title: String, retro: bool, name: String,
+		stretched := false) -> void:
+	await process_frame
+	var plate: Control = null
+	var heading: Label = null
+	var tag: Label = null
+	var left: Array[Control] = []
+	for child in ui._content.get_children():
+		if child is ResultsBoard.HeaderPlate:
+			plate = child as Control
+		elif child is ResultsBoard.Trophy or child is RaceHud.PlaceBadge:
+			left.append(child as Control)
+		var label := child as Label
+		if label != null and label.text == title:
+			heading = label
+		elif label != null and label.text == caption and label.get_theme_font_size("font_size") == 20:
+			tag = label
+	_check(plate != null and heading != null and tag != null,
+		"%s show a header plate with the caption %s over the title %s" % [name, caption, title])
+	if plate == null or heading == null or tag == null:
+		return
+	var pixels := heading.get_theme_font_size("font_size")
+	var font := heading.get_theme_font("font")
+	var margin := heading.get_theme_stylebox("normal").get_minimum_size().x
+	var width := _width_in(font, title, pixels)
+	_check(width <= heading.size.x - margin,
+		"%s show the title %s whole: %.0f px of lettering in %.0f" % [name, title, width, heading.size.x - margin])
+	var caption_width := _width_in(tag.get_theme_font("font"), caption, 20)
+	_check(caption_width <= tag.size.x - tag.get_theme_stylebox("normal").get_minimum_size().x,
+		"%s show the caption %s whole: %.0f px of lettering in %.0f" % [name, caption, caption_width, tag.size.x])
+	var inset := plate.size.y * ResultsBoard.SLANT
+	var inside := plate.get_rect().grow_individual(-inset, 0.0, -inset, 0.0)
+	var text := Rect2(heading.position + Vector2(heading.get_theme_stylebox("normal").get_margin(SIDE_LEFT), 0.0),
+		Vector2(width, heading.size.y))
+	_check(inside.encloses(text), "%s keep the title %s inside its slanted plate: %s in %s" % [name, title, text, inside])
+	var start: int = RaceHud.HudWidget.PIXEL_FONT_MIN if retro else Interface.RESULTS_TITLE_PIXELS
+	var allowed := Interface.RESULTS_TITLE_BOX.size.x + (Interface.RESULTS_TITLE_WIDEN if retro else 0.0)
+	_check(pixels >= Interface.RESULTS_TITLE_FLOOR and pixels <= start, "%s letter the title %s at %d to %d px, not %d"
+		% [name, title, Interface.RESULTS_TITLE_FLOOR, start, pixels])
+	if pixels < start:
+		var larger := _width_in(ui._results_face(title, pixels + 1), title, pixels + 1)
+		_check(larger > allowed, "%s shrink the title %s no further than it must: %d px, though %d px fits in %.0f"
+			% [name, title, pixels, pixels + 1, allowed])
+	var widened := plate.size.x - Interface.RESULTS_HEADER.size.x
+	var needed := clampf(ceilf(width - Interface.RESULTS_TITLE_BOX.size.x), 0.0, Interface.RESULTS_TITLE_WIDEN)
+	_check(is_equal_approx(widened, needed) and is_equal_approx(plate.get_rect().end.x, Interface.RESULTS_HEADER.end.x)
+		and is_equal_approx(heading.position.x, Interface.RESULTS_TITLE_BOX.position.x - widened),
+		"%s widen the plate and title box to the left by the %.0f px the title %s needs, not %.0f"
+		% [name, needed, title, widened])
+	_check(widened <= 0.0 or retro or pixels == Interface.RESULTS_TITLE_FLOOR,
+		"%s shrink the title %s to %d px before they widen the plate, not %d px"
+		% [name, title, Interface.RESULTS_TITLE_FLOOR, pixels])
+	_check(not stretched or widened > 0.0, "%s widen the plate for the long title %s" % [name, title])
+	for node: Control in left:
+		_check(not plate.get_rect().intersects(node.get_rect()), "%s keep the header plate clear of the %s on the left"
+			% [name, "trophy" if node is ResultsBoard.Trophy else "place"])
 
 
 ## The held item slot measures 104 px with a 7 px stroke in solo at 1280×720 and 72 px or
