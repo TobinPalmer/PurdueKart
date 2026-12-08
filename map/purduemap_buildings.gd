@@ -64,6 +64,9 @@ var _ring_bounds: Array[Rect2] = []
 var _ring_owner := PackedInt32Array()
 var _every_ring := PackedInt32Array()
 var _cells: Dictionary[Vector2i, PackedInt32Array] = {}
+## Each ring grown by a whole number of quarter units, keyed by ring and quarters,
+## built the first time clear_of needs it.
+var _grown: Dictionary[Vector2i, Array] = {}
 ## Mounted exports, null where loading failed, and whether each is shown.
 var _nodes: Array[Node3D] = []
 var _shown: Array[bool] = []
@@ -291,11 +294,13 @@ func clear_of(point: Vector2, clearance: float) -> bool:
 	# Pad the broad phase for rounding and Rect2's exclusive right and bottom edges.
 	var margin := absf(clearance) + 0.01
 	var clearance_squared := clearance * clearance
+	var quarters := ceili(margin * 4.0)
 	var near := _every_ring
 	if margin <= REACH:
 		near = _cells.get(_cell(point), PackedInt32Array())
 	for i: int in near:
-		if not _shown[_ring_owner[i]] or not _ring_bounds[i].grow(margin).has_point(point):
+		if not _shown[_ring_owner[i]] or not _ring_bounds[i].grow(margin).has_point(point) \
+				or not _within(point, i, quarters):
 			continue
 		var outline := _rings[i]
 		if Geometry2D.is_point_in_polygon(point, outline):
@@ -396,6 +401,22 @@ func _triangles_of(index: int) -> Array:
 		parts.append([xform.affine_inverse(), triangles])
 	_triangles[index] = parts
 	return parts
+
+
+## False when `point` lies outside ring `ring` grown by `quarters` quarter units. A
+## square join cuts each corner off beyond the round one, so the grown ring takes in
+## every point that close to the ring and clear_of can skip its exact test there.
+func _within(point: Vector2, ring: int, quarters: int) -> bool:
+	var key := Vector2i(ring, quarters)
+	if not _grown.has(key):
+		_grown[key] = Geometry2D.offset_polygon(_rings[ring], quarters * 0.25, Geometry2D.JOIN_SQUARE)
+	var grown: Array = _grown[key]
+	if grown.is_empty():
+		return true
+	for outline: PackedVector2Array in grown:
+		if Geometry2D.is_point_in_polygon(point, outline):
+			return true
+	return false
 
 
 static func _cell(point: Vector2) -> Vector2i:
