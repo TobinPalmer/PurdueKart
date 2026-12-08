@@ -56,12 +56,13 @@ func _run() -> void:
 		game._update_trial_ghost()
 		_check(not ghost.visible, "The ghost disappears after its finish")
 	if splits.size() == 3:
+		var clock: RaceHud.RaceClock = game.ui._hud[0].trial_split
 		_cross_lap(game, 1, splits[0] - 1.0)
-		_check(game.ui._hud[0].trial_split.split_text == "−0:01.000",
-			"A faster split appears alongside the live clock")
+		_check(clock.split_text == "−1.000" and clock._split_color == RaceHud.AHEAD,
+			"A faster split appears in green alongside the live clock, as \"−1.000\" not \"%s\"" % clock.split_text)
 		_cross_lap(game, 2, splits[1] + 0.65)
-		_check(game.ui._hud[0].trial_split.split_text == "+0:00.650",
-			"The next split replaces the previous comparison")
+		_check(clock.split_text == "+0.650" and clock._split_color == RaceHud.BEHIND,
+			"The next split replaces the previous comparison, in red as \"+0.650\" not \"%s\"" % clock.split_text)
 	var best: float = game.records.get_value(game._trial_record_section(), key)
 	# Beating the best names the new record on the HUD once FINISH! clears; a slower run does not.
 	var banner: RaceHud.RaceBanner = game.ui._hud[0].banner
@@ -76,8 +77,8 @@ func _run() -> void:
 	game._show_trial_results()
 	if splits.size() == 3:
 		var results: Array = game.ui._content.find_children("*", "Label", true, false)
-		_check(results.any(func(label): return label.text == "−0:01.000")
-			and results.any(func(label): return label.text == "+0:00.650"),
+		_check(results.any(func(label): return label.text == "−1.000")
+			and results.any(func(label): return label.text == "+0.650"),
 			"Results retain the gaps from the completed lap crossings")
 	_check(game.records.get_value(game._trial_record_section(), key) == best
 		and game.records.get_value(section, key) == saved.get_value(section, key),

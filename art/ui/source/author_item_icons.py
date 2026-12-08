@@ -1,5 +1,5 @@
 """Build the transparent Campus Circuit item icon atlas using Pillow."""
-from math import cos, pi, sin
+from math import cos, pi, radians, sin
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -26,16 +26,16 @@ class Icon:
 
     def polygon(self, points, fill, outline=INK, width=2):
         scaled = self.points(points)
-        self.draw.polygon(list(zip(scaled[::2], scaled[1::2])), fill=fill, outline=outline, width=width * SCALE)
+        self.draw.polygon(list(zip(scaled[::2], scaled[1::2])), fill=fill, outline=outline, width=round(width * SCALE))
 
     def ellipse(self, box, fill, outline=INK, width=2):
-        self.draw.ellipse(self.points(box), fill=fill, outline=outline, width=width * SCALE)
+        self.draw.ellipse(self.points(box), fill=fill, outline=outline, width=round(width * SCALE))
 
     def line(self, points, fill, width=2):
         self.draw.line(self.points(points), fill=fill, width=round(width * SCALE), joint="curve")
 
     def box(self, bounds, fill, radius=5, outline=INK, width=2):
-        self.draw.rounded_rectangle(self.points(bounds), radius * SCALE, fill, outline, width * SCALE)
+        self.draw.rounded_rectangle(self.points(bounds), radius * SCALE, fill, outline, round(width * SCALE))
 
     def star(self, x, y, outer, inner, fill, tips=5, outline=INK):
         points = []
@@ -268,7 +268,351 @@ def feather(icon):
     icon.star(51, 44, 8, 3, GOLD, 4, None)
 
 
-def build_atlas(retro=False):
+# ---------------------------------------------------------------- campus alternates
+# Icons for the original alternate props (art/items/source/author_items.py, "campus alternates"). Each keeps its
+# prop's colours. build_atlas(alternates=True) draws them into the cells of the icons they replace, for
+# campus-item-icons-alt.png and retro-item-icons-alt.png; every other cell is drawn as before.
+
+
+def ellipse_points(cx, cy, rx, ry, start=0.0, end=360.0, steps=24, turn=0.0):
+    """Flat points along an ellipse from start to end degrees, clockwise from +x on screen, turned turn degrees."""
+    c, s = cos(radians(turn)), sin(radians(turn))
+    points = []
+    for i in range(steps + 1):
+        a = radians(start + (end - start) * i / steps)
+        x, y = rx * cos(a), ry * sin(a)
+        points.extend((cx + x * c - y * s, cy + x * s + y * c))
+    return points
+
+
+def turned(points, cx, cy, degrees):
+    """Flat points turned clockwise on screen about (cx, cy)."""
+    c, s = cos(radians(degrees)), sin(radians(degrees))
+    out = []
+    for x, y in zip(points[::2], points[1::2]):
+        out.extend((cx + (x - cx) * c - (y - cy) * s, cy + (x - cx) * s + (y - cy) * c))
+    return out
+
+
+def turbo(icon, golden=False):
+    # The Turbo: a tall boost canister with a valve wheel on top and a double up-chevron label. The Turbo Relay is
+    # the gold one, in a burst like the golden mushroom's.
+    if golden:
+        icon.star(32, 33, 29, 15, "#bb782f", 8, None)
+        icon.star(54, 16, 6, 2.5, CREAM, 4, None)
+        body, light, shade, band, label, arrow = "#e8a000", "#ffd04a", "#c07c00", "#a86e08", "#fff1c8", "#e08a00"
+        valve, hole = "#fff1c8", "#b07a10"
+    else:
+        body, light, shade, band, label, arrow = "#14b8d6", "#7fe6f5", "#0e93b2", "#0b6f8a", "#fbfbf4", "#ff6e1a"
+        valve, hole = "#d8232c", "#7d1418"
+    icon.box([28.5, 8, 35.5, 18], "#c4c8d2", 1.5)
+    icon.box([16, 15, 48, 61], body, 9)
+    icon.box([40, 21, 45, 56], shade, 2.5, None)
+    icon.box([19.5, 21, 24, 56], light, 2.2, None)
+    icon.line([18.5, 24.5, 45.5, 24.5], band, 2.5)
+    icon.line([18.5, 53, 45.5, 53], band, 2.5)
+    icon.box([16, 29.5, 48, 47.5], label, 1)
+    for top in (36.8, 30.8):
+        icon.polygon([24.5, top + 6, 32, top, 39.5, top + 6, 39.5, top + 9.5, 32, top + 3.5, 24.5, top + 9.5], arrow,
+                     width=1)
+    icon.line([21, 22, 23, 18.5, 27, 17], CREAM, 2)
+    icon.ellipse([19, 3, 45, 14], valve)
+    icon.ellipse([24.5, 6, 39.5, 11], hole, None)
+    icon.line([26, 6.8, 38, 10.2], valve, 2)
+    icon.line([26, 10.2, 38, 6.8], valve, 2)
+    icon.ellipse([29.8, 7.3, 34.2, 9.7], "#c4c8d2", INK, 1)
+
+
+def cone(icon):
+    # The Marker: an orange traffic cone with two white bands on a square black base.
+    def edge(y, side):
+        return 32 + side * (3.4 + 0.2805 * (y - 8))
+
+    icon.polygon([12, 46, 52, 46, 58.5, 53, 5.5, 53], "#4a4d5a")
+    icon.box([5.5, 52, 58.5, 58.5], "#2b2d36", 2)
+    icon.line([14, 48.5, 30, 48.5], "#8a8f9e", 1.5)
+    icon.polygon([30, 5.5, 34, 5.5, edge(8, 1), 8, edge(48.5, 1), 48.5, 41, 51.8, 32, 52.8, 23, 51.8,
+                  edge(48.5, -1), 48.5, edge(8, -1), 8], "#ff6a14")
+    icon.polygon([33.8, 9.5, edge(9.5, 1) - 1.8, 9.5, edge(47, 1) - 1.8, 47, 40, 50.5], "#d9500c", None)
+    icon.polygon([29.6, 10, 31, 10, 24.8, 49.5, 21, 48.5], "#ff9a55", None)
+    for y0, y1 in ((18.5, 25), (32.5, 39.5)):
+        icon.polygon([edge(y0, -1) + 1.5, y0, 32, y0 + 1.3, edge(y0, 1) - 1.5, y0, edge(y1, 1) - 1.5, y1, 32, y1 + 1.6,
+                      edge(y1, -1) + 1.5, y1], "#fbfbf4", None)
+        icon.polygon([edge(y0, 1) - 6, y0 + 0.9, edge(y0, 1) - 1.5, y0, edge(y1, 1) - 1.5, y1, edge(y1, 1) - 6.5,
+                      y1 + 1.2], "#d9d6cc", None)
+    icon.line([28.2, 12, 26.8, 17], CREAM, 1.5)
+    icon.line([25.6, 27.5, 24.4, 31.5], CREAM, 1.5)
+
+
+def bank_puck(icon):
+    # The Bank Shot: a chunky green rubber puck with a gold bumper band, three cream chevrons and a gold boss on top.
+    green, deep, light, gold = "#1fa846", "#0c6428", "#5fd472", "#f5b625"
+    icon.polygon([7, 27] + ellipse_points(32, 40, 25, 11, 180, 0, 18) + [57, 27], green)
+    icon.polygon(ellipse_points(32, 39.6, 23, 9.8, 160, 20, 14) + ellipse_points(32, 36.5, 23, 9.8, 20, 160, 14), deep,
+                 None)
+    icon.polygon(ellipse_points(32, 30.5, 25, 11, 180, 0, 18) + ellipse_points(32, 35, 25, 11, 0, 180, 18), gold,
+                 width=1.5)
+    icon.line(ellipse_points(32, 32.2, 23.5, 10.5, 168, 128, 6), "#ffe07a", 1.5)
+    icon.ellipse([7, 16, 57, 38], green)
+    icon.ellipse([12, 18, 50, 35], "#3cc35c", None)
+    icon.ellipse([16, 19.5, 42, 30], light, None)
+    for degrees in (30, 150, 270):
+        a = radians(degrees)
+        tx, ty, nx, ny = -sin(a), cos(a), cos(a), sin(a)
+        points = []
+        for u, v in ((-3.6, 4.6), (-0.6, 4.6), (3.6, 0), (-0.6, -4.6), (-3.6, -4.6), (0.6, 0)):
+            x = 13.5 * nx + u * tx + v * nx
+            y = 13.5 * ny + u * ty + v * ny
+            points.extend((32 + x, 27 + y * 0.44))
+        icon.polygon(points, CREAM, width=1)
+    icon.ellipse([27.5, 24.5, 36.5, 29.5], gold, INK, 1.5)
+    icon.ellipse([29.5, 25.2, 33, 27.2], "#ffe07a", None)
+    icon.line(ellipse_points(32, 27, 22, 9, 195, 245, 6), CREAM, 1.5)
+
+
+def paper_glider(icon):
+    # The Route Finder: a red folded paper glider flying up and to the right, with white wingtip stripes, folded-up
+    # tips and an amber tail lamp, and dots behind it for its route.
+    k, cx, cy = 0.94, 39, 25
+
+    def place(points):
+        return turned([v * k + (cx if i % 2 == 0 else cy) for i, v in enumerate(points)], cx, cy, 45)
+
+    for side, wing, fin in ((-1, "#e1252b", "#fbfbf4"), (1, "#b51a22", "#d9d9d0")):
+        icon.polygon(place([0, -27, side * 25.5, 14, side * 25.5, 20.5, 0, 23]), wing)
+        icon.polygon(place([side * 17, 1.4, side * 20.5, 7, side * 20.5, 20, side * 17, 20.4]), "#fbfbf4", None)
+        icon.polygon(place([side * 25.5, 13.5, side * 29.5, 11, side * 30, 18.5, side * 25.5, 20.5]), fin, width=1.5)
+    icon.line(place([0, -26, 0, 22.5]), INK, 1.5)
+    icon.line(place([-4.5, -17, -18, 4]), CREAM, 1.5)
+    x, y = place([0, 23.5])
+    icon.ellipse([x - 2.6, y - 2.6, x + 2.6, y + 2.6], "#ffc93a", INK, 1)
+    for d in (6, 11, 16):
+        icon.ellipse([x - d * 0.707 - 1.7, y + d * 0.707 - 1.7, x - d * 0.707 + 1.7, y + d * 0.707 + 1.7], TEAL, None)
+
+
+def signal_lantern(icon):
+    # The Lead Signal: a blue signal lantern with a glowing core and lens, a domed cap and carry ring, on white wings.
+    blue, deep, light, gold = "#2a5fe8", "#0b2b8a", "#95b7ff", "#f5b625"
+    for root, angles in ((21, (232, 208, 186)), (43, (308, 332, 354))):
+        for degrees, length in zip(angles, (19, 16, 12.5)):
+            a = radians(degrees)
+            x, y = root + cos(a) * length * 0.5, 33 + sin(a) * length * 0.5
+            icon.polygon(ellipse_points(x, y, length * 0.5, 3.4, 0, 360, 16, degrees), "#fbfbf8", width=1.5)
+            tip_x, tip_y = root + cos(a) * length * 0.78, 33 + sin(a) * length * 0.78
+            icon.polygon(ellipse_points(tip_x, tip_y, length * 0.2, 1.8, 0, 360, 12, degrees), "#b7cdfb", None)
+    icon.box([17, 47, 47, 57], blue, 4)
+    icon.box([19, 52.5, 45, 55], deep, 1.2, None)
+    icon.box([20, 22, 44, 49], "#5cc8ff", 2)
+    icon.ellipse([23, 25, 41, 47], "#e8fbff", None)
+    for x in (23.5, 40.5):
+        icon.line([x, 23, x, 48], blue, 2.5)
+    icon.ellipse([25, 28, 39, 42], "#e8fbff", gold, 2.5)
+    icon.ellipse([27.5, 30.5, 31, 34], "#ffffff", None)
+    icon.box([18, 19.5, 46, 24], gold, 2, INK, 1.5)
+    icon.box([18, 46.5, 46, 50.5], gold, 2, INK, 1.5)
+    icon.polygon(ellipse_points(32, 21, 15.5, 11.5, 180, 360, 16), blue)
+    icon.polygon(ellipse_points(27.5, 16.5, 5.5, 3.2, 0, 360, 12, -20), light, None)
+    icon.line([21.5, 17, 24, 13.5, 28.5, 11.5], CREAM, 1.5)
+    icon.ellipse([27, -0.5, 37, 8.5], None, INK, 3.5)
+    icon.ellipse([28, 0.5, 36, 7.5], None, "#ffe07a", 1.6)
+    icon.ellipse([28.5, 6.5, 35.5, 11.5], gold, INK, 1.5)
+
+
+def alarm_clock(icon):
+    # The Time Charge: a black twin-bell alarm clock showing five to twelve, its fuse burning down to a spark.
+    brass, brass_deep = "#f2b22e", "#b9801a"
+    for side in (-1, 1):
+        icon.line([31 + side * 9, 23, 31 + side * 12.5, 18.5], INK, 5)
+        icon.line([31 + side * 9, 23, 31 + side * 12.5, 18.5], brass_deep, 2.5)
+        x, y = 31 + side * 14.5, 15.5
+        icon.polygon(ellipse_points(x, y, 9, 8, 180, 360, 12, side * 28), brass)
+        icon.line(ellipse_points(x, y, 7.5, 6.5, 200, 250, 4, side * 28) if side < 0
+                  else ellipse_points(x, y, 7.5, 6.5, 230, 270, 4, side * 28), CREAM, 1.5)
+        icon.line(turned([x - 8, y, x + 8, y], x, y, side * 28), brass_deep, 2)
+    icon.ellipse([10, 18, 52, 60], "#1d1e28")
+    icon.line(ellipse_points(31, 39, 19.2, 19.2, 195, 245, 6), "#6b7080", 1.5)
+    icon.ellipse([13.5, 21.5, 48.5, 56.5], brass, INK, 1.5)
+    icon.ellipse([17, 25, 45, 53], "#fbf3dc", brass_deep, 1)
+    for k in range(4):
+        a = radians(90 * k)
+        icon.line([31 + 10.5 * cos(a), 39 + 10.5 * sin(a), 31 + 12.5 * cos(a), 39 + 12.5 * sin(a)], "#2a2b33", 2)
+    for tip in ((31, 30.5), (25.5, 29.5)):
+        icon.line([31, 39, *tip], INK, 4)
+        icon.line([31, 39, *tip], "#d8232c", 2.2)
+    icon.ellipse([29.2, 37.2, 32.8, 40.8], brass, INK, 1)
+    icon.box([28, 14.5, 34, 19.5], brass, 1.5, INK, 1.5)
+    icon.line([31, 15, 33.5, 10, 39, 6.5, 45.5, 6.8, 49, 8.5], INK, 5.5)
+    icon.line([31, 15, 33.5, 10, 39, 6.5, 45.5, 6.8, 49, 8.5], "#e9d6a6", 3)
+    icon.star(52.5, 8.5, 7.5, 3, "#ffd84a", 6, None)
+    icon.star(52.5, 8.5, 3.5, 1.5, CREAM, 4, None)
+
+
+def pace_car(icon):
+    # The Pace Car: a black mini pace car with a gold stripe, chunky wheels, a light bar and a rear wing. Nose right.
+    black, gold = "#2c2f3b", "#f5b625"
+    icon.line([9.5, 36.5, 9.5, 31.5], INK, 4)
+    icon.line([9.5, 36.5, 9.5, 31.5], "#4a4d5a", 1.8)
+    icon.box([3.5, 28.5, 17.5, 33], black, 1.5, INK, 1.5)
+    icon.line([5, 29.8, 16, 29.8], gold, 1.2)
+    icon.polygon(ellipse_points(29, 38, 12, 9, 180, 360, 14), "#34507e")
+    icon.line([20.5, 35.5, 24, 31.5, 28.5, 30], "#a9c6ee", 1.8)
+    icon.line([28.5, 31, 28.5, 26.5], INK, 3.5)
+    icon.box([19.5, 23, 37.5, 28.5], "#ffb21e", 2.5)
+    icon.box([25, 24.4, 32, 27.1], "#fff8e6", 1, None)
+    icon.polygon([56.4, 52.6, 57.4, 50, 57.7, 47.3, 56.5, 44.5, 55.4, 42.7, 49, 41.2, 43.4, 39.9, 37.2, 38.6, 20.6, 38,
+                  12, 36.6, 8.1, 35.8, 6.6, 37.5, 6.3, 40.5, 6.6, 47, 7.3, 52.6], black)
+    icon.polygon([9, 49.5, 55.5, 49.5, 55.8, 51.2, 8.8, 51.2], "#16171d", None)
+    icon.line([54.5, 44.4, 43.4, 42, 37.2, 40.7, 20.6, 40.1, 9, 38.4], gold, 2.4)
+    icon.line([45, 41.2, 52.5, 42.6], CREAM, 1.3)
+    icon.ellipse([55, 44, 58.6, 47.6], "#fff8e6", INK, 1)
+    icon.ellipse([5.2, 39.6, 8.6, 43], "#ff2a2a", INK, 1)
+    for x in (16, 47):
+        icon.ellipse([x - 7, 44.5, x + 7, 58.5], "#24252c")
+        icon.ellipse([x - 3.6, 47.9, x + 3.6, 55.1], "#d9dce4", INK, 1)
+        icon.ellipse([x - 2.3, 49, x - 0.3, 51], "#ffffff", None)
+    icon.star(43, 21, 5, 2, CREAM, 4, None)
+
+
+def safety_flag(icon):
+    # The Safety Flag: a yellow flag rippling from a short gold staff, its edge glowing.
+    def top(x):
+        u = (x - 16) / 43
+        return 9.5 + 4 * u * u + 2.6 * sin(2 * pi * (x - 16) / 24 - 0.6) + 0.6 * u
+
+    def bottom(x):
+        u = (x - 16) / 43
+        return 37 + 4 * u * u + 2.6 * sin(2 * pi * (x - 16) / 24 - 0.6) - 1.8 * u
+
+    xs = [16 + 43 * i / 16 for i in range(17)]
+    outline = [v for x in xs for v in (x, top(x))] + [v for x in reversed(xs) for v in (x, bottom(x))]
+    icon.polygon(outline, "#fff3a6")
+    inner_xs = [x for x in xs if x < 57]
+    inner = ([v for x in inner_xs for v in (x, top(x) + 2.8)]
+             + [v for x in reversed(inner_xs) for v in (x, bottom(x) - 2.8)])
+    icon.polygon(inner, "#ffd21f", None)
+    for start in (22, 46):
+        band = [x for x in inner_xs if start <= x <= start + 8]
+        shade = [v for x in band for v in (x, top(x) + 2.8)] + [v for x in reversed(band) for v in (x, bottom(x) - 2.8)]
+        icon.polygon(shade, "#ffb000", None)
+    icon.line([v for x in inner_xs[1:8] for v in (x, top(x) + 4.5)], CREAM, 1.5)
+    icon.line([14, 61, 14, 9], INK, 7.5)
+    icon.line([14, 61, 14, 9], "#f5b625", 3.5)
+    icon.line([13, 58, 13, 12], "#ffe07a", 1.2)
+    icon.box([10.5, 38.5, 17.5, 42], "#ffe07a", 1.5, INK, 1.5)
+    icon.ellipse([9.5, 2, 18.5, 11], "#ffe07a")
+    icon.line([12, 5.5, 14, 4], CREAM, 1.5)
+    icon.star(46, 51, 7, 3, CREAM, 4, None)
+    icon.star(57, 45, 4, 1.6, "#fff3a6", 4, None)
+
+
+def spirit_torch(icon):
+    # The Rally Volley: a brass torch cup on a red-wrapped handle, holding a layered flame that throws sparks.
+    def lean(points):
+        return turned(points, 32, 40, 12)
+
+    icon.polygon(lean([29, 58, 35, 58, 36.2, 36, 27.8, 36]), "#7a4a22")
+    for y in (41, 47, 53):
+        icon.polygon(lean([28.6, y + 2.2, 35.6, y - 1.4, 35.6, y + 1.4, 28.6, y + 5]), "#d8232c", None)
+    icon.polygon(lean([27, 55.5, 37, 55.5, 37, 62, 27, 62]), "#f5b625", width=1.5)
+    icon.polygon(lean([27.5, 38.5, 36.5, 38.5, 46.5, 26.5, 47.5, 24, 16.5, 24, 17.5, 26.5]), "#f5b625")
+    icon.line(lean([26.5, 33, 37.5, 33]), "#c9851a", 2)
+    icon.line(lean([20.5, 26.5, 26, 34]), CREAM, 1.5)
+    icon.polygon(lean(ellipse_points(32, 24.3, 15.5, 3.4, 0, 360, 16)), "#c9851a", width=1.5)
+    icon.polygon(lean([18, 24, 13.5, 17, 15.5, 9.5, 20, 13, 22.5, 4.5, 28.5, 10, 32, 1.5, 37, 9.5, 42, 4, 44, 12.5,
+                       49, 9.5, 49.5, 17, 46, 24]), "#ff4512")
+    icon.polygon(lean([20.5, 24, 18.5, 18, 21.5, 15.5, 24, 9.5, 28.5, 14, 32, 7, 36, 14, 40.5, 10, 42.5, 16.5,
+                       45.5, 18.5, 43.5, 24]), "#ffae2a", None)
+    icon.polygon(lean([25, 24, 24.5, 19.5, 28, 17, 32, 12, 35.5, 17.5, 39, 19.5, 39, 24]), "#fff4c0", None)
+    for x, y, r in ((8.5, 12, 3.6), (58, 6, 3.2), (59, 22, 2.6)):
+        icon.star(x, y, r, r * 0.4, "#fff4c0", 4, None)
+
+
+def flying_disc(icon):
+    # The Return Disc: a blue flying disc with a white ring and a gold return arrow on its crown.
+    turn = -12
+    icon.line([6, 50, 14, 55, 26, 57.5], TEAL, 2)
+    icon.line([13, 60, 22, 61.5], "#a7b8f6", 2)
+    icon.polygon(ellipse_points(31, 37.5, 25, 13, 0, 360, 32, turn), "#1646a8")
+    icon.polygon(ellipse_points(31, 33, 25, 13, 0, 360, 32, turn), "#2b72f2")
+    icon.line(ellipse_points(31, 33, 20.5, 10.4, 0, 360, 32, turn), "#fbfbf8", 2.2)
+    icon.line(ellipse_points(31, 33, 23.2, 11.8, 195, 250, 6, turn), CREAM, 1.5)
+    arc = ellipse_points(31, 33, 10.5, 5.4, 40, 290, 18, turn)
+    icon.line(arc, INK, 4.4)
+    icon.line(arc, "#ffc42a", 2.4)
+    x, y = arc[-2], arc[-1]
+    head = turned([x - 3.6, y + 0.8, x + 2.8, y - 2.6, x + 2.2, y + 3.6], x, y, turn)
+    icon.polygon(head, "#ffc42a", width=1)
+    icon.polygon(ellipse_points(31, 33, 3.2, 1.8, 0, 360, 12, turn), "#ffc42a", width=1)
+
+
+def hand_bell(icon):
+    # The Bell Burst: a brass hand bell on a red handle, rung so its clapper shows, with the burst of its ring.
+    def place(points):
+        return turned([v + (30 if i % 2 == 0 else 33) for i, v in enumerate(points)], 30, 33, -38)
+
+    for r, color in ((13, TEAL), (19, "#a7b8f6")):
+        icon.line(place(ellipse_points(0, 14, r * 1.1, r * 0.55, 30, 150, 10)), color, 2)
+    icon.polygon(place([-4.5, -15, 4.5, -15, 3.5, -24, 3.5, -33, -3.5, -33, -3.5, -24]), "#d8232c")
+    icon.line(place([-1.5, -31, -1.5, -18]), "#ff8a80", 1.5)
+    icon.polygon(place([-6, -15, -5.5, -12.5, -9.5, -10, -11.5, -3, -13.5, 4, -17.5, 9, -19.5, 11.5, 0, 14.5,
+                        19.5, 11.5, 17.5, 9, 13.5, 4, 11.5, -3, 9.5, -10, 5.5, -12.5, 6, -15]), "#f5b625")
+    icon.polygon(place([-9, -8, -6.5, -11, -3, -12, -6.5, -2, -9.5, 7, -14, 9]), "#ffe07a", None)
+    icon.polygon(place(ellipse_points(0, 11.5, 19.5, 5, 0, 360, 20)), "#c9851a")
+    icon.polygon(place(ellipse_points(0, 13.5, 3.8, 3.8, 0, 360, 12)), "#3a3b46", width=1.5)
+    icon.polygon(place([-6, -18.5, 6, -18.5, 6, -14.5, -6, -14.5]), "#ffe07a", width=1.5)
+
+
+def pit_toolbox(icon):
+    # The Pit Kit: a gold pit toolbox with a red band, black handle and latches, inside a ring of eight item colours.
+    ring = ["#ff6a14", "#1fa846", "#14b8d6", "#e1252b", "#f9c552", "#3a3c48", "#ece7da", "#ffd21f"]
+    def grow(points):
+        return [32 + (v - 32) * 1.2 if i % 2 == 0 else 34 + (v - 34) * 1.2 for i, v in enumerate(points)]
+
+    # The minis sit off the diagonals, between the box's corners and the handle.
+    for k, color in enumerate(ring):
+        a = radians(-67.5 + 45 * k)
+        x, y = 32 + 23 * cos(a), 33 + 22 * sin(a)
+        icon.ellipse([x - 4.6, y - 4.6, x + 4.6, y + 4.6], color, INK, 1.5)
+        icon.ellipse([x - 2.6, y - 2.8, x - 0.6, y - 0.8], "#ffffff" if k != 6 else CREAM, None)
+    handle = grow([26, 28, 26, 23, 29, 21, 35, 21, 38, 23, 38, 28])
+    icon.line(handle, INK, 5)
+    icon.line(handle, "#4a4c58", 2.4)
+    icon.box(grow([21, 31, 43, 46]), "#ffc42a", 3)
+    icon.box(grow([22.8, 37, 41.2, 40.5]), "#d8232c", 0.6, None)
+    icon.box(grow([23.5, 33, 25.8, 44]), "#ffdf7a", 1.2, None)
+    icon.box(grow([20, 27, 44, 32.5]), "#ffdf7a", 2.4)
+    icon.line(grow([22.5, 29.2, 28, 29.2]), CREAM, 1.5)
+    for x in (25.5, 38.5):
+        icon.box(grow([x - 1.6, 30.5, x + 1.6, 34.5]), "#24252c", 0.7, INK, 1)
+
+
+def vault_spring(icon):
+    # The Vault: a springboard, an orange pad with a white up-chevron on a yellow coil spring over a dark base.
+    icon.polygon([17, 52] + ellipse_points(32, 56, 15, 5, 180, 0, 12) + [47, 52], "#2a2b33")
+    icon.ellipse([17, 47, 47, 57], "#4a4d5a")
+    for i in range(7):
+        y = 49 - i * 3.6
+        icon.ellipse([21, y - 3.2, 43, y + 3.2], None, INK, 3.4)
+        icon.ellipse([21.8, y - 2.4, 42.2, y + 2.4], None, "#ffd43c", 1.6)
+    icon.polygon([10, 22] + ellipse_points(32, 26, 22, 7.5, 180, 0, 18) + [54, 22], "#ff6e1a")
+    icon.line(ellipse_points(32, 24.3, 20.8, 7.5, 172, 8, 16), "#fbfbf4", 1.8)
+    icon.ellipse([10, 14.5, 54, 29.5], "#ff6e1a")
+    icon.ellipse([16, 16.5, 48, 27], "#ffa14a", None)
+    icon.polygon([24, 24, 32, 18, 40, 24, 40, 26.6, 32, 20.8, 24, 26.6], "#fbfbf4", width=1)
+    icon.line([19, 10, 21, 4.5], TEAL, 2)
+    icon.line([45, 10, 43, 4.5], TEAL, 2)
+    icon.star(53, 45, 6, 2.4, GOLD, 4, None)
+
+
+# Cells of the alternate icons, keyed as in build_atlas.
+ALTERNATES = {
+    0: turbo, 1: lambda icon: turbo(icon, True), 4: cone, 5: bank_puck, 6: paper_glider, 7: signal_lantern,
+    8: alarm_clock, 9: pace_car, 12: safety_flag, 13: spirit_torch, 14: flying_disc, 16: hand_bell, 17: pit_toolbox,
+    20: vault_spring,
+}
+
+
+def build_atlas(retro=False, alternates=False):
     art = [
         mushroom, lambda icon: mushroom(icon, True), slipstream, grip, peel,
         lambda icon: puck(icon, "#4ab587", "#a4e5a7", "#286d66"),
@@ -276,6 +620,9 @@ def build_atlas(retro=False):
         lambda icon: puck(icon, "#4d88d5", "#96d8ec", "#344d88", True),
         bomb, rocket, canister, lightning, super_star, fire, boomerang, hound, horn, eight, coin, pennant, feather,
     ]
+    if alternates:
+        for cell, draw in ALTERNATES.items():
+            art[cell] = draw
     cell = 32 if retro else CELL
     resampling = Image.Resampling.NEAREST if retro else Image.Resampling.LANCZOS
     atlas = Image.new("RGBA", (COLUMNS * cell, 4 * cell))
@@ -309,4 +656,6 @@ if __name__ == "__main__":
     destination = Path(__file__).resolve().parent.parent
     build_atlas().save(destination / "campus-item-icons.png", optimize=True)
     build_atlas(retro=True).save(destination / "retro-item-icons.png", optimize=True)
+    build_atlas(alternates=True).save(destination / "campus-item-icons-alt.png", optimize=True)
+    build_atlas(retro=True, alternates=True).save(destination / "retro-item-icons-alt.png", optimize=True)
     panel_grain().save(destination / "retro-panel-grain.png", optimize=True)

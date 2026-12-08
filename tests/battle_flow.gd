@@ -26,14 +26,15 @@ func _run() -> void:
 			kart._bot = true
 		var go: float = game.countdown
 		game._physics_process(go + 0.01)
-		for _tick in int(Battle.DURATION * 60.0 + 10.0):
+		# A battle won by a knockout late on holds its live view a moment longer before results.
+		for _tick in int((Battle.DURATION + game.BATTLE_RESULTS_HOLD) * 60.0 + 10.0):
 			game._physics_process(1.0 / 60.0)
 			if game.state == "results":
 				break
 		_check(game.state == "results", "Battle reaches a classification")
 		var arena_named := false
 		for label: Label in game.ui._content.find_children("*", "Label", false, false):
-			arena_named = arena_named or label.text == Battle.Arena.TITLE.to_upper()
+			arena_named = arena_named or label.text == Battle.Arena.TITLE
 		_check(arena_named, "Battle results display the active arena title")
 		var order: Array = game.battle.rules.get_standings()
 		_check(order[0].points > 0, "%s awards points to a driving kart" % Battle.TITLES[mode])
