@@ -4,6 +4,7 @@ const STEP := 1.0 / 60.0
 const ItemField := preload("res://racing/item_field.gd")
 const ItemCatalog := preload("res://racing/item_catalog.gd")
 const ResultsBoard := preload("res://ui/results_board.gd")
+const TouchControls := preload("res://ui/touch_controls.gd")
 var _failures := 0
 
 
@@ -88,6 +89,8 @@ func _run() -> void:
 		"Results leave the time blank for karts still on the course: %s" % [times])
 	game.queue_free()
 	await create_timer(0.3).timeout
+	_check_tilt_orientations()
+	await _check_touch_controls()
 	print("Race input and results verification failures: ", _failures)
 	quit(int(_failures > 0))
 
@@ -144,6 +147,182 @@ func _check_threat_hud(game: Node) -> void:
 	_check(not game.ui._hud[0].shell_alert.visible and game.ui._minimaps[0].items.is_empty()
 		and game.ui._minimaps[0].blasts.is_empty() and game.ui._minimaps[0].kart_items[1] == ItemCatalog.Role.NONE,
 		"The badge and item markers disappear when the threats expire")
+
+
+## Gravity in screen coordinates for a landscape phone rolled clockwise by angle.
+func _screen_gravity(angle: float) -> Vector3:
+	return Vector3(sin(angle), -cos(angle), -0.3).normalized() * 9.8
+
+
+## The same reading as some devices report it, in the portrait (natural) frame.
+func _natural_gravity(angle: float, frame: int) -> Vector3:
+	var screen := _screen_gravity(angle)
+	if frame == TouchControls.SensorFrame.NATURAL_LANDSCAPE:
+		return Vector3(screen.y, -screen.x, screen.z)
+	return Vector3(-screen.y, screen.x, screen.z)
+
+
+func _check_tilt_orientations() -> void:
+	var tilt := 0.35
+	for frame: int in [TouchControls.SensorFrame.SCREEN, TouchControls.SensorFrame.NATURAL_LANDSCAPE,
+			TouchControls.SensorFrame.NATURAL_REVERSE_LANDSCAPE]:
+		var name: String = TouchControls.SensorFrame.keys()[frame]
+		var level := _screen_gravity(0.0) if frame == TouchControls.SensorFrame.SCREEN else _natural_gravity(0.0, frame)
+		_check(TouchControls.detect_frame(level, TouchControls.SensorFrame.SCREEN) == frame,
+			"A level landscape reading identifies the %s sensor frame" % name)
+		for side: float in [1.0, -1.0]:
+			var raw := _screen_gravity(tilt * side) if frame == TouchControls.SensorFrame.SCREEN \
+				else _natural_gravity(tilt * side, frame)
+			var steer := TouchControls.tilt_to_steer(
+				TouchControls.tilt_angle(TouchControls.screen_gravity(raw, frame)), 0.0, 1.0, 0.08)
+			_check(signf(steer) == side and absf(steer) > 0.5,
+				"Tilting %s in the %s frame steers %s" % ["right" if side > 0 else "left", name, "right" if side > 0 else "left"])
+	# Turning the phone around mid-race keeps right as right.
+	var touch := TouchControls.new()
+	touch.tilt_hardware = true
+	touch.sample_tilt(_natural_gravity(0.0, TouchControls.SensorFrame.NATURAL_LANDSCAPE), 1.0)
+	touch.sample_tilt(_natural_gravity(tilt, TouchControls.SensorFrame.NATURAL_LANDSCAPE), 1.0)
+	var before: float = touch.tilt_steer()
+	touch.sample_tilt(_natural_gravity(0.0, TouchControls.SensorFrame.NATURAL_REVERSE_LANDSCAPE), 1.0)
+	touch.sample_tilt(_natural_gravity(tilt, TouchControls.SensorFrame.NATURAL_REVERSE_LANDSCAPE), 1.0)
+	_check(before > 0.5 and touch.tilt_steer() > 0.5, "Rotating into the other landscape keeps the tilt direction")
+	# Centering makes the held angle straight; smoothing damps a single jolt.
+	touch.sample_tilt(_screen_gravity(0.2), 1.0)
+	touch.center_tilt()
+	touch.sample_tilt(_screen_gravity(0.2), 1.0)
+	_check(is_zero_approx(touch.tilt_steer()), "Center tilt treats the current angle as straight")
+	touch.sample_tilt(_screen_gravity(0.2 + tilt), STEP)
+	_check(touch.tilt_steer() > 0.0 and touch.tilt_steer() < 0.5, "Tilt smoothing eases toward a sudden change")
+	touch.free()
+
+
+func _check_touch_controls() -> void:
+	var game = load("res://main.tscn").instantiate()
+	game.records_path = ""
+	game.graphics_path = ""
+	game.handling_path = ""
+	game.drivers_path = ""
+	game.controls_path = "user://race_input_controls.cfg"
+	root.add_child(game)
+	game.set_physics_process(false)
+	game.start_race(0, 1)
+	game.state = "race"
+	game._sync_touch()
+	var touch = game.touch
+	touch.touch_seen = false
+	touch._refresh()
+	_check(not touch.is_driving(), "The touch overlay stays hidden without a touchscreen")
+	game.set_touch_settings({"steering": TouchControls.STEERING_STICK})
+
+	_key(KEY_W, true)
+	_key(KEY_D, true)
+	_key(KEY_SPACE, true)
+	var keys: Array = game.controls(0, false)
+	for code: Key in [KEY_W, KEY_D, KEY_SPACE]:
+		_key(code, false)
+	var layout: Dictionary = touch._layout()
+	_touch(9, Vector2.ONE, true)
+	_touch(9, Vector2.ONE, false)
+	_check(touch.is_driving() and touch.visible, "A touch shows the overlay during a solo race")
+	_touch(0, layout.accelerate.center, true)
+	_touch(1, layout.drift.center, true)
+	_touch(2, layout.stick_home, true)
+	_drag(2, layout.stick_home + Vector2(TouchControls.STICK_RADIUS * layout.scale * 1.5, 0.0))
+	var touched: Array = game.controls(0, false)
+	_check(touched.slice(0, 3) == keys.slice(0, 3),
+		"Touch gas, drift and a full stick push match W, Space and D: %s vs %s" % [touched.slice(0, 3), keys.slice(0, 3)])
+	for index in 3:
+		_touch(index, Vector2.ZERO, false)
+	_check(game.controls(0, false).slice(0, 3) == [0.0, -0.0, false], "Lifting every finger releases the controls")
+
+	game.controls(0)
+	_key(KEY_U, true)
+	var key_item: Array = game.controls(0)
+	_key(KEY_U, false)
+	game.controls(0)
+	_touch(0, layout.item.center, true)
+	var touch_item: Array = game.controls(0)
+	_touch(0, Vector2.ZERO, false)
+	game.controls(0)
+	_check(touch_item[3] == key_item[3] and touch_item[7] == key_item[7] and touch_item[3],
+		"The touch item button presses and holds like U")
+	_touch(0, layout.look_behind.center, true)
+	_touch(1, layout.item.center, true)
+	_touch(1, Vector2.ZERO, false)
+	var rear: Array = game.controls(0)
+	_check(rear[3] and rear[6] and game._look_behind_pressed(0), "Look behind with an item tap throws backward")
+	_touch(0, Vector2.ZERO, false)
+	_touch(0, layout.trick.center, true)
+	_touch(0, Vector2.ZERO, false)
+	_check(game.controls(0)[5], "A quick trick tap between ticks still counts")
+
+	game.karts[0].store_item("Bank Shot")
+	_touch(0, layout.item.center, true)
+	game._physics_process(STEP)
+	_check(game.karts[0].item_trailed, "Holding the touch item button trails the item")
+	_touch(0, Vector2.ZERO, false)
+	game._physics_process(STEP)
+	_check(not game.karts[0].item_trailed and game.karts[0].item_name.is_empty(), "Releasing the item button throws it")
+
+	touch.tilt_hardware = true
+	game.set_touch_settings({"steering": TouchControls.STEERING_TILT, "tilt_center": 0.0})
+	touch.sample_tilt(_screen_gravity(0.6), 1.0)
+	_key(KEY_D, true)
+	var right_key: Array = game.controls(0, false)
+	_key(KEY_D, false)
+	_touch(9, Vector2.ONE, true)
+	_touch(9, Vector2.ONE, false)
+	_check(game.controls(0, false)[1] == right_key[1], "A full right tilt steers like D")
+	touch.sample_tilt(_screen_gravity(0.02), 1.0)
+	_check(game.controls(0, false)[1] == 0.0, "Tilts inside the dead zone drive straight")
+
+	_touch(0, layout.pause.center, true)
+	_touch(0, layout.pause.center, false)
+	_check(game.state == "paused" and not touch.visible, "The touch pause button pauses and hides the overlay")
+	_check(game.ui._overlay.find_child("PauseControls", true, false) is Button,
+		"The pause menu offers touch controls settings on touch devices")
+	game.resume_race()
+	game._sync_touch()
+	_check(touch.visible, "Resuming brings the overlay back")
+	_key(KEY_W, true)
+	_key(KEY_W, false)
+	_check(not touch.is_driving() and not touch.visible, "Using the keyboard hides the touch overlay")
+
+	game.open_menu()
+	game.ui.set_touch_settings(touch.settings, true, true)
+	game.ui._menu_go("options")
+	var entry := game.ui._content.find_child("MenuControls", true, false) as Button
+	_check(entry != null, "Touch devices open touch steering settings from Options > Controls")
+	if entry:
+		entry.pressed.emit()
+		for button_name: String in ["TouchStick", "Raisetilt_sensitivity", "Raisetilt_dead_zone"]:
+			(game.ui._overlay.find_child(button_name, true, false) as Button).pressed.emit()
+		_check(touch.settings.steering == TouchControls.STEERING_STICK and touch.settings.tilt_sensitivity == 1.25
+			and is_equal_approx(touch.settings.tilt_dead_zone, 0.1), "The Controls dialog changes steering and tilt settings")
+		(game.ui._overlay.find_child("TouchBack", true, false) as Button).pressed.emit()
+	var saved := ConfigFile.new()
+	_check(saved.load(game.controls_path) == OK and saved.get_value("touch", "steering") == TouchControls.STEERING_STICK
+		and saved.get_value("touch", "tilt_sensitivity") == 1.25, "Touch settings are saved with the other settings")
+	DirAccess.remove_absolute(game.controls_path)
+	game.queue_free()
+	await create_timer(0.3).timeout
+
+
+func _touch(index: int, at: Vector2, pressed: bool) -> void:
+	var event := InputEventScreenTouch.new()
+	event.index = index
+	event.position = root.get_final_transform() * at
+	event.pressed = pressed
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+
+func _drag(index: int, at: Vector2) -> void:
+	var event := InputEventScreenDrag.new()
+	event.index = index
+	event.position = root.get_final_transform() * at
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
 
 
 func _tap(code: Key) -> void:

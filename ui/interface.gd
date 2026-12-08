@@ -21,6 +21,8 @@ signal graphics_feature_requested(key: String, enabled: bool)
 signal driver_selection_requested(slot: int, driver: int)
 signal kart_selection_requested(slot: int, chassis: int)
 signal paint_selection_requested(slot: int, paint: int)
+signal touch_settings_requested(settings: Dictionary)
+signal tilt_center_requested
 
 const EngineClass := preload("res://racing/engine_class.gd")
 const Campus := preload("res://map/campus.gd")
@@ -143,6 +145,11 @@ var _graphics_features := {}
 var _graphics_supported := {}
 var _graphics_custom := false
 var _graphics_returns_to_pause := false
+var _touch_settings := {}
+var _tilt_available := false
+var _touch_menu := false
+var _touch_returns_to_pause := false
+var _touch_status := ""
 var _titles: Array = []
 var _routes: Array = []
 var _minimaps: Array[Minimap] = []
@@ -1475,7 +1482,8 @@ func _build_menu_options() -> Control:
 	var entries := [
 		["MenuHandling", "Handling", "teal", "handling", _show_handling.bind(false)],
 		["MenuGraphics", "Graphics", "blue", "graphics", _show_graphics.bind(false)],
-		["MenuControls", "Controls", "orange", "controls", _show_controls],
+		# Touch devices open their steering settings; elsewhere Controls lists the keys and buttons.
+		["MenuControls", "Controls", "orange", "controls", _show_touch_settings.bind(false) if _touch_menu else _show_controls],
 	]
 	var columns := 1 if _portrait_menu else 3
 	var tiles := _place_tiles(entries, Vector2(520, 240) if _portrait_menu else Vector2(300, 320),
@@ -2669,6 +2677,8 @@ func show_pause(focus_name := "", player := 0) -> void:
 		entries.append(["PauseRestart", "Restart", _restart])
 	entries.append(["PauseGraphics", "Graphics", _show_graphics.bind(true)])
 	entries.append(["PauseHandling", "Handling", _show_handling.bind(true)])
+	if _touch_menu:
+		entries.append(["PauseControls", "Controls", _show_touch_settings.bind(true)])
 	entries.append(["PauseQuit", "Leave Race" if online else "Quit", _menu])
 	var height := pad * 2.0 + entries.size() * row + (entries.size() - 1) * gap
 	var sheet := Rect2(((SIZE - Vector2(width, height)) * 0.5).round(), Vector2(width, height))
@@ -2732,6 +2742,95 @@ func _close_handling() -> void:
 	hide_pause()
 	if _handling_returns_to_pause:
 		show_pause("PauseHandling", _pause_player)
+
+
+func set_touch_settings(settings: Dictionary, tilt_available: bool, show_menu_entry: bool) -> void:
+	_touch_settings = settings.duplicate()
+	_tilt_available = tilt_available
+	if show_menu_entry == _touch_menu:
+		return
+	_touch_menu = show_menu_entry
+	if _page == "menu" and not is_instance_valid(_overlay):
+		var focused := get_viewport().gui_get_focus_owner()
+		_render_menu(str(focused.name) if focused else "")
+
+
+## Touch steering settings: Tilt or the touch stick, tilt sensitivity and dead zone, and centering.
+func _show_touch_settings(from_pause: bool, focus_name := "") -> void:
+	_touch_returns_to_pause = from_pause
+	var sheet := Rect2(280, 120, 720, 480)
+	var at := sheet.position
+	_modal("Controls", _close_touch_settings, sheet)
+	var tilt: bool = _touch_settings.get("steering", "tilt") == "tilt" and _tilt_available
+	_sheet_text("Steering", Rect2(at + Vector2(36, 32), Vector2(300, 28)), 21)
+	_sheet_text("Tilt like a wheel, or drag on the left", Rect2(at + Vector2(36, 61), Vector2(300, 24)), 18,
+		DIALOG_NOTE, 700)
+	var stick := _dialog_tile("TouchStick", "Touch stick", Rect2(at + Vector2(344, 36), Vector2(166, 48)),
+		_set_touch_setting.bind("steering", "stick", "TouchStick"), 20)
+	stick.marked = not tilt
+	var tilt_button := _dialog_tile("TouchTilt", "Tilt" if _tilt_available else "Tilt (no sensor)",
+		Rect2(at + Vector2(518, 36), Vector2(166, 48)), _set_touch_setting.bind("steering", "tilt", "TouchTilt"), 20)
+	tilt_button.marked = tilt
+	tilt_button.disabled = not _tilt_available
+	var rows := [[stick, tilt_button]]
+	var settings := [
+		["Tilt sensitivity", "How far to tilt for full lock", "tilt_sensitivity", 0.25],
+		["Tilt dead zone", "Small tilts inside this range drive straight", "tilt_dead_zone", 0.02],
+	]
+	for index in settings.size():
+		var setting: Array = settings[index]
+		var y := 116.0 + index * 84.0
+		var key: String = setting[2]
+		var value: float = _touch_settings.get(key, 0.0)
+		_sheet_text(setting[0], Rect2(at + Vector2(36, y), Vector2(396, 28)), 21)
+		_sheet_text(setting[1], Rect2(at + Vector2(36, y + 29), Vector2(396, 24)), 18, DIALOG_NOTE, 700)
+		var lower := _dialog_tile("Lower" + key, "−", Rect2(at + Vector2(440, y + 4), Vector2(64, 48)),
+			_set_touch_setting.bind(key, snappedf(value - setting[3], 0.01), "Lower" + key), 28)
+		var readout := _sheet_text("%d%%" % roundi(value * 100.0), Rect2(at + Vector2(512, y + 4), Vector2(100, 48)), 24,
+			MenuKit.YELLOW, 900)
+		readout.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		var higher := _dialog_tile("Raise" + key, "+", Rect2(at + Vector2(620, y + 4), Vector2(64, 48)),
+			_set_touch_setting.bind(key, snappedf(value + setting[3], 0.01), "Raise" + key), 28)
+		lower.disabled = not _tilt_available
+		higher.disabled = not _tilt_available
+		rows.append([lower, higher])
+	var center := _dialog_tile("CenterTilt", "Center Tilt", Rect2(at + Vector2(36, 292), Vector2(240, 48)), _center_tilt, 20)
+	center.disabled = not _tilt_available
+	var status := _touch_status if not _touch_status.is_empty() else "Hold the phone at your straight-ahead angle"
+	_sheet_text(status, Rect2(at + Vector2(292, 292), Vector2(392, 48)), 18,
+		MenuKit.YELLOW if not _touch_status.is_empty() else DIALOG_NOTE, 700)
+	rows.append([center])
+	var back := _dialog_tile("TouchBack", "Back", Rect2(at + Vector2(444, 400), Vector2(240, 48)),
+		_close_touch_settings, 20, true)
+	rows.append([back])
+	_link_tiles(rows)
+	var focus_target := _overlay.get_node_or_null(focus_name) as Button if not focus_name.is_empty() else null
+	if focus_target == null or focus_target.disabled:
+		focus_target = back if not _tilt_available else (tilt_button if tilt else stick)
+	focus_target.grab_focus()
+
+
+func _set_touch_setting(key: String, value: Variant, focus_name: String) -> void:
+	_touch_status = ""
+	touch_settings_requested.emit({key: value})
+	_show_touch_settings(_touch_returns_to_pause, focus_name)
+
+
+func _center_tilt() -> void:
+	tilt_center_requested.emit()
+
+
+func show_tilt_centered(centered: bool) -> void:
+	_touch_status = "Centered. This angle now drives straight." if centered else "No tilt reading yet. Try again."
+	if is_instance_valid(_overlay) and _overlay.get_node_or_null("CenterTilt"):
+		_show_touch_settings(_touch_returns_to_pause, "CenterTilt")
+
+
+func _close_touch_settings() -> void:
+	_touch_status = ""
+	hide_pause()
+	if _touch_returns_to_pause:
+		show_pause("PauseControls", _pause_player)
 
 
 func set_graphics_quality(value: int, features: Dictionary, supported: Dictionary, custom: bool) -> void:

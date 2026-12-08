@@ -34,15 +34,19 @@ Results go to `build/qa/track-audit/report.json` with a log for each check. The 
 
 ## Controls
 
-| Action | Player 1 | Player 2 | Controller |
-| --- | --- | --- | --- |
-| Accelerate / brake or reverse | W / S | Up / Down | RT / LT |
-| Steer | A / D | Left / Right | Left stick |
-| Drift | Space | Shift | A |
-| Look behind (hold) | C | / | LB / L1 |
-| Use item | U | Enter | X |
-| Air trick | Space (or Q) | Shift (or Ctrl) | RB / R1 |
-| Pause | Escape | Escape | Start |
+| Action | Player 1 | Player 2 | Controller | Touch / Tilt |
+| --- | --- | --- | --- | --- |
+| Accelerate / brake or reverse | W / S | Up / Down | RT / LT | GAS / BRAKE |
+| Steer | A / D | Left / Right | Left stick | Tilt the phone, or drag left and right on the left side |
+| Drift | Space | Shift | A | DRIFT |
+| Look behind (hold) | C | / | LB / L1 | BACK VIEW |
+| Use item | U | Enter | X | ITEM |
+| Air trick | Space (or Q) | Shift (or Ctrl) | RB / R1 | TRICK |
+| Pause | Escape | Escape | Start | II button or the Android back gesture |
+
+On a phone or other touchscreen, Solo races show on-screen buttons for Player 1. You can hold accelerate, drift, and steer at the same time. Holding and releasing **ITEM** and holding **BACK VIEW** work like the controller buttons. The overlay hides when you use a keyboard or controller and returns on the next touch. Split-screen and LAN races keep their keyboard and controller controls. Menus work by tapping.
+
+Open **Options > Controls** from the main menu, or **Controls** on the pause screen, to choose **Tilt** or **Touch stick** steering. Tilt is the default on phones that report an accelerometer. Adjust **Tilt sensitivity** to change how far you tilt for full lock, and **Tilt dead zone** to keep small movements driving straight. Hold the phone at your preferred straight-ahead angle and press **Center tilt**. Settings save on the device. Tilt steering works in either landscape orientation. On devices without an accelerometer, and in the Web build, steering uses the touch stick.
 
 In the menus, move with the arrow keys or the D-pad, confirm with **Enter** or **A**, and go back a page with **Escape** or **B**. Pick **Solo**, **Split Screen**, or **LAN** on the title screen, then a race mode, an engine class, your racer, and a course. **Options** on the title screen holds Handling, Graphics, and a Controls reference.
 
@@ -152,9 +156,9 @@ Press **Escape** or **B** to leave the address dialog or cancel a pending connec
 
 ## Automated builds and releases
 
-Every push runs **Build and publish game** on GitHub Actions. Download the Windows x86-64, universal macOS, and Web ZIPs from the **Campus-Circuit-packages** artifact. Artifacts are kept for 14 days. A new push cancels any older export in progress on the same branch. You can also run the workflow manually.
+Every push runs **Build and publish game** on GitHub Actions. Download the Windows x86-64, universal macOS, and Web ZIPs and the Android APK (`Campus-Circuit-android.apk`) from the **Campus-Circuit-packages** artifact. Artifacts are kept for 14 days. A new push cancels any older export in progress on the same branch. You can also run the workflow manually.
 
-Successful builds on the default branch update the [latest development release](https://github.com/TobinPalmer/PurdueKart/releases/tag/desktop-latest) with all three ZIPs and deploy that build's Web ZIP to Vercel. The release notes identify the commit and link to the hosted game.
+Successful builds on the default branch update the [latest development release](https://github.com/TobinPalmer/PurdueKart/releases/tag/desktop-latest) with all three ZIPs and the Android APK, then deploy that build's Web ZIP to Vercel. The release notes identify the commit and link to the hosted game.
 
 Deployment uses the `VERCEL_TOKEN` Actions secret and the `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` Actions variables.
 
@@ -178,6 +182,24 @@ The Vercel configuration sets the cross-origin isolation headers required by the
 ## Windows build
 
 A packaged build can be launched by running `Campus Circuit.exe` with `Campus Circuit.pck` beside it. To export from source, open the project in Godot 4.7.2, install the matching Windows export template, and export the Windows Desktop preset.
+
+## Android build
+
+On an Android phone, open the [latest development release](https://github.com/TobinPalmer/PurdueKart/releases/tag/desktop-latest) and download `Campus-Circuit-android.apk`. Open the file and allow your browser or file manager to install unknown apps when Android asks. The APK targets 64-bit ARM (arm64-v8a) phones. It runs in landscape and full screen, uses the Compatibility renderer, and starts new players on the **Performance** graphics preset.
+
+The APK is a debug build signed with a debug key. CI caches its debug key so new builds install over old ones. If that cache expires or you switch between CI and local builds, uninstall the old copy first.
+
+To export from source, install the Godot 4.7.2 Android export templates, JDK 17 or newer, and the Android SDK build tools. In Godot's **Editor Settings**, set **Export > Android > Java SDK Path** and **Android SDK Path**. Godot signs debug exports with the debug keystore from **Editor Settings**. You can also set the `GODOT_ANDROID_KEYSTORE_DEBUG_PATH`, `GODOT_ANDROID_KEYSTORE_DEBUG_USER`, and `GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD` environment variables. Do not commit keystores. Export the **Android** preset:
+
+```sh
+mkdir -p build/android
+godot --headless --path . --editor --import --quit
+godot --headless --path . --export-debug Android build/android/Campus-Circuit-android.apk
+adb install -r build/android/Campus-Circuit-android.apk
+adb shell monkey -p edu.purdue.campuscircuit -c android.intent.category.LAUNCHER 1
+```
+
+LAN races on Android use the same UDP port **24680**. They need a keyboard or controller because the touch overlay covers Solo races only.
 
 ## macOS build
 

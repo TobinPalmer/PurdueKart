@@ -11,6 +11,7 @@ const TrialGhost := preload("res://racing/trial_ghost.gd")
 const TRIAL_GHOST_MATERIAL := preload("res://racing/trial_ghost_material.tres")
 const Pickups = preload("res://racing/pickups.gd")
 const Interface = preload("res://ui/interface.gd")
+const TouchControls := preload("res://ui/touch_controls.gd")
 const Soundtrack = preload("res://audio.gd")
 const Championship := preload("res://racing/championship.gd")
 const ItemField := preload("res://racing/item_field.gd")
@@ -69,6 +70,7 @@ var world := Node3D.new()
 var campus = Campus.new()
 var spectators = Spectators.new()
 var ui = Interface.new()
+var touch = TouchControls.new()
 var audio = Soundtrack.new()
 var screens := VBoxContainer.new()
 var cameras: Array[Camera3D] = []
@@ -107,6 +109,7 @@ var handling := Vector3.ONE
 var graphics_path := "user://graphics.cfg"
 var graphics_quality := Presentation.Quality.KYLE
 var graphics_overrides := {}
+var controls_path := "user://controls.cfg"
 var _previous_frame_limit := -1
 var _time_trial := false
 var _championship := Championship.new()
@@ -204,6 +207,14 @@ func _ready():
 	ui.join_requested.connect(join_lan)
 	ui.cancel_network_requested.connect(open_menu)
 	ui.resume_requested.connect(resume_race)
+	add_child(touch)
+	touch.safe_area = ui._safe_viewport
+	touch.action_pressed.connect(_on_touch_press)
+	touch.pause_requested.connect(_on_touch_pause)
+	touch.driving_changed.connect(_on_touch_driving_changed)
+	_load_touch_settings()
+	ui.touch_settings_requested.connect(set_touch_settings)
+	ui.tilt_center_requested.connect(center_tilt)
 	open_menu()
 
 func _load_handling() -> void:
@@ -228,6 +239,95 @@ func set_handling(value: Vector3) -> void:
 		var error := saved.save(handling_path)
 		if error != OK:
 			push_warning("Could not save driving settings: " + error_string(error))
+
+
+func _load_touch_settings() -> void:
+	var saved := ConfigFile.new()
+	var values := {}
+	if not controls_path.is_empty() and saved.load(controls_path) == OK:
+		for key: String in TouchControls.DEFAULT_SETTINGS:
+			values[key] = saved.get_value("touch", key, TouchControls.DEFAULT_SETTINGS[key])
+	touch.apply_settings(values)
+	_update_touch_menu()
+
+
+func set_touch_settings(values: Dictionary) -> void:
+	var merged: Dictionary = touch.settings.duplicate()
+	merged.merge(values, true)
+	touch.apply_settings(merged)
+	_save_touch_settings()
+
+
+func center_tilt() -> void:
+	var centered: bool = touch.center_tilt()
+	if centered:
+		_save_touch_settings()
+	ui.show_tilt_centered(centered)
+
+
+func _save_touch_settings() -> void:
+	_update_touch_menu()
+	if controls_path.is_empty():
+		return
+	var saved := ConfigFile.new()
+	for key: String in touch.settings:
+		saved.set_value("touch", key, touch.settings[key])
+	var error := saved.save(controls_path)
+	if error != OK:
+		push_warning("Could not save touch controls: " + error_string(error))
+
+
+func _update_touch_menu() -> void:
+	ui.set_touch_settings(touch.settings, touch.tilt_available(),
+		touch.touch_seen or DisplayServer.is_touchscreen_available())
+
+
+## Touch drives Player 1 in a solo local race; split-screen and LAN keep their controls.
+func _sync_touch() -> void:
+	touch.set_race_active(state in ["grid", "race"] and not networked and players == 1 and cameras.size() == 1)
+
+
+func _touch_drives(driver: int) -> bool:
+	return driver == 0 and touch.is_driving()
+
+
+func _on_touch_driving_changed(_driving: bool) -> void:
+	_update_touch_menu()
+	if not cameras.is_empty():
+		_update_item_control(0)
+
+
+## Mirrors _buffer_race_press so a tap shorter than a physics tick still counts once.
+func _on_touch_press(action: StringName) -> void:
+	if state != "race" or client_overlay or not _touch_drives(0):
+		return
+	if action == &"item" and not (_pending_presses[0] & Press.ITEM):
+		_pending_presses[0] |= Press.ITEM
+		if _look_behind_pressed(0):
+			_pending_presses[0] |= Press.REARWARD
+	elif action == &"trick":
+		_pending_presses[0] |= Press.TRICK
+
+
+func _on_touch_pause() -> void:
+	if state in ["grid", "race"] and not networked:
+		_pause_race()
+
+
+func _notification(what: int) -> void:
+	# The Android back gesture closes dialogs, pauses races, and leaves from the title.
+	if what != NOTIFICATION_WM_GO_BACK_REQUEST:
+		return
+	if ui._cancel_dialog.is_valid():
+		ui._cancel_dialog.call()
+	elif state in ["grid", "race"] and not (networked and lan.is_client):
+		_pause_race()
+	elif state == "paused":
+		resume_race()
+	elif state == "menu":
+		get_tree().quit()
+	else:
+		open_menu()
 
 
 func _load_driver_selection() -> void:
@@ -771,6 +871,7 @@ func _pause_race(resume_grid_on_focus := false, player := 0) -> void:
 	state = "paused"
 	_paused_at_msec = Time.get_ticks_msec()
 	_pending_presses.fill(0)
+	_sync_touch()
 	for kart in karts:
 		kart.item_trailed = false
 	Kart.update_item_visuals(karts)
@@ -792,6 +893,7 @@ func resume_race():
 	var paused_for := (Time.get_ticks_msec() - _paused_at_msec) / 1000.0
 	for kart in karts:
 		kart.item_roulette = maxf(0.0, kart.item_roulette - paused_for)
+	_sync_touch()
 	audio.cue(&"resume")
 	audio.music_scene(_race_music_scene())
 	ui.hide_pause()
@@ -870,7 +972,9 @@ func _buffer_race_press(event: InputEvent) -> void:
 func _update_item_control(driver: int) -> void:
 	# LAN peers both use local control slot 0, including the client racing as P2.
 	var label := OS.get_keycode_string(DRIVER_KEYS[driver][5]).to_upper()
-	if _using_pad[driver]:
+	if driver == 0 and touch.touch_seen and players == 1 and not networked:
+		label = "ITEM"
+	elif _using_pad[driver]:
 		label = _pad_item_label(Input.get_joy_name(driver_pads[driver]))
 	ui.set_item_control(driver, label)
 
@@ -903,6 +1007,14 @@ func controls(i:int, allow_actions := true) -> Array:
 		drift = drift or Input.is_joy_button_pressed(id,JOY_BUTTON_A)
 		item = item or Input.is_joy_button_pressed(id,ITEM_BUTTON)
 		trick = trick or Input.is_joy_button_pressed(id, JOY_BUTTON_RIGHT_SHOULDER)
+	if _touch_drives(i):
+		if is_zero_approx(steer):
+			steer = touch.steer_value()
+		accelerate = maxf(accelerate, float(touch.is_held(&"accelerate")))
+		brake = maxf(brake, float(touch.is_held(&"brake")))
+		drift = drift or touch.is_held(&"drift")
+		item = item or touch.is_held(&"item")
+		trick = trick or touch.is_held(&"trick")
 	var brake_slide := accelerate > 0.2 and brake > 0.2
 	drift = drift or brake_slide
 	var thrust := clampf(accelerate - brake * (0.75 if brake_slide else 1.0), -1.0, 1.0)
@@ -922,7 +1034,8 @@ func controls(i:int, allow_actions := true) -> Array:
 func _look_behind_pressed(driver: int) -> bool:
 	var pad := driver_pads[driver]
 	return Input.is_key_pressed(REAR_VIEW_KEYS[driver]) \
-		or (pad >= 0 and Input.is_joy_button_pressed(pad, JOY_BUTTON_LEFT_SHOULDER))
+		or (pad >= 0 and Input.is_joy_button_pressed(pad, JOY_BUTTON_LEFT_SHOULDER)) \
+		or (_touch_drives(driver) and touch.is_held(&"look_behind"))
 
 
 ## The race slot of the kart view `i` follows: its player's own, or a spectator target.
@@ -1201,6 +1314,7 @@ func _update_start_lights() -> void:
 
 
 func _physics_process(dt):
+	_sync_touch()
 	var racing := state == "race" and not client_overlay
 	spectators.update_listener(karts[local_index].position if racing else Vector3.ZERO, racing)
 	if networked and lan.connected and state in ["grid","race","paused","results"]:

@@ -28,7 +28,7 @@ jobs:
           path: |
             ~/.local/bin/campus-circuit-godot
             ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable
-          key: godot-linux-exports-${{ env.GODOT_VERSION }}-v1
+          key: godot-linux-exports-${{ env.GODOT_VERSION }}-v2
 
       - name: Install Godot and release templates
         if: steps.godot-cache.outputs.cache-hit != 'true'
@@ -43,10 +43,48 @@ jobs:
           unzip -q godot.zip
           install -m 755 "${release}_linux.x86_64" "$HOME/.local/bin/campus-circuit-godot"
           curl --fail --location --retry 3 --silent --show-error -o templates.tpz "$base_url/${release}_export_templates.tpz"
-          unzip -jq templates.tpz 'templates/windows_release_x86_64*.exe' 'templates/macos.zip' 'templates/web_release.zip' -d "$templates"
+          unzip -jq templates.tpz 'templates/windows_release_x86_64*.exe' 'templates/macos.zip' 'templates/web_release.zip' \
+            'templates/android_debug.apk' -d "$templates"
           rm godot.zip templates.tpz
 
-      - name: Import project and export desktop and Web builds
+      - name: Set up JDK 17 for Android signing
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # A stable debug key lets phones update the APK in place instead of
+      # requiring an uninstall after every build. It is cached, never committed.
+      - name: Restore the Android debug signing key
+        uses: actions/cache@v5
+        with:
+          path: ~/.android-debug/debug.keystore
+          key: campus-circuit-android-debug-key-v1
+
+      - name: Configure Godot for Android export
+        shell: bash
+        run: |
+          key="$HOME/.android-debug/debug.keystore"
+          if [[ ! -f "$key" ]]; then
+            mkdir -p "$(dirname "$key")"
+            keytool -genkeypair -keystore "$key" -storepass android -keypass android \
+              -alias androiddebugkey -dname 'CN=Android Debug,O=Android,C=US' \
+              -keyalg RSA -keysize 2048 -validity 10000
+          fi
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'build-tools;35.0.0' >/dev/null
+          settings="$HOME/.config/godot"
+          mkdir -p "$settings"
+          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\n' \
+            "$sdk" "$JAVA_HOME" > "$settings/editor_settings-4.7.tres"
+          {
+            echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$key"
+            echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey"
+            echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android"
+          } >> "$GITHUB_ENV"
+
+      - name: Import project and export desktop, Web and Android builds
         shell: bash
         run: |
           godot="$HOME/.local/bin/campus-circuit-godot"
@@ -67,12 +105,19 @@ jobs:
           test -s "$web/index.pck"
           cp web/vercel.json "$web/"
           (cd "$web" && zip -r "$packages/Campus-Circuit-Web.zip" .)
+          "$godot" --headless --path . --export-debug Android "$packages/Campus-Circuit-android.apk"
+          test -s "$packages/Campus-Circuit-android.apk"
+          rm -f "$packages/Campus-Circuit-android.apk.idsig"
+          unzip -l "$packages/Campus-Circuit-android.apk" | grep -q 'lib/arm64-v8a/libgodot_android.so'
+          unzip -l "$packages/Campus-Circuit-android.apk" | grep -q 'assets/map/campus_layout.json'
 
       - name: Upload game packages
         uses: actions/upload-artifact@v6
         with:
           name: Campus-Circuit-packages
-          path: ${{ runner.temp }}/packages/*.zip
+          path: |
+            ${{ runner.temp }}/packages/*.zip
+            ${{ runner.temp }}/packages/*.apk
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
@@ -112,11 +157,11 @@ jobs:
                 exit 0
               fi
             fi
-            gh release upload "$tag" packages/*.zip --clobber
+            gh release upload "$tag" packages/*.zip packages/*.apk --clobber
             gh api --method PATCH "repos/$GH_REPO/git/refs/tags/$tag" -f sha="$BUILD_SHA" -F force=true >/dev/null
             gh release edit "$tag" --notes "$notes"
           else
-            gh release create "$tag" packages/*.zip --target "$BUILD_SHA" \
+            gh release create "$tag" packages/*.zip packages/*.apk --target "$BUILD_SHA" \
               --title 'Latest development build' --notes "$notes" --prerelease
           fi
           echo "updated=true" >> "$GITHUB_OUTPUT"
