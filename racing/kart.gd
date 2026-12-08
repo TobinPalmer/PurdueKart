@@ -212,12 +212,14 @@ const DIZZY_TIME := 0.85
 ## they bob.
 const DIZZY_HEAD_CLEARANCE := 0.13
 ## Pennant Survival flies one pennant per shield left, on a whip mast behind the seat and opposite the carry arm.
+## They are sized to count at a glance: about 35x14 px each from the chase camera at 720p, and still about
+## 12 px long on a rival 20 m away.
 const PENNANTS := 3
 const PENNANT_MAST := Vector3(-0.17, 0.62, -0.72)
-const PENNANT_MAST_HEIGHT := 1.18
-const PENNANT_HEIGHTS: Array[float] = [0.82, 0.96, 1.10]
-const PENNANT_LENGTH := 0.30
-const PENNANT_ROOT := 0.12
+const PENNANT_MAST_HEIGHT := 1.35
+const PENNANT_HEIGHTS: Array[float] = [0.80, 1.02, 1.24]
+const PENNANT_LENGTH := 0.55
+const PENNANT_ROOT := 0.22
 ## Pennants stream back and out from the mast, so the chase camera sees their faces rather than their edges.
 const PENNANT_SWEEP := 0.9
 const PENNANT_TEAR_TIME := 0.6
@@ -2277,7 +2279,9 @@ func _build_pennants() -> void:
 			[tip, Transform3D(Basis.IDENTITY, Vector3.UP * PENNANT_MAST_HEIGHT)],
 			[_cylinder(0.022, 0.07, 12, true), Transform3D(Basis.IDENTITY, Vector3.UP * 0.035)],
 		])
+		# Unshaded, so the paint and its band read the same whichever way the cloth turns to the sun.
 		_pennant_cloth = _material(Color.WHITE, 0.0, 0.7)
+		_pennant_cloth.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		_pennant_cloth.vertex_color_use_as_albedo = true
 		_pennant_cloth.vertex_color_is_srgb = true
 	_pennant_mast = _mesh(_shell, _pennant_mast_mesh, PENNANT_MAST, _driver_materials[1])

@@ -502,6 +502,7 @@ func open_menu():
 	if not OS.has_feature("web"):
 		load_course(course)
 		pads.show()
+		pads.restore_boxes()
 		add_view()
 		# Character models load in the background while the menu is up. Headless runs, such as
 		# the tests, load each one when a kart first needs it.
@@ -617,6 +618,7 @@ func _start_event(index: int, human_count: int) -> void:
 	spectators.visible = not in_battle
 	if is_instance_valid(pads):
 		pads.visible = not _time_trial and not in_battle
+		pads.restore_boxes()
 	var route: PackedVector3Array = battle.arena.route if in_battle else campus.route
 	var width: float = (BattleRound.Arena.ROAD_HALF_WIDTH if in_battle else 4.75) * CourseRoute.WORLD_SCALE
 	var widths: PackedFloat32Array = battle.arena.route_widths if in_battle else campus.route_widths
@@ -1627,6 +1629,9 @@ func end_race():
 	state = "results"
 	_results_clock = 0.0
 	_results_route.clear()
+	# The results cameras follow karts on autopilot, so the item boxes shrink away rather than sweep through them.
+	if is_instance_valid(pads):
+		pads.fade_for_results()
 	audio.engine(0,false)
 	audio.music_scene(&"results")
 	if battle.rules.get_mode() >= 0:

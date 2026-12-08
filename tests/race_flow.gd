@@ -426,6 +426,41 @@ func check_brake_drift_controls() -> void:
 	key(KEY_C, false)
 	game.open_menu()
 
+## Drives the first driver through the first box of the first station between two pickup frames. The test never
+## lets the tree tick, so it steps the pickups itself.
+func drive_through_first_box() -> void:
+	var row: Node3D = game.pads._rows[0]
+	var lateral: float = game.pads._box_lateral[game.pads._row_first[0]]
+	for side: float in [-2.0, 2.0]:
+		game.karts[0].global_position = row.global_transform * Vector3(lateral, 0.5, side)
+		game.pads._process(0.05)
+
+## Behind the results board every kart drives on autopilot with a camera following, so the item boxes shrink away
+## within 0.2 s of the results opening, and a kart that drives through a row there breaks nothing.
+func check_results_hide_boxes() -> void:
+	var first: int = game.pads._row_first[0]
+	game.pads.set_box_state(0, 0, -1.0)
+	drive_through_first_box()
+	var shrinking := true
+	for box: Node3D in game.pads._boxes:
+		shrinking = shrinking and (not box.is_visible_in_tree() or box.basis.get_scale().x <= 0.6)
+	check(game.pads._broken_at[first] < 0.0, "A kart driving through a box row behind the results board breaks no box")
+	check(shrinking, "Item boxes shrink as the results open")
+	game.pads._process(0.11)
+	var hidden := true
+	for box: Node3D in game.pads._boxes:
+		hidden = hidden and not box.is_visible_in_tree()
+	check(hidden, "No item box is left in any results view 0.2 s after the results open")
+
+## A restart brings every box back whole, and the same drive through a row breaks a box again.
+func check_boxes_restored() -> void:
+	var shown: bool = game.pads._results_age < 0.0
+	for box: Node3D in game.pads._boxes:
+		shown = shown and box.is_visible_in_tree() and box.basis.get_scale().x > 0.99
+	check(shown, "A restart brings back every item box at full size")
+	drive_through_first_box()
+	check(game.pads._broken_at[game.pads._row_first[0]] >= 0.0, "Driving through a box during a race still breaks it")
+
 func run():
 	var original_frame_limit := Engine.max_fps
 	Engine.max_fps = 0
@@ -601,8 +636,11 @@ func run():
 			check(rival_row.get("character", -1) == game.karts[2].get_driver_model()
 				and rival_row.name == game._driver_name(2),
 				"A results row names its driver's character, so the board shows that driver's portrait")
+			check_results_hide_boxes()
 		game.ui.restart_requested.emit()
 		check(game.state=="grid" and game.elapsed==0,"Fresh restart")
+		if track == 0:
+			check_boxes_restored()
 		check(Engine.max_fps == 60, "Split-screen replay retains the frame limit")
 		game.ui.menu_requested.emit()
 		check(game.state=="menu" and game.karts.is_empty(),"Return to menu")
