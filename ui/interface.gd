@@ -2900,8 +2900,9 @@ const RESULTS_STAGGER := 0.04
 ## fading in at 0.55 s and is fully shown by 0.8 s.
 const RESULTS_ACTIONS_DELAY := 0.55
 const RESULTS_ACTIONS_FADE := 0.25
-const RESULTS_AHEAD := Color("#4cb4ff")
-const RESULTS_BEHIND := Color("#ff5a5a")
+## A Time Trial lap's gap to the best run reads in the HUD split's green ahead and red behind.
+const RESULTS_AHEAD := RaceHud.AHEAD
+const RESULTS_BEHIND := RaceHud.BEHIND
 ## The opacity of a time that is not final yet: the projected time of a driver still on course.
 const RESULTS_MUTED_ALPHA := 0.7
 ## A Time Trial record's tag pops in beside the finish time this long after the results open.
@@ -2917,12 +2918,16 @@ var _results_bar: MenuKit.BottomBar
 func show_results(rows: Array) -> void:
 	_show_results(rows, "%dcc" % _race_cc, _results_course_name(), "Race Again")
 
-## A Time Trial gap to the best run as a signed race time: "−0:00.456" ahead of it,
-## "+0:01.234" behind.
+## A Time Trial gap to the best run, signed as MK8D shows it: seconds under a minute, "−0.392"
+## ahead of it or "+1.204" behind, and a race time from a minute up, "+1:02.345".
 static func format_trial_delta(delta: float) -> String:
 	if is_trial_even(delta):
-		return "±" + format_race_time(0.0)
-	return ("−" if delta < 0.0 else "+") + format_race_time(absf(delta))
+		return "±0.000"
+	var mark := "−" if delta < 0.0 else "+"
+	var millis := roundi(absf(delta) * 1000.0)
+	if millis < 60000:
+		return mark + "%d.%03d" % [floori(millis / 1000.0), millis % 1000]
+	return mark + format_race_time(absf(delta))
 
 
 ## Whether a Time Trial gap rounds to no gap at all at the race clock's precision.

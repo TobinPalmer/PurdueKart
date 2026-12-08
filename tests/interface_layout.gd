@@ -249,6 +249,7 @@ func _run() -> void:
 	_check_finish_opaque()
 	await _check_finish_corner(viewport, ui)
 	_check_record_banner(ui)
+	_check_trial_split(ui)
 	_check_count_fills_second()
 	_check_count_pop()
 	_check_count_opens_race(ui)
@@ -861,6 +862,32 @@ func _check_record_banner(ui: CanvasLayer) -> void:
 			"the New Record note is gone before the results open %.2f s after the line, not at %.2f s" % [cut, elapsed])
 
 
+## A Time Trial split reads as MK8D prints it, seconds under a minute and a race time from a
+## minute up, in green ahead of the best run and red behind it, and is gone 3.3 s after it shows.
+func _check_trial_split(ui: CanvasLayer) -> void:
+	var cases := [[-0.392, "−0.392"], [1.204, "+1.204"], [0.795, "+0.795"], [-12.5, "−12.500"],
+		[59.9996, "+1:00.000"], [-62.345, "−1:02.345"], [0.0004, "±0.000"], [0.0, "±0.000"]]
+	for pair: Array in cases:
+		var text := Interface.format_trial_delta(pair[0])
+		_check(text == pair[1], "a %.4f s Time Trial gap reads \"%s\", not \"%s\"" % [pair[0], pair[1], text])
+	ui.show_race(1)
+	var clock: RaceHud.RaceClock = ui._hud[0].time
+	for delta: float in [-0.392, 1.204]:
+		ui.show_trial_split(delta)
+		var shade := Color("#3ad070") if delta < 0.0 else Color("#ff4a4a")
+		_check(clock.split_text == Interface.format_trial_delta(delta) and clock._split_color == shade,
+			"a %.3f s split shows in #%s, not \"%s\" in #%s" % [delta, shade.to_html(false), clock.split_text,
+			clock._split_color.to_html(false)])
+	_check(Interface.RESULTS_AHEAD == RaceHud.AHEAD and Interface.RESULTS_BEHIND == RaceHud.BEHIND,
+		"the results board's lap gaps share the split's green and red")
+	var hold := RaceHud.RaceClock.SPLIT_TIME + RaceHud.RaceClock.SPLIT_FADE
+	_check(is_equal_approx(hold, 3.3), "the split holds 3.0 s and fades over 0.3 s, not %.2f s in all" % hold)
+	clock._process(hold - 0.05)
+	_check(not clock.split_text.is_empty(), "the split is still fading out just before 3.3 s")
+	clock._process(0.1)
+	_check(clock.split_text.is_empty(), "the split is gone by 3.3 s")
+
+
 ## A countdown digit shows from its first frame and is still on screen when the next digit
 ## takes over, even a frame late, so no frame between two digits is empty.
 func _check_count_fills_second() -> void:
@@ -1273,7 +1300,7 @@ func _check_retro_numbers(viewport: SubViewport, ui: CanvasLayer) -> void:
 	ui.show_results([
 		{"place": 1, "name": "Purdue Pete", "value": "2:15.555", "local": true, "player": 0, "screen": 0,
 			"tint": Color("#d84a3a"), "tag": "RECORD"},
-		{"place": 2, "name": "Rowan", "value": "2:15.905", "detail": "+0:00.350", "tone": "behind",
+		{"place": 2, "name": "Rowan", "value": "2:15.905", "detail": "+0.350", "tone": "behind",
 			"tint": Color("#3a7bd8")}])
 	await process_frame
 	_check_retro_labels(ui, "retro race results")
@@ -1679,7 +1706,7 @@ func _check_results_text_floors(viewport: SubViewport, ui: CanvasLayer) -> void:
 	var cc := "%dcc" % ui._race_cc
 	var driver := {"place": 1, "name": "Purdue Pete", "value": "2:10.645", "local": true, "player": 0, "screen": 0,
 		"tag": "RECORD"}
-	var rival := {"place": 2, "name": "Rowan", "value": "2:11.002", "detail": "+0:00.357", "tone": "behind"}
+	var rival := {"place": 2, "name": "Rowan", "value": "2:11.002", "detail": "+0.357", "tone": "behind"}
 	var racing := {"place": 3, "name": "Pace Car", "value": PROJECTED_TIME, "muted": true}
 	var stalled := {"place": 4, "name": "Ellis", "value": Interface.NO_TIME, "muted": true}
 	ui.show_results([driver, rival, racing, stalled])
@@ -1701,7 +1728,7 @@ func _check_results_text_floors(viewport: SubViewport, ui: CanvasLayer) -> void:
 	ui.show_championship_results(entries, 2, 2, "", "Tiebreak · most wins", "Campus Cup")
 	await _check_results_text(ui, 18, "Final Standings", "Campus Cup", "Grand Prix final standings")
 
-	var laps := [{"name": "Lap 1", "value": "0:43.120", "detail": "−0:00.250", "tone": "ahead"}]
+	var laps := [{"name": "Lap 1", "value": "0:43.120", "detail": "−0.250", "tone": "ahead"}]
 	ui.show_trial_results(laps, "2:10.645", "", true)
 	await _check_results_text(ui, 18, "Time Trial", course, "time trial results with a record")
 	ui.show_trial_results(laps, "2:10.645", "2:09.000")

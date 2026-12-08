@@ -15,8 +15,9 @@ const SHADOW := Color(0.02, 0.02, 0.08, 0.5)
 const PLATE := Color(0.0, 0.0, 0.0, 0.45)
 const COIN_GOLD := Color("#ffd23f")
 const DANGER := Color("#ff4b5c")
-const AHEAD := Color("#4cb4ff")
-const BEHIND := Color("#ff5a5a")
+## The Time Trial split's green when ahead of the best run and red when behind it, as in MK8D.
+const AHEAD := Color("#3ad070")
+const BEHIND := Color("#ff4a4a")
 const TRAIL_GLOW := Color("#7ff6ff")
 ## Glyphs filled with these key colors pick up the gradient material.
 const KEY_FILL := Color(1.0, 0.0, 1.0)
@@ -1937,7 +1938,7 @@ class RaceClock extends HudWidget:
 			if warning != value:
 				warning = value
 				queue_redraw()
-	## The ghost split as shown, such as "-1.00", or empty once it fades.
+	## The ghost split as shown, such as "−0.392", or empty once it fades.
 	var split_text := ""
 	var _split_color := Color.WHITE
 	var _split_time := -1.0
