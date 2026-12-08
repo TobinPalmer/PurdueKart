@@ -1848,7 +1848,7 @@ func host(index:int, grand_prix := false):
 	for address in IP.get_local_addresses():
 		if "." in address and not address.begins_with("127."): addresses.append(address)
 	var mode := "Grand Prix" if grand_prix else "LAN race"
-	ui.show_network_status("%s · Waiting for a driver. Join at %s" % [mode, ", ".join(addresses)])
+	ui.show_network_status("%s · Waiting for a driver · Join at %s" % [mode, ", ".join(addresses)])
 
 func join_lan(address:String):
 	networked = true
