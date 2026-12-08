@@ -903,14 +903,14 @@ def boulder():
 # with a cream belly barred in slate chevrons, wing arms with dark feather tips and orange
 # feet. The plumage wears the "fur" finish (driver_fur.tres).
 
-PIP_SLATE = "#7c95c8"
-PIP_SLATE_DARK = "#485a8a"
-PIP_SLATE_LIGHT = "#a9bde5"
+PIP_SLATE = "#6c82ae"
+PIP_SLATE_DARK = "#3f4e78"
+PIP_SLATE_LIGHT = "#93a4c7"
 PIP_FEATHER_EDGE = "#bfd0f2"
 PIP_CREAM = "#fdf3dc"
 PIP_CREAM_LOW = "#ead6ad"
 PIP_RIM = "#353f66"
-PIP_BAR = "#7189bf"
+PIP_BAR = "#6277a6"
 PIP_BEAK = "#ffb52a"
 PIP_BEAK_TIP = "#d8701a"
 PIP_BRASS = "#e3ad46"
