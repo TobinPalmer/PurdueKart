@@ -14,6 +14,8 @@ const RaceHud := preload("res://ui/race_hud.gd")
 const CoinLapStrip := RaceHud.CoinLapStrip
 const ResultsBoard := preload("res://ui/results_board.gd")
 const DriverPortraits := preload("res://ui/driver_portraits.gd")
+const HeldItem := preload("res://racing/held_item.gd")
+const RetroSprites := preload("res://ui/retro_sprites.gd")
 const SIZES := [Vector2i(1280, 720), Vector2i(2560, 1080), Vector2i(1080, 2340)]
 ## Long enough for the results guide bar to fade in and start taking presses.
 const RESULTS_BAR_WAIT := 1.1
@@ -507,12 +509,12 @@ func _check_retro_skin(viewport: SubViewport, ui: CanvasLayer) -> void:
 	ui.show_race(2)
 	for fields in ui._hud:
 		ui._update_items(fields, "Turbo Trio", 3, 0.0, "")
-		_check(fields.item.texture.atlas.resource_path.ends_with("/retro-item-icons.png"),
+		_check(fields.item.texture.atlas.resource_path == RetroSprites.ATLAS.resource_path,
 			"Both drivers have pixel item icons")
 		_check(fields.item.retro and fields.place.retro and fields.strip.retro, "Both drivers have retro HUD frames")
 	ui.set_graphics_quality(Presentation.Quality.BALANCED, {}, {}, false)
 	for fields in ui._hud:
-		_check(fields.item.texture.atlas.resource_path.ends_with("/campus-item-icons.png"),
+		_check(fields.item.texture.atlas.resource_path == HeldItem.ATLAS.resource_path,
 			"Returning to a standard preset updates equipped item art")
 		_check(not fields.item.retro and fields.item.item == "Turbo Trio" and fields.item.charges == 3,
 			"Preset changes preserve live HUD state")
