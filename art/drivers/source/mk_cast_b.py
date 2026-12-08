@@ -1380,11 +1380,12 @@ NU_BELLY = ((0.0, .2, .2), (0.0, .12, 1.0), (.085, .118))  # point, direction, h
 # Tail spine in driver space (added after finish_head, so it is not stretched): out of the
 # small of the back, up between the back and the seat, rising behind the left shoulder and
 # curling back over at the top, its plume flaring out past the head so it reads from the front
-# and from the chase camera. Radii along the spine (the section is NU_TAIL_WIDE wider across
-# than it is deep, widening up the plume).
+# and from the chase camera, and standing far enough back that the head stays clear of it when
+# the finish cheer throws it back. Radii along the spine (the section is NU_TAIL_WIDE wider
+# across than it is deep, widening up the plume).
 NU_TAIL_PATH = [(.02, .07, -.1), (.05, .085, -.2), (.09, .16, -.262), (.13, .3, -.29), (.165, .47, -.315),
-                (.215, .645, -.34), (.248, .81, -.37), (.262, .95, -.42), (.262, 1.04, -.5), (.256, 1.045, -.592),
-                (.25, .97, -.652), (.246, .88, -.645), (.246, .845, -.588)]
+                (.235, .645, -.405), (.268, .81, -.435), (.282, .95, -.485), (.282, 1.04, -.565), (.276, 1.045, -.657),
+                (.27, .97, -.717), (.266, .88, -.71), (.266, .845, -.653)]
 NU_TAIL_R = (.03, .04, .055, .075, .096, .114, .124, .122, .112, .098, .078, .06, .042)
 NU_TAIL_WIDE = (.9, 1.15, 1.3)  # depth, then width at the root and from the middle up
 NU_TUFTS = (5, .17)  # tufts round the tail and how far they swell
