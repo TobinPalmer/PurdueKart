@@ -35,7 +35,7 @@ import driver_kit as kit  # noqa: E402
 from driver_kit import Character, Geo, blob, lathe, norm, UP  # noqa: E402
 from driver_parts import (  # noqa: E402
     SkullMap, PlaneFrame, add_eyes, axis_to, boundary_distance, closed_spline, cuff, drop_faces,
-    ellipse_outline, fist, limb, pillow, ribbon, seat_blob, shade, skull_blob, sph, torso)
+    ellipse_outline, fist, limb, pillow, ribbon, seat_blob, shade, skull_blob, sph, torso, visor)
 from author_drivers import (  # noqa: E402
     BUILDS, GRIN, SMILE, arm_pivot, brows, closed_tube, collar, finish_head, goggles, limbs, mirrored_add,
     patch, print_bounds, rounded_polygon, smile_mouth, strap_path)
@@ -1442,6 +1442,179 @@ def sprocket():
 
 
 # ---------------------------------------------------------------------------
+# 1 Lottie: a bubbly pink axolotl racer. A broad, glossy pink head with a wide smile, big
+# plum eyes, blushing cheeks and soft freckles over the crown; three feathery magenta gill
+# fronds fanning from each side of the head, fringed along their upper edges; a teal sun
+# visor piped in white with a white strap tab at the back; a teal racing jacket with a
+# magenta chest stripe, a chrome zip, a white collar and a white number roundel on the
+# back; pink hands, dark teal trousers and white trainers with magenta soles.
+
+LOTTIE_PINK = "#ff9ec4"
+LOTTIE_PINK_LIGHT = "#ffd3e3"
+LOTTIE_PINK_DEEP = "#f27bab"
+LOTTIE_BLUSH = "#ff6f9c"
+LOTTIE_GILL = "#d81b84"
+LOTTIE_GILL_TIP = "#ff5cbf"
+LOTTIE_GILL_FRINGE = "#ff8fd9"
+LOTTIE_SPECKLE = "#e8689c"
+LOTTIE_TEAL = "#16b5b0"
+LOTTIE_TEAL_LOW = "#0f8f8c"
+LOTTIE_TEAL_DARK = "#0b5f62"
+LOTTIE_WHITE = "#f7fbfb"
+LOTTIE_MAGENTA = "#e0228f"
+LOTTIE_CHROME = "#d5dbe3"
+
+LOTTIE_EYE = dict(rx=.04, ry=.05, tilt=-.04, power=2.1, lid=(.002, .0085), lid_color="#5a1d4a",
+                  lashes=((.3, .009, .2), (.65, .007, .17)), iris=(.03, .041, -.002, .004),
+                  iris_colors=("#4b1f7a", "#b068e0"), pupil=(.0145, .021, 0.0, .001), samples=28)
+
+# Gill fronds on the driver's left (mirrored): (azimuth, elevation, fan angle up from level,
+# length, half width), top to bottom.
+LOTTIE_GILLS = [(1.5, .3, .8, .16, .036), (1.62, .1, .15, .15, .036), (1.68, -.1, -.5, .12, .032)]
+
+# A wide, shallow axolotl smile whose corners tuck up into the cheeks (outline, unused upper
+# teeth, tongue ellipse), in the SMILE preset layout.
+LOTTIE_SMILE = ([(-.084, .016), (-.058, .006), (-.03, .002), (0.0, .0015), (.03, .002), (.058, .006), (.084, .016),
+                 (.07, -.002), (.046, -.017), (.022, -.026), (0.0, -.029), (-.022, -.026), (-.046, -.017),
+                 (-.07, -.002)],
+                SMILE[1], (.03, .012, 0.0, -.021))
+
+# Soft deeper-pink freckles on the crown and the back of the head, as directions from the
+# head centre (with the radius of each).
+LOTTIE_SPECKLES = [((.12, .8, -.58), .02), ((-.3, .62, -.72), .022), ((.46, .45, -.76), .019),
+                   ((-.08, .28, -.96), .021), ((.27, .12, -.96), .017), ((-.5, .18, -.85), .019),
+                   ((.55, .78, -.28), .017), ((-.42, .86, -.2), .018)]
+
+
+def lottie_rim(a):
+    """Sun visor line on the skull: just above the eyes at the front, a little higher behind."""
+    return .52 + .06 * (1 - cos(a)) / 2
+
+
+def gill_frond(skull, az, el, angle, length, width, samples=21, K=4):
+    """Feathery gill frond from a skull point: a flat, tapering stalk fanning out and back
+    from the side of the head with its tip curling up, flat faces front and back, and a
+    fringe of five rounded lobes along its upper edge (one every fourth sample, so smoothing
+    keeps them). Returns the cage and the stalk's centre line."""
+    p, n = skull.point(az, el)
+    out = norm(np.array((n[0], 0.0, n[2])))
+    d = norm(out * cos(angle) + UP * sin(angle) + np.array((0.0, 0.0, -.45)))
+    curl = norm(UP + np.array((0.0, 0.0, -.6)))
+    t = np.linspace(0.0, 1.0, samples)
+    P = p - n * .012 + np.outer(t * length, d) + np.outer(t * t * length * .3, curl)
+    T = norm(np.gradient(P, axis=0))
+    f = np.tile((0.0, 0.0, 1.0), (samples, 1))
+    N = norm(f - (f * T).sum(1)[:, None] * T)
+    B = np.cross(T, N)
+    # Sections stay square to the stalk while their centres ride up by half the fringe, so the
+    # lower edge runs straight and only the upper edge swells into lobes.
+    lobe = np.array((0.0, .7, 1.0, .7))[np.arange(samples) % 4]
+    fringe = width * (1 - .55 * t) * 1.25 * lobe
+    centre = P - B * (fringe / 2)[:, None]
+    thick = (.011 - .005 * t) * (.82 + .18 * lobe)
+    half = width * (1 - .5 * t) * .5 + fringe / 2
+    rings = [kit.ring(centre[i], N[i], B[i], thick[i], half[i], K) for i in range(samples)]
+    rings.append(kit.ring(centre[-1] + T[-1] * half[-1] * .64, N[-1], B[-1], thick[-1] * .71, half[-1] * .71, K))
+    cage = kit.loft(rings, True, True, start_pole=P[0] - T[0] * thick[0], end_pole=centre[-1] + T[-1] * half[-1] * .9)
+    return cage, P
+
+
+def lottie():
+    ch = Character("lottie", "Lottie")
+    C = np.array((0.0, .53, .05))
+
+    # Head, authored at the common skull size: broad and soft with a wide muzzle, glossy
+    # pink, paler low on the face and deeper on the crown, with blushing cheeks and a few
+    # soft freckles over the crown and the back.
+    radii = np.array((.236, .19, .205))
+    freckles = [(C + norm(np.asarray(d, float)) / np.linalg.norm(norm(np.asarray(d, float)) / radii), r,
+                 LOTTIE_SPECKLE, .42) for d, r in LOTTIE_SPECKLES]
+    head = blob(C, tuple(radii), n=8, exps=(2.25, 2.35, 2.1),
+                bumps=[((0, -.5, 1), .03, .5), ((.8, -.35, .45), .035, .4), ((-.8, -.35, .45), .035, .4),
+                       ((0, .3, -1), .02, .5)])
+    skin = vertical([(.4, LOTTIE_PINK_LIGHT), (.55, LOTTIE_PINK), (.7, LOTTIE_PINK_DEEP)],
+                    spots=[((.105, .47, .225), .045, LOTTIE_BLUSH, .55), ((-.105, .47, .225), .045, LOTTIE_BLUSH, .55)]
+                    + freckles)
+    skull = SkullMap(ch.add("Head", head, skin, "gloss", 1, "skull"), C)
+
+    # Face: big plum eyes set wide and a wide, happy smile.
+    add_eyes(ch, skull, .36, .06, LOTTIE_EYE)
+    smile_mouth(ch, skull, -.36, LOTTIE_SMILE, teeth=False)
+
+    # Gill fronds fanning from both sides of the head: deep magenta at the root brightening
+    # to hot pink tips, the fringe lobes paling to orchid away from the stalk.
+    fronds = [gill_frond(skull, *spec) for spec in LOTTIE_GILLS]
+    stalks = np.vstack([line for _, line in fronds])
+    stalks = np.vstack((stalks, stalks * (-1.0, 1.0, 1.0)))
+
+    def gill_color(P):
+        P = np.asarray(P, float)
+        out = gradient(np.linalg.norm(P - C, axis=1), [(.25, LOTTIE_GILL), (.38, LOTTIE_GILL_TIP)])
+        reach = np.sqrt(((P[:, None, :] - stalks[None, :, :]) ** 2).sum(2)).min(1)
+        w = (np.clip((reach - .02) / .025, 0.0, 1.0) * .65)[:, None]
+        return out * (1 - w) + kit.rgb(LOTTIE_GILL_FRINGE) * w
+
+    for cage, _ in fronds:
+        mirrored_add(ch, "Head", cage, gill_color, "satin", 1, "gill")
+
+    # Teal sun visor: a band round the head with a white strap tab at the back, and a brim
+    # over the brow piped in white.
+    az = 2 * pi * np.arange(26) / 26
+    P, N = skull.points(az, [lottie_rim(a) for a in az], .004)
+    ch.add("Head", closed_tube(P, (.0065, .02), K=6, normals=N), LOTTIE_TEAL, "satin", 1, "visor_band")
+    tab = rounded_polygon([(-.022, -.013), (.022, -.013), (.022, .013), (-.022, .013)], .0058)
+    geo, _ = pillow(skull.anchor(pi, lottie_rim(pi)), tab, height=.0065, bevel=.003, base=.009, rings=2,
+                    cluster=1.3, center=(0.0, 0.0))
+    ch.add_final("Head", geo, LOTTIE_WHITE, "satin", "visor_tab")
+
+    def depth(a):
+        return .02 + .07 * max(cos(a / 1.15 * pi / 2), 0.0) ** .7
+
+    ch.add("Head", visor(skull, lottie_rim, 1.15, depth, lambda a: .011, tilt=.14, lift=.006, inset=.03, M=13, K=8),
+           LOTTIE_TEAL, "satin", 1, "visor")
+    edge = []
+    for a in np.linspace(-1.15, 1.15, 25):
+        p, n = skull.point(a, lottie_rim(a))
+        h = np.array((sin(a), 0.0, cos(a)))
+        edge.append(p + n * .006 + norm(h * cos(.14) - UP * sin(.14)) * (depth(a) - .002))
+    ch.add("Head", kit.tube(np.array(edge), .0058, K=6, dome=1), LOTTIE_WHITE, "satin", 0, "visor_piping")
+
+    # Racing jacket: teal with a magenta chest stripe and a dark ribbed hem, a chrome zip, a
+    # white collar and a white number roundel on the back.
+    jacket = vertical([(.02, LOTTIE_TEAL_LOW), (.3, LOTTIE_TEAL)])
+    body = kit.Surface(ch.add("Body", torso(BUILDS["middle"]["rows"], 12,
+                                            tags=lambda i, j: 2 if i <= 1 else (1 if i == 4 else 0)),
+                              [jacket, LOTTIE_MAGENTA, LOTTIE_TEAL_DARK], "matte", 1, "torso"))
+    strap(ch, body, [(0.0, .03, .14), (0.0, .12, .175), (0.0, .22, .175), (0.0, .32, .15), (0.0, .41, .09)], .0045,
+          .003, LOTTIE_CHROME, lambda s: np.full(len(s), .0035), samples=14, finish="metal", name="zip")
+    back = PlaneFrame(body, (0.0, .17, -.2), (0.0, .05, -1.0))
+    geo, _ = pillow(back, circle(.052, 40), height=.003, bevel=.003, base=-.001, rings=3, cluster=1.6,
+                    center=(0.0, 0.0))
+    ch.add_final("Body", geo, LOTTIE_WHITE, "matte", "roundel")
+    digit = [rounded_polygon([(-.0085, -.032), (.0085, -.032), (.0085, .034), (-.0085, .034)], .004),
+             rounded_polygon([(-.0085, .016), (-.0085, .034), (-.026, .02), (-.026, .006)], .003)]
+    geos = []
+    for outline in digit:
+        geo, _ = pillow(back, outline, height=.0055, bevel=.002, base=.002, rings=2, cluster=1.4,
+                        center=tuple(np.asarray(outline).mean(0)))
+        geos.append(geo)
+    ch.add_final("Body", Geo.join(geos), LOTTIE_MAGENTA, "satin", "number")
+
+    collar(ch, "middle", LOTTIE_WHITE, drop=.03, samples=9)
+    limbs(ch, "middle", sleeve=jacket, glove=LOTTIE_PINK, pants=LOTTIE_TEAL_DARK, shoe=LOTTIE_WHITE,
+          sole=LOTTIE_MAGENTA, cuff_color=LOTTIE_WHITE, stripe=(LOTTIE_WHITE, .012), glove_finish="gloss",
+          shoe_finish="satin")
+
+    # Grow the head to its chibi size on a glossy pink neck.
+    finish_head(ch, "middle", LOTTIE_PINK, scale=1.36, center=(0.0, .71, .03))
+    for part in ch.parts:
+        if part.pivot == "Body" and part.name == "neck":
+            part.finishes = ["gloss"]
+    ch.ao_strength.update({"gill": .25, "visor": .2, "visor_band": .2, "visor_tab": .15, "roundel": .15})
+    return ch
+
+
+# ---------------------------------------------------------------------------
 
 # slug: (GLB filename, builder), added as each character lands.
 DRIVERS = {
@@ -1450,6 +1623,7 @@ DRIVERS = {
     "boulder": ("boulder.glb", boulder),
     "pip": ("pip.glb", pip),
     "sprocket": ("sprocket.glb", sprocket),
+    "lottie": ("lottie.glb", lottie),
 }
 
 
