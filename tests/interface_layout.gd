@@ -11,6 +11,7 @@ const MenuKit := preload("res://ui/menu_kit.gd")
 const Garage := preload("res://ui/menu_garage.gd")
 const RacerSelect := preload("res://ui/racer_select.gd")
 const RaceHud := preload("res://ui/race_hud.gd")
+const CoinLapStrip := RaceHud.CoinLapStrip
 const ResultsBoard := preload("res://ui/results_board.gd")
 const DriverPortraits := preload("res://ui/driver_portraits.gd")
 const SIZES := [Vector2i(1280, 720), Vector2i(2560, 1080), Vector2i(1080, 2340)]
@@ -238,6 +239,7 @@ func _run() -> void:
 	await _check_results_text_floors(viewport, ui)
 	await _check_item_slot(viewport, ui)
 	_check_shell_badge()
+	_check_battle_strip(ui)
 	await _check_retro_skin(viewport, ui)
 	await _check_retro_spectator_cue(viewport, ui)
 	_check_pixel_b()
@@ -1791,6 +1793,76 @@ func _check_shell_badge() -> void:
 			"the shell badge rim stands off its #%s body and the road at 3:1 or more, not %.1f:1 and %.1f:1"
 				% [body.to_html(false), on_body, on_road])
 	_check(_same_rgb(Interface.ShellAlert.BADGE, Color("#ffd400")), "the shell badge keeps its #ffd400 \"!\"")
+
+
+## The battle strip as the grade asked: the points star stands at least as tall as the shield,
+## on its own plate and left of the score; a lost shield swells 1.0→1.3→1.0 over 0.25 s through
+## a red flash; and each point gained pops a gold "+1" out of the score that floats up clear of
+## the strip and fades. Races keep their coin and flag layout.
+func _check_battle_strip(ui: CanvasLayer) -> void:
+	_check(is_equal_approx(CoinLapStrip.SHIELD_PULSE, 0.25) and is_equal_approx(1.0 + CoinLapStrip.SHIELD_SWELL, 1.3),
+		"a lost shield pulses 1.0→1.3→1.0 over 0.25 s")
+	for height: float in [44.0, 32.0]:
+		var race: CoinLapStrip = CoinLapStrip.new()
+		race.font = ui._digits_font
+		race.setup(-1, height)
+		_check(race.points_glyph_rect() == Rect2()
+			and is_equal_approx(race._icon_center.x, roundf(height * 0.2) + height * 0.34)
+			and is_equal_approx(race._second_x - race._mark_x, roundf(height * 0.66) + roundf(height * 0.1)),
+			"a %.0f px race strip keeps its coin and flag layout" % height)
+		race.free()
+		for mode: int in [0, 1, 2]:
+			var strip: CoinLapStrip = CoinLapStrip.new()
+			strip.font = ui._digits_font
+			strip.setup(mode, height)
+			var who := "a %.0f px mode %d battle strip" % [height, mode]
+			var star := strip.points_glyph_rect()
+			var plate := Rect2(strip._plate_x, 0.0, strip.size.x - strip._plate_x, height) if mode == 0 \
+				else Rect2(Vector2.ZERO, strip.size)
+			_check(plate.encloses(star) and star.end.x < strip.points_x(),
+				"%s keeps its points star %s on its plate %s, left of the score at %.1f"
+					% [who, star, plate, strip.points_x()])
+			_check(star.size.y >= 0.85 * height,
+				"%s stands its points star %.1f px tall, not under %.1f" % [who, star.size.y, 0.85 * height])
+			if mode == 0:
+				var shield := strip.shield_glyph_rect()
+				_check(star.size.y >= shield.size.y - 0.5 and star.size.x >= shield.size.x - 0.5,
+					"%s's points star %s is no smaller than its shield %s" % [who, star.size, shield.size])
+				_check(Rect2(0.0, 0.0, strip._first_end, height).encloses(shield) and shield.end.x < strip._first_x,
+					"%s keeps its shield on the first plate, left of the shield count" % who)
+			strip.set_battle(0, 3)
+			strip._process(1.0)
+			_check(strip.shield_scale() == 1.0 and strip.shield_flash() == 0.0 and strip.tick_alpha() == 0.0,
+				"%s rests with its shield unflashed at 1.0 and no \"+1\"" % who)
+			strip.set_battle(1, 2 if mode == 0 else 0)
+			var score := strip._second if mode == 0 else strip.coin_text
+			var middle := strip.points_x() + strip._width_of(score, strip._pixels) * 0.5
+			var start := strip.tick_rect()
+			_check(strip.tick_text == "+1" and strip.tick_alpha() == 1.0 and absf(start.get_center().x - middle) <= 1.0,
+				"%s pops a \"+1\" out of the middle of its score, not \"%s\" at %.1f for %.1f"
+					% [who, strip.tick_text, start.get_center().x, middle])
+			if mode == 0:
+				_check(strip.shield_scale() == 1.0 and strip.shield_flash() == 1.0,
+					"%s flashes a lost shield fully red as it goes" % who)
+			else:
+				_check(strip.shield_flash() == 0.0, "%s has no shield to flash" % who)
+			strip._process(CoinLapStrip.SHIELD_PULSE * 0.5)
+			if mode == 0:
+				_check(absf(strip.shield_scale() - 1.3) < 0.005 and strip.shield_flash() > 0.5,
+					"%s swells its lost shield to 1.3, still red, at 0.125 s, not %.3f" % [who, strip.shield_scale()])
+			strip._process(CoinLapStrip.SHIELD_PULSE * 0.5 + 0.001)
+			_check(strip.shield_scale() == 1.0 and strip.shield_flash() == 0.0,
+				"%s settles its shield back to 1.0, unflashed, by 0.25 s" % who)
+			strip._process(CoinLapStrip.TICK_TIME * 0.5 - CoinLapStrip.SHIELD_PULSE - 0.001)
+			var risen := strip.tick_rect()
+			_check(strip.tick_alpha() == 1.0 and risen.end.y <= 0.0 and absf(risen.get_center().x - middle) <= 1.0,
+				"%s floats its \"+1\" up clear above the strip at full alpha, not %s" % [who, risen])
+			strip._process(CoinLapStrip.TICK_TIME * 0.3)
+			_check(strip.tick_alpha() > 0.0 and strip.tick_alpha() < 1.0, "%s fades its \"+1\" at the end" % who)
+			strip._process(CoinLapStrip.TICK_TIME * 0.2 + 0.001)
+			_check(strip.tick_alpha() == 0.0 and strip.tick_rect() == Rect2(),
+				"%s clears its \"+1\" after %.1f s" % [who, CoinLapStrip.TICK_TIME])
+			strip.free()
 
 
 func _same_rgb(a: Color, b: Color) -> bool:
