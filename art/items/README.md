@@ -9,11 +9,13 @@ is bundled.
 
 Some props differ from their counterparts on purpose. The mushrooms, bomb,
 and bullet have no faces. The bomb has no feet. The Track Hound is an
-original brass mechanical hound head on a bellows neck, and its lamp eyes
-are the only face on any prop. The Decoy Pennant is a see-through lavender
-pennant on a gold staff, and the Chalk Cloud is a cream canister puffing
-chalk dust. Neither is a creature. The winged shell uses generic feathered
-wings.
+original dark-brass mechanical hound head on a tall bellows neck, and its
+lamp eyes are the only face on any prop. Black rims on its ears and muzzle
+outline it against a bright kart, and the neck stands the head about as
+high as the driver's, so it shows over the kart from the chase camera. The
+Decoy Pennant is a see-through lavender pennant on a gold staff, and the
+Chalk Cloud is a cream canister puffing chalk dust. Neither is a creature.
+The winged shell uses generic feathered wings.
 
 Each prop is a single mesh about 1 m across at `ItemModel.mount` size 1.0.
 A part that moves on its own is a second mesh, such as the Track Hound's
