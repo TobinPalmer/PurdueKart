@@ -1,11 +1,14 @@
 shader_type spatial;
-render_mode unshaded, blend_add, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled, skip_vertex_transform;
+render_mode unshaded, blend_premul_alpha, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled, skip_vertex_transform;
 
 // A spark streak: a camera-facing ribbon from a white-hot head back to a tinted tail.
 // Each instance sits at the streak midpoint with its basis z running head to tail and
 // its basis y as wide as the streak. The instance colour stays at or below 1.0, so tier
 // colours keep their hue through tonemapping; only the core runs hot enough to bloom.
+// The tinted body hides most of the road under it rather than adding to it, so a rim
+// keeps its colour on light asphalt; the core still adds its light on top.
 uniform float core_gain = 1.6;
+uniform float cover = 0.85;
 
 varying vec4 spark_tint;
 varying vec2 ribbon;
@@ -40,6 +43,7 @@ void fragment() {
 	float edge = dist / radius;
 	float body = (1.0 - smoothstep(0.5, 1.0, edge)) * (1.0 - smoothstep(0.3, 1.0, along));
 	float core = (1.0 - smoothstep(0.0, 0.25, edge)) * (1.0 - smoothstep(0.0, 0.30, along));
-	ALBEDO = spark_tint.rgb * body + vec3(1.0, 0.97, 0.92) * core * core_gain;
-	ALPHA = clamp(spark_tint.a, 0.0, 1.0);
+	float fade = clamp(spark_tint.a, 0.0, 1.0);
+	ALBEDO = (spark_tint.rgb * body + vec3(1.0, 0.97, 0.92) * core * core_gain) * fade;
+	ALPHA = cover * body * fade;
 }

@@ -3,10 +3,16 @@ extends Node3D
 
 const MAX_MARKS := 200
 const MAX_SPARKS := 192
-const MAX_PUFFS := 32
+const MAX_PUFFS := 48
 const SPRAY_INTERVAL := 0.032
-const PUFF_INTERVAL := 0.085
-const PUFF_LIFETIME := 0.52
+const PUFF_INTERVAL := 0.05
+const PUFF_LIFETIME := 0.8
+## Drift smoke is a cool grey that grows from 0.6 to 1.4 m across its life. It fades in
+## over its first few hundredths of a second and out over the last 60% of its life.
+const SMOKE_TINT := Color(0.70, 0.71, 0.74)
+const SMOKE_ALPHA := 0.7
+const SMOKE_SIZE := Vector2(0.6, 1.4)
+const SMOKE_FADE_IN := 0.06
 const MARK_LIFETIME := 2.8
 const RAIL_INTERVAL := 0.20
 const RAIL_TINT := Color("#efbd79")
@@ -23,12 +29,15 @@ const SPARK_RIM := 0.85
 const SPARK_SATURATION := 1.15
 ## Light added over the road drifts toward the tint's linear-light hue (blues toward
 ## violet, oranges toward red), so rims start this share of that drift on the other side.
-## The faint flare halos drift further than the bright sparks.
+## The faint flare halos drift further than the bright sparks. The orange tier's tint
+## already sits at the red end of orange, so its lead is capped to keep the rims at 24-30
+## degrees rather than yellowing them.
 const SPARK_HUE_LEAD := 0.35
-const FLARE_HUE_LEAD := 0.6
+const TIER_SPARK_LEAD: Array[float] = [0.35, 0.35, 0.2, 0.35]
+const TIER_FLARE_LEAD: Array[float] = [0.6, 0.6, 0.27, 0.6]
 ## Mini-turbo sparks per tyre per spray and flare size in wheel-rig units, by charge tier.
-const TIER_SPARKS: Array[int] = [0, 6, 7, 8]
-const TIER_FLARE: Array[float] = [0.0, 0.85, 1.05, 1.25]
+const TIER_SPARKS: Array[int] = [0, 6, 9, 10]
+const TIER_FLARE: Array[float] = [0.0, 0.85, 1.2, 1.35]
 const TIER_PULSE_TIME := 0.12
 ## Sparks per tyre in the fan a new boost tier throws.
 const BURST_SPARKS := 12
@@ -116,15 +125,17 @@ func drive(dt: float, ground: Transform3D, skidding: bool, tier: int, tint: Colo
 			_right = right
 
 		var to_frame := _frame.affine_inverse()
+		var rim := _spark_rim(tint, TIER_SPARK_LEAD[tier])
 		if _spray_timer <= 0.0 and travel > 0.008:
 			_spray_timer = SPRAY_INTERVAL
-			_emit_drift_sparks(to_frame * left, TIER_SPARKS[tier], tint)
-			_emit_drift_sparks(to_frame * right, TIER_SPARKS[tier], tint)
+			_emit_drift_sparks(to_frame * left, TIER_SPARKS[tier], rim)
+			_emit_drift_sparks(to_frame * right, TIER_SPARKS[tier], rim)
 		if _burst and tier > 0:
-			_emit_burst(to_frame * left, tint)
-			_emit_burst(to_frame * right, tint)
+			_emit_burst(to_frame * left, rim)
+			_emit_burst(to_frame * right, rim)
 		if _puff_timer <= 0.0 and travel > 0.008:
-			_puff_timer = PUFF_INTERVAL
+			# Carry the overshoot, so a drift puffs every PUFF_INTERVAL on average at any tick rate.
+			_puff_timer = maxf(_puff_timer, -dt) + PUFF_INTERVAL
 			_emit_puff(left, -lateral, forward)
 			_emit_puff(right, lateral, forward)
 	else:
@@ -150,7 +161,7 @@ func drive(dt: float, ground: Transform3D, skidding: bool, tier: int, tint: Colo
 		_emit_puff(right, lateral, forward, contact.z * 0.72)
 	var flare_target: float = TIER_FLARE[tier] if skidding else 0.0
 	_flare_size = move_toward(_flare_size, flare_target, dt * (7.0 if flare_target > _flare_size else 12.0))
-	_update_flares(ground, tint)
+	_update_flares(ground, tint, tier)
 	_update_batches(dt)
 
 
@@ -245,9 +256,8 @@ func _emit_sparks(contact: Vector3, away: Vector3, forward: Vector3, count: int,
 
 ## Mini-turbo sparks leave a rear contact patch (in the kart frame) in a tight cone:
 ## mostly backward and up, from 6 degrees inboard to 21 degrees outboard, and short
-## lived, so none lands more than about 0.55 m from the tyre.
-func _emit_drift_sparks(contact: Vector3, count: int, tint: Color) -> void:
-	var color := _spark_rim(tint)
+## lived, so none lands more than about 0.55 m from the tyre. The colour is already a rim.
+func _emit_drift_sparks(contact: Vector3, count: int, color: Color) -> void:
 	var side := signf(contact.x)
 	for i in count:
 		if _spark_points.size() == MAX_SPARKS:
@@ -265,8 +275,7 @@ func _emit_drift_sparks(contact: Vector3, count: int, tint: Color) -> void:
 ## A new boost tier throws a fan of sparks from each rear contact patch: steeper and
 ## denser than the spray, from 10 degrees inboard to 29 outboard and 20 to 72 degrees
 ## up, so it flashes above the tyre without landing more than 0.6 m from it.
-func _emit_burst(contact: Vector3, tint: Color) -> void:
-	var color := _spark_rim(tint)
+func _emit_burst(contact: Vector3, color: Color) -> void:
 	var side := signf(contact.x)
 	for i in BURST_SPARKS:
 		if _spark_points.size() == MAX_SPARKS:
@@ -307,14 +316,14 @@ func _emit_puff(contact: Vector3, away: Vector3, forward: Vector3, strength := 1
 	_puffs.append(puff)
 
 
-func _update_flares(ground: Transform3D, tint: Color) -> void:
+func _update_flares(ground: Transform3D, tint: Color, tier: int) -> void:
 	if _flare_size <= 0.01:
 		_flares.visible_instance_count = 0
 		return
 	_flares.visible_instance_count = 2
 	var span := ground.basis.x.length()
 	var pulse := _pulse / TIER_PULSE_TIME
-	var color := _spark_rim(tint, FLARE_HUE_LEAD)
+	var color := _spark_rim(tint, TIER_FLARE_LEAD[tier])
 	for side in 2:
 		var flicker := 0.09 * sin(_time * 47.0 + side * 2.4) + 0.05 * sin(_time * 83.0 + side * 1.3)
 		var diameter := _flare_size * span * (1.0 + flicker) * (1.0 + 0.6 * pulse)
@@ -337,10 +346,19 @@ func _update_smoke(dt: float) -> void:
 	_smoke.visible_instance_count = _puffs.size()
 	for index in _puffs.size():
 		var puff := _puffs[index]
-		var phase := puff.age / PUFF_LIFETIME
-		var diameter := lerpf(0.48, 1.12, phase) * lerpf(0.54, 1.0, puff.strength)
-		_smoke.set_instance_transform(index, Transform3D(Basis.from_scale(Vector3.ONE * diameter), puff.position))
-		_smoke.set_instance_color(index, Color(0.64, 0.60, 0.54, puff.strength * 0.54 * (1.0 - phase)))
+		_smoke.set_instance_transform(index, Transform3D(Basis.from_scale(Vector3.ONE * _puff_diameter(puff)), puff.position))
+		_smoke.set_instance_color(index, _puff_color(puff))
+
+
+## A puff grows from 0.6 to 1.4 m over its life, and a weaker puff stays smaller.
+func _puff_diameter(puff: Puff) -> float:
+	return lerpf(SMOKE_SIZE.x, SMOKE_SIZE.y, puff.age / PUFF_LIFETIME) * lerpf(0.54, 1.0, puff.strength)
+
+
+## The smoke tint, fading in over its first SMOKE_FADE_IN and out over the last 60% of its life.
+func _puff_color(puff: Puff) -> Color:
+	var fade := minf(puff.age / SMOKE_FADE_IN, 1.0) * (1.0 - smoothstep(0.4, 1.0, puff.age / PUFF_LIFETIME))
+	return Color(SMOKE_TINT.r, SMOKE_TINT.g, SMOKE_TINT.b, puff.strength * SMOKE_ALPHA * fade)
 
 
 func _update_batches(dt: float) -> void:
