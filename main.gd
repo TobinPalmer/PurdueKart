@@ -46,6 +46,10 @@ const PRIX_CLOCK_TIME := 10
 ## Seconds a local driver's finish plays out on track (FINISH!, the place
 ## numeral and the victory lap) before results or the spectator camera take over.
 const FINISH_HOLD := 3.2
+## Real seconds the live view holds on a battle won by a knockout, so the last kart's knockout beat plays out before
+## results. The clock stays stopped and nothing more scores: the winner coasts on undriven, with no items or
+## pickups, and a shell still out pops harmlessly. A battle that runs out of time opens its results at once.
+const BATTLE_RESULTS_HOLD := Kart.KNOCKOUT_COAST + Kart.KNOCKOUT_POOF
 const START_LIGHTS_GREEN_HOLD := 2.5
 const START_BANNER_RELEASE := 0.9
 
@@ -127,6 +131,8 @@ var _results_clock := 0.0
 ## Route progress each kart drives on behind the results board. Their scored
 ## progress stays as the race left it, so places and the guest's order hold.
 var _results_route := PackedFloat64Array()
+## Real seconds a battle won by a knockout has held its live view for, or -1 outside that hold.
+var _battle_held := -1.0
 
 func _ready():
 	Input.joy_connection_changed.connect(_on_pad_connection_changed)
@@ -691,6 +697,7 @@ func _start_event(index: int, human_count: int) -> void:
 		lan.send_driver_grid(driver_ids, loadouts)
 	finish_times.clear()
 	elapsed = 0
+	_battle_held = -1.0
 	countdown = 3
 	_launch_press.fill(-1.0)
 	state = "grid"
@@ -1285,12 +1292,16 @@ func _physics_process(dt):
 
 ## The race keeps running behind the results board for show. Every kart drives on
 ## autopilot and the cameras follow, but nothing that scores can change: no laps,
-## places, records, items, pickups, hazards or race cues. Battles stay still.
+## places, records, items, pickups, hazards or race cues. Battles stay still, but for
+## a kart knocked out at the end, which plays out its knockout beat.
 func _step_results_scene(dt: float) -> void:
 	_results_clock += dt
 	if battle.rules.get_mode() >= 0:
 		for kart in karts:
-			kart.animate_stopped(dt)
+			if kart.knocked_out:
+				kart.step_knockout(dt * race_pace, dt)
+			else:
+				kart.animate_stopped(dt)
 		return
 	if _results_route.size() != karts.size():
 		_results_route.resize(karts.size())
@@ -1321,6 +1332,9 @@ func _step_results_scene(dt: float) -> void:
 
 func _step_race(dt: float, wall_dt: float) -> void:
 	var in_battle := battle.rules.get_mode() >= 0
+	if in_battle and _battle_held >= 0.0:
+		_step_battle_hold(dt, wall_dt)
+		return
 	var in_prix := _championship.get_race_index() >= 0
 	elapsed += wall_dt
 	if not in_battle and not _time_trial:
@@ -1358,6 +1372,7 @@ func _step_race(dt: float, wall_dt: float) -> void:
 				kart.animate_stopped(dt)
 			continue
 		if in_battle and kart.finished:
+			kart.step_knockout(dt, wall_dt)
 			continue
 		var cmd:Array = [0,0,false,false,false]
 		if networked and i == 1:
@@ -1436,13 +1451,56 @@ func _step_race(dt: float, wall_dt: float) -> void:
 		_lap_feedback(i, driver_feedback[i], karts[i])
 	for i in range(cameras.size()): update_camera(i,wall_dt)
 	audio.drive(karts,[0,1] if players==2 and not networked else [0],loads)
-	# Results wait while a human driver's finish is still playing out on track.
+	# Results wait while a human driver's finish is still playing out on track, and a battle won by a knockout
+	# holds first while the last kart's knockout beat plays out.
 	var celebrating := not in_battle and _finish_held()
 	if in_battle and battle.rules.is_complete():
-		end_race()
+		if _battle_held < 0.0:
+			end_race()
 	elif in_prix and _grand_prix_finished() and not celebrating:
 		end_race()
 	elif not in_battle and not in_prix and _humans_finished() and not celebrating:
+		end_race()
+
+
+## The hit that decides a battle starts the BATTLE_RESULTS_HOLD with the last kart's knockout clock, so results
+## open on the tick that kart hides. No one drives the winner from here, and a Track Hound on it tucks away.
+func _hold_battle_results() -> void:
+	_battle_held = 0.0
+	for kart in karts:
+		if not kart.finished:
+			kart.coasting = true
+			kart.plant_time = 0.0
+
+
+## A tick of the hold on a battle won by a knockout. The clock stays stopped and nothing scores: no one drives,
+## uses an item or picks one up, and a shell still out pops harmlessly. The knocked-out karts play out their beat,
+## the winner coasts on, and the cameras and engines follow, until results open after BATTLE_RESULTS_HOLD.
+func _step_battle_hold(dt: float, wall_dt: float) -> void:
+	var previous_positions := ItemField.capture_positions(karts)
+	var previous_headings := PackedFloat32Array()
+	for kart in karts:
+		previous_headings.append(kart.heading)
+	for kart in karts:
+		if kart.knocked_out:
+			kart.step_knockout(dt, wall_dt)
+		elif kart.finished:
+			kart.animate_stopped(dt)
+		else:
+			kart.step(dt, 0.0, 0.0, false, false, false, false, wall_dt)
+			if kart.wall_impact >= 0.22:
+				_contact_feedback(kart.position, kart.wall_impact)
+	Kart.resolve_contacts(karts, _contact_feedback, previous_positions)
+	item_field.advance(dt, karts, previous_positions, previous_headings)
+	Kart.update_item_visuals(karts)
+	for i in cameras.size():
+		update_camera(i, wall_dt)
+	var loads := []
+	loads.resize(karts.size())
+	loads.fill(0.0)
+	audio.drive(karts, [0, 1] if players == 2 and not networked else [0], loads)
+	_battle_held += wall_dt
+	if _battle_held >= BATTLE_RESULTS_HOLD:
 		end_race()
 
 
@@ -1510,6 +1568,13 @@ func _on_mushroom_contact(target: int, at: Vector3) -> void:
 func _apply_item_hit(owner: int, target: int, duration: float, speed_scale: float,
 		kind := -1, point := Vector3.INF) -> void:
 	var kart = karts[target]
+	if battle.rules.is_complete():
+		# Once a battle is decided nothing more lands: a shell still out pops harmlessly on the winner.
+		if kart.visible and not kart.finished:
+			var blocked_at: Vector3 = point if point.is_finite() else kart.global_position
+			item_field.show_impact(blocked_at, kind, true)
+			_race_cue(Session.RaceCue.ITEM_IMPACT, target, blocked_at, "", -2)
+		return
 	var hit: bool = kart.receive_item_hit(duration, speed_scale, ItemRules.causes_spinout(kind),
 		kind == ItemField.Kind.LEADER_SEEKER, kind == ItemField.Kind.TRAP)
 	if hit or kart.item_guard > 0.0:
@@ -1523,9 +1588,9 @@ func _apply_item_hit(owner: int, target: int, duration: float, speed_scale: floa
 		if _local_screen_for(owner) >= 0 or _local_screen_for(target) >= 0:
 			audio.battle_hit(kart.global_position, true)
 		if battle.register_hit(owner, target):
-			kart.finished = true
-			kart.speed = 0.0
-			kart.hide()
+			kart.knock_out()
+			if battle.rules.is_complete():
+				_hold_battle_results()
 		_show_battle_pennants()
 
 ## Pennant Survival flies each driver's remaining shields as pennants on their kart. Other battles fly none.
@@ -1629,6 +1694,7 @@ func end_race():
 	state = "results"
 	_results_clock = 0.0
 	_results_route.clear()
+	_battle_held = -1.0
 	# The results cameras follow karts on autopilot, so the item boxes shrink away rather than sweep through them.
 	if is_instance_valid(pads):
 		pads.fade_for_results()
