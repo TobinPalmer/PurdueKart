@@ -28,8 +28,8 @@ const RETRO_PIXELS := 33
 const FOCUS_TIME := 0.12
 const PULSE_TIME := 0.8
 const PULSE_SCALE := 0.04
+## How long a menu page takes to push the last one aside, as quick as MK8D's.
 const PAGE_TIME := 0.25
-const PAGE_SHIFT := 64.0
 const POP_STAGGER := 0.03
 const POP_TIME := 0.3
 const PRESS_SCALE := 0.95
@@ -37,6 +37,14 @@ const PRESS_SCALE := 0.95
 const RIM := 4.0
 ## The green of every selection check.
 const CHECK := Color("#22b34a")
+## A cup emblem, as in MK8D: a silver bezel with fine engraved notches round a navy disc, which
+## carries an arc of stars, two laurel sprigs and the cup's icon.
+const CUP_SILVER := Color("#eceaf9")
+const CUP_SILVER_SHADE := Color("#b4aecb")
+const CUP_SILVER_LINE := Color("#8d8aab")
+const CUP_NAVY := Color("#45477a")
+const CUP_NAVY_EDGE := Color("#1b2c55")
+const CUP_STAR := Color("#dfdef2")
 ## The Retro Arcade check: a 2 px ink frame around a green face six cells square, with a stepped
 ## white tick on these cells, by column and row. 2 px cells make the 16 px check on rows and
 ## picks; 4 px cells make the 28 px badge on the current course's card.
@@ -482,16 +490,24 @@ class Icon:
 		outline.append(outline[0])
 		canvas.draw_polyline(outline, color, 0.1 * s, true)
 		for side: float in [-1.0, 1.0]:
-			for leaf in 4:
-				var angle := deg_to_rad(112.0 + leaf * 24.0)
-				var at := Vector2(cos(angle) * 0.52 * -side, 0.1 + sin(angle) * 0.52)
-				var along := Vector2(-sin(angle) * -side, cos(angle)).normalized()
-				var across := Vector2(-along.y, along.x)
-				canvas.draw_colored_polygon(PackedVector2Array([c + (at + along * 0.11) * s, c + (at + across * 0.045) * s,
-					c + (at - along * 0.11) * s, c + (at - across * 0.045) * s]), color)
+			sprig(canvas, c, s, side, [112.0, 136.0, 160.0, 184.0], 0.52, 0.1, Vector2(0.11, 0.045), color)
 		for x: float in [-0.24, 0.0, 0.24]:
 			var y := -0.62 if x != 0.0 else -0.68
 			canvas.draw_colored_polygon(RaceHud.Ink.star(c + Vector2(x, y) * s, 0.08 * s, 0.035 * s), color)
+
+	## A laurel sprig on one side of an emblem centred at c and s across: side is -1 for the left and
+	## 1 for the right. A diamond leaf sits at each of angles, in degrees from the right going down
+	## and round, on a circle of radius whose centre is lift below c. Each leaf reaches leaf.x along
+	## the circle and leaf.y across it, each way.
+	static func sprig(canvas: CanvasItem, c: Vector2, s: float, side: float, angles: Array, radius: float,
+			lift: float, leaf: Vector2, color: Color) -> void:
+		for degrees: float in angles:
+			var angle := deg_to_rad(degrees)
+			var at := Vector2(cos(angle) * radius * -side, lift + sin(angle) * radius)
+			var along := Vector2(-sin(angle) * -side, cos(angle)).normalized()
+			var across := Vector2(-along.y, along.x)
+			canvas.draw_colored_polygon(PackedVector2Array([c + (at + along * leaf.x) * s,
+				c + (at + across * leaf.y) * s, c + (at - along * leaf.x) * s, c + (at - across * leaf.y) * s]), color)
 
 	static func _badge_mark(canvas: CanvasItem, key: String, c: Vector2, s: float, white: Color, ink: Color) -> void:
 		match key:
@@ -587,6 +603,10 @@ class Tile extends Button:
 
 	## The pixel step of the Retro Arcade frame: ink, rim and face plates, each this much inside.
 	const RETRO_STEP := 4.0
+	## How far a row's centred caption keeps from the check on the current choice.
+	const CHECK_CLEARANCE := 6.0
+	## The opacity of a disabled row's caption and value. The row itself stays white, as in MK8D.
+	const DISABLED_INK := 0.45
 
 	func _init() -> void:
 		focus_mode = Control.FOCUS_ALL
@@ -658,18 +678,26 @@ class Tile extends Button:
 		else:
 			match look:
 				Look.CUP:
-					_draw_cup(box, lit, colors)
+					_draw_cup(box, lit)
 				Look.CARD:
 					_draw_card(box, lit, colors)
 				Look.ROW:
 					_draw_row(box, lit)
 				_:
 					_draw_tile(box, lit, colors)
-		if disabled:
+		if dimmed():
 			if look == Look.CUP:
 				draw_circle(box.get_center(), minf(size.x, size.y) * 0.5 - 4.0, Color(0.05, 0.06, 0.18, 0.5), true, -1.0, true)
 			else:
 				Pen.fill(self, box, _radius(), Color(0.05, 0.06, 0.18, 0.5))
+
+	## Whether a disabled tile is dimmed by a dark wash. A row stays white and fades its text instead.
+	func dimmed() -> bool:
+		return disabled and look != Look.ROW
+
+	## The opacity of a row's caption and value: DISABLED_INK while disabled.
+	func ink_alpha() -> float:
+		return DISABLED_INK if disabled and look == Look.ROW else 1.0
 
 	func _frame(box: Rect2, lit: bool, radius: float) -> void:
 		Pen.fill(self, Rect2(box.position + Vector2(0.0, 6.0), box.size), radius, SHADOW)
@@ -726,7 +754,10 @@ class Tile extends Button:
 		var name_box := Rect2(art.position.x, art.end.y, art.size.x, size.y - art.end.y - RIM)
 		Pen.label(self, Pen.font(800), caption, name_box, label_pixels, INK, 0.0)
 
-	func _draw_cup(box: Rect2, lit: bool, colors: Array) -> void:
+	## A cup as an MK8D emblem: a silver bezel, finely notched, round a navy disc that carries an arc
+	## of five stars over the cup's icon and a laurel sprig each side. Every cup shares the colours;
+	## the icon tells them apart.
+	func _draw_cup(box: Rect2, lit: bool) -> void:
 		var center := box.get_center()
 		var r := minf(box.size.x, box.size.y) * 0.5 - 6.0
 		draw_circle(center + Vector2(0.0, 6.0), r, SHADOW, true, -1.0, true)
@@ -738,17 +769,37 @@ class Tile extends Button:
 		if lit:
 			draw_circle(center, r + 7.0, Color(YELLOW, 0.32), true, -1.0, true)
 			draw_circle(center, r + 3.0, YELLOW, true, -1.0, true)
-		draw_circle(center, r, Color("#f4f6fc"), true, -1.0, true)
-		draw_circle(center, r - 3.0, Color("#aebad3"), true, -1.0, true)
-		draw_circle(center, r - 5.0, Color("#d9e0ee"), true, -1.0, true)
-		for dot in 20:
-			var at := center + Vector2.from_angle(dot * TAU / 20.0) * (r * 0.86)
-			draw_circle(at, maxf(1.5, r * 0.03), Color("#aebad3"), true, -1.0, true)
-		draw_circle(center, r * 0.74, Color("#f4f6fc"), true, -1.0, true)
-		draw_circle(center, r * 0.7, Color(colors[1]).darkened(0.62), true, -1.0, true)
-		draw_arc(center, r * 0.64, 0.0, TAU, 64, Color(1.0, 1.0, 1.0, 0.14), maxf(1.5, r * 0.02), true)
+		_shaded_disc(center, r, CUP_SILVER, CUP_SILVER_SHADE, true)
+		var notch := Color(CUP_SILVER_SHADE, 0.6)
+		for step in 60:
+			var way := Vector2.from_angle(step * TAU / 60.0)
+			draw_line(center + way * r * 0.83, center + way * r * 0.94, notch, maxf(1.0, r * 0.012), true)
+		draw_arc(center, r * 0.78, 0.0, TAU, 72, CUP_SILVER_LINE, maxf(1.5, r * 0.025), true)
+		_shaded_disc(center, r * 0.75, CUP_NAVY, CUP_NAVY_EDGE, false)
+		draw_arc(center, r * 0.69, 0.0, TAU, 64, Color(1.0, 1.0, 1.0, 0.1), maxf(1.5, r * 0.02), true)
+		for k in range(-2, 3):
+			var spike := r * (0.085 - absi(k) * 0.012)
+			draw_colored_polygon(RaceHud.Ink.star(center + Vector2.from_angle(-PI * 0.5 + k * 0.4) * r * 0.55, spike,
+				spike * 0.45), CUP_STAR)
+		for side: float in [-1.0, 1.0]:
+			Icon.sprig(self, center, r, side, [118.0, 136.0, 154.0, 172.0], 0.55, 0.08, Vector2(0.085, 0.034), CUP_STAR)
 		if not icon_key.is_empty():
-			Icon.draw(self, icon_key, center, r * 0.44, icon_value, YELLOW, Color(colors[1]).darkened(0.62))
+			Icon.draw(self, icon_key, center + Vector2(0.0, r * 0.05), r * 0.4, icon_value, YELLOW, CUP_NAVY)
+
+	## A disc of 48 sides, shaded from tint to shade: top to bottom when lit_from_above, otherwise from
+	## the centre out to the rim. An antialiased line smooths its edge.
+	func _shaded_disc(center: Vector2, radius: float, tint: Color, shade: Color, lit_from_above: bool) -> void:
+		var points := PackedVector2Array([center])
+		var colors := PackedColorArray([tint.lerp(shade, 0.5) if lit_from_above else tint])
+		var indices := PackedInt32Array()
+		for step in 49:
+			var way := Vector2.from_angle(step * TAU / 48.0)
+			points.append(center + way * radius)
+			colors.append(tint.lerp(shade, (way.y + 1.0) * 0.5) if lit_from_above else shade)
+			if step > 0:
+				indices.append_array(PackedInt32Array([0, step, step + 1]))
+		RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), indices, points, colors)
+		draw_polyline_colors(points.slice(1), colors.slice(1), 1.5, true)
 
 	func _draw_row(box: Rect2, lit: bool) -> void:
 		var radius := _radius()
@@ -756,17 +807,59 @@ class Tile extends Button:
 		Pen.fill(self, box, radius, YELLOW if lit else Color(1.0, 1.0, 1.0, 0.94))
 		if lit:
 			Pen.stroke(self, box.grow(-1.5), radius - 1.5, YELLOW_DEEP, 3.0)
-		var inner := box.grow_individual(-20.0, 0.0, -20.0, 0.0)
-		var detail_width := 0.0
 		if not detail.is_empty():
-			detail_width = Pen.text_width(Pen.font(900), detail, label_pixels) + 8.0
-			Pen.label(self, Pen.font(900), detail, inner, label_pixels, detail_color, 0.0, 1.0)
+			Pen.label(self, Pen.font(900), detail, _row_inner(), label_pixels, detail_color, 0.0, 1.0, ink_alpha())
 		if marked:
-			_check(Vector2(inner.end.x - detail_width - 12.0, box.get_center().y), minf(13.0, box.size.y * 0.3))
-			detail_width += 30.0
-		var align := 0.5 if detail.is_empty() and not marked else 0.0
-		Pen.label(self, Pen.font(800), caption, Rect2(inner.position, inner.size - Vector2(detail_width, 0.0)),
-			label_pixels, INK, 0.0, align)
+			var check := check_rect()
+			_check(check.get_center(), check.size.x * 0.5)
+		var centred := detail.is_empty()
+		# A centred caption gets a pixel of slack each side, so fitting never shrinks it.
+		var slack := 1.0 if centred else 0.0
+		Pen.label(self, Pen.font(800), caption, caption_rect().grow_individual(slack, 0.0, slack, 0.0), label_pixels,
+			INK, 0.0, 0.5 if centred else 0.0, ink_alpha())
+
+	## The room inside a row's rounded frame, in tile coordinates.
+	func _row_inner() -> Rect2:
+		return Rect2(Vector2.ZERO, size).grow_individual(-20.0, 0.0, -20.0, 0.0)
+
+	## The box a row letters its caption in, in tile coordinates, in either skin. A row with a value
+	## keeps its caption at the left. Other rows centre it, the current choice too, moving it left only
+	## as far as it must to keep CHECK_CLEARANCE from the check.
+	func caption_rect() -> Rect2:
+		if retro:
+			var room := retro_caption_box()
+			if not detail.is_empty():
+				return room
+			return _centred(_retro_inner(), Pen.retro_width(caption, room, label_pixels, 0.0, pixel_caption))
+		var inner := _row_inner()
+		if detail.is_empty():
+			return _centred(inner, Pen.text_width(Pen.font(800), caption, label_pixels))
+		var room := inner.size.x - Pen.text_width(Pen.font(900), detail, label_pixels) - 8.0
+		if marked:
+			room -= 30.0
+		return Rect2(inner.position, Vector2(room, inner.size.y))
+
+	## The bounds of the check on a row's current choice, in tile coordinates, in either skin. A row
+	## with a value holds it left of the value; others hold it at the right end, clear of the caption.
+	func check_rect() -> Rect2:
+		if retro:
+			var side := Pen.retro_check_side(2.0)
+			return Rect2(retro_caption_box().end.x + 4.0, _retro_inner().get_center().y - side * 0.5, side, side)
+		var r := minf(13.0, size.y * 0.3)
+		var x := _row_inner().end.x - Pen.text_width(Pen.font(900), detail, label_pixels) - 20.0
+		if detail.is_empty():
+			r = minf(12.0, size.y * 0.27)
+			x = size.x - 18.0
+		return Rect2(x - r, size.y * 0.5 - r, r * 2.0, r * 2.0)
+
+	## A box width wide, centred in inner, moved left if the check on the current choice crowds it.
+	func _centred(inner: Rect2, width: float) -> Rect2:
+		var right := inner.end.x
+		if marked:
+			right = minf(right, check_rect().position.x - CHECK_CLEARANCE)
+		width = minf(width, right - inner.position.x)
+		var left := clampf(inner.get_center().x - width * 0.5, inner.position.x, right - width)
+		return Rect2(left, inner.position.y, width, inner.size.y)
 
 	func _check(center: Vector2, r: float) -> void:
 		draw_circle(center + Vector2(0.0, 2.0), r, SHADOW, true, -1.0, true)
@@ -842,13 +935,17 @@ class Tile extends Button:
 		var align := 0.5
 		match look:
 			Look.ROW:
+				var fade := ink_alpha()
 				if not detail.is_empty():
-					Pen.retro_label(self, detail, inner, label_pixels, detail_color, 0.0, 1.0)
-				if marked:
-					var side := Pen.retro_check_side(2.0)
-					Pen.retro_check(self, Vector2(caption_box.end.x + 4.0, inner.get_center().y - side * 0.5), 2.0)
-				if not detail.is_empty() or marked:
+					Pen.retro_label(self, detail, inner, label_pixels, Color(detail_color, detail_color.a * fade), 0.0,
+						1.0)
 					align = 0.0
+				else:
+					# A pixel of slack each side, so fitting never shrinks the centred caption.
+					caption_box = caption_rect().grow_individual(1.0, 0.0, 1.0, 0.0)
+				if marked:
+					Pen.retro_check(self, check_rect().position, 2.0)
+				ink = Color(ink, fade)
 			Look.CARD:
 				draw_rect(art_rect(), colors[0])
 				draw_rect(caption_box, RETRO_PAPER)
@@ -877,11 +974,8 @@ class MenuKitColors:
 		return PALETTES.get(palette, PALETTES["blue"])
 
 
-## A small decoration drawn over a tile: the lap tab on a course card or a check mark.
+## The check drawn over the current choice's tile, such as the selected course's card.
 class Badge extends Control:
-	enum Kind { TAB, CHECK }
-	var kind := Kind.TAB
-	var caption := ""
 	var retro := false
 
 	func _init() -> void:
@@ -893,30 +987,17 @@ class Badge extends Control:
 		queue_redraw()
 
 	func _draw() -> void:
-		if kind == Kind.CHECK:
-			var center := size * 0.5
-			var r := minf(size.x, size.y) * 0.5 - 1.0
-			if retro:
-				var side := Pen.retro_check_side(4.0)
-				Pen.retro_check(self, ((size - Vector2(side, side)) * 0.5).floor(), 4.0)
-				return
-			draw_circle(center + Vector2(0.0, 2.0), r, SHADOW, true, -1.0, true)
-			draw_circle(center, r, Color.WHITE, true, -1.0, true)
-			draw_circle(center, r - 2.5, CHECK, true, -1.0, true)
-			draw_polyline(PackedVector2Array([center + Vector2(-0.45, 0.02) * r, center + Vector2(-0.12, 0.36) * r,
-				center + Vector2(0.46, -0.32) * r]), Color.WHITE, maxf(2.0, r * 0.26), true)
+		var center := size * 0.5
+		var r := minf(size.x, size.y) * 0.5 - 1.0
+		if retro:
+			var side := Pen.retro_check_side(4.0)
+			Pen.retro_check(self, ((size - Vector2(side, side)) * 0.5).floor(), 4.0)
 			return
-		var cut := size.y * 0.75
-		if retro:
-			draw_rect(Rect2(Vector2.ZERO, Vector2(size.x - cut * 0.5, size.y)), RETRO_PAPER)
-		else:
-			draw_colored_polygon(PackedVector2Array([Vector2.ZERO, Vector2(size.x - cut, 0.0), Vector2(size.x, size.y),
-				Vector2(0.0, size.y)]), Color.WHITE)
-		var box := Rect2(8.0, 1.0, size.x - cut - 6.0, size.y)
-		if retro:
-			Pen.retro_label(self, caption, box, roundi(size.y * 0.66), INK, 0.0, 0.0)
-		else:
-			Pen.label(self, Pen.font(800), caption, box, roundi(size.y * 0.66), INK, 0.0, 0.0)
+		draw_circle(center + Vector2(0.0, 2.0), r, SHADOW, true, -1.0, true)
+		draw_circle(center, r, Color.WHITE, true, -1.0, true)
+		draw_circle(center, r - 2.5, CHECK, true, -1.0, true)
+		draw_polyline(PackedVector2Array([center + Vector2(-0.45, 0.02) * r, center + Vector2(-0.12, 0.36) * r,
+			center + Vector2(0.46, -0.32) * r]), Color.WHITE, maxf(2.0, r * 0.26), true)
 
 
 ## The yellow corner brackets that glide to whichever control has focus inside a container
@@ -1335,8 +1416,9 @@ class Keys extends Control:
 	func _gap() -> float:
 		return 8.0 * pixels / 14.0
 
+	## The size of the words between the keys, "or" and "/": the same as the key names.
 	func _word_pixels() -> int:
-		return maxi(16, pixels - 2)
+		return pixels
 
 	func _part_width(part: Array) -> float:
 		if part[1]:
@@ -1414,20 +1496,27 @@ class Motion:
 			tween.tween_property(node, "modulate:a", 1.0, 0.12).set_delay(start)
 			index += 1
 
-	## Slides a page in from the side it was pushed from; direction is 1 for forward, -1 for back.
-	static func page_in(node: Control, direction: int) -> void:
-		node.position.x = PAGE_SHIFT * direction
-		node.modulate.a = 0.0
-		var tween := node.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-		tween.tween_property(node, "position:x", 0.0, PAGE_TIME)
-		tween.tween_property(node, "modulate:a", 1.0, PAGE_TIME * 0.8)
+	## Slides a page in from the side it was pushed from, distance across, which is a whole frame so
+	## the page arrives from off screen; direction is 1 for forward, -1 for back.
+	static func page_in(node: Control, direction: int, distance: float) -> void:
+		node.position.x = distance * direction
+		_page_tween(node).tween_property(node, "position:x", 0.0, PAGE_TIME)
 
-	## Slides a page away and frees it.
-	static func page_out(node: Control, direction: int) -> void:
-		var tween := node.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-		tween.tween_property(node, "position:x", -PAGE_SHIFT * direction, PAGE_TIME)
-		tween.tween_property(node, "modulate:a", 0.0, PAGE_TIME * 0.7)
-		tween.chain().tween_callback(node.queue_free)
+	## Pushes a page out the other side, distance across, and frees it.
+	static func page_out(node: Control, direction: int, distance: float) -> void:
+		var tween := _page_tween(node)
+		tween.tween_property(node, "position:x", -distance * direction, PAGE_TIME)
+		tween.tween_callback(node.queue_free)
+
+	## A fresh slide for a page, cancelling the one it may still be in, so a page pushed out
+	## mid-arrival does not also keep sliding home.
+	static func _page_tween(node: Control) -> Tween:
+		var running: Tween = node.get_meta(&"page_tween") if node.has_meta(&"page_tween") else null
+		if running and running.is_valid():
+			running.kill()
+		var tween := node.create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		node.set_meta(&"page_tween", tween)
+		return tween
 
 	## Squashes a pressed button and springs it back on release.
 	static func squash(node: Control, down: bool) -> void:

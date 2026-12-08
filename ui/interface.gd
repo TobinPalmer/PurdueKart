@@ -58,26 +58,29 @@ const GRAPHICS_DESCRIPTIONS := [
 	"Low-resolution 3D with crisp pixels and a sharp HUD.",
 	"Pixel art and chiptune music over full 3D lighting.",
 ]
+## The graphics features: settings key, toggle label and tooltip.
 const GRAPHICS_FEATURES := [
 	["shadows", "Shadows", "Directional shadows cast by the sun"],
-	["soft_shadows", "Soft shadows", "Softens shadows from the sun and overhead fixtures"],
-	["local_shadows", "Fixture shadows", "Shadows under overhead lights in tunnels and interiors"],
-	["global_illumination", "Global illumination", "Light that bounces off walls and the ground"],
-	["screen_indirect", "Screen-space lighting", "Adds indirect light from visible surfaces"],
+	["soft_shadows", "Soft Shadows", "Softens shadows from the sun and overhead fixtures"],
+	["local_shadows", "Fixture Shadows", "Shadows under overhead lights in tunnels and interiors"],
+	["global_illumination", "Global Illumination", "Light that bounces off walls and the ground"],
+	["screen_indirect", "Screen-Space Lighting", "Adds indirect light from visible surfaces"],
 	["reflections", "Reflections", "Sky reflections and screen-space reflections where supported"],
-	["ambient_occlusion", "Ambient occlusion", "Contact shading in corners and under objects"],
-	["volumetric_fog", "Volumetric atmosphere", "Light scattering through air"],
-	["distance_haze", "Distance haze", "Softens distant scenery"],
-	["photographic_sky", "Photographic HDR sky", "Real daylight panorama and sky reflections"],
-	["photo_materials", "Photographic materials", "Detailed road, wall, grass and paving textures"],
+	["ambient_occlusion", "Ambient Occlusion", "Contact shading in corners and under objects"],
+	["volumetric_fog", "Volumetric Atmosphere", "Light scattering through air"],
+	["distance_haze", "Distance Haze", "Softens distant scenery"],
+	["photographic_sky", "Photographic HDR Sky", "Real daylight panorama and sky reflections"],
+	["photo_materials", "Photographic Materials", "Detailed road, wall, grass and paving textures"],
 	["glow", "Bloom", "Soft glow around bright lights"],
-	["temporal_aa", "Temporal antialiasing", "Reduces flicker along fine edges"],
-	["spatial_aa", "Spatial antialiasing", "Smooths jagged edges within each frame"],
-	["film_tonemap", "Film tone mapping", "Keeps bright highlights and colors balanced"],
-	["anisotropy", "High texture filtering", "Keeps road textures sharp at shallow angles"],
-	["full_resolution", "Native 3D resolution", "Turns off reduced-resolution rendering"],
-	["high_geometry", "High geometry detail", "Holds detail farther from the camera"],
+	["temporal_aa", "Temporal Antialiasing", "Reduces flicker along fine edges"],
+	["spatial_aa", "Spatial Antialiasing", "Smooths jagged edges within each frame"],
+	["film_tonemap", "Film Tone Mapping", "Keeps bright highlights and colors balanced"],
+	["anisotropy", "High Texture Filtering", "Keeps road textures sharp at shallow angles"],
+	["full_resolution", "Native 3D Resolution", "Turns off reduced-resolution rendering"],
+	["high_geometry", "High Geometry Detail", "Holds detail farther from the camera"],
 ]
+## The Graphics footer once a feature differs from its preset, also added to that preset's tooltip.
+const GRAPHICS_CUSTOM_NOTE := "Custom: select the preset again to reset."
 const BACKDROP_SHADER := """
 shader_type canvas_item;
 
@@ -463,14 +466,27 @@ class ShellAlert extends Control:
 
 
 class Minimap extends Control:
-	const LOCAL_RADIUS := 8.0
+	const LOCAL_RADIUS := 9.0
 	## A computer driver's dot: its fill radius on the solo map and on a split map, inside a
-	## MARKER_RIM of RIVAL_RIM_COLOR, so other karts stand out on the light ribbon.
-	const RIVAL_RADIUS := 6.0
-	const RIVAL_RADIUS_COMPACT := 5.0
+	## RIVAL_RIM of RIVAL_RIM_COLOR, so other karts read on the light ribbon at 1280×720 and
+	## per pane.
+	const RIVAL_RADIUS := 7.0
+	const RIVAL_RADIUS_COMPACT := 6.0
+	const RIVAL_RIM := 2.0
 	const RIVAL_RIM_COLOR := Color("#1b1b2a")
-	## The dark edge around a marker's fill.
+	## The dark edge around a marker's fill, and around a person's badge.
 	const MARKER_RIM := 1.5
+	const BADGE_RIM := 1.5
+	## The radius of the item a kart holding one shows in place of its marker.
+	const HELD_ITEM_RADIUS := 7.4
+	## Markers piled on one spot, as on the start grid, fan apart until this share of their two
+	## outer radii separates their centres, each going at most SPREAD_REACH of its own outer
+	## radius from its kart's spot, so every dot in a pack shows its rim.
+	const SPREAD_GAP := 0.6
+	const SPREAD_REACH := 1.5
+	const SPREAD_PASSES := 6
+	## Markers on exactly one spot split along turns of the golden angle, the same way each frame.
+	const GOLDEN_ANGLE := 2.399963
 	const MARKER_OUTLINE := Color("#121614")
 	const AI_TINT := Color("#c9ccbf")
 	const RIBBON := Color("#eef1ea")
@@ -553,27 +569,80 @@ class Minimap extends Control:
 	func local_radius() -> float:
 		return LOCAL_RADIUS * _badge_unit()
 
+	## The outer radius of the marker a kart draws: the item it holds, this player's badge,
+	## another person's badge or a computer driver's dot.
+	func marker_radius(index: int) -> float:
+		var badge_unit := _badge_unit()
+		if index < kart_items.size() and kart_items[index] != ItemCatalog.Role.NONE:
+			return HELD_ITEM_RADIUS * badge_unit + 1.0
+		if index == local_index:
+			return local_radius() + BADGE_RIM
+		if index < human_count:
+			return rival_radius() + 0.8 * badge_unit + BADGE_RIM
+		return rival_radius() + RIVAL_RIM
+
+	## Where each kart's marker draws: on its kart's spot, unless markers pile up there, when
+	## they fan apart by SPREAD_GAP within SPREAD_REACH. This player's own marker never moves,
+	## so rivals clear it instead.
+	func marker_points() -> PackedVector2Array:
+		var count := karts.size()
+		var spots := PackedVector2Array()
+		var radii := PackedFloat32Array()
+		spots.resize(count)
+		radii.resize(count)
+		for index in count:
+			spots[index] = _fit_point(karts[index])
+			radii[index] = marker_radius(index)
+		var points := spots.duplicate()
+		for pass_index in SPREAD_PASSES:
+			var moved := false
+			for first in count:
+				for second in range(first + 1, count):
+					var offset := points[second] - points[first]
+					var distance := offset.length()
+					var gap := SPREAD_GAP * (radii[first] + radii[second])
+					if distance >= gap:
+						continue
+					var away := offset / distance if distance > 0.01 \
+						else Vector2.from_angle((first * count + second) * GOLDEN_ANGLE)
+					var shift := away * (gap - distance)
+					if first == local_index:
+						points[second] += shift
+					elif second == local_index:
+						points[first] -= shift
+					else:
+						points[first] -= shift * 0.5
+						points[second] += shift * 0.5
+					moved = true
+			if not moved:
+				break
+			for index in count:
+				if index != local_index:
+					var drift := (points[index] - spots[index]).limit_length(SPREAD_REACH * radii[index])
+					points[index] = spots[index] + drift
+		return points
+
 	## How large badges draw; small maps keep them legible.
 	func _badge_unit() -> float:
 		return maxf(_unit(), 0.78)
 
-	func _draw_marker(point: Vector2, radius: float, tint: Color, rim := MARKER_OUTLINE) -> void:
+	func _draw_marker(point: Vector2, radius: float, tint: Color, rim := MARKER_OUTLINE, rim_width := MARKER_RIM) -> void:
+		var fill := radius - rim_width
 		if retro:
 			draw_rect(Rect2(point - Vector2.ONE * radius, Vector2.ONE * radius * 2.0), rim)
-			var fill := radius - MARKER_RIM
 			draw_rect(Rect2(point - Vector2.ONE * fill, Vector2.ONE * fill * 2.0), tint)
 			return
 		draw_circle(point, radius, rim, true, -1, true)
-		draw_circle(point, radius - MARKER_RIM, tint, true, -1, true)
+		draw_circle(point, fill, tint, true, -1, true)
 
 	## A person's marker: a dark edge, a ring in their color and a white face.
 	func _draw_badge(point: Vector2, radius: float, tint: Color) -> void:
 		if retro:
-			_draw_marker(point, radius + 1.5, tint)
+			_draw_marker(point, radius + BADGE_RIM, tint)
 			var core := maxf(radius - 2.5, 1.0)
 			draw_rect(Rect2(point - Vector2.ONE * core, Vector2.ONE * core * 2.0), Color.WHITE)
 			return
-		draw_circle(point, radius + 1.5, MARKER_OUTLINE, true, -1, true)
+		draw_circle(point, radius + BADGE_RIM, MARKER_OUTLINE, true, -1, true)
 		draw_circle(point, radius, tint, true, -1, true)
 		draw_circle(point, radius * 0.5, Color.WHITE, true, -1, true)
 
@@ -626,26 +695,26 @@ class Minimap extends Control:
 		var count := karts.size()
 		if local_index >= count:
 			return
-		# Markers stay on the course where the karts are, like the classic racers: computer
-		# drivers first, then the other people, then this player on top.
+		# Markers stay on the course where the karts are, like the classic racers, fanned apart
+		# where they pile up: computer drivers first, then the other people, then this player on top.
+		var points := marker_points()
 		var rival := rival_radius()
 		for index in range(human_count, count):
 			if index != local_index:
-				_draw_kart(index, rival, badge_unit)
+				_draw_kart(index, points[index], rival, badge_unit)
 		for index in mini(human_count, count):
 			if index != local_index:
-				_draw_kart(index, rival + 0.8 * badge_unit, badge_unit)
+				_draw_kart(index, points[index], rival + 0.8 * badge_unit, badge_unit)
 		_draw_local(local_radius(), badge_unit)
 
-	func _draw_kart(index: int, radius: float, badge_unit: float) -> void:
-		var point := _fit_point(karts[index])
+	func _draw_kart(index: int, point: Vector2, radius: float, badge_unit: float) -> void:
 		var role := kart_items[index] if index < kart_items.size() else ItemCatalog.Role.NONE
 		if role != ItemCatalog.Role.NONE:
-			_draw_item(point, role, 7.4 * badge_unit)
+			_draw_item(point, role, HELD_ITEM_RADIUS * badge_unit)
 		elif index < human_count:
 			_draw_badge(point, radius, _driver_tint(index))
 		else:
-			_draw_marker(point, radius + MARKER_RIM, AI_TINT, RIVAL_RIM_COLOR)
+			_draw_marker(point, radius + RIVAL_RIM, AI_TINT, RIVAL_RIM_COLOR, RIVAL_RIM)
 
 	func _draw_local(radius: float, badge_unit: float) -> void:
 		var point := _fit_point(karts[local_index])
@@ -657,7 +726,7 @@ class Minimap extends Control:
 				Color(tint, 0.2 + 0.18 * (1.0 - pulse)), true, -1, true)
 		var role := kart_items[local_index] if local_index < kart_items.size() else ItemCatalog.Role.NONE
 		if role != ItemCatalog.Role.NONE:
-			var item_radius := 7.4 * badge_unit
+			var item_radius := HELD_ITEM_RADIUS * badge_unit
 			_draw_item(point, role, item_radius)
 			draw_arc(point, item_radius + 2.5, 0.0, TAU, 28, tint, 2.0, not retro)
 		else:
@@ -992,7 +1061,7 @@ func _clear(page: String) -> void:
 			_content.remove_meta("kit_cursor")
 			_content.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
 			_content.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_DISABLED
-			MenuKit.Motion.page_out(_content, slide)
+			MenuKit.Motion.page_out(_content, slide, _menu_frame().x)
 		else:
 			_content.hide()
 			_content.queue_free()
@@ -1017,7 +1086,7 @@ func _clear(page: String) -> void:
 		# Menu pages sit on the kit backdrop, and the bracket cursor follows their focus.
 		_content.set_meta("kit_cursor", true)
 		if slide != 0:
-			MenuKit.Motion.page_in(_content, slide)
+			MenuKit.Motion.page_in(_content, slide, _menu_frame().x)
 	elif page != "race":
 		var background := _rect(_content, _backdrop, INK)
 		background.name = "Background"
@@ -1130,14 +1199,18 @@ const BATTLE_LOOKS := [["red", "pennant"], ["teal", "checkpoint"], ["yellow", "t
 const ENGINE_PALETTES := ["green", "teal", "orange", "red", "purple"]
 ## The Controls panel: action, Player 1 keys, Player 2 keys and controller.
 const CONTROL_ROWS := [
-	["Accelerate / brake", "W / S", "Up / Down", "RT / LT"],
-	["Steer", "A / D", "Left / Right", "Left stick"],
+	["Accelerate / Brake", "W / S", "Up / Down", "RT / LT"],
+	["Steer", "A / D", "Left / Right", "Left Stick"],
 	["Drift", "Space", "Shift", "A"],
-	["Use item", "U", "Enter", "X"],
-	["Look behind", "C", "/", "LB"],
-	["Air trick", "Space or Q", "Shift or Ctrl", "RB"],
+	["Use Item", "U", "Enter", "X"],
+	["Look Behind", "C", "/", "LB"],
+	["Air Trick", "Space or Q", "Shift or Ctrl", "RB"],
 	["Pause", "Escape", "Escape", "Start"],
 ]
+## The Handling sheet's settings, in the order of Handling's axes, each with the line under it.
+const HANDLING_LABELS := ["Steering Speed", "Drift Turn Speed", "Drift Speed Retention"]
+const HANDLING_NOTES := ["How quickly the kart turns when you steer", "How quickly a drift tightens or widens",
+	"How much speed you keep through a drift"]
 
 
 func show_menu(titles: Array) -> void:
@@ -1153,7 +1226,8 @@ func show_menu(titles: Array) -> void:
 	_render_menu("" if _menu_page == "course" else str(_menu_focus.get(_menu_page, "")), true)
 
 
-## Builds the current menu page. entering pops the tiles in, as does sliding from another page.
+## Builds the current menu page. entering pops the tiles in. A page opened from another slides in
+## a whole frame across as the old one slides out, as in MK8D, its tiles riding along at full size.
 func _render_menu(focus_name := "", entering := false) -> void:
 	_portrait_menu = _safe_viewport().size.aspect() < 0.98
 	var slid := _menu_slide != 0 and _page == "menu"
@@ -1190,8 +1264,8 @@ func _render_menu(focus_name := "", entering := false) -> void:
 		target = fallback
 	if _can_focus(target):
 		target.grab_focus()
-	if entering or slid:
-		MenuKit.Motion.pop_in(_menu_tiles, 0.05 if slid else 0.0)
+	if entering and not slid:
+		MenuKit.Motion.pop_in(_menu_tiles)
 	_sync_menu_bar()
 
 
@@ -1206,6 +1280,8 @@ func _unify_menu_faces() -> void:
 	MenuKit.Tile.unify_faces(_menu_tiles, texts)
 
 
+## The guide bar's title for the open menu page. The title page has none, as the logo above it
+## names the game.
 func _menu_page_title() -> String:
 	match _menu_page:
 		"options":
@@ -1220,7 +1296,7 @@ func _menu_page_title() -> String:
 			return CUP_NAMES[_menu_cup]
 		"battle":
 			return "Battle"
-	return "Campus Circuit"
+	return ""
 
 
 ## Opens a menu page. The title page and pages already behind this one count as going back.
@@ -1473,30 +1549,25 @@ func _build_menu_battles() -> Control:
 	return _content.find_child("BattleMode%d" % _menu_battle_mode, false, false) as Control
 
 
-## Course select: a row of cups over a glass panel holding the focused cup's course cards.
-## The panel fits the fullest cup's cards with COURSE_PANEL_PAD around them, so it never
-## shows a half-empty sheet beside a short row.
+## Course select: a row of cups over a glass panel holding the focused cup's course cards. The
+## panel fits the shown cup's cards with COURSE_PANEL_PAD around them, centred under the cups, so a
+## short cup never leaves empty glass beside its cards. The cups stay put, placed for the tallest
+## panel.
 func _build_menu_courses() -> Control:
 	var frame := _menu_frame()
 	var cups: Array[int] = []
-	var most := 1
-	var widest := 1
+	var tallest := 0.0
 	for cup in CUP_NAMES.size():
-		var courses := _cup_courses(cup)
-		if not courses.is_empty():
+		if not _cup_courses(cup).is_empty():
 			cups.append(cup)
-			most = maxi(most, ceili(courses.size() / float(_course_columns())))
-			widest = maxi(widest, mini(_course_columns(), courses.size()))
+			tallest = maxf(tallest, _course_panel_size(cup).y)
 	if cups.is_empty():
 		return null
 	if not cups.has(_menu_cup):
 		_menu_cup = cups[0]
 	var cup_size := Vector2.ONE * (150.0 if _portrait_menu else 170.0)
 	var cup_gap := 40.0 if _portrait_menu else 48.0
-	var card := _course_card_size()
-	var panel_size := Vector2(widest * card.x + (widest - 1) * COURSE_GAP + COURSE_PANEL_PAD.x * 2.0,
-		most * card.y + (most - 1) * COURSE_GAP + COURSE_PANEL_PAD.y * 2.0)
-	var top := maxf(24.0, (frame.y - MenuKit.BAR_HEIGHT - cup_size.y - 32.0 - panel_size.y) * 0.5)
+	var top := maxf(24.0, (frame.y - MenuKit.BAR_HEIGHT - cup_size.y - 32.0 - tallest) * 0.5)
 	var row_width := cups.size() * cup_size.x + (cups.size() - 1) * cup_gap
 	var cup_row := []
 	_cup_tiles.resize(CUP_NAMES.size())
@@ -1513,8 +1584,7 @@ func _build_menu_courses() -> Control:
 	_course_panel = Panel.new()
 	_course_panel.name = "CoursePanel"
 	_course_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_course_panel.position = Vector2((frame.x - panel_size.x) * 0.5, top + cup_size.y + 32.0)
-	_course_panel.size = panel_size
+	_course_panel.position.y = top + cup_size.y + 32.0
 	_install_style(_course_panel, "panel", MenuKit.Styles.glass())
 	_content.add_child(_course_panel)
 	_show_cup(_menu_cup, false)
@@ -1552,11 +1622,25 @@ func _course_card_size() -> Vector2:
 	return Vector2(264, 224) if _portrait_menu else Vector2(330, 270)
 
 
+## The course panel for one cup: its cards in rows of _course_columns(), COURSE_GAP apart, with
+## COURSE_PANEL_PAD of glass around them.
+func _course_panel_size(cup: int) -> Vector2:
+	var count := maxi(1, _cup_courses(cup).size())
+	var columns := mini(_course_columns(), count)
+	var rows := ceili(count / float(_course_columns()))
+	var card := _course_card_size()
+	return Vector2(columns * card.x + (columns - 1) * COURSE_GAP, rows * card.y + (rows - 1) * COURSE_GAP) \
+		+ COURSE_PANEL_PAD * 2.0
+
+
 ## Fills the course panel with one cup's courses and names the cup in the guide bar. In a Grand
-## Prix the cards only preview the cup; the cup itself starts the series.
+## Prix the cards only preview the cup; the cup itself starts the series. If a card held the
+## cursor, the cursor moves onto the new cup's course instead of going with the old card.
 func _show_cup(cup: int, animate := true) -> void:
 	if cup == _shown_cup or not is_instance_valid(_course_panel):
 		return
+	var focused := get_viewport().gui_get_focus_owner()
+	var held := focused != null and _course_panel.is_ancestor_of(focused)
 	for child in _course_panel.get_children():
 		_menu_tiles.erase(child)
 		_course_panel.remove_child(child)
@@ -1569,6 +1653,8 @@ func _show_cup(cup: int, animate := true) -> void:
 			other.marked = other.name == "Cup%d" % cup
 			other.queue_redraw()
 	_sync_menu_bar()
+	_course_panel.size = _course_panel_size(cup)
+	_course_panel.position.x = (_menu_frame().x - _course_panel.size.x) * 0.5
 	var courses := _cup_courses(cup)
 	var columns := _course_columns()
 	var card := _course_card_size()
@@ -1607,11 +1693,14 @@ func _show_cup(cup: int, animate := true) -> void:
 			if other and target:
 				other.focus_neighbor_top = other.get_path_to(target)
 				other.focus_neighbor_bottom = other.get_path_to(target)
+		if held and _can_focus(target):
+			target.grab_focus()
 	if animate:
 		MenuKit.Motion.pop_in(cards)
 
 
-## Puts the route drawing, the lap tab and, for the current course, a check on a course card.
+## Puts the route drawing and, for the current course, a check on a course card. Like MK8D's, the
+## card shows no lap count.
 func _dress_course_card(card: MenuKit.Tile, course: int) -> void:
 	var art := card.art_rect()
 	var route := CircuitArtwork.new()
@@ -1624,18 +1713,9 @@ func _dress_course_card(card: MenuKit.Tile, course: int) -> void:
 	if course < _routes.size():
 		route.route = _routes[course]
 	card.add_child(route)
-	var laps := MenuKit.Badge.new()
-	laps.name = "Laps"
-	laps.kind = MenuKit.Badge.Kind.TAB
-	laps.caption = "%d Laps" % Kart.RACE_LAPS
-	laps.retro = _retro
-	laps.position = Vector2(art.position.x, art.end.y - 30.0)
-	laps.size = Vector2(104, 28)
-	card.add_child(laps)
 	if course == _track and not _is_prix():
 		var check := MenuKit.Badge.new()
 		check.name = "Check"
-		check.kind = MenuKit.Badge.Kind.CHECK
 		check.retro = _retro
 		check.position = Vector2(art.end.x - 36.0, art.position.y + 6.0)
 		check.size = Vector2(30, 30)
@@ -1858,7 +1938,8 @@ func _show_controls() -> void:
 func _join_dialog() -> void:
 	var sheet := Rect2(380, 232, 520, 256)
 	var at := sheet.position
-	_modal("Join LAN Race", hide_pause, sheet)
+	# Titled like the LAN tile that opens it; the sheet's own tile says what it does.
+	_modal(EVENT_TITLES["join"], hide_pause, sheet)
 	_sheet_text("Host IP Address", Rect2(at + Vector2(40, 28), Vector2(440, 26)), 18)
 	var address := LineEdit.new()
 	address.name = "HostAddress"
@@ -1904,7 +1985,7 @@ func _join_dialog() -> void:
 	address.focus_neighbor_bottom = address.get_path_to(join)
 	join.focus_neighbor_top = join.get_path_to(address)
 	join.focus_neighbor_bottom = join.get_path_to(address)
-	_sheet_text("Connect both computers to the same local network.", Rect2(at + Vector2(40, 196), Vector2(440, 32)), 16,
+	_sheet_text("Connect both computers to the same local network.", Rect2(at + Vector2(40, 196), Vector2(440, 32)), 18,
 		DIALOG_NOTE, 700)
 	address.grab_focus()
 	address.caret_column = address.text.length()
@@ -2092,7 +2173,6 @@ func _build_hud(player: int, players: int, viewport: Rect2, effects: RaceEffects
 		player, Vector2.ONE) as RaceHud.PlaceBadge
 	place.configure(100 if split else 168, 36 if split else 60)
 	place.set_player_tint(tint, split)
-	place.spotlight_scale = 1.8 if split else 2.2
 	place.reveal_offset = Vector2(place_size.x + margin.x + 24.0, 0)
 	place.visible = not time_trial
 
@@ -2143,7 +2223,7 @@ func _build_hud(player: int, players: int, viewport: Rect2, effects: RaceEffects
 		"lane_panel": lane, "lane_label": lane, "shell_alert": shell_alert, "minimap": minimap,
 		"effects": effects, "tint": tint, "finished": false, "spectating": false, "revealed": false, "banner_value": "",
 		"split": split, "time_trial": time_trial, "battle_mode": battle_mode, "clock_bounds": clock_bounds,
-		"item_bounds": Rect2(reserve_bounds.position, item_bounds.end - reserve_bounds.position),
+		"item_bounds": Rect2(reserve_bounds.position, item_bounds.end - reserve_bounds.position), "margin": margin,
 	}
 	_hud.append(fields)
 	# Only the coin and lap strip shows on the grid; the rest slides in at GO.
@@ -2183,13 +2263,19 @@ func _reveal_hud(fields: Dictionary) -> void:
 	tween.tween_property(fields.minimap, "modulate:a", 1.0, 0.3).set_delay(0.12)
 
 
-## The final place glides to the middle of the view only once FINISH! has faded out, so the
-## two never overlap, and it settles there 2.35 s after the finish.
-const FINISH_GLIDE_DELAY := 1.8
-const FINISH_GLIDE_TIME := 0.55
+## From FINISH! to the results the final place keeps to the bottom-right corner, as in MK8D,
+## off the driver whom the finish camera frames in the middle of the view. As the other
+## corners clear it grows until its digits stand FINISH_PLACE_HEIGHT of the view, and steps
+## toward the corner: its right edge FINISH_PLACE_EDGE px in from the view's edge and its
+## baseline FINISH_PLACE_FOOT of the view up from the bottom. It has settled 0.9 s in.
+const FINISH_PLACE_DELAY := 0.5
+const FINISH_PLACE_TIME := 0.4
+const FINISH_PLACE_HEIGHT := 0.2
+const FINISH_PLACE_EDGE := 20.0
+const FINISH_PLACE_FOOT := 0.06
 
 
-## After FINISH!, clear the corners and bring the final place to the middle of the view.
+## After FINISH!, clear the other corners and settle the final place, bigger, in its own.
 func _finish_flourish(fields: Dictionary) -> void:
 	var place: RaceHud.PlaceBadge = fields.place
 	var tween := place.create_tween().set_parallel()
@@ -2197,14 +2283,20 @@ func _finish_flourish(fields: Dictionary) -> void:
 		tween.tween_property(widget, "fade", 0.0, 0.3).set_delay(0.5)
 	tween.tween_property(fields.minimap, "modulate:a", 0.0, 0.3).set_delay(0.5)
 	if place.visible and int(fields.battle_mode) < 0:
-		var pane: Rect2 = (fields.effects as Control).get_rect()
-		var target := pane.get_center() + Vector2(0.0, pane.size.y * 0.04)
-		place.spotlight_offset = target - (place.position + place.visual_center())
-		tween.tween_property(place, "spotlight", 1.0, FINISH_GLIDE_TIME).set_delay(FINISH_GLIDE_DELAY) \
+		var view: Rect2 = (fields.effects as Control).get_rect()
+		# A portrait view sizes the numeral as a landscape view of its width would.
+		var height := minf(view.size.y, view.size.x * 9.0 / 16.0)
+		# The place sits its margin in from the view's safe corner.
+		var corner: Vector2 = place.position + place.size + fields.margin
+		place.spotlight_scale = FINISH_PLACE_HEIGHT * height / place.digit_height()
+		place.spotlight_offset = place.spotlight_offset_to(
+			corner - Vector2(FINISH_PLACE_EDGE, FINISH_PLACE_FOOT * height))
+		tween.tween_property(place, "spotlight", 1.0, FINISH_PLACE_TIME).set_delay(FINISH_PLACE_DELAY) \
 			.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
-## Return the place numeral and the map to their corners so a finished player can follow the race.
+## Shrink the place numeral back to racing size and bring back the coins, laps and map, so a
+## finished player can follow the race.
 func _end_finish_flourish(fields: Dictionary, delay: float) -> void:
 	var place: RaceHud.PlaceBadge = fields.place
 	var tween := place.create_tween().set_parallel()
@@ -2558,7 +2650,8 @@ func _sheet_text(value: String, bounds: Rect2, pixels: int, color := Color.WHITE
 
 
 ## Pauses the race with a sheet of choices. player is the one who paused: a split-screen pause
-## keeps to their view.
+## keeps to their view. The guide bar carries no title, as in MK8D, except online, where it reads
+## "Online Race" because the race goes on behind the sheet.
 func show_pause(focus_name := "", player := 0) -> void:
 	if _page != "race" or is_instance_valid(_overlay):
 		return
@@ -2583,7 +2676,7 @@ func show_pause(focus_name := "", player := 0) -> void:
 	# leaves the other view of the race clear, its HUD still in sight.
 	var share := 1.0 / maxi(1, _race_players)
 	var view := Rect2(0.0, _pause_player * share, 1.0, share) if split else Rect2(0.0, 0.0, 1.0, 1.0)
-	_modal("Online Race" if online else "Paused", _resume, sheet, true, view)
+	_modal("Online Race" if online else "", _resume, sheet, true, view)
 	var rows := []
 	for index in entries.size():
 		var entry: Array = entries[index]
@@ -2608,15 +2701,12 @@ func _show_handling(from_pause: bool) -> void:
 	var sheet := Rect2(280, 174, 720, 372)
 	_modal("Handling", _close_handling, sheet)
 	_handling_readouts.clear()
-	var labels := ["Steering speed", "Drift turn speed", "Drift speed retention"]
-	var descriptions := ["How quickly the kart turns when you steer", "How quickly a drift tightens or widens",
-		"How much speed you keep through a drift"]
 	var at := sheet.position
 	var rows := []
-	for i in labels.size():
+	for i in HANDLING_LABELS.size():
 		var y := 32.0 + i * 84.0
-		_sheet_text(labels[i], Rect2(at + Vector2(36, y), Vector2(396, 28)), 21)
-		_sheet_text(descriptions[i], Rect2(at + Vector2(36, y + 30), Vector2(396, 22)), 16, DIALOG_NOTE, 700)
+		_sheet_text(HANDLING_LABELS[i], Rect2(at + Vector2(36, y), Vector2(396, 28)), 21)
+		_sheet_text(HANDLING_NOTES[i], Rect2(at + Vector2(36, y + 29), Vector2(396, 24)), 18, DIALOG_NOTE, 700)
 		var decrease := _dialog_tile("Decrease%d" % i, "−", Rect2(at + Vector2(440, y + 4), Vector2(64, 48)),
 			_adjust_handling.bind(i, -0.1), 28)
 		var readout := _sheet_text("", Rect2(at + Vector2(512, y + 4), Vector2(100, 48)), 24, MenuKit.YELLOW, 900)
@@ -2678,7 +2768,7 @@ func _show_graphics(from_pause: bool, focus_key := "") -> void:
 		preset.tooltip_text = GRAPHICS_DESCRIPTIONS[quality]
 		if selected:
 			if _graphics_custom:
-				preset.tooltip_text += " Custom settings are active. Select again to reset."
+				preset.tooltip_text += "\n" + GRAPHICS_CUSTOM_NOTE
 			focus_target = preset
 		presets.append(preset)
 	var rows := [presets.slice(0, 3), presets.slice(3)]
@@ -2716,7 +2806,7 @@ func _show_graphics(from_pause: bool, focus_key := "") -> void:
 			elif not _graphics_supported.get("global_illumination", false):
 				details = "Pixel art and chiptune music. Bounced light is not available on this computer."
 		if _graphics_custom:
-			details = "Custom settings · Select the preset again to restore its defaults."
+			details = GRAPHICS_CUSTOM_NOTE
 		_sheet_text(details, Rect2(at + Vector2(30, 500), Vector2(888, 36)), 18, DIALOG_NOTE, 700)
 	_link_tiles(rows)
 	if not _can_focus(focus_target):
@@ -2791,8 +2881,9 @@ func _menu() -> void:
 	menu_requested.emit()
 
 
-## Shown instead of a time for a driver who has not covered enough of the course to project one.
-const NO_TIME := "--:--.---"
+## Shown instead of a time for a driver who has not covered enough of the course to project
+## one: nothing, so the row names the driver without a line of dashes.
+const NO_TIME := ""
 const ResultsBoard := preload("res://ui/results_board.gd")
 const DriverPortraits := preload("res://ui/driver_portraits.gd")
 ## The results rows fill a column on the right of the 1280x720 frame; the local
@@ -2812,9 +2903,10 @@ const RESULTS_STAGGER := 0.04
 ## fading in at 0.55 s and is fully shown by 0.8 s.
 const RESULTS_ACTIONS_DELAY := 0.55
 const RESULTS_ACTIONS_FADE := 0.25
-const RESULTS_AHEAD := Color("#4cb4ff")
-const RESULTS_BEHIND := Color("#ff5a5a")
-## The opacity of a time that is not final yet, such as a projected time or "--:--.---".
+## A Time Trial lap's gap to the best run reads in the HUD split's green ahead and red behind.
+const RESULTS_AHEAD := RaceHud.AHEAD
+const RESULTS_BEHIND := RaceHud.BEHIND
+## The opacity of a time that is not final yet: the projected time of a driver still on course.
 const RESULTS_MUTED_ALPHA := 0.7
 ## A Time Trial record's tag pops in beside the finish time this long after the results open.
 const TRIAL_RECORD_DELAY := 0.75
@@ -2827,14 +2919,18 @@ var _results_bar: MenuKit.BottomBar
 ## Race results. Each row is a dictionary with any of: place, name, value, player,
 ## tint, local, muted, tag, detail, tone and screen. "NAME     VALUE" strings still work.
 func show_results(rows: Array) -> void:
-	_show_results(rows, "%dcc" % _race_cc, _results_course(), "Race Again")
+	_show_results(rows, "%dcc" % _race_cc, _results_course_name(), "Race Again")
 
-## A Time Trial gap to the best run as a signed race time: "−0:00.456" ahead of it,
-## "+0:01.234" behind.
+## A Time Trial gap to the best run, signed as MK8D shows it: seconds under a minute, "−0.392"
+## ahead of it or "+1.204" behind, and a race time from a minute up, "+1:02.345".
 static func format_trial_delta(delta: float) -> String:
 	if is_trial_even(delta):
-		return "±" + format_race_time(0.0)
-	return ("−" if delta < 0.0 else "+") + format_race_time(absf(delta))
+		return "±0.000"
+	var mark := "−" if delta < 0.0 else "+"
+	var millis := roundi(absf(delta) * 1000.0)
+	if millis < 60000:
+		return mark + "%d.%03d" % [floori(millis / 1000.0), millis % 1000]
+	return mark + format_race_time(absf(delta))
 
 
 ## Whether a Time Trial gap rounds to no gap at all at the race clock's precision.
@@ -2852,12 +2948,12 @@ func show_trial_split(delta: float) -> void:
 ## tone; the finish time shows once, large on the left, with the best to beat under it or,
 ## for a new best, a gold RECORD tag beside it.
 func show_trial_results(laps: Array, time: String, best := "", record := false) -> void:
-	_show_results(laps, "Time Trial · %dcc" % _race_cc, _results_course(), "Race Again",
+	_show_results(laps, "Time Trial", _results_course_name(), "Race Again",
 		{"value": time, "best": best, "record": record})
 
 
 func show_battle_results(rows: Array, title: String) -> void:
-	_show_results(rows, title, BattleArena.TITLE.to_upper(), "Restart")
+	_show_results(rows, title, BattleArena.TITLE, "Restart")
 
 func show_grand_prix_clock(player: int, remaining: int) -> void:
 	if player < 0 or player >= _hud.size():
@@ -2964,7 +3060,7 @@ func _lift_for_spectator_bar(fields: Dictionary, bar: Control) -> void:
 	var place: RaceHud.PlaceBadge = fields.place
 	_shift_race_anchor(strip, shift)
 	_shift_race_anchor(place, shift)
-	# Keep any finish spotlight still in progress centred on the view.
+	# Keep any finish pose still showing where it is on the view.
 	place.spotlight_offset -= shift
 	var minimap: Control = fields.minimap
 	var clock: Control = fields.time
@@ -2991,10 +3087,8 @@ func show_championship_results(entries: Array[Dictionary], round_number: int, ro
 	var final := next_course.is_empty()
 	_results_split = entries.filter(func(entry: Dictionary) -> bool: return entry.get("local", false)).size() > 1
 	var handoff := _open_results_page()
-	var tag := "Final Standings" if final else "Race %d/%d" % [round_number, round_count]
-	if not final and not _results_course_name().is_empty():
-		tag += " · " + _results_course_name()
-	_results_header(ResultsBoard.HeaderPlate.Kind.CUP, tag, cup_title if not cup_title.is_empty() else "GRAND PRIX")
+	var tag := "Final Standings" if final else "Race %d of %d" % [round_number, round_count]
+	_results_header(ResultsBoard.HeaderPlate.Kind.CUP, tag, cup_title if not cup_title.is_empty() else "Grand Prix")
 	var count := entries.size()
 	var step := _results_step(count)
 	var height := _results_row_height(step)
@@ -3132,11 +3226,6 @@ func _results_entries(rows: Array) -> Array[Dictionary]:
 ## The course's name as the menus show it, such as "Bell Tower Circuit", or "" without one.
 func _results_course_name() -> String:
 	return str(_titles[_track]) if _track >= 0 and _track < _titles.size() else ""
-
-
-## The course's name in capitals, for the board's header plate.
-func _results_course() -> String:
-	return _results_course_name().to_upper()
 
 
 ## Open the results page over the race, which keeps running behind it. Instead of a
@@ -3316,7 +3405,7 @@ func _results_row(entry: Dictionary, top: float, height: float) -> Dictionary:
 	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	value.custom_minimum_size.x = 118.0
 	if entry.get("muted", false):
-		# A driver still on track has a projected time or "--:--.---", dimmed but readable.
+		# A driver still on track has a projected time, dimmed but readable, or none.
 		value.modulate.a = RESULTS_MUTED_ALPHA
 	return {"plate": plate, "value": value, "tag": pill, "detail": detail_label}
 
@@ -3426,7 +3515,8 @@ func _results_trial_time(summary: Dictionary) -> void:
 		_results_fade_in([caption, line, note][index], 0.3 + 0.1 * index)
 
 
-## The champion's trophy on the left of the final standings.
+## The champion's trophy on the left of the final standings, and the winner's name under it.
+## The trophy says what they won, so no caption spells it out.
 func _results_champion(entry: Dictionary, tie_note: String) -> void:
 	var trophy := ResultsBoard.Trophy.new()
 	_skin_hud_widget(trophy)
@@ -3439,15 +3529,13 @@ func _results_champion(entry: Dictionary, tie_note: String) -> void:
 	var tween := trophy.create_tween().set_parallel()
 	tween.tween_property(trophy, "fade", 1.0, 0.2).set_delay(0.3)
 	tween.tween_property(trophy, "scale", Vector2.ONE, 0.5).set_delay(0.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	var caption := _results_label(_content, "CHAMPION", Rect2(80, 350, 480, 34), 24, ResultsBoard.GOLD)
-	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var winner := _results_label(_content, str(entry.get("name", entry.get("driver", ""))), Rect2(60, 384, 520, 52), 36,
+	var winner := _results_label(_content, str(entry.get("name", entry.get("driver", ""))), Rect2(60, 350, 520, 52), 36,
 		Color.WHITE)
 	winner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	winner.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	var fading: Array[CanvasItem] = [caption, winner]
+	var fading: Array[CanvasItem] = [winner]
 	if not tie_note.is_empty():
-		var note := _results_label(_content, tie_note, Rect2(60, 438, 520, 56), 18, Color(1, 1, 1, 0.85))
+		var note := _results_label(_content, tie_note, Rect2(60, 404, 520, 56), 18, Color(1, 1, 1, 0.85))
 		note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		fading.append(note)

@@ -213,8 +213,8 @@ const DIZZY_TIME := 0.85
 ## they bob.
 const DIZZY_HEAD_CLEARANCE := 0.13
 ## Pennant Survival flies one pennant per shield left, on a whip mast behind the seat and opposite the carry arm.
-## They are sized to count at a glance: about 35x14 px each from the chase camera at 720p, and still about
-## 12 px long on a rival 20 m away.
+## They are sized to count at a glance: about 36x24 px each from the chase camera at 720p (narrower when a hard
+## turn shows them edge on), and about 10 px long on a rival 25 m away, less when it is straight ahead.
 const PENNANTS := 3
 const PENNANT_MAST := Vector3(-0.17, 0.62, -0.72)
 const PENNANT_MAST_HEIGHT := 1.35
