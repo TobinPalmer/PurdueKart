@@ -51,6 +51,7 @@ func _run() -> void:
 	_check_trailing_items(game)
 	_check_carried_contacts(game)
 	_check_lightning(game)
+	_check_chalk_cloud(game)
 
 	game.queue_free()
 	await create_timer(0.3).timeout
@@ -268,6 +269,26 @@ func _check_spiny_shell(game: Node) -> void:
 	_check(driver.item_stagger == 0.0 and driver.item_name.is_empty()
 		and driver.boost_time > 0.0 and game.item_field.presentation_snapshot().is_empty(),
 		"Using a Mushroom on the impact tick dodges the Blue Shell")
+
+
+## The use cue sends a Chalk Cloud's cloud off ahead of its user, even with nobody ahead to blind. Guests play the
+## same cue.
+func _check_chalk_cloud(game: Node) -> void:
+	var driver = game.karts[0]
+	game.item_field.clear()
+	driver.reserve_item_name = ""
+	driver.item_name = "Chalk Cloud"
+	driver.item_charges = 1
+	driver.item_cooldown = 0.0
+	driver.item_roulette = 0.0
+	Kart.update_item_visuals(game.karts)
+	_item_key(true)
+	game._step_race(TICK, TICK)
+	_item_key(false)
+	game.controls(0)
+	var held = driver._held_item
+	_check(driver.item_name.is_empty() and is_instance_valid(held) and is_instance_valid(held._chalk)
+		and held._chalk.get_parent() == driver, "Using a Chalk Cloud sends its cloud off ahead")
 
 
 func _arrive_this_tick(game: Node, item: String, charges := 1) -> void:
