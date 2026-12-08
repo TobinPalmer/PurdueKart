@@ -15,8 +15,9 @@ const SHADOW := Color(0.02, 0.02, 0.08, 0.5)
 const PLATE := Color(0.0, 0.0, 0.0, 0.45)
 const COIN_GOLD := Color("#ffd23f")
 const DANGER := Color("#ff4b5c")
-const AHEAD := Color("#4cb4ff")
-const BEHIND := Color("#ff5a5a")
+## The Time Trial split's green when ahead of the best run and red when behind it, as in MK8D.
+const AHEAD := Color("#3ad070")
+const BEHIND := Color("#ff4a4a")
 const TRAIL_GLOW := Color("#7ff6ff")
 ## Glyphs filled with these key colors pick up the gradient material.
 const KEY_FILL := Color(1.0, 0.0, 1.0)
@@ -752,6 +753,17 @@ class CoinLapStrip extends HudWidget:
 	const FLASH := Color("#fff27a")
 	const LOSS := Color("#ff5a5a")
 	const SHIELD := Color("#5ab8ff")
+	## A lost shield swells to 1 + SHIELD_SWELL and back over SHIELD_PULSE seconds, flashing red.
+	const SHIELD_PULSE := 0.25
+	const SHIELD_SWELL := 0.3
+	## Each point gained pops out of the score as a gold "+1" and floats up for TICK_TIME seconds.
+	const TICK_TIME := 0.8
+	const TICK_POP := 0.15
+	## The battle star as fractions of the strip height: its points, its notches, and half the
+	## width it takes on its plate with its rims.
+	const STAR_OUTER := 0.36
+	const STAR_INNER := 0.19
+	const STAR_BERTH := 0.46
 
 	## -1 in races. Battles pass their mode: 0 shows shields and points, the others points only.
 	var battle_mode := -1
@@ -760,6 +772,8 @@ class CoinLapStrip extends HudWidget:
 	var coin_text := ""
 	## The lap counter as shown, such as "1/3". Pennant battles show points here.
 	var lap_text := ""
+	## The points just gained, such as "+1", while they float up over the score.
+	var tick_text := ""
 	var _second := ""
 	var _second_small := ""
 	var _gold := false
@@ -773,6 +787,9 @@ class CoinLapStrip extends HudWidget:
 	var _coin_pop := -1.0
 	var _coin_loss := -1.0
 	var _lap_pulse := -1.0
+	var _shield_hit := -1.0
+	var _tick := -1.0
+	var _points := -1
 	var _icon: Texture2D
 	var _style := StyleBoxFlat.new()
 	var _icon_center := Vector2.ZERO
@@ -787,10 +804,12 @@ class CoinLapStrip extends HudWidget:
 	var _flag := PackedVector2Array()
 	var _flag_outline := PackedVector2Array()
 	var _cells: Array[PackedVector2Array] = []
-	var _star := PackedVector2Array()
-	var _star_outline := PackedVector2Array()
-	var _shield := PackedVector2Array()
-	var _shield_outline := PackedVector2Array()
+	## The points star and the shield in layers from _rimmed, and the same layers closed into
+	## loops that smooth their edges outside the Retro skin.
+	var _star_layers: Array[PackedVector2Array] = []
+	var _star_loops: Array[PackedVector2Array] = []
+	var _shield_layers: Array[PackedVector2Array] = []
+	var _shield_loops: Array[PackedVector2Array] = []
 
 	func setup(mode: int, height: float) -> void:
 		battle_mode = mode
@@ -825,7 +844,8 @@ class CoinLapStrip extends HudWidget:
 	func _layout() -> void:
 		var h := _height
 		var pad := roundf(h * 0.2)
-		var radius := h * 0.34
+		# A lone battle star needs more room than the coin or the shield.
+		var radius := h * (STAR_BERTH if battle_mode > 0 else 0.34)
 		_icon_center = Vector2(pad + radius, h * 0.5)
 		var x := pad + radius * 2.0 + roundf(h * 0.14)
 		_first_x = x
@@ -838,7 +858,7 @@ class CoinLapStrip extends HudWidget:
 			_plate_x = _first_end + roundf(h * 0.12)
 			x = _plate_x + roundf(h * 0.1)
 			_mark_x = x
-			x += roundf(h * 0.66) + roundf(h * 0.1)
+			x += roundf(h * (0.66 if battle_mode < 0 else STAR_BERTH * 2.0)) + roundf(h * 0.1)
 			_second_x = x
 			_second_width = _width_of("8" if battle_mode < 0 else "00", _pixels)
 			x += _second_width
@@ -872,19 +892,85 @@ class CoinLapStrip extends HudWidget:
 				var step := lean / 3.0
 				_cells.append(PackedVector2Array([top, top + Vector2(cell, 0.0),
 					top + Vector2(cell - step, cell), top + Vector2(-step, cell)]))
-		var star_center := Vector2(_mark_x + h * 0.33, h * 0.5) if battle_mode == 0 else _icon_center
-		_star = Ink.star(star_center, h * 0.34, h * 0.15)
-		_star_outline = PackedVector2Array(_star)
-		_star_outline.append(_star[0])
+		if battle_mode < 0:
+			return
+		# The star's points reach higher than its feet fall, so it sits a little low to look centred.
+		var star_center := Vector2(_mark_x + h * STAR_BERTH if battle_mode == 0 else _icon_center.x,
+			h * (0.5 + STAR_OUTER * (1.0 - cos(PI / 5.0)) * 0.5))
+		_star_layers = _rimmed(Ink.star(star_center, h * STAR_OUTER, h * STAR_INNER))
+		_star_loops = _loops(_star_layers)
 		var c := _icon_center
 		var r := h * 0.32
-		_shield = PackedVector2Array([
+		_shield_layers = _rimmed(PackedVector2Array([
 			c + Vector2(-r * 0.86, -r * 0.82), c + Vector2(0.0, -r * 1.0), c + Vector2(r * 0.86, -r * 0.82),
 			c + Vector2(r * 0.78, r * 0.12), c + Vector2(r * 0.4, r * 0.7), c + Vector2(0.0, r * 1.0),
 			c + Vector2(-r * 0.4, r * 0.7), c + Vector2(-r * 0.78, r * 0.12),
-		])
-		_shield_outline = PackedVector2Array(_shield)
-		_shield_outline.append(_shield[0])
+		]))
+		_shield_loops = _loops(_shield_layers)
+
+	## A glyph in layers, outermost first: a dark rim, a white rim inside it, then the shape.
+	func _rimmed(shape: PackedVector2Array) -> Array[PackedVector2Array]:
+		var white := maxf(1.5, _height * 0.045)
+		var dark := white + maxf(2.0, _height * 0.07)
+		var layers: Array[PackedVector2Array] = [_grown(shape, dark), _grown(shape, white), shape]
+		return layers
+
+	static func _grown(shape: PackedVector2Array, by: float) -> PackedVector2Array:
+		var grown := Geometry2D.offset_polygon(shape, by, Geometry2D.JOIN_ROUND)
+		return grown[0] if grown.size() == 1 else shape
+
+	static func _loops(layers: Array[PackedVector2Array]) -> Array[PackedVector2Array]:
+		var loops: Array[PackedVector2Array] = []
+		for layer in layers:
+			var loop := PackedVector2Array(layer)
+			loop.append(layer[0])
+			loops.append(loop)
+		return loops
+
+	static func _box(shape: PackedVector2Array) -> Rect2:
+		var box := Rect2(shape[0], Vector2.ZERO)
+		for point in shape:
+			box = box.expand(point)
+		return box
+
+	## The points star with its rims, in strip coordinates; empty in races.
+	func points_glyph_rect() -> Rect2:
+		return _box(_star_layers[0]) if battle_mode >= 0 and not _star_layers.is_empty() else Rect2()
+
+	## The shield with its rims at rest, in strip coordinates; empty unless shields show.
+	func shield_glyph_rect() -> Rect2:
+		return _box(_shield_layers[0]) if battle_mode == 0 and not _shield_layers.is_empty() else Rect2()
+
+	## Where the points start: the second number in pennant battles, the first in the others.
+	func points_x() -> float:
+		return _second_x if battle_mode == 0 else _first_x
+
+	## The shield's scale through a loss pulse: 1 at rest, 1 + SHIELD_SWELL halfway through.
+	func shield_scale() -> float:
+		return 1.0 if _shield_hit < 0.0 else 1.0 + SHIELD_SWELL * sin(PI * _shield_hit / SHIELD_PULSE)
+
+	## How red the shield flashes: fully as it is lost, clear again as the pulse ends.
+	func shield_flash() -> float:
+		return 0.0 if _shield_hit < 0.0 else 1.0 - Ink.ease_in(_shield_hit / SHIELD_PULSE)
+
+	## The "+1" holds full alpha through most of its rise, then fades out by TICK_TIME.
+	func tick_alpha() -> float:
+		if _tick < 0.0:
+			return 0.0
+		return 1.0 - clampf((_tick / TICK_TIME - 0.6) / 0.4, 0.0, 1.0)
+
+	## Where the "+1" stands at its full size: centred over the score, rising above it in its
+	## first half second. The rect's bottom is the text's baseline.
+	func tick_rect() -> Rect2:
+		if _tick < 0.0:
+			return Rect2()
+		var width := _width_of(tick_text, _small_pixels)
+		var score := _second if battle_mode == 0 else coin_text
+		var center := points_x() + _width_of(score, _pixels) * 0.5
+		var rise := Ink.ease_out(_tick / (TICK_TIME * 0.5))
+		var baseline := roundf(lerpf(_height * 0.24, -_height * 0.36, rise))
+		var cap := _small_pixels * 0.72
+		return Rect2(roundf(center - width * 0.5), baseline - cap, width, cap)
 
 	func set_coins(value: int) -> void:
 		if value == _coin_value:
@@ -930,6 +1016,8 @@ class CoinLapStrip extends HudWidget:
 					_coin_pop = 0.0
 				else:
 					_coin_loss = 0.0
+					if battle_mode == 0:
+						_shield_hit = 0.0
 				set_process(true)
 			_coin_value = first
 			coin_text = str(first)
@@ -938,6 +1026,11 @@ class CoinLapStrip extends HudWidget:
 				pulse_lap()
 			_second = str(points)
 			lap_text = _second
+		if _points >= 0 and points > _points:
+			tick_text = "+%d" % (points - _points)
+			_tick = 0.0
+			set_process(true)
+		_points = points
 		accessibility_name = ("%d shields, %d points" % [shields, points]) if battle_mode == 0 else "%d points" % points
 		queue_redraw()
 
@@ -946,8 +1039,11 @@ class CoinLapStrip extends HudWidget:
 		_coin_pop = Ink.advance(_coin_pop, delta, COIN_POP)
 		_coin_loss = Ink.advance(_coin_loss, delta, LOSS_TIME)
 		_lap_pulse = Ink.advance(_lap_pulse, delta, FINAL_PULSE if _final_lap() else LAP_GROW + LAP_SETTLE)
+		_shield_hit = Ink.advance(_shield_hit, delta, SHIELD_PULSE)
+		_tick = Ink.advance(_tick, delta, TICK_TIME)
 		queue_redraw()
-		set_process(_coin_spin >= 0.0 or _coin_pop >= 0.0 or _coin_loss >= 0.0 or _lap_pulse >= 0.0)
+		set_process(_coin_spin >= 0.0 or _coin_pop >= 0.0 or _coin_loss >= 0.0 or _lap_pulse >= 0.0
+			or _shield_hit >= 0.0 or _tick >= 0.0)
 
 	func _draw() -> void:
 		if font == null or _flag.is_empty():
@@ -962,7 +1058,7 @@ class CoinLapStrip extends HudWidget:
 		if battle_mode < 0:
 			_draw_coin()
 		elif battle_mode == 0:
-			_draw_shield()
+			_draw_shield(shift)
 		else:
 			_draw_star()
 		var baseline := roundf(_height * 0.5 + _pixels * 0.355)
@@ -978,6 +1074,7 @@ class CoinLapStrip extends HudWidget:
 		_number(face_for(coin_text, _pixels), coin_text, Vector2(_first_x + shake, baseline), _first_width, _pixels,
 			fill, pop, shift)
 		if not _has_second():
+			_draw_tick(shift)
 			draw_set_transform(Vector2.ZERO)
 			return
 		if battle_mode < 0:
@@ -1014,6 +1111,7 @@ class CoinLapStrip extends HudWidget:
 				_small_pixels, Color.WHITE, 1.0, shift)
 		_number(face_for(_second, _pixels), _second, Vector2(_second_x, baseline), second_width, _pixels, tint, grow,
 			shift)
+		_draw_tick(shift)
 		draw_set_transform(Vector2.ZERO)
 
 	func _draw_plate(box: Rect2) -> void:
@@ -1060,12 +1158,53 @@ class CoinLapStrip extends HudWidget:
 		draw_polyline(_flag_outline, OUTLINE, maxf(1.5, h * 0.04), smooth)
 
 	func _draw_star() -> void:
-		draw_colored_polygon(_star, COIN_GOLD)
-		draw_polyline(_star_outline, OUTLINE, maxf(2.0, _height * 0.05), not retro)
+		_draw_rimmed(_star_layers, _star_loops, COIN_GOLD)
 
-	func _draw_shield() -> void:
-		draw_colored_polygon(_shield, SHIELD)
-		draw_polyline(_shield_outline, Color.WHITE, maxf(2.0, _height * 0.06), not retro)
+	## The shield, which swells and flashes red over a burst as one is lost.
+	func _draw_shield(shift: Vector2) -> void:
+		var swell := shield_scale()
+		var flash := shield_flash()
+		if swell != 1.0:
+			draw_set_transform(shift + _icon_center * (1.0 - swell), 0.0, Vector2.ONE * swell)
+		if flash > 0.0:
+			var burst := _height * (0.5 + 0.2 * (1.0 - flash))
+			var red := Color(LOSS, 0.5 * flash)
+			if retro:
+				draw_rect(Rect2((_icon_center - Vector2.ONE * burst).round(), (Vector2.ONE * burst * 2.0).round()), red)
+			else:
+				draw_circle(_icon_center, burst, red, true, -1.0, true)
+		_draw_rimmed(_shield_layers, _shield_loops, SHIELD.lerp(LOSS, flash))
+		if swell != 1.0:
+			draw_set_transform(shift)
+
+	## A glyph from _rimmed over a drop shadow like the numbers', its edges smoothed outside Retro.
+	func _draw_rimmed(layers: Array[PackedVector2Array], loops: Array[PackedVector2Array], fill: Color) -> void:
+		if layers.is_empty():
+			return
+		var drop := Vector2(0.0, maxf(1.5, roundf(_pixels * 0.06)))
+		draw_colored_polygon(Transform2D(0.0, drop) * layers[0], SHADOW)
+		var colors: Array[Color] = [OUTLINE, Color.WHITE, fill]
+		for index in layers.size():
+			draw_colored_polygon(layers[index], colors[index])
+			if not retro:
+				draw_polyline(loops[index], colors[index], 1.0, true)
+
+	## The points just gained pop out of the score and float up over it, fading at the end.
+	func _draw_tick(shift: Vector2) -> void:
+		var alpha := tick_alpha()
+		if alpha <= 0.0 or tick_text.is_empty():
+			return
+		var box := tick_rect()
+		var grow := lerpf(0.5, 1.0, Ink.ease_back(_tick / TICK_POP))
+		if grow != 1.0:
+			var pivot := box.get_center()
+			draw_set_transform(shift + pivot * (1.0 - grow), 0.0, Vector2.ONE * grow)
+		var dark := Ink.stroke(2.0 if retro else maxf(2.0, _small_pixels * 0.08))
+		var drop := Vector2(0.0, maxf(1.5, roundf(_small_pixels * 0.06)))
+		Ink.layered(self, face_for(tick_text, _small_pixels), Vector2(box.position.x, box.end.y), tick_text,
+			_small_pixels, COIN_GOLD, dark, 0, drop, alpha)
+		if grow != 1.0:
+			draw_set_transform(shift)
 
 
 ## The race position: a huge italic gradient numeral with a small ordinal suffix.
@@ -1080,7 +1219,9 @@ class PlaceBadge extends HudWidget:
 	var tint := Color.WHITE
 	var digit_pixels := 168
 	var suffix_pixels := 60
-	## 0 at the corner, 1 at the finish spotlight. The caller eases it.
+	## 0 at racing size, 1 in the finish pose: spotlight_scale bigger and moved by
+	## spotlight_offset, which the results board also uses to carry the numeral over. The caller
+	## eases it.
 	var spotlight := 0.0:
 		set(value):
 			spotlight = value
@@ -1147,6 +1288,29 @@ class PlaceBadge extends HudWidget:
 		var right := size.x - _pad()
 		var left := right - _suffix_width - _digit_width + digit_pixels * 0.03
 		return Vector2((left + right) * 0.5, _baseline() - digit_pixels * 0.36)
+
+	## How tall the digits stand at racing size, without their outline.
+	func digit_height() -> float:
+		return digit_pixels * 0.72
+
+	## The numeral and suffix's box in the parent's coordinates, from the top of the digits
+	## down to the baseline, as drawn at spotlight amount (the current spotlight by default).
+	func numeral_rect(amount := -1.0) -> Rect2:
+		var at := spotlight if amount < 0.0 else amount
+		var right := size.x - _pad()
+		var left := right - _suffix_width - _digit_width + digit_pixels * 0.03
+		var box := Rect2(left, _baseline() - digit_height(), right - left, digit_height())
+		var pivot := visual_center()
+		var grow := lerpf(1.0, spotlight_scale, at)
+		var origin := position + reveal_shift() + spotlight_offset * at + pivot
+		return Rect2(origin + (box.position - pivot) * grow, box.size * grow)
+
+	## The spotlight_offset that lands the numeral's right edge and baseline on corner, in the
+	## parent's coordinates, once it has grown by spotlight_scale.
+	func spotlight_offset_to(corner: Vector2) -> Vector2:
+		var pivot := position + visual_center()
+		var rest_end := numeral_rect(0.0).end - reveal_shift()
+		return corner - pivot - (rest_end - pivot) * spotlight_scale
 
 	## The place numeral's face. The suffix shares it, so "2nd" reads as one numeral.
 	func numeral_font() -> Font:
@@ -1774,7 +1938,7 @@ class RaceClock extends HudWidget:
 			if warning != value:
 				warning = value
 				queue_redraw()
-	## The ghost split as shown, such as "-1.00", or empty once it fades.
+	## The ghost split as shown, such as "−0.392", or empty once it fades.
 	var split_text := ""
 	var _split_color := Color.WHITE
 	var _split_time := -1.0

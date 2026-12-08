@@ -11,13 +11,18 @@ const MenuKit := preload("res://ui/menu_kit.gd")
 const Garage := preload("res://ui/menu_garage.gd")
 const RacerSelect := preload("res://ui/racer_select.gd")
 const RaceHud := preload("res://ui/race_hud.gd")
+const CoinLapStrip := RaceHud.CoinLapStrip
 const ResultsBoard := preload("res://ui/results_board.gd")
 const DriverPortraits := preload("res://ui/driver_portraits.gd")
+const HeldItem := preload("res://racing/held_item.gd")
+const RetroSprites := preload("res://ui/retro_sprites.gd")
 const SIZES := [Vector2i(1280, 720), Vector2i(2560, 1080), Vector2i(1080, 2340)]
 ## Long enough for the results guide bar to fade in and start taking presses.
 const RESULTS_BAR_WAIT := 1.1
 ## Long enough for a page slide and the springy tile pop-in to settle.
 const SETTLE := 0.6
+## A driver still on course's projected finish, which the results board shows muted.
+const PROJECTED_TIME := "2:14.200"
 
 var _failures := 0
 
@@ -36,8 +41,11 @@ func _run() -> void:
 	ui.set_course_previews(campus.course_previews())
 	ui.show_menu(campus.titles)
 	await create_timer(SETTLE).timeout
+	_check(ui._menu_bar.visible and ui._menu_bar.title.is_empty(),
+		"the title page leaves the guide bar untitled under the logo, not \"%s\"" % ui._menu_bar.title)
 	for glyph in "←→◀▶":
 		_check(ui._heading_font.has_char(glyph.unicode_at(0)), "heading font includes " + glyph)
+	await _check_page_slide(ui)
 	campus.free()
 	ui.set_racer_selection(
 		PackedInt32Array([DriverRoster.PETE, 9]),
@@ -54,8 +62,12 @@ func _run() -> void:
 	ui._show_courses("vs")
 	await create_timer(SETTLE).timeout
 	var selected := ui._course_panel.get_node_or_null("Course%d" % ui._track) as Control
-	_check(selected != null and selected.has_node("Route") and selected.has_node("Laps") and selected.has_node("Check"),
-		"course cards show the route and lap tab, and the selected course has a check")
+	_check(selected != null and selected.has_node("Route") and selected.has_node("Check"),
+		"course cards show the route, and the selected course has a check")
+	for card: Node in ui._course_panel.get_children():
+		var extras: Array = card.get_children().filter(func(child: Node) -> bool:
+			return not ["Route", "Check"].has(str(child.name)))
+		_check(extras.is_empty(), "course card %s carries only its route and check: no lap tab, as in MK8D" % card.name)
 	_check(viewport.gui_get_focus_owner() == selected, "course select focuses the selected course")
 	_check(ui._content.find_child("Cup0", true, false) != null and ui._content.find_child("Cup1", true, false) != null,
 		"course select offers both cups")
@@ -87,6 +99,7 @@ func _run() -> void:
 	_press(ui._content.find_child("MenuOptions", true, false) as BaseButton)
 	await create_timer(SETTLE).timeout
 	_check(ui._menu_page == "options", "Options opens its own page")
+	_check(ui._menu_bar.title == "Options", "the Options page titles the guide bar, not \"%s\"" % ui._menu_bar.title)
 	var handling := ui._content.find_child("MenuHandling", true, false) as Button
 	handling.grab_focus()
 	handling.pressed.emit()
@@ -94,6 +107,7 @@ func _run() -> void:
 	_check_controls_fit(viewport, ui._overlay, "handling")
 	_check_overlay_clear_of_bar(ui, "handling")
 	_check_dialog_chrome(ui, "handling")
+	_check_dialog_text(ui, "handling")
 	_check(ui._content.focus_behavior_recursive == Control.FOCUS_BEHAVIOR_DISABLED,
 		"modal disables focus below it")
 	_check(ui._content.mouse_behavior_recursive == Control.MOUSE_BEHAVIOR_DISABLED,
@@ -108,10 +122,14 @@ func _run() -> void:
 		_check_focus(viewport, ui._overlay, dialog_name)
 		_check_overlay_clear_of_bar(ui, dialog_name)
 		_check_dialog_chrome(ui, dialog_name)
+		_check_dialog_text(ui, dialog_name)
 		ui.hide_pause()
 	ui._show_controls()
 	_check_controls_fit(viewport, ui._overlay, "controls")
 	ui.hide_pause()
+	_check_title_case()
+	_check_join_sheet(ui)
+	_check_graphics_presets(ui)
 	for page: Callable in [ui._show_engine_classes, ui._grand_prix_menu, ui._battle_menu]:
 		page.call()
 		await create_timer(SETTLE).timeout
@@ -193,7 +211,7 @@ func _run() -> void:
 		ui.show_pause()
 		_check_focus(viewport, ui._overlay, "pause")
 		_check_overlay_clear_of_bar(ui, "pause")
-		_check_dialog_chrome(ui, "pause")
+		_check_dialog_chrome(ui, "pause", true)
 		# Split screen pauses in Player 1's view, guide bar and scrim with it, and leaves Player 2's
 		# race and HUD in sight.
 		var first_view := Rect2(Vector2.ZERO, Vector2(viewport.size) / Vector2(1, players))
@@ -211,6 +229,8 @@ func _run() -> void:
 		ui.hide_pause()
 		await create_timer(Interface.DIALOG_FADE_OUT + 0.1).timeout
 		_check_hud_covered(ui, no_view, "the %d-player pause closes" % players)
+		if players == 1:
+			await _check_online_pause(ui)
 		if players == 2:
 			await _check_second_player_pause(viewport, ui)
 
@@ -226,6 +246,7 @@ func _run() -> void:
 	await _check_results_text_floors(viewport, ui)
 	await _check_item_slot(viewport, ui)
 	_check_shell_badge()
+	_check_battle_strip(ui)
 	await _check_retro_skin(viewport, ui)
 	await _check_retro_spectator_cue(viewport, ui)
 	_check_pixel_b()
@@ -233,8 +254,9 @@ func _run() -> void:
 	await _check_garage_art(ui)
 	await _check_garage_chevrons(ui)
 	_check_finish_opaque()
-	_check_finish_glide()
+	await _check_finish_corner(viewport, ui)
 	_check_record_banner(ui)
+	_check_trial_split(ui)
 	_check_count_fills_second()
 	_check_count_pop()
 	_check_count_opens_race(ui)
@@ -338,30 +360,95 @@ func _check_menu_flow(viewport: SubViewport, ui: CanvasLayer) -> void:
 	await create_timer(SETTLE).timeout
 
 
-## The course panel fits the fullest cup's cards: the glass beside its row is 32 px or less,
-## and every cup's cards lie inside the panel.
+## Menu pages push each other sideways, as in MK8D: going forward, the new page comes in a whole
+## frame from the right as the old one leaves to the left, and going back reverses that. The push
+## takes PAGE_TIME, 0.25 s or less, the new page's tiles ride it at full size with no pop, and
+## the old page frees itself.
+func _check_page_slide(ui: CanvasLayer) -> void:
+	_check(MenuKit.PAGE_TIME <= 0.25, "a menu page slides in 0.25 s or less, not %.2f" % MenuKit.PAGE_TIME)
+	for step: Array in [["mode", 1, "forward"], ["title", -1, "back"]]:
+		var direction: int = step[1]
+		var outgoing: Control = ui._content
+		ui._menu_go(step[0])
+		var incoming: Control = ui._content
+		var width: float = ui._menu_frame().x
+		_check(incoming != outgoing and is_equal_approx(incoming.position.x, width * direction),
+			"going %s, the new page starts a whole frame to the %s, not at %.0f"
+			% [step[2], "right" if direction > 0 else "left", incoming.position.x])
+		var steady := true
+		var away := true
+		var popped := ""
+		var last := incoming.position.x
+		var start := Time.get_ticks_msec()
+		while not is_zero_approx(incoming.position.x) and Time.get_ticks_msec() - start < 1500:
+			await process_frame
+			var x := incoming.position.x
+			steady = steady and x * direction >= -0.01 and absf(x) <= absf(last) + 0.01
+			last = x
+			if is_instance_valid(outgoing) and not outgoing.is_queued_for_deletion():
+				away = away and outgoing.position.x * direction <= 0.01
+			for tile: Control in ui._menu_tiles:
+				if is_instance_valid(tile) and (not tile.scale.is_equal_approx(Vector2.ONE) or tile.modulate.a < 0.999):
+					popped = str(tile.name)
+		_check(is_zero_approx(incoming.position.x) and steady,
+			"going %s, the new page slides steadily home, not stopping at %.0f" % [step[2], incoming.position.x])
+		_check(away, "going %s, the old page slides out the other side" % step[2])
+		_check(popped.is_empty(), "going %s, tile %s rides the slide at full size with no pop" % [step[2], popped])
+		await create_timer(MenuKit.PAGE_TIME).timeout
+		_check(not is_instance_valid(outgoing) or outgoing.is_queued_for_deletion(),
+			"going %s, the old page frees itself once the slide is over" % step[2])
+		await create_timer(SETTLE).timeout
+
+
+## The course panel hugs the shown cup's cards, as MK8D's does: every cup's cards lie inside it
+## with COURSE_PANEL_PAD of glass or less round them, the same on the left and right, and the
+## panel stays centred on the screen under cups that do not move. A cup that changes under a
+## focused card hands the cursor to its own course rather than letting it go with the old card.
 func _check_course_panel(ui: CanvasLayer) -> void:
 	var panel: Control = ui._course_panel
 	var shown: int = ui._shown_cup
-	var tightest := INF
+	var middle: float = ui._menu_frame().x * 0.5
+	var pad := Interface.COURSE_PANEL_PAD
+	var cup_spots: Array[Vector2] = []
+	for tile: Control in ui._cup_tiles:
+		cup_spots.append(tile.position if tile else Vector2.ZERO)
+	var checked := 0
 	for cup in Interface.CUP_NAMES.size():
 		ui._show_cup(cup, false)
-		var left := INF
-		var right := -INF
+		var holder := ui.get_viewport().gui_get_focus_owner()
+		_check(holder != null and holder.get_parent() == panel and not holder.is_queued_for_deletion(),
+			"showing cup %d under a focused card keeps the cursor on one of its cards" % cup)
+		var cards := Rect2()
+		var count := 0
 		for card: Control in panel.get_children():
 			if str(card.name).begins_with("Course"):
-				left = minf(left, card.position.x)
-				right = maxf(right, card.get_rect().end.x)
-		if left == INF:
+				cards = card.get_rect() if count == 0 else cards.merge(card.get_rect())
+				count += 1
+		if count == 0:
 			continue
-		_check(left >= 0.0 and right <= panel.size.x, "cup %d's course cards lie inside the course panel" % cup)
-		tightest = minf(tightest, minf(left, panel.size.x - right))
-	_check(tightest <= 32.0 + 0.5, "the course panel leaves 32 px or less beside the fullest cup's cards, not %.0f" % tightest)
-	# Showing another cup frees the focused card, so focus the shown cup's course again.
+		checked += 1
+		var left := cards.position.x
+		var right := panel.size.x - cards.end.x
+		var above := cards.position.y
+		var below := panel.size.y - cards.end.y
+		_check(minf(minf(left, right), minf(above, below)) >= -0.5,
+			"cup %d's course cards lie inside the course panel" % cup)
+		_check(maxf(left, right) <= pad.x + 0.5 and absf(left - right) <= 0.5,
+			"the course panel hugs cup %d's %d cards with %.0f px of glass or less each side, not %.0f and %.0f"
+			% [cup, count, pad.x, left, right])
+		_check(maxf(above, below) <= pad.y + 0.5,
+			"the course panel leaves %.0f px or less above and below cup %d's cards, not %.0f and %.0f"
+			% [pad.y, cup, above, below])
+		_check(absf(panel.position.x + panel.size.x * 0.5 - middle) <= 0.5,
+			"the course panel for cup %d is centred on the screen" % cup)
+		for other in cup_spots.size():
+			var tile: Control = ui._cup_tiles[other]
+			_check(tile == null or tile.position.is_equal_approx(cup_spots[other]),
+				"cup %d's tile stays put while cup %d shows" % [other, cup])
+	_check(checked == Interface.CUP_NAMES.size(), "every cup shows course cards in the course panel")
 	ui._show_cup(shown, false)
-	var target: Control = ui._course_target()
-	if target:
-		target.grab_focus()
+	_check(ui.get_viewport().gui_get_focus_owner() == ui._course_target(),
+		"back on cup %d, the cursor lands on its selected course" % shown)
 
 
 ## Presses each named tile on the current page in turn.
@@ -422,12 +509,12 @@ func _check_retro_skin(viewport: SubViewport, ui: CanvasLayer) -> void:
 	ui.show_race(2)
 	for fields in ui._hud:
 		ui._update_items(fields, "Turbo Trio", 3, 0.0, "")
-		_check(fields.item.texture.atlas.resource_path.ends_with("/retro-item-icons.png"),
+		_check(fields.item.texture.atlas.resource_path == RetroSprites.ATLAS.resource_path,
 			"Both drivers have pixel item icons")
 		_check(fields.item.retro and fields.place.retro and fields.strip.retro, "Both drivers have retro HUD frames")
 	ui.set_graphics_quality(Presentation.Quality.BALANCED, {}, {}, false)
 	for fields in ui._hud:
-		_check(fields.item.texture.atlas.resource_path.ends_with("/campus-item-icons.png"),
+		_check(fields.item.texture.atlas.resource_path == HeldItem.ATLAS.resource_path,
 			"Returning to a standard preset updates equipped item art")
 		_check(not fields.item.retro and fields.item.item == "Turbo Trio" and fields.item.charges == 3,
 			"Preset changes preserve live HUD state")
@@ -709,14 +796,48 @@ func _check_finish_opaque() -> void:
 		"FINISH! fades out over its last %.1f s" % RaceHud.RaceBanner.FINISH_FADE)
 
 
-## The final place glides to the middle of the view only once FINISH! has faded, so the two
-## never overlap, and it has settled there by 2.4 s.
-func _check_finish_glide() -> void:
-	var gone: float = RaceHud.RaceBanner.FINISH_IN + RaceHud.RaceBanner.FINISH_HOLD + RaceHud.RaceBanner.FINISH_FADE
-	_check(Interface.FINISH_GLIDE_DELAY >= gone - 0.001,
-		"the final place glides once FINISH! is gone at %.2f s, not at %.2f s" % [gone, Interface.FINISH_GLIDE_DELAY])
-	var settled: float = Interface.FINISH_GLIDE_DELAY + Interface.FINISH_GLIDE_TIME
-	_check(settled <= 2.4, "the final place settles in the middle by 2.4 s, not %.2f s" % settled)
+## From FINISH! to the results cut the final place keeps to the bottom-right corner, as in
+## MK8D, off the driver whom the finish camera frames in the middle of the view. From 1.2 s
+## on, in a solo view and in both split panes, its digits stand a fifth of the view tall,
+## their top at 72% of the view's height or lower and the numeral's right edge at most 24 px
+## from the view's edge, wholly inside the view and right of its middle half.
+func _check_finish_corner(viewport: SubViewport, ui: CanvasLayer) -> void:
+	viewport.size = SIZES[0]
+	var cut: float = (load("res://main.gd") as GDScript).get_script_constant_map().get("FINISH_HOLD", 0.0)
+	var settle: float = Interface.FINISH_PLACE_DELAY + Interface.FINISH_PLACE_TIME
+	_check(settle <= 1.2 and cut > 1.2, "the finish place settles by 1.2 s, not %.2f s, before the results cut" % settle)
+	var step := 0.05
+	for players: int in [1, 2]:
+		ui.show_race(players)
+		await process_frame
+		for player in players:
+			(ui._hud[player].place as RaceHud.PlaceBadge).set_place(player + 1, false)
+			ui.announce(player, Interface.Announcement.GO)
+		await create_timer(0.7).timeout
+		for player in players:
+			ui.announce(player, Interface.Announcement.FINISH)
+		var pane_size := Vector2(SIZES[0]) / Vector2(1, players)
+		var misses: Array[String] = []
+		var elapsed := 0.0
+		while elapsed < cut:
+			await create_timer(step).timeout
+			elapsed += step
+			if elapsed < 1.2:
+				continue
+			for player in players:
+				var pane := Rect2(Vector2(0, player) * pane_size, pane_size)
+				var place := ui._hud[player].place as RaceHud.PlaceBadge
+				var rect: Rect2 = (place.get_parent() as Control).get_global_transform_with_canvas() * place.numeral_rect()
+				var gap := pane.end.x - rect.end.x
+				var top := (rect.position.y - pane.position.y) / pane.size.y
+				var tall := rect.size.y / pane.size.y
+				if gap < 0.0 or gap > 24.0 or top < 0.72 or absf(tall - 0.2) > 0.02 or rect.end.y > pane.end.y \
+						or rect.position.x < pane.position.x + pane.size.x * 0.75:
+					misses.append("player %d of %d at %.2f s: %.0f px from the edge, top at %.0f%%, %.0f%% tall, left at %.0f%%"
+						% [player + 1, players, elapsed, gap, top * 100.0, tall * 100.0,
+						(rect.position.x - pane.position.x) / pane.size.x * 100.0])
+		_check(misses.is_empty(), "the %d-player final place keeps to the bottom-right corner from 1.2 s to the %.1f s cut%s"
+			% [players, cut, "" if misses.is_empty() else ", not " + misses[0]])
 
 
 ## A new Time Trial record names itself after FINISH!, as MK8D's does. Announced with
@@ -746,6 +867,32 @@ func _check_record_banner(ui: CanvasLayer) -> void:
 			elapsed += step
 		_check(banner.kind == RaceHud.RaceBanner.Kind.NONE and elapsed < cut,
 			"the New Record note is gone before the results open %.2f s after the line, not at %.2f s" % [cut, elapsed])
+
+
+## A Time Trial split reads as MK8D prints it, seconds under a minute and a race time from a
+## minute up, in green ahead of the best run and red behind it, and is gone 3.3 s after it shows.
+func _check_trial_split(ui: CanvasLayer) -> void:
+	var cases := [[-0.392, "−0.392"], [1.204, "+1.204"], [0.795, "+0.795"], [-12.5, "−12.500"],
+		[59.9996, "+1:00.000"], [-62.345, "−1:02.345"], [0.0004, "±0.000"], [0.0, "±0.000"]]
+	for pair: Array in cases:
+		var text := Interface.format_trial_delta(pair[0])
+		_check(text == pair[1], "a %.4f s Time Trial gap reads \"%s\", not \"%s\"" % [pair[0], pair[1], text])
+	ui.show_race(1)
+	var clock: RaceHud.RaceClock = ui._hud[0].time
+	for delta: float in [-0.392, 1.204]:
+		ui.show_trial_split(delta)
+		var shade := Color("#3ad070") if delta < 0.0 else Color("#ff4a4a")
+		_check(clock.split_text == Interface.format_trial_delta(delta) and clock._split_color == shade,
+			"a %.3f s split shows in #%s, not \"%s\" in #%s" % [delta, shade.to_html(false), clock.split_text,
+			clock._split_color.to_html(false)])
+	_check(Interface.RESULTS_AHEAD == RaceHud.AHEAD and Interface.RESULTS_BEHIND == RaceHud.BEHIND,
+		"the results board's lap gaps share the split's green and red")
+	var hold := RaceHud.RaceClock.SPLIT_TIME + RaceHud.RaceClock.SPLIT_FADE
+	_check(is_equal_approx(hold, 3.3), "the split holds 3.0 s and fades over 0.3 s, not %.2f s in all" % hold)
+	clock._process(hold - 0.05)
+	_check(not clock.split_text.is_empty(), "the split is still fading out just before 3.3 s")
+	clock._process(0.1)
+	_check(clock.split_text.is_empty(), "the split is gone by 3.3 s")
 
 
 ## A countdown digit shows from its first frame and is still on screen when the next digit
@@ -845,18 +992,77 @@ func _check_count_sizes(ui: CanvasLayer) -> void:
 					% [cap, settled])
 
 
-## The course map draws computer drivers as 6 px dots (5 px on a split map) inside a dark
-## rim, so they show on the light ribbon, and this player's own marker stays the largest.
+## The course map draws computer drivers as 7 px dots (6 px on a split map) inside a 2 px rim
+## of #1b1b2a, so they read on the light ribbon at 1280×720 and per pane, and this player's own
+## marker stays the largest.
 func _check_minimap_dots(ui: CanvasLayer) -> void:
+	_check(Interface.Minimap.RIVAL_RIM == 2.0 and Interface.Minimap.RIVAL_RIM_COLOR == Color("#1b1b2a"),
+		"computer drivers' map dots keep a 2 px #1b1b2a rim")
 	for players: int in [1, 2]:
 		ui.show_race(players)
-		var dot := 5.0 if players > 1 else 6.0
+		var dot := 6.0 if players > 1 else 7.0
 		for player in players:
 			var minimap: Interface.Minimap = ui._minimaps[player]
+			var who := "player %d of %d" % [player + 1, players]
 			_check(minimap.rival_radius() == dot,
-				"player %d of %d draws %.0f px rival dots, not %.1f" % [player + 1, players, dot, minimap.rival_radius()])
+				"%s draws %.0f px rival dots, not %.1f" % [who, dot, minimap.rival_radius()])
 			_check(minimap.local_radius() > minimap.rival_radius() + 0.8 * minimap._badge_unit(),
-				"player %d of %d keeps their own map marker larger than any rival's" % [player + 1, players])
+				"%s keeps their own map marker larger than any rival's" % who)
+			_check_minimap_pack(minimap, who)
+
+
+## Eight karts piled on one spot, as on the start grid, fan out on the map so each rival dot
+## shows over half its disc and clears this player's ring, within SPREAD_REACH of the spot,
+## while this player's marker stays on its kart; eight karts apart all stay on their spots.
+func _check_minimap_pack(minimap: Interface.Minimap, who: String) -> void:
+	var saved_route := minimap.route
+	var saved_bounds := minimap._bounds
+	var saved_karts := minimap.karts
+	var saved_items := minimap.kart_items
+	var square := PackedVector2Array()
+	for corner: Vector2 in [Vector2(0, 0), Vector2(400, 0), Vector2(400, 400), Vector2(0, 400)]:
+		square.append(corner)
+	minimap.set_route(square)
+	minimap.kart_items = PackedInt32Array()
+	var pile := PackedVector2Array()
+	pile.resize(8)
+	pile.fill(Vector2(200, 0))
+	minimap.karts = pile
+	var home := minimap._fit_point(pile[0])
+	var points := minimap.marker_points()
+	var local := minimap.local_index
+	var dot := minimap.rival_radius() + Interface.Minimap.RIVAL_RIM
+	var closest := INF
+	var nearest := INF
+	var strays := 0
+	for first in pile.size():
+		if first == local:
+			continue
+		nearest = minf(nearest, points[first].distance_to(home))
+		if points[first].distance_to(home) > Interface.Minimap.SPREAD_REACH * minimap.marker_radius(first) + 0.01:
+			strays += 1
+		for second in range(first + 1, pile.size()):
+			if second != local:
+				closest = minf(closest, points[first].distance_to(points[second]))
+	_check(points[local] == home, "%s's own map marker stays on their kart in a pack" % who)
+	_check(closest >= dot, "%s's piled map dots sit at least a dot's %.0f px radius apart, not %.1f px"
+		% [who, dot, closest])
+	_check(nearest >= minimap.marker_radius(local),
+		"%s's piled map dots clear their own %.1f px marker, not %.1f px" % [who, minimap.marker_radius(local), nearest])
+	_check(strays == 0, "%s's piled map dots stay near their karts' spot, but %d stray" % [who, strays])
+	var apart := PackedVector2Array()
+	for index in 8:
+		apart.append(Vector2(200.0 * ((index + 1) % 3), 200.0 * floorf(index / 3.0)))
+	minimap.karts = apart
+	points = minimap.marker_points()
+	var moved := 0.0
+	for index in apart.size():
+		moved = maxf(moved, points[index].distance_to(minimap._fit_point(apart[index])))
+	_check(moved == 0.0, "%s's map markers apart stay on their karts' spots, not %.1f px off" % [who, moved])
+	minimap._bounds = saved_bounds
+	minimap.set_route(saved_route)
+	minimap.karts = saved_karts
+	minimap.kart_items = saved_items
 
 
 ## A lightning strike flashes only the struck player's view, and like MK8D's flash it never
@@ -1101,7 +1307,7 @@ func _check_retro_numbers(viewport: SubViewport, ui: CanvasLayer) -> void:
 	ui.show_results([
 		{"place": 1, "name": "Purdue Pete", "value": "2:15.555", "local": true, "player": 0, "screen": 0,
 			"tint": Color("#d84a3a"), "tag": "RECORD"},
-		{"place": 2, "name": "Rowan", "value": "2:15.905", "detail": "+0:00.350", "tone": "behind",
+		{"place": 2, "name": "Rowan", "value": "2:15.905", "detail": "+0.350", "tone": "behind",
 			"tint": Color("#3a7bd8")}])
 	await process_frame
 	_check_retro_labels(ui, "retro race results")
@@ -1159,15 +1365,15 @@ func _check_retro_labels(ui: CanvasLayer, name: String) -> void:
 ## arena's, still fits its plate whole. The standard looks keep a 30 px Nunito title.
 func _check_results_heading(viewport: SubViewport, ui: CanvasLayer) -> void:
 	viewport.size = SIZES[0]
-	var arena := BattleArena.TITLE.to_upper()
+	var arena := BattleArena.TITLE
 	var standings: Array[Dictionary] = [{"name": "Purdue Pete", "points": 25, "round_points": 15, "round_place": 1,
 		"rank": 1, "finish": "2:15.555", "local": true, "player": 0, "screen": 0}]
 	for retro: bool in [true, false]:
 		ui.set_graphics_quality(Presentation.Quality.RETRO if retro else Presentation.Quality.BALANCED, {}, {}, false)
 		var look := "Retro Arcade" if retro else "the standard look"
-		for title: String in [arena, "INDOOR CUP"]:
+		for title: String in [arena, "Indoor Cup"]:
 			if title == arena:
-				ui.show_battle_results([{"place": 1, "name": "Purdue Pete", "value": "3 PTS", "local": true}],
+				ui.show_battle_results([{"place": 1, "name": "Purdue Pete", "value": "3", "local": true}],
 					"Pennant Survival")
 			else:
 				ui.show_championship_results(standings, 2, 2, "", "", title)
@@ -1496,67 +1702,87 @@ func _check_item_use_settles_reel(ui: CanvasLayer) -> void:
 
 ## Results text stays legible at 1280×720: nothing on a solo board under 18 px but its
 ## tags (16 px), nothing in split screen under 16 px, and a Title Case caption at 20 px
-## over the header plate. Times still to come dim no further than 70%.
+## over the header plate's Title Case title. A projected time dims no further than 70%, and
+## a driver with no time yet shows none rather than dashes.
 func _check_results_text_floors(viewport: SubViewport, ui: CanvasLayer) -> void:
 	viewport.size = SIZES[0]
 	ui.set_selected_track(0)
 	var course := str(ui._titles[0]) if not ui._titles.is_empty() else ""
 	_check(not course.is_empty() and course != course.to_upper(), "the first course has a Title Case name")
+	_check(Interface.NO_TIME.is_empty(), "a driver with no time yet shows none, not \"%s\"" % Interface.NO_TIME)
 	var cc := "%dcc" % ui._race_cc
 	var driver := {"place": 1, "name": "Purdue Pete", "value": "2:10.645", "local": true, "player": 0, "screen": 0,
 		"tag": "RECORD"}
-	var rival := {"place": 2, "name": "Rowan", "value": "2:11.002", "detail": "+0:00.357", "tone": "behind"}
-	var racing := {"place": 3, "name": "Pace Car", "value": "--:--.---", "muted": true}
-	ui.show_results([driver, rival, racing])
-	await _check_results_text(ui, 18, cc, "solo race results")
+	var rival := {"place": 2, "name": "Rowan", "value": "2:11.002", "detail": "+0.357", "tone": "behind"}
+	var racing := {"place": 3, "name": "Pace Car", "value": PROJECTED_TIME, "muted": true}
+	var stalled := {"place": 4, "name": "Ellis", "value": Interface.NO_TIME, "muted": true}
+	ui.show_results([driver, rival, racing, stalled])
+	await _check_results_text(ui, 18, cc, course, "solo race results", PROJECTED_TIME)
 
-	var second := {"place": 4, "name": "Juniper", "value": "--:--.---", "muted": true, "local": true, "player": 1,
+	var second := {"place": 4, "name": "Juniper", "value": Interface.NO_TIME, "muted": true, "local": true, "player": 1,
 		"screen": 1, "detail": "Lap 2/3"}
 	ui.show_results([driver, rival, racing, second])
-	await _check_results_text(ui, 16, cc, "split-screen race results")
+	await _check_results_text(ui, 16, cc, course, "split-screen race results", PROJECTED_TIME)
 
 	var entries: Array[Dictionary] = [
 		{"name": "Purdue Pete", "points": 15, "round_points": 15, "round_place": 1, "rank": 1,
 			"finish": "2:10.645", "local": true, "player": 0, "screen": 0},
 		{"name": "Rowan", "points": 12, "round_points": 12, "round_place": 2, "rank": 2, "finish": "2:11.002"}]
 	ui.show_championship_results(entries, 1, 2, "Union Run", "")
-	await _check_results_text(ui, 18, "Race 1/2 · " + course, "Grand Prix round results")
+	await _check_results_text(ui, 18, "Race 1 of 2", "Grand Prix", "Grand Prix round results")
 	_check(is_instance_valid(ui._results_bar) and ui._results_bar.title == "Next: Union Run",
 		"Grand Prix round results name the next course as \"Next: Union Run\"")
-	ui.show_championship_results(entries, 2, 2, "", "Purdue Pete takes the cup on race wins.")
-	await _check_results_text(ui, 18, "Final Standings", "Grand Prix final standings")
+	ui.show_championship_results(entries, 2, 2, "", "Tiebreak · most wins", "Campus Cup")
+	await _check_results_text(ui, 18, "Final Standings", "Campus Cup", "Grand Prix final standings")
 
-	var laps := [{"name": "Lap 1", "value": "0:43.120", "detail": "−0:00.250", "tone": "ahead"}]
+	var laps := [{"name": "Lap 1", "value": "0:43.120", "detail": "−0.250", "tone": "ahead"}]
 	ui.show_trial_results(laps, "2:10.645", "", true)
-	await _check_results_text(ui, 18, "Time Trial · " + cc, "time trial results with a record")
+	await _check_results_text(ui, 18, "Time Trial", course, "time trial results with a record")
 	ui.show_trial_results(laps, "2:10.645", "2:09.000")
-	await _check_results_text(ui, 18, "Time Trial · " + cc, "time trial results short of the record")
-	ui.show_battle_results([{"place": 1, "name": "Purdue Pete", "value": "3 PTS", "local": true}],
+	await _check_results_text(ui, 18, "Time Trial", course, "time trial results short of the record")
+	ui.show_battle_results([{"place": 1, "name": "Purdue Pete", "value": "3", "local": true}],
 		"Pennant Survival")
-	await _check_results_text(ui, 18, "Pennant Survival", "battle results")
+	await _check_results_text(ui, 18, "Pennant Survival", BattleArena.TITLE, "battle results")
 
 
-## Every label on the results page is at least floor_pixels, or 16 on a tag, the header
-## caption reads caption at 20 px, and every "--:--.---" shows at 70% or more.
-func _check_results_text(ui: CanvasLayer, floor_pixels: int, caption: String, name: String) -> void:
+## Every label on the results page is at least floor_pixels, or 16 on a tag; the header
+## caption reads caption at 20 px over the title; no time stands in dashes and nothing but the
+## RECORD tag is in capitals; and the projected time, if any, shows at 70% or more.
+func _check_results_text(ui: CanvasLayer, floor_pixels: int, caption: String, title: String, name: String,
+		projected := "") -> void:
 	# The board, its places and the guide bar have all played in by now.
 	await create_timer(RESULTS_BAR_WAIT).timeout
 	var small: Array[String] = []
 	var faint: Array[String] = []
+	var loud: Array[String] = []
 	var captions := 0
+	var titles := 0
+	var projections := 0
 	for label: Label in ui._content.find_children("*", "Label", true, false):
 		if not label.is_visible_in_tree() or label.text.is_empty():
 			continue
+		var text := label.text
 		var pixels := label.get_theme_font_size("font_size")
 		if pixels < (16 if label.get_parent() is PanelContainer else floor_pixels):
-			small.append("\"%s\" %d px" % [label.text, pixels])
-		if label.text == caption and pixels == 20:
+			small.append("\"%s\" %d px" % [text, pixels])
+		if text == caption and pixels == 20:
 			captions += 1
-		if label.text == "--:--.---" and label.modulate.a < 0.7 - 0.001:
-			faint.append("%.2f" % label.modulate.a)
+		if text == title and label.get_parent() == ui._content:
+			titles += 1
+		var capitals := text.length() >= 3 and text == text.to_upper() and text != text.to_lower()
+		if text.contains("--") or (capitals and text != "RECORD"):
+			loud.append("\"%s\"" % text)
+		if text == projected:
+			projections += 1
+			if label.modulate.a < 0.7 - 0.001:
+				faint.append("%.2f" % label.modulate.a)
 	_check(small.is_empty(), "%s letter everything at %d px or more: %s" % [name, floor_pixels, ", ".join(small)])
 	_check(captions == 1, "%s caption the header \"%s\" at 20 px" % [name, caption])
-	_check(faint.is_empty(), "%s show --:--.--- at 70%% or more, not %s" % [name, ", ".join(faint)])
+	_check(titles == 1, "%s title the header plate \"%s\", in Title Case" % [name, title])
+	_check(loud.is_empty(), "%s show no dashed time and nothing in capitals but RECORD: %s" % [name, ", ".join(loud)])
+	if not projected.is_empty():
+		_check(projections > 0 and faint.is_empty(), "%s show the projected time %s at 70%% or more, not %s"
+			% [name, projected, ", ".join(faint) if projections > 0 else "missing"])
 
 
 ## The held item slot measures 104 px with a 7 px stroke in solo at 1280×720 and 72 px or
@@ -1603,6 +1829,76 @@ func _check_shell_badge() -> void:
 			"the shell badge rim stands off its #%s body and the road at 3:1 or more, not %.1f:1 and %.1f:1"
 				% [body.to_html(false), on_body, on_road])
 	_check(_same_rgb(Interface.ShellAlert.BADGE, Color("#ffd400")), "the shell badge keeps its #ffd400 \"!\"")
+
+
+## The battle strip as the grade asked: the points star stands at least as tall as the shield,
+## on its own plate and left of the score; a lost shield swells 1.0→1.3→1.0 over 0.25 s through
+## a red flash; and each point gained pops a gold "+1" out of the score that floats up clear of
+## the strip and fades. Races keep their coin and flag layout.
+func _check_battle_strip(ui: CanvasLayer) -> void:
+	_check(is_equal_approx(CoinLapStrip.SHIELD_PULSE, 0.25) and is_equal_approx(1.0 + CoinLapStrip.SHIELD_SWELL, 1.3),
+		"a lost shield pulses 1.0→1.3→1.0 over 0.25 s")
+	for height: float in [44.0, 32.0]:
+		var race: CoinLapStrip = CoinLapStrip.new()
+		race.font = ui._digits_font
+		race.setup(-1, height)
+		_check(race.points_glyph_rect() == Rect2()
+			and is_equal_approx(race._icon_center.x, roundf(height * 0.2) + height * 0.34)
+			and is_equal_approx(race._second_x - race._mark_x, roundf(height * 0.66) + roundf(height * 0.1)),
+			"a %.0f px race strip keeps its coin and flag layout" % height)
+		race.free()
+		for mode: int in [0, 1, 2]:
+			var strip: CoinLapStrip = CoinLapStrip.new()
+			strip.font = ui._digits_font
+			strip.setup(mode, height)
+			var who := "a %.0f px mode %d battle strip" % [height, mode]
+			var star := strip.points_glyph_rect()
+			var plate := Rect2(strip._plate_x, 0.0, strip.size.x - strip._plate_x, height) if mode == 0 \
+				else Rect2(Vector2.ZERO, strip.size)
+			_check(plate.encloses(star) and star.end.x < strip.points_x(),
+				"%s keeps its points star %s on its plate %s, left of the score at %.1f"
+					% [who, star, plate, strip.points_x()])
+			_check(star.size.y >= 0.85 * height,
+				"%s stands its points star %.1f px tall, not under %.1f" % [who, star.size.y, 0.85 * height])
+			if mode == 0:
+				var shield := strip.shield_glyph_rect()
+				_check(star.size.y >= shield.size.y - 0.5 and star.size.x >= shield.size.x - 0.5,
+					"%s's points star %s is no smaller than its shield %s" % [who, star.size, shield.size])
+				_check(Rect2(0.0, 0.0, strip._first_end, height).encloses(shield) and shield.end.x < strip._first_x,
+					"%s keeps its shield on the first plate, left of the shield count" % who)
+			strip.set_battle(0, 3)
+			strip._process(1.0)
+			_check(strip.shield_scale() == 1.0 and strip.shield_flash() == 0.0 and strip.tick_alpha() == 0.0,
+				"%s rests with its shield unflashed at 1.0 and no \"+1\"" % who)
+			strip.set_battle(1, 2 if mode == 0 else 0)
+			var score := strip._second if mode == 0 else strip.coin_text
+			var middle := strip.points_x() + strip._width_of(score, strip._pixels) * 0.5
+			var start := strip.tick_rect()
+			_check(strip.tick_text == "+1" and strip.tick_alpha() == 1.0 and absf(start.get_center().x - middle) <= 1.0,
+				"%s pops a \"+1\" out of the middle of its score, not \"%s\" at %.1f for %.1f"
+					% [who, strip.tick_text, start.get_center().x, middle])
+			if mode == 0:
+				_check(strip.shield_scale() == 1.0 and strip.shield_flash() == 1.0,
+					"%s flashes a lost shield fully red as it goes" % who)
+			else:
+				_check(strip.shield_flash() == 0.0, "%s has no shield to flash" % who)
+			strip._process(CoinLapStrip.SHIELD_PULSE * 0.5)
+			if mode == 0:
+				_check(absf(strip.shield_scale() - 1.3) < 0.005 and strip.shield_flash() > 0.5,
+					"%s swells its lost shield to 1.3, still red, at 0.125 s, not %.3f" % [who, strip.shield_scale()])
+			strip._process(CoinLapStrip.SHIELD_PULSE * 0.5 + 0.001)
+			_check(strip.shield_scale() == 1.0 and strip.shield_flash() == 0.0,
+				"%s settles its shield back to 1.0, unflashed, by 0.25 s" % who)
+			strip._process(CoinLapStrip.TICK_TIME * 0.5 - CoinLapStrip.SHIELD_PULSE - 0.001)
+			var risen := strip.tick_rect()
+			_check(strip.tick_alpha() == 1.0 and risen.end.y <= 0.0 and absf(risen.get_center().x - middle) <= 1.0,
+				"%s floats its \"+1\" up clear above the strip at full alpha, not %s" % [who, risen])
+			strip._process(CoinLapStrip.TICK_TIME * 0.3)
+			_check(strip.tick_alpha() > 0.0 and strip.tick_alpha() < 1.0, "%s fades its \"+1\" at the end" % who)
+			strip._process(CoinLapStrip.TICK_TIME * 0.2 + 0.001)
+			_check(strip.tick_alpha() == 0.0 and strip.tick_rect() == Rect2(),
+				"%s clears its \"+1\" after %.1f s" % [who, CoinLapStrip.TICK_TIME])
+			strip.free()
 
 
 func _same_rgb(a: Color, b: Color) -> bool:
@@ -1668,13 +1964,115 @@ func _check_clear_of_bar(ui: CanvasLayer, name: String) -> void:
 
 
 ## A dialog names itself in the guide bar, whose Back and OK plates answer it, so its sheet repeats
-## no Back, OK or Done button. A failed connection keeps its OK in the sheet.
-func _check_dialog_chrome(ui: CanvasLayer, name: String) -> void:
-	_check(ui._menu_bar.visible and not ui._menu_bar.title.is_empty() and ui._menu_bar.title == ui._overlay_title,
-		"%s titles the guide bar" % name)
+## no Back, OK or Done button. A failed connection keeps its OK in the sheet. An untitled dialog,
+## such as the offline pause, leaves the bar's title empty, as in MK8D.
+func _check_dialog_chrome(ui: CanvasLayer, name: String, untitled := false) -> void:
+	if untitled:
+		_check(ui._menu_bar.visible and ui._menu_bar.title.is_empty() and ui._overlay_title.is_empty(),
+			"%s leaves the guide bar untitled, as in MK8D, not \"%s\"" % [name, ui._menu_bar.title])
+	else:
+		_check(ui._menu_bar.visible and not ui._menu_bar.title.is_empty() and ui._menu_bar.title == ui._overlay_title,
+			"%s titles the guide bar" % name)
 	for button: BaseButton in ui._overlay.find_children("*", "BaseButton", true, false):
 		var label := str(button.get("text")).strip_edges().to_lower()
 		_check(label not in ["back", "ok", "done"], "%s repeats the guide bar's %s in its sheet" % [name, label])
+
+
+## A dialog letters nothing under 18 px: its labels, address field, tiles, key names and the words
+## between keys.
+func _check_dialog_text(ui: CanvasLayer, name: String) -> void:
+	var small := PackedStringArray()
+	for node in ui._overlay.find_children("*", "", true, false):
+		var pixels := 18
+		if node is Label or node is LineEdit:
+			pixels = (node as Control).get_theme_font_size("font_size")
+		elif node is MenuKit.Tile:
+			pixels = (node as MenuKit.Tile).label_pixels
+		elif node is MenuKit.Keys:
+			pixels = mini((node as MenuKit.Keys).pixels, (node as MenuKit.Keys)._word_pixels())
+		if pixels < 18:
+			small.append("%s at %d px" % [node.name, pixels])
+	_check(small.is_empty(), "the %s letters nothing under 18 px, not %s" % [name, ", ".join(small)])
+
+
+## Labels and titles are in Title Case; only full-sentence helpers use sentence case.
+func _check_title_case() -> void:
+	var labels: Array = Interface.HANDLING_LABELS.duplicate()
+	labels.append_array(Interface.GRAPHICS_NAMES)
+	for feature: Array in Interface.GRAPHICS_FEATURES:
+		labels.append(feature[1])
+	for row: Array in Interface.CONTROL_ROWS:
+		labels.append_array([row[0], row[3]])
+	for label: String in labels:
+		var lower := PackedStringArray()
+		for word in label.split(" ", false):
+			var minor := word == "/" or word in ["a", "an", "and", "of", "or", "the", "to"]
+			if not minor and word[0] != word[0].to_upper():
+				lower.append(word)
+		_check(lower.is_empty(), "\"%s\" is in Title Case, not with %s" % [label, ", ".join(lower)])
+
+
+## The join sheet is titled like the LAN tile that opens it, and its Join Race row stays white with
+## its caption at 45% opacity until there is an address to join.
+func _check_join_sheet(ui: CanvasLayer) -> void:
+	var address_was: String = ui._address
+	ui._address = ""
+	ui._join_dialog()
+	_check(ui._overlay_title == "Join" and ui._menu_bar.title == "Join",
+		"the join sheet is titled Join, like the tile that opens it, not \"%s\"" % ui._menu_bar.title)
+	var join := ui._overlay.get_node_or_null("JoinRace") as MenuKit.Tile
+	var address := ui._overlay.get_node_or_null("HostAddress") as LineEdit
+	_check(join != null and address != null, "the join sheet has its address field and Join Race row")
+	if join != null and address != null:
+		_check(join.disabled and not join.dimmed() and is_equal_approx(join.ink_alpha(), 0.45),
+			"Join Race waits for an address as a white row with its caption at 45% opacity")
+		address.text_changed.emit("192.168.1.20")
+		_check(not join.disabled and is_equal_approx(join.ink_alpha(), 1.0), "an address brings Join Race to full ink")
+	ui.hide_pause()
+	ui._address = address_was
+
+
+## Whichever preset is current, every graphics preset centres its caption on the tile's axis, and the
+## current one's check sits inside it, clear of the caption. Retro Arcade is checked in its own skin.
+## A changed preset says so once, in the footer, and its tooltip adds the same line.
+func _check_graphics_presets(ui: CanvasLayer) -> void:
+	var quality_was: int = ui._graphics_quality
+	var custom_was: bool = ui._graphics_custom
+	for quality in Interface.GRAPHICS_NAMES.size():
+		ui._graphics_quality = quality
+		ui._show_graphics(false)
+		var retro := quality == Presentation.Quality.RETRO
+		for index in Interface.GRAPHICS_NAMES.size():
+			var preset := ui._overlay.get_node_or_null("Graphics%d" % index) as MenuKit.Tile
+			if preset == null:
+				_check(false, "Graphics offers the %s preset" % Interface.GRAPHICS_NAMES[index])
+				continue
+			preset.set_retro(retro)
+			var caption := preset.caption_rect()
+			var look := "%s%s preset%s" % ["retro " if retro else "", preset.caption,
+				" with its check" if preset.marked else ""]
+			_check(preset.marked == (index == quality), "only the current preset carries a check, not the " + look)
+			_check(absf(caption.get_center().x - preset.size.x * 0.5) <= 0.5 and caption.size.x > 0.0,
+				"the %s centres its caption, at %.1f, not %.1f" % [look, preset.size.x * 0.5, caption.get_center().x])
+			if preset.marked:
+				var check := preset.check_rect()
+				_check(Rect2(Vector2.ZERO, preset.size).encloses(check)
+					and caption.end.x + MenuKit.Tile.CHECK_CLEARANCE <= check.position.x + 0.01,
+					"the %s keeps it inside the tile, %.1f px clear of the caption" % [look,
+					check.position.x - caption.end.x])
+		ui.hide_pause()
+	ui._graphics_quality = Presentation.Quality.HIGH
+	ui._graphics_custom = true
+	ui._show_graphics(false)
+	var notes: Array = ui._overlay.find_children("*", "Label", true, false).filter(func(label: Node) -> bool:
+		return (label as Label).text == Interface.GRAPHICS_CUSTOM_NOTE)
+	_check(notes.size() == 1, "a changed preset says so once, in the footer")
+	var high := ui._overlay.get_node_or_null("Graphics%d" % Presentation.Quality.HIGH) as Control
+	_check(high != null and high.tooltip_text == "%s\n%s" % [Interface.GRAPHICS_DESCRIPTIONS[Presentation.Quality.HIGH],
+		Interface.GRAPHICS_CUSTOM_NOTE], "the changed preset's tooltip adds the footer's line")
+	ui.hide_pause()
+	ui._graphics_quality = quality_was
+	ui._graphics_custom = custom_was
 
 
 ## Dialog controls stay above the guide bar too, counting only the part a clipping parent shows,
@@ -1714,6 +2112,18 @@ func _check_pause_view(ui: CanvasLayer, view: Rect2, name: String) -> void:
 	var scrim := ui._overlay.get_node_or_null("Scrim") as Control
 	_check(scrim != null and _bounds(scrim).grow(0.5).encloses(view) and view.grow(0.5).encloses(_bounds(scrim)),
 		"%s dims its view %s and nothing more" % [name, view])
+
+
+## Offline the pause leaves the guide bar untitled; online, where the race goes on behind the
+## sheet, the bar reads "Online Race".
+func _check_online_pause(ui: CanvasLayer) -> void:
+	ui.set_local_index(0)
+	ui.show_pause()
+	_check(ui._menu_bar.visible and ui._menu_bar.title == "Online Race",
+		"an online pause titles the guide bar \"Online Race\", not \"%s\"" % ui._menu_bar.title)
+	ui.hide_pause()
+	ui.set_local_index(-1)
+	await create_timer(Interface.DIALOG_FADE_OUT + 0.1).timeout
 
 
 ## Player 2's split-screen pause keeps to Player 2's view, back from Graphics too, leaving Player
