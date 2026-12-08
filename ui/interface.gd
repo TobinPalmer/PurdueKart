@@ -2166,7 +2166,6 @@ func _build_hud(player: int, players: int, viewport: Rect2, effects: RaceEffects
 		player, Vector2.ONE) as RaceHud.PlaceBadge
 	place.configure(100 if split else 168, 36 if split else 60)
 	place.set_player_tint(tint, split)
-	place.spotlight_scale = 1.8 if split else 2.2
 	place.reveal_offset = Vector2(place_size.x + margin.x + 24.0, 0)
 	place.visible = not time_trial
 
@@ -2217,7 +2216,7 @@ func _build_hud(player: int, players: int, viewport: Rect2, effects: RaceEffects
 		"lane_panel": lane, "lane_label": lane, "shell_alert": shell_alert, "minimap": minimap,
 		"effects": effects, "tint": tint, "finished": false, "spectating": false, "revealed": false, "banner_value": "",
 		"split": split, "time_trial": time_trial, "battle_mode": battle_mode, "clock_bounds": clock_bounds,
-		"item_bounds": Rect2(reserve_bounds.position, item_bounds.end - reserve_bounds.position),
+		"item_bounds": Rect2(reserve_bounds.position, item_bounds.end - reserve_bounds.position), "margin": margin,
 	}
 	_hud.append(fields)
 	# Only the coin and lap strip shows on the grid; the rest slides in at GO.
@@ -2257,13 +2256,19 @@ func _reveal_hud(fields: Dictionary) -> void:
 	tween.tween_property(fields.minimap, "modulate:a", 1.0, 0.3).set_delay(0.12)
 
 
-## The final place glides to the middle of the view only once FINISH! has faded out, so the
-## two never overlap, and it settles there 2.35 s after the finish.
-const FINISH_GLIDE_DELAY := 1.8
-const FINISH_GLIDE_TIME := 0.55
+## From FINISH! to the results the final place keeps to the bottom-right corner, as in MK8D,
+## off the driver whom the finish camera frames in the middle of the view. As the other
+## corners clear it grows until its digits stand FINISH_PLACE_HEIGHT of the view, and steps
+## toward the corner: its right edge FINISH_PLACE_EDGE px in from the view's edge and its
+## baseline FINISH_PLACE_FOOT of the view up from the bottom. It has settled 0.9 s in.
+const FINISH_PLACE_DELAY := 0.5
+const FINISH_PLACE_TIME := 0.4
+const FINISH_PLACE_HEIGHT := 0.2
+const FINISH_PLACE_EDGE := 20.0
+const FINISH_PLACE_FOOT := 0.06
 
 
-## After FINISH!, clear the corners and bring the final place to the middle of the view.
+## After FINISH!, clear the other corners and settle the final place, bigger, in its own.
 func _finish_flourish(fields: Dictionary) -> void:
 	var place: RaceHud.PlaceBadge = fields.place
 	var tween := place.create_tween().set_parallel()
@@ -2271,14 +2276,20 @@ func _finish_flourish(fields: Dictionary) -> void:
 		tween.tween_property(widget, "fade", 0.0, 0.3).set_delay(0.5)
 	tween.tween_property(fields.minimap, "modulate:a", 0.0, 0.3).set_delay(0.5)
 	if place.visible and int(fields.battle_mode) < 0:
-		var pane: Rect2 = (fields.effects as Control).get_rect()
-		var target := pane.get_center() + Vector2(0.0, pane.size.y * 0.04)
-		place.spotlight_offset = target - (place.position + place.visual_center())
-		tween.tween_property(place, "spotlight", 1.0, FINISH_GLIDE_TIME).set_delay(FINISH_GLIDE_DELAY) \
+		var view: Rect2 = (fields.effects as Control).get_rect()
+		# A portrait view sizes the numeral as a landscape view of its width would.
+		var height := minf(view.size.y, view.size.x * 9.0 / 16.0)
+		# The place sits its margin in from the view's safe corner.
+		var corner: Vector2 = place.position + place.size + fields.margin
+		place.spotlight_scale = FINISH_PLACE_HEIGHT * height / place.digit_height()
+		place.spotlight_offset = place.spotlight_offset_to(
+			corner - Vector2(FINISH_PLACE_EDGE, FINISH_PLACE_FOOT * height))
+		tween.tween_property(place, "spotlight", 1.0, FINISH_PLACE_TIME).set_delay(FINISH_PLACE_DELAY) \
 			.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
-## Return the place numeral and the map to their corners so a finished player can follow the race.
+## Shrink the place numeral back to racing size and bring back the coins, laps and map, so a
+## finished player can follow the race.
 func _end_finish_flourish(fields: Dictionary, delay: float) -> void:
 	var place: RaceHud.PlaceBadge = fields.place
 	var tween := place.create_tween().set_parallel()
@@ -3035,7 +3046,7 @@ func _lift_for_spectator_bar(fields: Dictionary, bar: Control) -> void:
 	var place: RaceHud.PlaceBadge = fields.place
 	_shift_race_anchor(strip, shift)
 	_shift_race_anchor(place, shift)
-	# Keep any finish spotlight still in progress centred on the view.
+	# Keep any finish pose still showing where it is on the view.
 	place.spotlight_offset -= shift
 	var minimap: Control = fields.minimap
 	var clock: Control = fields.time

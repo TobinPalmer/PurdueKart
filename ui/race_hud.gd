@@ -1080,7 +1080,9 @@ class PlaceBadge extends HudWidget:
 	var tint := Color.WHITE
 	var digit_pixels := 168
 	var suffix_pixels := 60
-	## 0 at the corner, 1 at the finish spotlight. The caller eases it.
+	## 0 at racing size, 1 in the finish pose: spotlight_scale bigger and moved by
+	## spotlight_offset, which the results board also uses to carry the numeral over. The caller
+	## eases it.
 	var spotlight := 0.0:
 		set(value):
 			spotlight = value
@@ -1147,6 +1149,29 @@ class PlaceBadge extends HudWidget:
 		var right := size.x - _pad()
 		var left := right - _suffix_width - _digit_width + digit_pixels * 0.03
 		return Vector2((left + right) * 0.5, _baseline() - digit_pixels * 0.36)
+
+	## How tall the digits stand at racing size, without their outline.
+	func digit_height() -> float:
+		return digit_pixels * 0.72
+
+	## The numeral and suffix's box in the parent's coordinates, from the top of the digits
+	## down to the baseline, as drawn at spotlight amount (the current spotlight by default).
+	func numeral_rect(amount := -1.0) -> Rect2:
+		var at := spotlight if amount < 0.0 else amount
+		var right := size.x - _pad()
+		var left := right - _suffix_width - _digit_width + digit_pixels * 0.03
+		var box := Rect2(left, _baseline() - digit_height(), right - left, digit_height())
+		var pivot := visual_center()
+		var grow := lerpf(1.0, spotlight_scale, at)
+		var origin := position + reveal_shift() + spotlight_offset * at + pivot
+		return Rect2(origin + (box.position - pivot) * grow, box.size * grow)
+
+	## The spotlight_offset that lands the numeral's right edge and baseline on corner, in the
+	## parent's coordinates, once it has grown by spotlight_scale.
+	func spotlight_offset_to(corner: Vector2) -> Vector2:
+		var pivot := position + visual_center()
+		var rest_end := numeral_rect(0.0).end - reveal_shift()
+		return corner - pivot - (rest_end - pivot) * spotlight_scale
 
 	## The place numeral's face. The suffix shares it, so "2nd" reads as one numeral.
 	func numeral_font() -> Font:

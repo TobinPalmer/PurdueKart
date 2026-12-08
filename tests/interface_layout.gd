@@ -243,7 +243,7 @@ func _run() -> void:
 	await _check_garage_art(ui)
 	await _check_garage_chevrons(ui)
 	_check_finish_opaque()
-	_check_finish_glide()
+	await _check_finish_corner(viewport, ui)
 	_check_record_banner(ui)
 	_check_count_fills_second()
 	_check_count_pop()
@@ -782,14 +782,48 @@ func _check_finish_opaque() -> void:
 		"FINISH! fades out over its last %.1f s" % RaceHud.RaceBanner.FINISH_FADE)
 
 
-## The final place glides to the middle of the view only once FINISH! has faded, so the two
-## never overlap, and it has settled there by 2.4 s.
-func _check_finish_glide() -> void:
-	var gone: float = RaceHud.RaceBanner.FINISH_IN + RaceHud.RaceBanner.FINISH_HOLD + RaceHud.RaceBanner.FINISH_FADE
-	_check(Interface.FINISH_GLIDE_DELAY >= gone - 0.001,
-		"the final place glides once FINISH! is gone at %.2f s, not at %.2f s" % [gone, Interface.FINISH_GLIDE_DELAY])
-	var settled: float = Interface.FINISH_GLIDE_DELAY + Interface.FINISH_GLIDE_TIME
-	_check(settled <= 2.4, "the final place settles in the middle by 2.4 s, not %.2f s" % settled)
+## From FINISH! to the results cut the final place keeps to the bottom-right corner, as in
+## MK8D, off the driver whom the finish camera frames in the middle of the view. From 1.2 s
+## on, in a solo view and in both split panes, its digits stand a fifth of the view tall,
+## their top at 72% of the view's height or lower and the numeral's right edge at most 24 px
+## from the view's edge, wholly inside the view and right of its middle half.
+func _check_finish_corner(viewport: SubViewport, ui: CanvasLayer) -> void:
+	viewport.size = SIZES[0]
+	var cut: float = (load("res://main.gd") as GDScript).get_script_constant_map().get("FINISH_HOLD", 0.0)
+	var settle: float = Interface.FINISH_PLACE_DELAY + Interface.FINISH_PLACE_TIME
+	_check(settle <= 1.2 and cut > 1.2, "the finish place settles by 1.2 s, not %.2f s, before the results cut" % settle)
+	var step := 0.05
+	for players: int in [1, 2]:
+		ui.show_race(players)
+		await process_frame
+		for player in players:
+			(ui._hud[player].place as RaceHud.PlaceBadge).set_place(player + 1, false)
+			ui.announce(player, Interface.Announcement.GO)
+		await create_timer(0.7).timeout
+		for player in players:
+			ui.announce(player, Interface.Announcement.FINISH)
+		var pane_size := Vector2(SIZES[0]) / Vector2(1, players)
+		var misses: Array[String] = []
+		var elapsed := 0.0
+		while elapsed < cut:
+			await create_timer(step).timeout
+			elapsed += step
+			if elapsed < 1.2:
+				continue
+			for player in players:
+				var pane := Rect2(Vector2(0, player) * pane_size, pane_size)
+				var place := ui._hud[player].place as RaceHud.PlaceBadge
+				var rect: Rect2 = (place.get_parent() as Control).get_global_transform_with_canvas() * place.numeral_rect()
+				var gap := pane.end.x - rect.end.x
+				var top := (rect.position.y - pane.position.y) / pane.size.y
+				var tall := rect.size.y / pane.size.y
+				if gap < 0.0 or gap > 24.0 or top < 0.72 or absf(tall - 0.2) > 0.02 or rect.end.y > pane.end.y \
+						or rect.position.x < pane.position.x + pane.size.x * 0.75:
+					misses.append("player %d of %d at %.2f s: %.0f px from the edge, top at %.0f%%, %.0f%% tall, left at %.0f%%"
+						% [player + 1, players, elapsed, gap, top * 100.0, tall * 100.0,
+						(rect.position.x - pane.position.x) / pane.size.x * 100.0])
+		_check(misses.is_empty(), "the %d-player final place keeps to the bottom-right corner from 1.2 s to the %.1f s cut%s"
+			% [players, cut, "" if misses.is_empty() else ", not " + misses[0]])
 
 
 ## A new Time Trial record names itself after FINISH!, as MK8D's does. Announced with
