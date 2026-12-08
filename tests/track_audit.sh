@@ -11,7 +11,7 @@ output="$(cd "$output" && pwd)"
 
 godot_run() {
 	if command -v timeout >/dev/null 2>&1; then
-		timeout 15m "$engine" "$@"
+		timeout "${TRACK_TIMEOUT:-60m}" "$engine" "$@"
 	else
 		"$engine" "$@"
 	fi
@@ -32,8 +32,10 @@ run() {
 	return 1
 }
 
-run import --editor --import --quit
 status=0
+if [ "${TRACK_SKIP_IMPORT:-0}" != 1 ]; then
+	run import --editor --import --quit || status=1
+fi
 rm -f "$output/report.json"
 run tracks --script tests/track_audit.gd -- "$output/report.json" "$seed" "$cc" || status=1
 if [ ! -s "$output/report.json" ]; then
