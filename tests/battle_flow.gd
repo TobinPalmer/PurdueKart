@@ -26,7 +26,8 @@ func _run() -> void:
 			kart._bot = true
 		var go: float = game.countdown
 		game._physics_process(go + 0.01)
-		for _tick in int(Battle.DURATION * 60.0 + 10.0):
+		# A battle won by a knockout late on holds its live view a moment longer before results.
+		for _tick in int((Battle.DURATION + game.BATTLE_RESULTS_HOLD) * 60.0 + 10.0):
 			game._physics_process(1.0 / 60.0)
 			if game.state == "results":
 				break

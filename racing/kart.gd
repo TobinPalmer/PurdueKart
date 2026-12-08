@@ -262,6 +262,9 @@ var finished := false
 # Battles run offline only; a LAN battle would need to replicate knocked_out and knockout_time.
 var knocked_out := false
 var knockout_time := 0.0
+## Set by main.gd's hold on a battle won by a knockout: no one drives the winner, which coasts on with no input,
+## items or slide while the last kart's knockout beat plays out.
+var coasting := false
 var item_name := ""
 var reserve_item_name := ""
 var item_charges := 0
@@ -497,6 +500,7 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, _body_
 	finished = false
 	knocked_out = false
 	knockout_time = 0.0
+	coasting = false
 	item_name = ""
 	reserve_item_name = ""
 	item_charges = 0
@@ -1233,18 +1237,18 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 		rotation.y = heading
 		_animate(dt, 0.0)
 		return
-	if _bot and not finished:
+	if knocked_out or coasting:
+		# No one drives a knocked-out kart, or a battle's winner while the last knockout plays out: each coasts on.
+		steer = 0.0
+		throttle = 0.0
+		drift = false
+		item_pressed = false
+	elif _bot and not finished:
 		var input := _drive_bot(dt)
 		steer = input.x
 		throttle = input.y
 		drift = input.z > 0.0
 		item_pressed = input.w > 0.0
-	elif knocked_out:
-		# No one drives a knocked-out kart: it coasts on through its hit.
-		steer = 0.0
-		throttle = 0.0
-		drift = false
-		item_pressed = false
 	elif finished:
 		var input := _drive_finished()
 		steer = input.x
@@ -1277,7 +1281,8 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 			_:
 				item_requested = not finished
 	var was_drifting := drifting
-	var can_slide := speed > DRIFT_MIN_SPEED and throttle >= 0.0 and _grip_time <= 0.0 and not finished and on_road and not _airborne()
+	var can_slide := speed > DRIFT_MIN_SPEED and throttle >= 0.0 and _grip_time <= 0.0 and not finished and not coasting \
+		and on_road and not _airborne()
 	drifting = drift and can_slide and (was_drifting or absf(steer) > DRIFT_MIN_INPUT)
 	var release_charge := drift_charge if was_drifting and not drift and can_slide else 0.0
 	if drifting and not was_drifting:
@@ -1309,7 +1314,7 @@ func step(dt: float, throttle: float, steer: float, drift: bool, item_pressed: b
 		speed = move_toward(speed, 0.0 if throttle > -0.1 else -6.0, drive_dt * (31.0 if speed > 0.0 else 11.0))
 	elif throttle > 0.05 or boost_time > 0.0:
 		var boost_floor := 0.0
-		if boost_time > 0.0 and (not _bot or finished):
+		if boost_time > 0.0 and (not _bot or finished or coasting):
 			boost_floor = 1.0
 		var acceleration := 25.0 if boost_time > 0.0 else 13.0 * _chassis_stats.y
 		if launch_bog_time > 0.0 and boost_time <= 0.0:
@@ -1610,7 +1615,7 @@ func update_bot_catchup(gap: float, dt: float) -> void:
 
 
 func _bot_wants_trick(steer: float) -> bool:
-	if not _bot or finished or _bullet_moved:
+	if not _bot or finished or coasting or _bullet_moved:
 		return false
 	if battle_mode:
 		return _air_height > 0.85 and absf(steer) < 0.2
