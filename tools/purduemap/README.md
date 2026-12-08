@@ -89,9 +89,41 @@ OpenStreetMap outlines (its `purdue_campus_buildings.json` is an Overpass API ex
 © OpenStreetMap contributors under the Open Database License) and Purdue GIS building
 footprints.
 
+The Purdue GIS footprints come from `BuildingShapes`, Purdue University's public hosted
+feature layer on ArcGIS Online:
+
+- item `500b3d06f76944b6a280906371fc97eb`, owner account `online_purdue`, in the Purdue
+  University organization `mLNdQKiKsj5Z5YMN`;
+- layer `https://services1.arcgis.com/mLNdQKiKsj5Z5YMN/arcgis/rest/services/BuildingShapesZip4/FeatureServer/0`,
+  queried by `FID` with `outSR=4326`;
+- PurdueMap read features from 2026-10-22. Its 2026-10-30 layer snapshot gives the
+  data's last edit as 2026-08-31;
+- PurdueMap's `research/second_pass/shared/official_location_matches.json` records each
+  building's matched feature ids. Per-building evidence under `audit/` says when a
+  model's outline comes from a feature, as the Heine Pharmacy Building's does from
+  feature 606.
+
+The layer publishes no licence or terms of use. On 2026-12-08 these were all empty:
+
+- the item's terms of use (`licenseInfo`), credits (`accessInformation`) and
+  description;
+- the service's and layer's `copyrightText`;
+- the use constraints in the item metadata (`info/metadata/metadata.xml`).
+
+The exports use the footprints only as they are built into the PurdueMap models
+supplied by the game's owner, and the repository bundles no GIS records. Before
+exporting from a new PurdueMap commit, read the item again and record any terms that
+have appeared:
+
+```sh
+curl -s 'https://www.arcgis.com/sharing/rest/content/items/500b3d06f76944b6a280906371fc97eb?f=json' \
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); print({k: d.get(k) for k in ("licenseInfo", "accessInformation", "description")})'
+```
+
 [map/README.md](../../map/README.md#finished-purduemap-buildings) carries the
-attribution: the PurdueMap commit, each export's source library and the OpenStreetMap
-notice. Update its table whenever a run adds buildings or reads a new commit.
+attribution: the PurdueMap commit, each export's source library, the OpenStreetMap
+notice and the Purdue GIS source. Update its table whenever a run adds buildings or
+reads a new commit.
 
 ## What the Blender step does
 
