@@ -146,7 +146,9 @@ func _guest(address: String) -> bool:
 	accelerate.keycode = KEY_W
 	accelerate.pressed = true
 	Input.parse_input_event(accelerate)
-	var moved := await _wait_for(func(): return _game.karts[1].speed > 5.0, "Guest receives authoritative movement")
+	# The guest predicts its own kart, so wait for the host's snapshot speed rather than the local one.
+	var moved := await _wait_for(func(): return _game.rows.size() > 1 and _game.rows[1][2] > 5.0,
+		"Guest receives authoritative movement")
 	accelerate = InputEventKey.new()
 	accelerate.keycode = KEY_W
 	Input.parse_input_event(accelerate)

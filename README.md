@@ -150,7 +150,7 @@ For split-screen play, choose two players. Both players can use the keyboard, or
 If Player 2 is already driving with one controller, connecting a second controller gives it to Player 1.
 Local split-screen runs at up to 60 FPS to reduce GPU load during longer sessions.
 
-For a LAN race, run the same game version on both computers. Choose **LAN**, then **Host Race** or **Host Grand Prix** on one computer and **Join** on the other. The guest picks a racer, then enters the host computer's local IP address. Both computers must be on the same network. The game uses UDP port **24680**. The host selects the course and simulates the race. The countdown begins once the guest has loaded the starting grid.
+For a LAN race, run the same game version on both computers. Choose **LAN**, then **Host Race** or **Host Grand Prix** on one computer and **Join** on the other. The guest picks a racer. The Join screen searches the network and fills in the host's address when it finds the race. If it doesn't, type the local IP address shown on the host's screen. Both computers must be on the same network. The game uses UDP port **24680** for the race and UDP port **24681** for finding the host. Allow both through the firewall. The guest's kart answers its own controls immediately, and the host corrects its position, items, and laps. The host selects the course and simulates the race. The countdown begins once the guest has loaded the starting grid.
 
 Press **Escape** or **B** to leave the address dialog or cancel a pending connection.
 

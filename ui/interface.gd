@@ -14,6 +14,7 @@ signal restart_requested
 signal resume_requested
 signal host_requested(track: int)
 signal join_requested(address: String)
+signal lan_search_requested
 signal cancel_network_requested
 signal handling_requested(value: Vector3)
 signal graphics_quality_requested(value: int)
@@ -133,6 +134,8 @@ var _selected_karts := PackedInt32Array([KartCatalog.TEAM_KART, KartCatalog.TEAM
 var _selected_paints := PackedInt32Array([KartCatalog.TEAM_PAINT, KartCatalog.TEAM_PAINT])
 var _local_index := -1
 var _address := ""
+## The last host address the Join sheet filled in by itself.
+var _found_address := ""
 var _handling := Vector3.ONE
 var _handling_readouts: Array[Label] = []
 var _handling_returns_to_pause := false
@@ -1993,10 +1996,26 @@ func _join_dialog() -> void:
 	address.focus_neighbor_bottom = address.get_path_to(join)
 	join.focus_neighbor_top = join.get_path_to(address)
 	join.focus_neighbor_bottom = join.get_path_to(address)
-	_sheet_text("Connect both computers to the same local network.", Rect2(at + Vector2(40, 196), Vector2(440, 32)), 18,
+	var note := _sheet_text("Searching for a race on this network…", Rect2(at + Vector2(40, 196), Vector2(440, 32)), 18,
 		DIALOG_NOTE, 700)
+	note.name = "JoinNote"
 	address.grab_focus()
 	address.caret_column = address.text.length()
+	lan_search_requested.emit()
+
+
+## A host announced itself on the local network: fill the Join sheet unless the player typed another address.
+func show_lan_host(host_address: String) -> void:
+	var address := _overlay.find_child("HostAddress", true, false) as LineEdit
+	var note := _overlay.find_child("JoinNote", true, false) as Label
+	if not address or not note or note.text.ends_with(host_address):
+		return
+	if address.text.strip_edges().is_empty() or address.text == _found_address:
+		address.text = host_address
+		address.caret_column = host_address.length()
+		address.text_changed.emit(host_address)
+	_found_address = host_address
+	note.text = "Found a race at " + host_address
 
 
 func _join(address: LineEdit) -> void:

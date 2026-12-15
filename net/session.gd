@@ -4,6 +4,7 @@ extends Node
 signal connection_changed(connected: bool, message: String)
 signal race_started(course: int)
 signal grand_prix_round_started(course: int, lineup: Array, prior_results: Array)
+signal host_found(address: String)
 signal snapshot_received(state: String, elapsed: float, countdown: float, go_timer: float, finish_times: Dictionary, karts: Array)
 signal item_field_received(effects: PackedVector4Array)
 signal coin_state_received(available: PackedByteArray, counts: PackedByteArray)
@@ -18,10 +19,13 @@ const DriverRoster := preload("res://racing/driver_roster.gd")
 const KartCatalog := preload("res://racing/kart_catalog.gd")
 const ItemField := preload("res://racing/item_field.gd")
 const DEFAULT_PORT := 24680
+## A waiting host announces itself here so a guest's Join sheet can fill in its address.
+const DISCOVERY_PORT := DEFAULT_PORT + 1
+const DISCOVERY_INTERVAL := 1.0
 # Both peers must resolve the same numeric course IDs to the same route.
 const COURSE_ROSTER_VERSION := "campus-circuit/central-campus-3"
 const JOIN_TIMEOUT_MS := 8000
-const SNAPSHOT_INTERVAL := 1.0 / 24.0
+const SNAPSHOT_INTERVAL := 1.0 / 40.0
 const COIN_STATE_INTERVAL := 0.10
 const RECOVERY_REPEAT_TIME := 4.0 * SNAPSHOT_INTERVAL
 const CONTROL_TIMEOUT_MS := 500
@@ -45,6 +49,9 @@ var _join_deadline_ms := 0
 var _race_id := 0
 var _snapshot_sequence := 0
 var _snapshot_timer := 0.0
+var _beacon: PacketPeerUDP
+var _beacon_timer := 0.0
+var _listener: PacketPeerUDP
 var _snapshot_parts: Dictionary[int, Array] = {}
 var _published_state := ""
 var _coin_send_timer := 0.0
@@ -81,10 +88,37 @@ func _ready() -> void:
 	multiplayer.server_disconnected.connect(_on_server_disconnected)
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if _join_deadline_ms > 0 and Time.get_ticks_msec() >= _join_deadline_ms:
 		close()
 		connection_changed.emit(false, "Host did not respond. Check the address and try again.")
+	if _beacon and not connected:
+		_beacon_timer -= delta
+		if _beacon_timer <= 0.0:
+			_beacon_timer = DISCOVERY_INTERVAL
+			_beacon.put_packet(COURSE_ROSTER_VERSION.to_utf8_buffer())
+	while _listener and _listener.get_available_packet_count() > 0:
+		# Only a host on the same build answers, so the guest can always join what it finds.
+		if _listener.get_packet().get_string_from_utf8() == COURSE_ROSTER_VERSION:
+			host_found.emit(_listener.get_packet_ip())
+
+
+## Listens for hosts on the local network until the next host, join or close.
+func discover_hosts() -> void:
+	if _listener or is_host or is_client:
+		return
+	_listener = PacketPeerUDP.new()
+	if _listener.bind(DISCOVERY_PORT) != OK:
+		_listener = null
+		return
+	set_process(true)
+
+
+## The guest's round trip to the host in milliseconds, or 0 when it has none.
+func round_trip_ms() -> int:
+	var peer := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	var host := peer.get_peer(1) if peer and is_client and connected else null
+	return int(host.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME)) if host else 0
 
 
 func host_game(port: int = DEFAULT_PORT) -> Error:
@@ -96,6 +130,11 @@ func host_game(port: int = DEFAULT_PORT) -> Error:
 	if error == OK:
 		is_host = true
 		multiplayer.multiplayer_peer = peer
+		_beacon = PacketPeerUDP.new()
+		_beacon.set_broadcast_enabled(true)
+		_beacon.set_dest_address("255.255.255.255", DISCOVERY_PORT)
+		_beacon_timer = 0.0
+		set_process(true)
 	return error
 
 
@@ -117,6 +156,11 @@ func close() -> void:
 	var peer := multiplayer.multiplayer_peer as ENetMultiplayerPeer
 	_join_deadline_ms = 0
 	set_process(false)
+	for udp: PacketPeerUDP in [_beacon, _listener]:
+		if udp:
+			udp.close()
+	_beacon = null
+	_listener = null
 	is_host = false
 	is_client = false
 	connected = false

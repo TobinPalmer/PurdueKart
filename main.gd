@@ -60,6 +60,14 @@ var networked := false
 var local_index := 0
 var client_overlay := false
 var rows: Array = []
+## The guest drives its own kart ahead of the host's snapshots, then eases out the difference
+## the host reports. Each history entry is [msec, position, heading, speed].
+const PREDICTION_EASE := 8.0
+const PREDICTION_SNAP_DISTANCE := 8.0
+const PREDICTION_HOST_FRAME_MS := 16
+var _prediction_history: Array = []
+var _prediction_offset := Vector3.ZERO
+var _prediction_turn := 0.0
 var coin_field := CoinField.new()
 var course_obstacles := CourseObstacles.new()
 var item_field := ItemField.new()
@@ -205,6 +213,8 @@ func _ready():
 	ui.host_requested.connect(host)
 	ui.host_grand_prix_requested.connect(host.bind(true))
 	ui.join_requested.connect(join_lan)
+	ui.lan_search_requested.connect(lan.discover_hosts)
+	lan.host_found.connect(ui.show_lan_host)
 	ui.cancel_network_requested.connect(open_menu)
 	ui.resume_requested.connect(resume_race)
 	add_child(touch)
@@ -795,6 +805,9 @@ func _start_event(index: int, human_count: int) -> void:
 		course_obstacles.build(karts[0], campus.crossing_sample, course, campus.dynamic_sample)
 	if networked and lan.is_host:
 		lan.send_driver_grid(driver_ids, loadouts)
+	_prediction_history.clear()
+	_prediction_offset = Vector3.ZERO
+	_prediction_turn = 0.0
 	finish_times.clear()
 	elapsed = 0
 	_battle_held = -1.0
@@ -1320,8 +1333,9 @@ func _physics_process(dt):
 	if networked and lan.connected and state in ["grid","race","paused","results"]:
 		if lan.is_client:
 			var rev := 0.0
+			var local_controls := []
 			if state in ["grid","race","paused"]:
-				var local_controls := ([0, 0, false, false, false, false, false, false, true]
+				local_controls = ([0, 0, false, false, false, false, false, false, true]
 					if client_overlay else controls(0, state == "race"))
 				lan.send_controls(local_controls, handling)
 				if state == "grid":
@@ -1333,6 +1347,9 @@ func _physics_process(dt):
 				else: audio.drive(karts,[local_index])
 			for i in range(mini(karts.size(),rows.size())):
 				var kart = karts[i]
+				if i == local_index and _predicts(kart):
+					_predict_local(kart, local_controls, dt)
+					continue
 				kart.position = kart.position.lerp(rows[i][0], 1-exp(-25*dt))
 				kart.heading = lerp_angle(kart.heading, rows[i][1], 1-exp(-25*dt))
 				kart.rotation.y = kart.heading
@@ -1731,7 +1748,8 @@ func _on_item_activated(item: String, slot: int) -> void:
 
 
 func _on_track_boosted(slot: int) -> void:
-	if state == "race":
+	# A guest's predicted kart crosses boost lanes too, but the host sends that cue.
+	if state == "race" and not (networked and lan.is_client):
 		_race_cue(Session.RaceCue.TRACK_BOOST, slot, karts[slot].position)
 
 
@@ -2026,9 +2044,11 @@ func host(index:int, grand_prix := false):
 		return
 	var addresses := []
 	for address in IP.get_local_addresses():
-		if "." in address and not address.begins_with("127."): addresses.append(address)
-	var mode := "Grand Prix" if grand_prix else "LAN race"
-	ui.show_network_status("%s · Waiting for a driver · Join at %s" % [mode, ", ".join(addresses)])
+		# Skip loopback and self-assigned addresses that another computer cannot reach.
+		if "." in address and not address.begins_with("127.") and not address.begins_with("169.254."):
+			addresses.append(address)
+	ui.show_network_status("Waiting for Player 2…\nOther computer: LAN › Join\nThis computer: %s"
+		% (", ".join(addresses) if not addresses.is_empty() else "no network found"))
 
 func join_lan(address:String):
 	networked = true
@@ -2090,18 +2110,24 @@ func receive_snapshot(next:String, time:float, count:float, go:float, times:Dict
 		var row:Array = rows[i]
 		var old_lap:int = kart.lap
 		var was_finished:bool = kart.finished
-		kart.speed = row[2]
+		var predicted := i == local_index and _predicts(kart)
+		if predicted:
+			_correct_prediction(kart, row)
+		else:
+			kart.speed = row[2]
 		kart.progress = row[3]
 		kart.lap = row[4]
 		kart.finished = row[5]
 		kart.item_name = row[6]
 		kart.lightning_time = clampf(row[22], 0.0, Kart.LIGHTNING_DURATION) if row.size() > 22 else 0.0
 		kart.item_trailed = row.size() > 23 and row[23] == true
-		kart.boost_time = row[7]
-		kart.drifting = row[8]
+		# Stale host boosts and drifts would fight the guest's own driving, so a predicted kart keeps its own.
+		kart.boost_time = maxf(kart.boost_time, row[7]) if predicted else row[7]
+		if not predicted:
+			kart.drifting = row[8]
+			kart.drift_charge = row[11] if row.size() > 11 else 0.0
 		kart.slipstream_target = row[9]
 		kart.slipstream_time = row[10]
-		kart.drift_charge = row[11] if row.size() > 11 else 0.0
 		kart.reserve_item_name = row[12] if row.size() > 12 else ""
 		if row.size() > 14:
 			kart.item_charges = row[13]
@@ -2114,7 +2140,7 @@ func receive_snapshot(next:String, time:float, count:float, go:float, times:Dict
 			kart.item_hop = status.w
 		if row.size() > 15:
 			kart.apply_contact_snapshot(row[15])
-		if row.size() > 16:
+		if row.size() > 16 and not predicted:
 			var airborne: Vector3 = row[16]
 			if state == "race" and kart._trick_pose <= 0.0 and airborne.z > 0.0:
 				_trick_feedback(i, row[0])
@@ -2136,6 +2162,87 @@ func receive_snapshot(next:String, time:float, count:float, go:float, times:Dict
 		ui.banner("HOST PAUSED" if state=="paused" else (str(ceili(count)) if state=="grid" else ("GO!" if go>0 else "")))
 		if state=="paused": audio.engine(0,false)
 		refresh_hud()
+
+func _predicts(kart) -> bool:
+	return state == "race" and not client_overlay and not kart.finished and kart.item_autopilot <= 0.0
+
+
+## Steps the guest's own kart from its local controls, as the host will, so steering answers at once.
+## shortcut: the guest's kart does not bump other karts until the host's correction arrives; predict
+## kart contacts too if bumps feel soft on the guest.
+func _predict_local(kart, cmd: Array, dt: float) -> void:
+	if cmd.size() < 6:
+		return
+	# The host scores laps, items and coins; the guest only predicts where its kart goes.
+	var scored := [kart.lap, kart.finished, kart.item_name, kart.reserve_item_name, kart.item_charges,
+		kart.coins, kart.item_use_time]
+	var was_tricking: bool = kart._trick_pose > 0.0
+	var steps := ceili(race_pace)
+	var wall_step: float = dt / steps
+	# Item boxes are the host's to grant.
+	var pickups: bool = kart.pickups_enabled
+	kart.pickups_enabled = false
+	for pass_index in steps:
+		kart.step(wall_step * race_pace, cmd[0], cmd[1], cmd[2], false, false, cmd[5] and pass_index == 0, wall_step)
+	kart.pickups_enabled = pickups
+	kart.lap = scored[0]
+	kart.finished = scored[1]
+	kart.item_name = scored[2]
+	kart.reserve_item_name = scored[3]
+	kart.item_charges = scored[4]
+	kart.coins = scored[5]
+	kart.item_use_time = scored[6]
+	if not was_tricking and kart._trick_pose > 0.0:
+		_trick_feedback(local_index, kart.position)
+	var ease := 1.0 - exp(-PREDICTION_EASE * dt)
+	kart.position += _prediction_offset * ease
+	kart.heading += _prediction_turn * ease
+	kart.rotation.y = kart.heading
+	_prediction_offset *= 1.0 - ease
+	_prediction_turn *= 1.0 - ease
+	_prediction_history.append([Time.get_ticks_msec(), kart.position, kart.heading, kart.speed])
+	if _prediction_history.size() > 180:
+		_prediction_history.pop_front()
+
+
+## Compares a host snapshot with where the guest predicted its kart one round trip ago,
+## and queues the difference for _predict_local to ease out.
+func _correct_prediction(kart, row: Array) -> void:
+	var host_position: Vector3 = row[0]
+	if _prediction_history.is_empty():
+		kart.position = host_position
+		kart.heading = row[1]
+		kart.speed = row[2]
+		return
+	var then := Time.get_ticks_msec() - lan.round_trip_ms() - PREDICTION_HOST_FRAME_MS
+	var sample: Array = _prediction_history[0]
+	for entry: Array in _prediction_history:
+		if entry[0] > then:
+			break
+		sample = entry
+	var error: Vector3 = host_position - sample[1]
+	error.y = 0.0
+	if error.length() > PREDICTION_SNAP_DISTANCE:
+		# A recovery or a big hit: jump to the host rather than slide across the course.
+		kart.position = host_position
+		kart.heading = row[1]
+		kart.rotation.y = kart.heading
+		kart.speed = row[2]
+		_prediction_history.clear()
+		_prediction_offset = Vector3.ZERO
+		_prediction_turn = 0.0
+		return
+	var turn := angle_difference(sample[2], row[1])
+	var speed_error: float = row[2] - sample[3]
+	# Shift the history too, so the next snapshot measures only what is still wrong.
+	for entry: Array in _prediction_history:
+		entry[1] += error
+		entry[2] += turn
+		entry[3] += speed_error
+	_prediction_offset += error
+	_prediction_turn += turn
+	kart.speed += speed_error
+
 
 func _race_music_scene() -> StringName:
 	return &"final_lap" if state == "race" and _final_lap_announced else StringName(state)
