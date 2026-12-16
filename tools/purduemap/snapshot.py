@@ -115,7 +115,8 @@ def make_snapshot(purduemap=DEFAULT_PURDUEMAP, revision="HEAD", ids=None):
 		digest = copy_library(purduemap, commit, library, os.path.join(snapshot, library))
 		# Detailed assets are modelled around a local origin that the master file
 		# places at placement_origin_xy_m; massing assets keep campus coordinates.
-		placement = asset.get("placement_origin_xy_m") if asset.get("local_coordinates") else None
+		local = asset.get("local_coordinates") or "stored in local coordinates" in asset.get("placement_transform", "")
+		placement = asset.get("placement_origin_xy_m") if local else None
 		buildings.append({**row, "file": library, "collection": asset["collection"], "sha256": digest,
 			"placement_xy": placement, "display_name": asset.get("display_name", row["name"])})
 		print(f"{row['id']:52s} {row['revision']:14s} {digest[:12]}", file=sys.stderr)

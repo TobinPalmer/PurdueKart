@@ -19,6 +19,8 @@ const CourseRoute := preload("res://map/course_route.gd")
 const FestivalScenery := preload("res://map/festival_scenery.gd")
 const GrassCover := preload("res://map/grass_cover.gd")
 const CampusTreeInventory := preload("res://map/campus_tree_inventory.gd")
+const Venues := preload("res://map/interiors/venue_courses.gd")
+const VenueHall := preload("res://map/interiors/venue_hall.gd")
 const InteriorRoutes := preload("res://map/interiors/interior_routes.gd")
 const WalcInterior := preload("res://map/interiors/walc_interior.gd")
 const StewartInterior := preload("res://map/interiors/stewart_interior.gd")
@@ -30,7 +32,7 @@ const UnderpassDressing := preload("res://map/underpass_dressing.gd")
 const Spectators := preload("res://race_day/spectators.gd")
 const CAMPUS_COURSE_COUNT := CourseCatalog.CAMPUS_COURSE_COUNT
 const FEATURED_COURSE_START := CourseCatalog.FEATURED_COURSE_START
-const FEATURED_ACCENTS := [Color("#e7bc81"), Color("#a7b8d8"), Color("#78c5bf")]
+const FEATURED_ACCENTS := [Color("#e7bc81"), Color("#a7b8d8"), Color("#78c5bf")] + Venues.COLORS
 const FOLIAGE_SHADER := preload("res://map/foliage_cards.gdshader")
 const STEAM_GANTRY := Vector2(56, 0)
 const FOUNTAIN_GARDEN := Vector2(54, 20.0)
@@ -111,7 +113,8 @@ var _tree_cells: Dictionary[Vector2i, PackedInt32Array] = {}
 var _every_building := PackedInt32Array()
 var _every_road := PackedInt32Array()
 var _race_shells: Dictionary[int, Array] = {}
-## Finished PurdueMap buildings, mounted once with the static context and shown per course.
+## Finished PurdueMap buildings loaded within the current course viewing distance.
+var _building_range := 190.0
 var _exports: PurdueMapBuildings
 ## Layout buildings that an export shown on the current course covers. Their facades
 ## are hidden there, and course dressing keeps off their walls.
@@ -128,14 +131,18 @@ static func is_course_selectable(index: int) -> bool:
 	return index >= 0 and index < CourseCatalog.BULLET_EXITS.size() and index not in CourseCatalog.RETIRED_COURSES
 
 
+static func cup_of(course: int) -> int:
+	return 0 if course < FEATURED_COURSE_START else 1 + floori((course - FEATURED_COURSE_START) / 3.0)
+
+
 static func prix_lineup(index: int, count: int) -> Array:
 	if not is_course_selectable(index):
 		return []
 	var first := 0
 	var end := CAMPUS_COURSE_COUNT
 	if index >= FEATURED_COURSE_START:
-		first = FEATURED_COURSE_START
-		end = count
+		first = FEATURED_COURSE_START + (cup_of(index) - 1) * 3
+		end = first + 3
 	var size := mini(count, end) - first
 	var lineup := []
 	for offset in size:
@@ -174,9 +181,9 @@ func build(index: int) -> void:
 	if course_index in CourseCatalog.RETIRED_COURSES:
 		course_index = 0
 	_course_index = course_index
-	_update_race_shells(course_index)
 	_course_data = _catalog.course(course_index)
 	route = _course_data.route
+	_update_race_shells(course_index)
 	route_widths = _course_data.widths
 	course_devices = _course_data.devices
 	flight = _course_data.flight
@@ -213,8 +220,8 @@ func build(index: int) -> void:
 
 func _build_horizon(course_index: int) -> void:
 	# Distant campus silhouettes beyond the ground plot close the sky band.
-	if not CampusHorizon.STYLES.has(course_index):
-		return
+	if course_index >= Venues.FIRST:
+		course_index = FEATURED_COURSE_START + (course_index - Venues.FIRST) % 3
 	var horizon := CampusHorizon.new()
 	horizon.name = "Campus horizon"
 	_content.add_child(horizon)
@@ -223,8 +230,8 @@ func _build_horizon(course_index: int) -> void:
 
 
 func _build_campus_scenery(course_index: int, reservations: Array[Rect2]) -> void:
-	_build_active_interiors(course_index)
 	preload("res://map/set_pieces/set_pieces.gd").new().build(self, course_index, reservations)
+	_build_active_interiors(course_index, reservations)
 	_build_tree_inventory(reservations)
 	_build_landscape(course_index, reservations)
 	_build_dressing(course_index, reservations)
@@ -324,6 +331,13 @@ func _build_straightaway_exhibits(course: int, reservations: Array[Rect2]) -> vo
 				_place_straightaway_exhibit(course, target, start, index, distances, reservations, sites)
 		start = index
 		direction = forward
+	# On compact indoor routes the longest straight may be entirely inside.
+	# Look for a clear outside bend on the return leg in that case.
+	if sites.is_empty() and course >= Venues.FIRST:
+		for i in range(8, route.size() - 1, 5):
+			_place_straightaway_exhibit(course, distances[i], i, i+5, distances, reservations, sites)
+			if not sites.is_empty():
+				break
 	if not sites.is_empty():
 		var exhibits := CampusStreetscape.new()
 		exhibits.name = "Student demonstration stands"
@@ -411,7 +425,10 @@ func _scenery_footprint(site: Node3D, frame: Transform3D) -> Rect2:
 	return bounds
 
 
-func _build_active_interiors(course: int) -> void:
+func _build_active_interiors(course: int, reservations: Array[Rect2]) -> void:
+	if course >= Venues.FIRST:
+		for hall: int in Venues.HALLS[course - Venues.FIRST]:
+			VenueHall.new().build(self, hall, reservations)
 	if InteriorRoutes.active(course, InteriorRoutes.Room.WALC):
 		WalcInterior.build(_content)
 	if InteriorRoutes.active(course, InteriorRoutes.Room.STEWART):
@@ -559,6 +576,14 @@ func _quad(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3)
 	_triangle(surface, a, c, d, normal)
 
 
+func set_building_range(distance: float) -> void:
+	_building_range = distance
+	if _exports:
+		_exports.set_range(distance)
+	if _trees:
+		_trees.set_range(distance)
+
+
 func _build_static_context() -> void:
 	# Keep one copy of the shared landmarks mounted for both courses.
 	_content = Node3D.new()
@@ -579,6 +604,7 @@ func _build_context(layout: Dictionary) -> void:
 			_exports.remove_replaced(campus)
 			_finish_landmarks(campus)
 	_exports.mount(_content, _purduemap_materials())
+	_exports.set_range(_building_range)
 	_build_context_facades(layout["buildings"])
 
 
@@ -759,7 +785,7 @@ func _show_course_exports(course: int) -> void:
 	_export_covered.clear()
 	if not _exports:
 		return
-	_exports.show_course(course)
+	_exports.show_course(course, route)
 	for index: int in _export_candidates:
 		if _exports.covers(_export_candidates[index], course):
 			_export_covered[index] = true
@@ -795,6 +821,10 @@ func _build_context_facades(buildings: Array) -> void:
 		for i in range(1, building.size()):
 			var point: Array = building[i]
 			outline.append(Vector2(point[0], point[1]))
+		# The two historical Lilly outlines describe portions of the same
+		# laboratory now represented by a single modular export.
+		if index in [34, 39] and _exports._index_of("lilly_hall") >= 0:
+			continue
 		if _exports and _exports.covers(outline, PurdueMapBuildings.ANY_COURSE):
 			_export_candidates[index] = outline
 			# A building covered on every course gets no facade. One covered on some
@@ -1052,7 +1082,7 @@ func _build_tree_inventory(reservations: Array[Rect2]) -> void:
 	_content.add_child(_trees)
 	for row: Array in _tree_rows:
 		var point := Vector2(row[1], row[2])
-		if not CAMPUS_GROUND_BOUNDS.has_point(point):
+		if not _course_data.get("ground_bounds", CAMPUS_GROUND_BOUNDS).has_point(point):
 			continue
 		var blocked := false
 		for structure in reservations:
@@ -1062,13 +1092,14 @@ func _build_tree_inventory(reservations: Array[Rect2]) -> void:
 		if blocked:
 			continue
 		var at := Vector3(point.x, GROUND_HEIGHT, point.y)
-		if InteriorRoutes.room_at(_course_index, at) != InteriorRoutes.Room.NONE:
+		if _near_room(_course_index, point, 4.5):
 			continue
 		var distance := _tree_distance(at)
 		if distance >= 0.0 and _context_clear(point, 0.26):
 			_trees.add_tree(int(row[0]), at, distance)
 	_trees.build(_surface_material("Campus tree bark", Color("#604935"), Finish.OAK),
 		_surface_material("Campus tree leaves", Color.WHITE, Finish.FOLIAGE, true))
+	_trees.set_range(_building_range)
 
 
 func _verge_distance(point: Vector2, margin: float) -> float:
@@ -1485,6 +1516,9 @@ func _build_track(course_index: int) -> void:
 			if gap:
 				continue
 			if room != InteriorRoutes.Room.NONE:
+				if banked:
+					has_magnets = true
+					_track_strip(magnets, outer_a, outer_b, side_a, side_b, edge, -1.17, -1.02, 0.030)
 				_quad(interior_wall, outer_a, outer_b, outer_b + Vector3.UP * 0.30, outer_a + Vector3.UP * 0.30)
 				_track_strip(interior_rail, outer_a, outer_b, side_a, side_b, edge, -0.07, 0.07, 0.30)
 				continue
@@ -1542,6 +1576,8 @@ func _build_track(course_index: int) -> void:
 
 
 func _interior_floor_material(room: InteriorRoutes.Room) -> Material:
+	if room >= InteriorRoutes.Room.MACKEY:
+		return VenueHall.floor_material(room - InteriorRoutes.Room.MACKEY)
 	match room:
 		InteriorRoutes.Room.WALC:
 			return WalcInterior.floor_material()
@@ -1630,7 +1666,7 @@ func _build_embankments(course: int, masonry: Material) -> void:
 		var b := route[next]
 		if maxf(a.y, b.y) <= 0.12 or _flight_gap(i):
 			continue
-		var landscaped := _segment_in_spans(i, _course_data.rolling_grades)
+		var landscaped := _segment_in_spans(i, _course_data.rolling_grades) and course < Venues.FIRST
 		for side: float in [-1.0, 1.0]:
 			var outward_a := _road_side(i) * side
 			var outward_b := _road_side(next) * side

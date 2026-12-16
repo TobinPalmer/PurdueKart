@@ -244,6 +244,17 @@ func _update_cloud_time() -> void:
 	RenderingServer.global_shader_parameter_set(&"cloud_time", Time.get_ticks_usec() * 0.000001)
 
 
+## World-space distance from the camera to the nearest building edge.
+func building_range() -> float:
+	return scenery_range(_quality, _features.high_geometry)
+
+
+static func scenery_range(quality: int, high_geometry: bool) -> float:
+	if not high_geometry:
+		return 75.0 if quality == Quality.KYLE else 115.0
+	return [155.0, 190.0, 260.0, 340.0, 75.0, 175.0][quality]
+
+
 func get_feature_defaults(quality: int) -> Dictionary:
 	var pixelated := quality == Quality.KYLE
 	var performance := quality == Quality.PERFORMANCE or pixelated

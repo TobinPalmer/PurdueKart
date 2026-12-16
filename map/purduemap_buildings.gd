@@ -3,7 +3,7 @@ extends RefCounted
 ##
 ## Each GLB holds one exterior-only mesh in campus metres, centred on its placement,
 ## with the landmark colour treatment baked into its vertex colours and a small pm_*
-## palette. The campus mounts every export once, at its 0.65 metre scale, and each
+## palette. The campus loads exports near the current lap at 0.65 scale. Each
 ## course shows the exports its route clears; SKIPPED_COURSES lists the others. A
 ## shown export hides the procedural context facades it covers and the old
 ## campus_buildings.glb landmark copy it replaces, which comes back on the courses that
@@ -19,6 +19,8 @@ extends RefCounted
 ## Other scenes with their own copy of part of the campus, such as the battle arena,
 ## place exports with mount_into().
 
+const Venues := preload("res://map/interiors/venue_courses.gd")
+const CourseRoute := preload("res://map/course_route.gd")
 const MANIFEST_PATH := "res://map/buildings/manifest.json"
 ## Course arguments that ask for the exports shown on every course, or on any course.
 const EVERY_COURSE := -1
@@ -26,9 +28,16 @@ const ANY_COURSE := -2
 ## Courses whose route runs through a building, by game id. They leave the building
 ## out of the race world; every other course shows it.
 const SKIPPED_COURSES: Dictionary[String, Array] = {
+	# These adjacent wings overlap the widened arena and pool race halls.
+	"brees_student_athletic_academic_center": [8],
+	"france_a_c_rdova_recreational_sports_center": [10],
+	# Preserve the two courses built around the original atrium openings.
+	"walc": [0, 5],
 	# Bell Tower Circuit (route samples 35-43 and 143-147) and Atrium Dash (146-157)
 	# cross its site, which has no layout building.
 	"brown_laboratory_of_chemistry": [0, 5],
+	# Keep the race-aligned procedural facade through Bell Tower Circuit.
+	"materials_science_and_electrical_engineering_msee": [0],
 	# Union Run's barrier near samples 27-31 runs 0.7 units inside the north wing wall.
 	"st_thomas_aquinas": [1],
 	# Union Run (samples 92-95) and Union After Hours (129-138) drive through the Union.
@@ -36,7 +45,10 @@ const SKIPPED_COURSES: Dictionary[String, Array] = {
 	"purdue_memorial_union": [1, 7],
 }
 ## Old campus_buildings.glb landmarks, by node name prefix, and the exports replacing them.
-const REPLACED_LANDMARKS := {"bell_tower": "bell_tower", "purdue_memorial_union": "purdue_memorial_union"}
+const REPLACED_LANDMARKS := {
+	"walc": "walc", "hovde_hall": "hovde_hall",
+	"wetherill_laboratory_of_chemistry": "wetherill_laboratory_of_chemistry",
+	"bell_tower": "bell_tower", "purdue_memorial_union": "purdue_memorial_union"}
 ## A context footprint counts as covered when at least this share of its area lies
 ## under an export, so neighbours that only touch an export keep their facades.
 const COVER_SHARE := 0.5
@@ -74,6 +86,12 @@ var _shown: Array[bool] = []
 var _old_landmarks: Dictionary[int, Array] = {}
 ## The node the exports are mounted under, whose space is campus-local game units,
 ## and each export's triangle meshes, indexed the first time a wall test needs them.
+var _holder: Node3D
+var _palette: Dictionary
+var _range := 190.0
+var _route_bounds := Rect2()
+var _route_points := PackedVector2Array()
+var _course := -1
 var _parent: Node3D
 var _triangles: Dictionary[int, Array] = {}
 
@@ -182,30 +200,88 @@ func remove_replaced(landmarks: Node3D) -> void:
 		(object as Node3D).visible = false
 
 
-## Mounts every export under `parent`, all shown until show_course picks a course.
+## Keep metadata for the entire campus. Only load meshes within sight of this lap.
 ## `materials` maps the pm_* palette names to campus surface materials.
 func mount(parent: Node3D, materials: Dictionary) -> void:
 	if buildings.is_empty():
 		return
-	var holder := Node3D.new()
-	holder.name = "PurdueMap Exports"
-	holder.scale = Vector3.ONE * _scale
-	holder.position.y = GRADE_OFFSET
-	parent.add_child(holder)
+	_holder = Node3D.new()
+	_holder.name = "PurdueMap Exports"
+	_holder.scale = Vector3.ONE * _scale
+	_holder.position.y = GRADE_OFFSET
+	parent.add_child(_holder)
 	_parent = parent
-	var tinted := {}
+	_palette = materials
+
+
+func set_range(distance: float) -> void:
+	if is_equal_approx(distance, _range):
+		return
+	_range = distance
+	if _course >= 0:
+		_refresh()
+
+
+## Test the curved corridor inside the lap bounds. The allowance in _refresh
+## covers the camera setback, road width and spacing between route samples.
+func _within_reach(bounds: Rect2, reach: float) -> bool:
+	for point in _route_points:
+		if point.distance_squared_to(point.clamp(bounds.position, bounds.end)) <= reach * reach:
+			return true
+	return false
+
+
+func _refresh() -> void:
+	# The route is in local units, visibility_range_end uses world units.
+	var reach := _range / CourseRoute.WORLD_SCALE + 20.0
+	var view := _route_bounds.grow(reach)
 	for index in buildings.size():
 		var entry := buildings[index]
-		var asset := load(entry.file) as PackedScene
-		if not asset:
-			push_error("The PurdueMap building could not be loaded: " + String(entry.file))
+		var limits: Array = entry.bounds_m
+		var lo := Vector2(limits[0][0], -limits[1][1]) * _scale
+		var hi := Vector2(limits[0][1], -limits[1][0]) * _scale
+		var bounds := Rect2(lo, hi - lo)
+		_shown[index] = shown_on(entry.id, _course)
+		for old: Node3D in _old_landmarks.get(index, []):
+			old.visible = not _shown[index]
+		if not _shown[index] or not view.intersects(bounds) or not _within_reach(bounds, reach):
+			if _nodes[index]:
+				_nodes[index].queue_free()
+				_nodes[index] = null
+				_triangles.erase(index)
 			continue
-		var building := asset.instantiate() as Node3D
-		building.name = String(entry.id)
-		holder.add_child(building)
-		_nodes[index] = building
-		_shown[index] = true
-		_dress(building, materials, tinted)
+		if not _nodes[index]:
+			var asset := load(entry.file) as PackedScene
+			if not asset:
+				push_error("Could not load " + String(entry.file))
+				continue
+			var building := asset.instantiate() as Node3D
+			building.name = entry.id
+			_holder.add_child(building)
+			_nodes[index] = building
+			var materials := _palette
+			if entry.id in Venues.BUILDINGS:
+				materials = _palette.duplicate()
+				for key in materials:
+					materials[key] = _palette[key].duplicate()
+			_dress(building, materials, {})
+		var slot := Venues.BUILDINGS.find(entry.id)
+		for mesh: MeshInstance3D in _nodes[index].find_children("*", "MeshInstance3D", true, false):
+			mesh.visibility_range_end = _range + bounds.size.length() * 0.5
+			mesh.visibility_range_end_margin = 12.0
+			if slot < 0:
+				continue
+			# Replace only the ground storey for the active race. The upper
+			# facade, roof and every other course keep their original finish.
+			for surface in mesh.mesh.get_surface_count():
+				var mat := mesh.get_surface_override_material(surface) as ShaderMaterial
+				if mat:
+					var active: bool = _course >= Venues.FIRST and slot in Venues.HALLS[_course - Venues.FIRST]
+					var cut := bounds.grow(1.0)
+					var low := cut.position * CourseRoute.WORLD_SCALE
+					var high := cut.end * CourseRoute.WORLD_SCALE
+					mat.set_shader_parameter("race_cut_min", Vector4(low.x, -2, low.y, float(active)))
+					mat.set_shader_parameter("race_cut_max", Vector4(high.x, 7.0 * CourseRoute.WORLD_SCALE, high.y, 0))
 
 
 ## Mounts the exports named in `ids` under `parent`, for scenes that build their own
@@ -261,13 +337,14 @@ static func _dress(building: Node3D, materials: Dictionary, tinted: Dictionary) 
 
 ## Shows the exports that `course` mounts and hides the others, bringing back the
 ## old landmark copies of hidden replacements.
-func show_course(course: int) -> void:
-	for index in buildings.size():
-		_shown[index] = _shows(index, course)
-		if _nodes[index]:
-			_nodes[index].visible = _shown[index]
-		for object: Node3D in _old_landmarks.get(index, []):
-			object.visible = not _shown[index]
+func show_course(course: int, route: PackedVector3Array) -> void:
+	_course = course
+	_route_bounds = Rect2(Vector2(route[0].x, route[0].z), Vector2.ZERO)
+	_route_points.clear()
+	for p in route:
+		_route_points.append(Vector2(p.x, p.z))
+		_route_bounds = _route_bounds.expand(Vector2(p.x, p.z))
+	_refresh()
 
 
 ## True when the mounted exports that `course` shows cover most of the given layout
@@ -380,12 +457,14 @@ func footprints() -> Array[PackedVector2Array]:
 
 
 func _shows(index: int, course: int) -> bool:
-	return _nodes[index] != null and shown_on(String(buildings[index].id), course)
+	return shown_on(String(buildings[index].id), course)
 
 
 ## The triangle meshes of an export's surfaces, each paired with the transform from
 ## campus-local game units into its mesh space. Built once, on first use.
 func _triangles_of(index: int) -> Array:
+	if not _nodes[index]:
+		return []
 	if _triangles.has(index):
 		return _triangles[index]
 	var parts := []

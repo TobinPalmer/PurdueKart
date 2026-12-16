@@ -13,6 +13,12 @@ const CHEER_PATH := "res://race_day/grandstand.wav"
 ## stands and set pieces: the start straight first, then the longest open
 ## straights or the open lawns the course views flag.
 const COURSE_SITES := {
+	8: [Vector3(39, -1, 9.5), Vector3(82, 1, 9.5), Vector3(253, -1, 9.5), Vector3(394, 1, 9.5)],
+	9: [Vector3(114, 1, 9.5), Vector3(174, 1, 9.5), Vector3(262, -1, 9.5)],
+	10: [Vector3(43, -1, 9.5), Vector3(82, 1, 9.5), Vector3(244, 1, 9.5)],
+	11: [Vector3(45, -1, 9.5), Vector3(112, 1, 9.5), Vector3(549, -1, 9.5)],
+	12: [Vector3(48, 1, 9.5), Vector3(232, 1, 9.5), Vector3(367, 1, 9.5)],
+	13: [Vector3(41, -1, 9.5), Vector3(89, -1, 9.5), Vector3(173, -1, 9.5)],
 	0: [Vector3(-9.0, -1, 9.5), Vector3(186.0, -1, 9.5), Vector3(474.0, -1, 9.5), Vector3(857.0, -1, 11.5)],
 	1: [Vector3(0.5, -1, 9.5), Vector3(268.0, -1, 9.5), Vector3(372.0, -1, 9.5), Vector3(532.0, -1, 9.5)],
 	5: [Vector3(-6.0, -1, 9.5), Vector3(4.0, 1, 9.5), Vector3(212.0, 1, 9.5), Vector3(255.0, 1, 9.5)],

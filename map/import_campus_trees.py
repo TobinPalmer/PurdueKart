@@ -7,7 +7,7 @@ from urllib.request import urlopen
 import xml.etree.ElementTree as ET
 
 
-BOUNDS = (-86.919, 40.420, -86.908, 40.433)
+BOUNDS = (-86.9275, 40.420, -86.908, 40.4365)
 SOURCE = "https://api.openstreetmap.org/api/0.6/map?bbox=" + ",".join(map(str, BOUNDS))
 ORIGIN = (-86.9137, 40.4274)
 METRES_PER_DEGREE = (55127.058, -72176.099)

@@ -14,7 +14,7 @@ python3 tools/purduemap/export.py --ids bell_tower     # re-export some building
 python3 tools/purduemap/export.py --commit bcdaf8bb    # export a specific PurdueMap commit
 ```
 
-A full run of 23 buildings takes about five minutes with three Blender processes.
+Use `--ids` for a partial refresh. Each manifest entry keeps its own source commit.
 Each run:
 
 - writes the route of every raced course to `build/purduemap_cache/routes.json` with
@@ -32,13 +32,13 @@ course route is added or moved, because the slabs it drops depend on the routes.
 Files and manifest ids use a game id derived from the PurdueMap id, and re-runs
 always derive the same one (`game_id()` in `export.py`):
 
-- a `massing_` id loses the prefix, its 7-digit hash suffix and a trailing building
+- strip the optional `massing_` prefix, the 7-digit hash suffix and a trailing building
   code that the `finished_buildings/README.md` name repeats in brackets, so
   `massing_stone_hall_ston_d3f479a` ("Winthrop E. Stone Hall (STON)") becomes
   `stone_hall`;
 - `RENAMES` then shortens or corrects the result: `hampton_hall`, and
   `marriott_hall` for PurdueMap's `marriot_hall` spelling;
-- ids without the prefix, such as `bell_tower`, stay as they are.
+- ids without either marker, such as `bell_tower`, stay as they are.
 
 The manifest keeps the PurdueMap id as `source_object`. `--ids` accepts either form.
 The exporter stops if two buildings would get the same game id; add a `RENAMES` entry
@@ -52,7 +52,7 @@ a `note` and no `file`, so the game keeps its own model. It is empty at present.
 | `--ids a,b` | every id in `finished_buildings/README.md` | Export only these ids, game or PurdueMap ids. Other manifest entries stay as they are. A full run also removes buildings that are no longer listed as finished. |
 | `--commit REV` | `HEAD` | PurdueMap revision to read. |
 | `--jobs N` | 3 | Parallel Blender processes. |
-| `--budget N` | 40000 | Triangle budget per building. |
+| `--budget N` | 18000 | Triangle budget per building. |
 | `--keep-site` | off | Keep loose site props (benches, bike racks, lamps) that stand clear of the building. By default they are dropped because they would stand on campus paths and tracks. |
 | `--no-import` | off | Skip the Godot import step. |
 | `--keep-stage` | off | Keep the `/tmp/purduemap-*` staging directory, which holds the per-process Blender logs and job files. |
@@ -164,7 +164,7 @@ reads a new commit.
    campus placement, plus a JSON report holding the footprint, bounds and statistics.
    Reports are kept in `build/purduemap_cache/<commit>/reports/`.
 
-Budget: at most 40,000 triangles and about 4 MB per building. The import sidecar
+Budget: at most 18,000 triangles and about 4 MB per building. The import sidecar
 template turns on LOD generation and shadow meshes, and leaves tangents off because
 the campus shader reads no UVs or tangents.
 
@@ -192,12 +192,11 @@ routes and `map/campus_layout.json`. Course designers can keep routes clear of
 
 ## In the game
 
-`map/campus.gd` mounts every export once, with the static campus context, through
-`map/purduemap_buildings.gd`:
+`map/campus.gd` uses `map/purduemap_buildings.gd` to load only buildings within view of the active route. Changing graphics presets recalculates this set and releases distant models.
 
 - each GLB hangs at scale 0.65, 0.1 units below grade, with the campus materials;
-- the `campus_buildings.glb` copies of replaced buildings (`REPLACED_LANDMARKS`: the
-  Bell Tower and the Purdue Memorial Union) are removed, unless a course skips the
+- the `campus_buildings.glb` copies of replaced buildings listed in
+  `REPLACED_LANDMARKS` are removed, unless a course skips the
   export. Then the old copy shows on that course instead, as the Union's race shell
   does on Union Run and Union After Hours;
 - procedural layout buildings that an export covers get no facade, and course

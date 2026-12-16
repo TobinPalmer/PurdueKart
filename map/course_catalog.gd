@@ -2,6 +2,7 @@ extends RefCounted
 ## Assemble each authored course once and share its resolved samples between
 ## previews, road meshes, scenery, and the authoritative race route.
 
+const Venues := preload("res://map/interiors/venue_courses.gd")
 const CampusExtensions := preload("res://map/campus_extensions.gd")
 const CourseFeatures := preload("res://map/course_features.gd")
 const CourseRoute := preload("res://map/course_route.gd")
@@ -23,6 +24,12 @@ const BULLET_EXITS := [
 	[0.240, 0.490, 0.740, 0.990], # Atrium Dash
 	[0.155, 0.450, 0.700, 0.955], # Stewart Switchback
 	[0.210, 0.450, 0.685, 0.945], # Union After Hours
+	[0.16, 0.46, 0.63, 0.94], # Mackey
+	[0.20, 0.42, 0.59, 0.84], # Lambert
+	[0.17, 0.45, 0.58, 0.90], # Aquatic
+	[0.13, 0.37, 0.66, 0.94], # Birck
+	[0.19, 0.38, 0.62, 0.93], # Wiley
+	[0.15, 0.40, 0.67, 0.97], # Lilly
 ]
 const CAMPUS_PICKUP_FRACTIONS := [[0.18, 0.41, 0.77], [0.23, 0.48, 0.76]]
 const FEATURED_COURSE_START := InteriorRoutes.FEATURED_COURSE_START
@@ -48,7 +55,7 @@ func _init(layout: Dictionary) -> void:
 static func titles() -> Array[String]:
 	var result: Array[String] = []
 	result.assign(["Bell Tower Circuit", "Union Run", "Retired Course", "Retired Course", "Retired Course"]
-		+ FeaturedCourses.TITLES)
+		+ FeaturedCourses.TITLES + Venues.TITLES)
 	return result
 
 
@@ -57,7 +64,9 @@ func course(index: int) -> Dictionary:
 		index = 0
 	if not _courses.has(index):
 		var data: Dictionary
-		if index >= FEATURED_COURSE_START:
+		if index >= Venues.FIRST:
+			data = Venues.make(index - Venues.FIRST)
+		elif index >= FEATURED_COURSE_START:
 			data = FeaturedCourses.make(index - FEATURED_COURSE_START, _campus_base(0), _campus_base(1))
 		else:
 			data = _campus_base(index).duplicate()

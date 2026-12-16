@@ -23,7 +23,7 @@ const DEFAULT_PORT := 24680
 const DISCOVERY_PORT := DEFAULT_PORT + 1
 const DISCOVERY_INTERVAL := 1.0
 # Both peers must resolve the same numeric course IDs to the same route.
-const COURSE_ROSTER_VERSION := "campus-circuit/central-campus-3"
+const COURSE_ROSTER_VERSION := "campus-circuit/campus-venues-4"
 const JOIN_TIMEOUT_MS := 8000
 const SNAPSHOT_INTERVAL := 1.0 / 40.0
 const COIN_STATE_INTERVAL := 0.10

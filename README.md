@@ -84,7 +84,7 @@ Racer setup lists the 19-racer roster. Split screen saves a separate choice for 
 
 ## Courses and coins
 
-All courses run three laps. The courses and battle arena use a more compact scale, and the karts are smaller relative to the surrounding buildings. Bell Tower Circuit and Union Run make up the Campus Cup. Atrium Dash, Stewart Switchback, and Union After Hours make up the Indoor Cup. Course select groups the courses by cup.
+All courses run three laps. The courses and battle arena use a more compact scale, and the karts are smaller relative to the surrounding buildings. Bell Tower Circuit and Union Run make up the Campus Cup. Atrium Dash, Stewart Switchback, and Union After Hours make up the Indoor Cup. The Varsity Cup visits Mackey, Lambert and Burke. The Discovery Cup runs through Birck, Wiley and Lilly.
 
 | Course | Approx. lap | Highlights |
 | --- | ---: | --- |
@@ -93,14 +93,20 @@ All courses run three laps. The courses and battle arena use a more compact scal
 | Atrium Dash | 460 m | WALC reading atrium, rising east sweep, Bell Tower return |
 | Stewart Switchback | 357 m | Stewart Center gallery hairpin, Memorial Mall S-bends |
 | Union After Hours | 499 m | PMU’s stained-glass arcade at dusk, banked bend, Grant Street trick crest |
+| Mackey Fast Break | 436 m | Arena concourse, hardwood switchbacks, Lambert return |
+| Lambert Relay | 413 m | Hurdle lanes, fieldhouse hairpin, banked arena sweep |
+| Aquatic Rush | 361 m | Diagonal pool crossing, starting blocks, Smalley sprint |
+| Birck Afterglow | 514 m | Clean room slalom, Bindley pass, outdoor bounce |
+| Wiley Weave | 454 m | Residence halls, dining court, courtyard switchback |
+| Lilly Lab Loop | 303 m | Plant cabinets, tight indoor S-bend, second lab pass |
 
-Cyan edge strips mark magnetic banks. A kart-to-kart bump on the bank gives both drivers a short boost. Narrow speed strips reward lining up on the correct side of the track. Watch for marked service crossings where vehicles move across the driving line. On Indoor Cup courses, the green boost lane swaps sides every 3.5 race seconds. The HUD arrow predicts which side will be active when you reach the pad at your current speed. Drive over the lit chevrons to earn one boost per lap.
+Cyan edge strips mark magnetic banks. A kart-to-kart bump on the bank gives both drivers a short boost. Narrow speed strips reward lining up on the correct side of the track. Watch for marked service crossings where vehicles move across the driving line. In the Indoor, Varsity and Discovery Cups, the green boost lane swaps sides every 3.5 race seconds. The HUD arrow predicts which side will be active when you reach the pad at your current speed. Drive over the lit chevrons to earn one boost per lap.
 
 Track coins give a small speed kick and raise normal top speed by 0.12 m/s each, up to 5% with ten. The HUD shows your count. Hard hits and recovery cost up to three coins, while track pickups respawn after 24 seconds. Ground coins appear in pairs along alternating sides of the road. A Coin from an item box adds one coin. Time Trial also uses track coins. Battle keeps its own scoring. Times and ghosts from retired courses stay in the save file.
 
 ### Campus interior projects
 
-These three buildings are selected for full interior modeling. The first playable pass covers the public spaces seen from the race line. Doorways, clearances, and some room connections are widened or rearranged for racing. Further rooms and floors will follow the available plans and photos.
+The Varsity and Discovery Cups use themed race halls inside ten buildings. The earlier Campus and Indoor Cups share three detailed public interiors. The first playable pass covers the public spaces seen from the race line. Doorways, clearances, and some room connections are widened or rearranged for racing. Further rooms and floors will follow the available plans and photos.
 
 | Building | Race section | Material direction |
 | --- | --- | --- |
@@ -111,6 +117,8 @@ These three buildings are selected for full interior modeling. The first playabl
 ## Graphics
 
 Open **Graphics** from **Options** or the pause screen. **Kyle's Computer Mode** is the default on a fresh install on every platform. Choose **Ultra** to enable the supported lighting and image-quality options. **Performance** lowers 3D resolution and shadow quality. The panel has individual switches for lighting, atmospheric effects, photographic materials and sky, antialiasing, texture filtering, resolution, and geometry detail. Changes apply live and are saved on this device. Select a preset to restore its defaults.
+
+Scenery loads along the selected course. The default viewing distances for campus buildings and trees are 75 m in Kyle’s Computer Mode, 115 m in Performance, 175 m in Retro Arcade, 190 m in Balanced, 260 m in High and 340 m in Ultra. The two lightest presets also simplify tree crowns. The road, item locations and active interiors stay the same across presets.
 
 **Kyle's Computer Mode** is the lightest preset. It renders the race at up to 640 × 360 total across all views, then enlarges the pixels with nearest-neighbor sampling. The HUD and menus stay sharp. The preset uses simpler skies and materials and disables dynamic shadows, antialiasing, and expensive lighting effects.
 

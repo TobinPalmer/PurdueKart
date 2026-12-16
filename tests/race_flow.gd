@@ -29,7 +29,7 @@ func check_interior_routes(track: int) -> void:
 		{InteriorRoutes.Room.STEWART: 75.0, InteriorRoutes.Room.UNION: 55.0} if track == 1 else {})
 	if track >= Campus.FEATURED_COURSE_START:
 		var featured_room := track - Campus.FEATURED_COURSE_START + InteriorRoutes.Room.WALC
-		expected = {featured_room: [45.0, 75.0, 55.0][featured_room - InteriorRoutes.Room.WALC]}
+		expected = {featured_room: 100.0 if track >= 8 else [45.0, 75.0, 55.0][featured_room - InteriorRoutes.Room.WALC]}
 		var sample: int = game.campus.dynamic_sample
 		check(sample >= 0 and sample < route.size() - 1, "Bind the timed boost to a valid route segment")
 		if sample >= 0 and sample < route.size() - 1:
@@ -494,9 +494,11 @@ func run():
 				var bounds := card.get_global_rect()
 				cards_fit = cards_fit and screen.encloses(bounds) and bounds.end.y <= bar_top
 	listed.sort()
-	check(game.campus.titles.size() == 8 and listed == [0, 1, 5, 6, 7], "Retired courses never appear in the course selector")
+	check(game.campus.titles.size() == 14 and listed == [0, 1, 5, 6, 7, 8, 9, 10, 11, 12, 13], "Retired courses never appear in the course selector")
 	check(Campus.prix_lineup(6, game.campus.titles.size()) == [6, 7, 5], "Indoor Cup starts on the selected course")
 	check(Campus.prix_lineup(4, game.campus.titles.size()).is_empty(), "A retired course cannot open a Grand Prix")
+	check(Campus.prix_lineup(10, 14) == [10, 8, 9] and Campus.prix_lineup(12, 14) == [12, 13, 11],
+		"Each venue cup rotates its own three courses")
 	check(cards_fit, "Course cards fit on screen above the guide bar")
 	game.ui._menu_go("title")
 	await create_timer(0.6).timeout

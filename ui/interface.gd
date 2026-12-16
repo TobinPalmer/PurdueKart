@@ -1194,9 +1194,9 @@ func _logo(parent: Control, x: float, y: float) -> void:
 
 
 ## Cups group the selectable courses on course select; a Grand Prix races a whole cup.
-const CUP_NAMES := ["Campus Cup", "Indoor Cup"]
-const CUP_ICONS := ["campus", "indoor"]
-const CUP_PALETTES := ["teal", "orange"]
+const CUP_NAMES := ["Campus Cup", "Indoor Cup", "Varsity Cup", "Discovery Cup"]
+const CUP_ICONS := ["campus", "indoor", "battle", "graphics"]
+const CUP_PALETTES := ["teal", "orange", "blue", "purple"]
 const CARD_PALETTES := ["blue", "green", "orange", "pink", "teal", "purple", "red", "navy"]
 ## Guide bar titles for the event being set up.
 const EVENT_TITLES := {"gp": "Grand Prix", "vs": "VS Race", "tt": "Time Trial", "battle": "Battle",
@@ -1576,8 +1576,8 @@ func _build_menu_courses() -> Control:
 		return null
 	if not cups.has(_menu_cup):
 		_menu_cup = cups[0]
-	var cup_size := Vector2.ONE * (150.0 if _portrait_menu else 170.0)
-	var cup_gap := 40.0 if _portrait_menu else 48.0
+	var cup_size := Vector2.ONE * (132.0 if _portrait_menu else 170.0)
+	var cup_gap := 16.0 if _portrait_menu else 48.0
 	var top := maxf(24.0, (frame.y - MenuKit.BAR_HEIGHT - cup_size.y - 32.0 - tallest) * 0.5)
 	var row_width := cups.size() * cup_size.x + (cups.size() - 1) * cup_gap
 	var cup_row := []
@@ -1609,7 +1609,7 @@ func _is_prix() -> bool:
 
 
 func _cup_of(course: int) -> int:
-	return 1 if course >= Campus.FEATURED_COURSE_START else 0
+	return Campus.cup_of(course)
 
 
 func _cup_courses(cup: int) -> Array[int]:

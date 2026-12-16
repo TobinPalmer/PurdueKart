@@ -10,6 +10,8 @@ const _PALETTE := [
 	Color("#3f7643"), Color("#568447"), Color("#638c42"), Color("#477550"), Color("#728b48"),
 ]
 
+var _full_crown := SphereMesh.new()
+var _simple_crown := SphereMesh.new()
 var roots := PackedVector3Array()
 var _cells: Dictionary[Vector2i, Array] = {}
 
@@ -51,9 +53,10 @@ func build(bark: Material, leaves: Material) -> void:
 	trunk_mesh.radial_segments = 6
 	trunk_mesh.rings = 0
 	trunk_mesh.height = 1.0
-	var crown_mesh := SphereMesh.new()
-	crown_mesh.radial_segments = 10
-	crown_mesh.rings = 6
+	_full_crown.radial_segments = 10
+	_full_crown.rings = 6
+	_simple_crown.radial_segments = 6
+	_simple_crown.rings = 3
 	var rng := RandomNumberGenerator.new()
 	for cell: Vector2i in _cells:
 		var trunks: Array[Transform3D] = []
@@ -85,7 +88,7 @@ func build(bark: Material, leaves: Material) -> void:
 					crown + offset))
 				colors.append(green.lightened(rng.randf_range(0.03, 0.19)))
 		_batch(trunk_mesh, bark, trunks, [], shadows)
-		_batch(crown_mesh, leaves, crowns, colors, shadows)
+		_batch(_full_crown, leaves, crowns, colors, shadows)
 
 
 static func _cell(point: Vector2) -> Vector2i:
@@ -109,3 +112,12 @@ func _batch(mesh: Mesh, material: Material, transforms: Array[Transform3D], colo
 	if not shadows:
 		batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(batch)
+
+
+func set_range(distance: float) -> void:
+	# Add half a cell diagonal for trees clustered at the near edge.
+	for batch: MultiMeshInstance3D in get_children():
+		if batch.multimesh.mesh is SphereMesh:
+			batch.multimesh.mesh = _simple_crown if distance <= 115.0 else _full_crown
+		batch.visibility_range_end = distance + 34.0
+		batch.visibility_range_end_margin = 10.0

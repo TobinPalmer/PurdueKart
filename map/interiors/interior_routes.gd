@@ -1,15 +1,27 @@
 extends RefCounted
 ## Coordinates are in the same authored metres as the campus routes and buildings.
 
-enum Room { NONE, WALC, STEWART, UNION }
+const Venues := preload("res://map/interiors/venue_courses.gd")
+enum Room { NONE, WALC, STEWART, UNION, MACKEY, LAMBERT, AQUATIC, BIRCK, WILEY, LILLY, SMALLEY, BINDLEY, FRIEDA, DINING }
 
 const FEATURED_COURSE_START := 5
 
-const ROOMS := {
-	Room.WALC: AABB(Vector3(-8.8, -0.2, -3.85), Vector3(50.9, 6.4, 35.6)),
-	Room.STEWART: AABB(Vector3(10.9, -0.2, 147.9), Vector3(65.2, 5.6, 56.3)),
-	Room.UNION: AABB(Vector3(149.6, -0.12, 141.7), Vector3(21.9, 5.34, 72.6)),
-}
+static var ROOMS := _rooms()
+
+
+static func _rooms() -> Dictionary:
+	var rooms := {
+		Room.WALC: AABB(Vector3(-8.8, -0.2, -3.85), Vector3(50.9, 6.4, 35.6)),
+		Room.STEWART: AABB(Vector3(10.9, -0.2, 147.9), Vector3(65.2, 5.6, 56.3)),
+		Room.UNION: AABB(Vector3(149.6, -0.12, 141.7), Vector3(21.9, 5.34, 72.6)),
+	}
+	for i in Venues.BUILDINGS.size():
+		var size: Vector2 = Venues.SIZES[i]
+		var corner: Vector2 = Venues.CENTERS[i] - size * 0.5
+		rooms[Room.MACKEY + i] = AABB(Vector3(corner.x, -0.5, corner.y), Vector3(size.x, 8.5, size.y))
+	return rooms
+
+
 const LANDMARKS := {"walc": Room.WALC, "stewart_center": Room.STEWART, "purdue_memorial_union": Room.UNION}
 
 const _WALC_GUIDES := [
@@ -43,7 +55,8 @@ static func active(course: int, room: Room) -> bool:
 		Room.UNION:
 			return course == 1 or course == FEATURED_COURSE_START + 2
 		_:
-			return false
+			return course >= Venues.FIRST and course < Venues.FIRST + Venues.HALLS.size() \
+				and room - Room.MACKEY in Venues.HALLS[course - Venues.FIRST]
 
 
 static func reroute(course: int, route: PackedVector3Array) -> void:

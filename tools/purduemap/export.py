@@ -43,7 +43,7 @@ ROUTES = "build/purduemap_cache/routes.json"
 # Game ids drop PurdueMap's "massing_" prefix, its 7-digit hash suffix and a trailing
 # building code that the README name repeats in brackets, so
 # massing_stone_hall_ston_d3f479a, "Winthrop E. Stone Hall (STON)" becomes stone_hall.
-# RENAMES then shortens or corrects the result. Ids without the prefix stay as they are.
+# RENAMES then shortens or corrects the result. Newer libraries omit the prefix.
 RENAMES = {
 	"hampton_hall_of_civil_engineering": "hampton_hall",
 	"marriot_hall": "marriott_hall",  # PurdueMap's asset id misspells Marriott
@@ -84,8 +84,8 @@ gltf/naming_version=2
 def game_id(source_id, name):
 	"""Game id for a PurdueMap building id and its finished_buildings/README.md name."""
 	gid = source_id
-	if gid.startswith("massing_"):
-		gid = HASH_SUFFIX.sub("", gid[len("massing_"):])
+	if gid.startswith("massing_") or HASH_SUFFIX.search(gid):
+		gid = HASH_SUFFIX.sub("", gid.removeprefix("massing_"))
 		code = NAME_CODE.search(name or "")
 		if code and gid.endswith("_" + code[1].lower()):
 			gid = gid[: -len(code[1]) - 1]
@@ -149,7 +149,7 @@ def run_blender(blender, windows, stage, index, buildings, options, roads):
 	with open(job_path, "w") as handle:
 		json.dump(job, handle, indent="\t")
 	log_path = os.path.join(stage, f"job_{index}.log")
-	command = [blender, "--background", "--factory-startup",
+	command = [blender, "--background", "--factory-startup", "-t", "2",
 		"--python", host_path(os.path.join(stage, "blender_export.py"), windows),
 		"--", host_path(job_path, windows)]
 	with open(log_path, "w") as log:
@@ -181,7 +181,7 @@ def main():
 	parser.add_argument("--commit", default="HEAD", help="PurdueMap revision (default HEAD)")
 	parser.add_argument("--ids", default="", help="comma-separated ids; others stay as they are in the manifest")
 	parser.add_argument("--jobs", type=int, default=3, help="parallel Blender processes (default 3)")
-	parser.add_argument("--budget", type=int, default=40000, help="triangle budget per building (default 40000)")
+	parser.add_argument("--budget", type=int, default=18000, help="triangle budget per building (default 18000)")
 	parser.add_argument("--keep-site", action="store_true", help="keep loose site props (benches, racks) clear of the building")
 	parser.add_argument("--blender", default=os.environ.get("BLENDER", DEFAULT_BLENDER))
 	parser.add_argument("--godot", default=os.environ.get("GODOT", shutil.which("godot-linux") and "godot-linux" or "godot"))
@@ -199,7 +199,10 @@ def main():
 	for b in buildings:
 		other = owners.setdefault(b["id"], b["source_object"])
 		if ids and b["id"] in entries:
-			other = entries[b["id"]].get("source_object", other)
+			previous = entries[b["id"]].get("source_object", other)
+			# Newer libraries dropped the massing prefix without changing identity.
+			if previous.removeprefix("massing_") != other.removeprefix("massing_"):
+				other = previous
 		if other != b["source_object"]:
 			raise SystemExit(f"{b['source_object']} and {other} both become game id {b['id']}; add a RENAMES entry")
 	commit = record["purduemap_commit"]

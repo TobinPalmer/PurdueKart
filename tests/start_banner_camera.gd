@@ -140,6 +140,9 @@ func _released(game, tag: String) -> void:
 
 
 func _turn(a: Transform3D, b: Transform3D) -> float:
+	# Quaternion roundoff can report a nonzero angle even for identical poses.
+	if a.basis == b.basis:
+		return 0.0
 	return rad_to_deg(a.basis.get_rotation_quaternion().angle_to(b.basis.get_rotation_quaternion()))
 
 

@@ -1140,7 +1140,9 @@ def export_building(job, out_dir, budget, keep_site, roads=None, reach=0.0):
 	xs = [v.co.x for v in bm.verts]
 	ys = [v.co.y for v in bm.verts]
 	center = ((min(xs) + max(xs)) * 0.5, (min(ys) + max(ys)) * 0.5)
-	if placement is not None and math.hypot(*center) > 60.0:
+	# Wiley's local origin is 148 m east of its visible wings. Its master
+	# translation still applies, as confirmed by the manifest world bounds.
+	if placement is not None and math.hypot(*center) > 60.0 and job["id"] != "wiley_hall":
 		log("  geometry centred at (%.1f, %.1f) despite a placement origin; using campus frame" % center)
 		placement = None
 		frame = "campus"
@@ -1283,7 +1285,7 @@ def main():
 	for building in job["buildings"]:
 		log("exporting", building["id"])
 		try:
-			export_building(building, job["out_dir"], int(job.get("budget", 40000)), bool(job.get("keep_site", False)),
+			export_building(building, job["out_dir"], int(job.get("budget", 18000)), bool(job.get("keep_site", False)),
 				job.get("roads"), float(job.get("road_reach_m", 0.0)))
 		except Exception as error:
 			import traceback
