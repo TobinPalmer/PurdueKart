@@ -31,7 +31,7 @@ const TOTAL := PETE + 1
 const SLUGS := [
 	"wisp", "lottie", "sprocket", "poppy", "bessie", "gusto",
 	"frosh", "nova", "big_rivet", "major", "tank", "nutmeg",
-	"bruno", "kernel", "pip", "stretch", "tinker", "presto",
+	"boulder", "kernel", "pip", "stretch", "tinker", "presto",
 	"purdue_pete",
 ]
 const CHARACTER_MODELS := "res://art/drivers/cast/%s.glb"
