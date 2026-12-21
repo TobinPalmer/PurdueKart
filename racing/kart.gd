@@ -22,6 +22,7 @@ const ItemRules := preload("res://racing/item_rules.gd")
 const DizzyStars := preload("res://racing/dizzy_stars.gd")
 const SlipstreamWake := preload("res://racing/slipstream_wake.gd")
 const CoinSpill := preload("res://racing/coin_spill.gd")
+const DriverFit := preload("res://racing/driver_fit.gd")
 const BODYWORK := [
 	preload("res://art/karts/gold-rush.glb"),
 	preload("res://art/karts/riptide.glb"),
@@ -133,6 +134,9 @@ const FINISH_MOTION := 1.15
 ## three cheer, the middle of the field waves and the back of the field slumps.
 enum FinishAct { WAVE, CHEER, SLUMP }
 const FINISH_ACT_TIME := 3.0
+## A driver picked in the garage pumps its fists for SELECT_ACT_TIME seconds and settles back: pass it as
+## pose_finish_act()'s length while the age runs up to it.
+const SELECT_ACT_TIME := 0.7
 const TRICK_STYLE_SCALE := 0.125
 const MOTION_PIVOT := Vector3(0.0, 0.55, 0.0)
 const MIN_DRIFT_CHARGE := 0.42
@@ -389,6 +393,9 @@ var _carry_arm_rest := Basis.IDENTITY
 var _head_turn := 0.0
 var _wheel_arm_pose := Vector3.ZERO
 var _carry_arm_pose := Vector3.ZERO
+## The cheer, wave, flail and head turn fitted to the mounted rig's head and reach. It is solved on a worker
+## thread after the mount, and _fitted() waits for it.
+var _fit: DriverFit = DriverFit.new()
 var _steering_wheel: Node3D
 var _pennant_mast: MeshInstance3D
 var _pennant_flags: MultiMeshInstance3D
@@ -870,6 +877,40 @@ func play_finish_reaction(place: int, field: int) -> void:
 	_visual_finished = true
 	_finish_length = FINISH_ACT_TIME
 	_finish_motion = FINISH_ACT_TIME
+
+
+## Holds the driver still in its finish [param act] [param age] seconds in, as the race shows it, for
+## portraits and menus: the cheer and the wave fitted to this rig, with no easing from the last frame.
+## A shorter [param length] plays a quicker act, such as the garage's SELECT_ACT_TIME cheer, and from
+## [param length] seconds on the driver is back at rest. The first pose after a new rig mounts waits
+## for its fit; a menu that shouldn't wait can start the act once acting_ready().
+func pose_finish_act(act: FinishAct, age: float, length := FINISH_ACT_TIME) -> void:
+	if not is_instance_valid(_driver):
+		return
+	_finish_act = act
+	_finish_length = length
+	_finish_motion = clampf(length - age, 0.0, length)
+	var body := _finish_pose()
+	_driver.transform = Transform3D(_driver_rest.basis * Basis.from_euler(Vector3(body[4], 0.0, body[5])),
+		_driver_rest.origin)
+	_helmet.transform = Transform3D(_helmet_rest.basis * Basis.from_euler(_finish_head()), _helmet_rest.origin)
+	var arms := _finish_arms(age, _finish_reach(), Vector3.ZERO, Vector3.ZERO)
+	_wheel_arm_pose = arms[0]
+	_carry_arm_pose = arms[1]
+	_wheel_arm.basis = _wheel_arm_rest * Basis.from_euler(arms[0] + arms[2])
+	_carry_arm.basis = _carry_arm_rest * Basis.from_euler(arms[1] + arms[3])
+
+
+## How far the driver's head can turn toward [param side] (positive is the driver's left) before it
+## sinks into the shoulders, in radians.
+func look_limit(side: float) -> float:
+	return _fitted().look_limit(side)
+
+
+## Whether the acting fitted to the mounted driver is ready, so posing it won't wait. A new rig's fit
+## solves on a worker thread for a moment after it mounts.
+func acting_ready() -> bool:
+	return _fit.is_ready()
 
 
 ## Plays the visual reaction to an item hit. Every peer calls this from the impact cue.
@@ -2564,7 +2605,7 @@ func _mount_driver() -> void:
 	_store_rig_rest()
 
 
-## Remembers the mounted driver joints so the acting poses are offsets from them.
+## Remembers the mounted driver joints so the acting poses are offsets from them, and fits the acting to the rig.
 func _store_rig_rest() -> void:
 	_driver_rest = _driver.transform
 	_helmet_rest = _helmet.transform
@@ -2574,6 +2615,13 @@ func _store_rig_rest() -> void:
 	_wheel_arm_pose = Vector3.ZERO
 	_carry_arm_pose = Vector3.ZERO
 	_dizzy_lift = _head_height() + DIZZY_HEAD_CLEARANCE
+	_fit = DriverFit.measure(_driver, _helmet, _wheel_arm, _carry_arm, _carry_socket) as DriverFit
+
+
+# The acting fitted to the mounted rig, waiting for its solve if it hasn't landed yet.
+func _fitted() -> DriverFit:
+	_fit.settle()
+	return _fit
 
 
 # How far the mounted head's meshes reach above the helmet joint, in shell space.
@@ -2600,45 +2648,66 @@ func _animate_driver_arms(held: bool, steer: float, dt: float, act := 0.0) -> vo
 	var response := 1.0 - exp(-dt * 15.0)
 	var trick_reach := sin(PI * _trick_pose / TRICK_DURATION) if _trick_pose > 0.0 else 0.0
 	var wheel_pose := Vector3(-0.64, -0.22, -0.36) * trick_reach
-	wheel_pose.z += steer * 0.13
-	var pose := Vector3(-0.57, 1.02, 0.26) if held else Vector3(0.0, 0.0, steer * 0.13)
+	wheel_pose.z += steer * DriverFit.STEER_ROLL
+	var pose := DriverFit.HELD_POSE if held else Vector3(0.0, 0.0, steer * DriverFit.STEER_ROLL)
 	if held:
 		pose += DRIFT_CARRY_SWING * maxf(-act, 0.0)
+	# A finish act's pump or sway plays around its pose once the arms swing in.
+	var wheel_swing := Vector3.ZERO
+	var carry_swing := Vector3.ZERO
 	if not held and _finish_motion > 0.0:
-		var age := _finish_length - _finish_motion
-		var reach := _finish_reach()
-		match _finish_act:
-			FinishAct.CHEER:
-				# Both fists pump up and out in a V, out of step, swung wide of the helmet.
-				var pump := 0.16 * sin(age * TAU * 2.2)
-				wheel_pose = wheel_pose.lerp(Vector3(-0.84 - pump, -1.0, 0.0), reach)
-				pose = pose.lerp(Vector3(-0.84 + pump, 1.0, 0.0), reach)
-			FinishAct.SLUMP:
-				# Hands drop off the wheel into the lap.
-				wheel_pose = wheel_pose.lerp(Vector3(0.2, 0.0, 0.0), reach)
-				pose = pose.lerp(Vector3(0.42, -0.1, 0.12), reach)
-			_:
-				# The raised hand waves out beside the helmet rather than over it.
-				var sway := sin(age * TAU * 2.6)
-				pose = pose.lerp(Vector3(-1.0, 1.05 + 0.15 * sway, 0.15 + 0.15 * sway), reach)
+		var arms := _finish_arms(_finish_length - _finish_motion, _finish_reach(), wheel_pose, pose)
+		wheel_pose = arms[0]
+		pose = arms[1]
+		wheel_swing = arms[2]
+		carry_swing = arms[3]
 	_wheel_arm_pose = _wheel_arm_pose.lerp(wheel_pose, response)
 	_carry_arm_pose = _carry_arm_pose.lerp(pose, response)
-	# A hit throws both arms up and out, wide of the helmet: flailing through a tumble, held high through a spin.
-	# The higher arm of each beat also swings further out.
+	var wheel := _wheel_arm_pose + wheel_swing
+	var carry := _carry_arm_pose + carry_swing
+	# A hit throws both arms up and out as high as the rig raises them beside the head: flailing through a
+	# tumble, held high through a spin. The higher arm of each beat also swings further out.
 	var flail := _hit_flail()
-	var tumble := _hit_launch != Vector4.ZERO
-	var beat := sin(_hit_age * TAU * (8.0 if tumble else 6.0))
-	var wave := beat * (0.2 if tumble else 0.1)
-	var out := beat * (0.15 if tumble else 0.0)
-	var raise := -0.8 if tumble else -0.9
-	_wheel_arm.basis = _wheel_arm_rest * Basis.from_euler(_wheel_arm_pose.lerp(Vector3(raise + wave, out - 1.05, 0.0), flail))
-	_carry_arm.basis = _carry_arm_rest * Basis.from_euler(_carry_arm_pose.lerp(Vector3(raise - wave, out + 1.05, 0.0), flail))
+	if flail > 0.0:
+		var fit := _fitted()
+		var tumble := _hit_launch != Vector4.ZERO
+		var beat := DriverFit.FLAIL_BEAT[int(tumble)] * sin(_hit_age * TAU * (8.0 if tumble else 6.0))
+		wheel = wheel.lerp(fit.flail[0] + Vector3(beat.x, beat.y, 0.0), flail)
+		carry = carry.lerp(fit.flail[1] + Vector3(-beat.x, beat.y, 0.0), flail)
+	_wheel_arm.basis = _wheel_arm_rest * Basis.from_euler(wheel)
+	_carry_arm.basis = _carry_arm_rest * Basis.from_euler(carry)
+
+
+# The arms for the finish act [param age] seconds in, [param reach] of the way from the [param wheel] and
+# [param carry] poses, as [wheel, carry, wheel swing, carry swing]. The swings play around the poses once
+# they ease in. The cheer and the wave raise the hands as high as the rig allows beside the head.
+func _finish_arms(age: float, reach: float, wheel: Vector3, carry: Vector3) -> Array[Vector3]:
+	var arms: Array[Vector3] = [wheel, carry, Vector3.ZERO, Vector3.ZERO]
+	match _finish_act:
+		FinishAct.CHEER:
+			# Both fists pump up and out in a V, out of step.
+			var fit := _fitted()
+			var pump := Vector3(DriverFit.CHEER_PUMP * sin(age * TAU * 2.2) * reach, 0.0, 0.0)
+			arms[0] = wheel.lerp(fit.cheer[0], reach)
+			arms[1] = carry.lerp(fit.cheer[1], reach)
+			arms[2] = -pump
+			arms[3] = pump
+		FinishAct.SLUMP:
+			# Hands drop off the wheel into the lap.
+			arms[0] = wheel.lerp(DriverFit.SLUMP_ARMS[0], reach)
+			arms[1] = carry.lerp(DriverFit.SLUMP_ARMS[1], reach)
+		_:
+			# The raised hand waves out beside the helmet.
+			arms[1] = carry.lerp(_fitted().wave, reach)
+			arms[3] = DriverFit.WAVE_SWAY * sin(age * TAU * 2.6) * reach
+	return arms
 
 
 func _build_helmet(paint: Material, accent: Material, cream: Material, visor: Material, suit: Material, lamp: Material) -> void:
 	match _driver_model:
 		0:
-			# Aviation: a leather flight cap, oversized goggles, and a streaming scarf.
+			# Aviation: a leather flight cap, oversized goggles, and a scarf streaming from the back of the
+			# neck, clear of the arms as they rise beside the head.
 			var leather := _material(Color("#673f28"), 0.03, 0.58)
 			_oval(_helmet, Vector3(0.0, 0.021, -0.026), Vector3(0.287, 0.281, 0.271), leather)
 			_oval(_helmet, Vector3(0.0, -0.088, 0.105), Vector3(0.228, 0.179, 0.216), paint)
@@ -2652,11 +2721,11 @@ func _build_helmet(paint: Material, accent: Material, cream: Material, visor: Ma
 				_oval(_helmet, Vector3(side * 0.245, -0.126, -0.031), Vector3(0.073, 0.123, 0.106), leather)
 			var scarf := _ring(_helmet, Vector3(0.0, -0.203, 0.0), 0.149, 0.238, cream)
 			scarf.rotation.x = -0.12
-			_panel(_helmet, Vector3(0.17, -0.201, -0.11), [
+			_panel(_helmet, Vector3(0.0, -0.21, -0.2), [
 				Vector4(-0.60, 0.078, 0.012, -0.08), Vector4(-0.44, 0.089, 0.022, -0.032),
 				Vector4(-0.29, 0.080, 0.025, 0.012), Vector4(-0.13, 0.072, 0.026, 0.013),
 				Vector4(0.0, 0.064, 0.026, 0.0),
-			], paint).rotation.y = -0.31
+			], paint).rotation.y = -0.1
 		1:
 			# Spaceflight: a white pressure collar, gold bubble, and twin life-support tanks.
 			var gold_glass := _material(Color("#ad6528"), 0.67, 0.19)
@@ -2803,8 +2872,9 @@ func _finish_pose() -> Array:
 	return KartMotion.sample("finish", minf(age / FINISH_MOTION, 1.0))
 
 
-# The head for the finish act as pitch (down), turn (toward the carry arm) and roll:
-# thrown back in the cheer, hung and shaken in the slump, turned to the waving hand.
+# The head for the finish act as pitch (down), turn (toward the carry arm) and roll: thrown back in
+# the cheer, hung as low as the rig's dropping hands allow and shaken in the slump, turned to the
+# waving hand.
 func _finish_head() -> Vector3:
 	if _finish_motion <= 0.0:
 		return Vector3.ZERO
@@ -2812,11 +2882,12 @@ func _finish_head() -> Vector3:
 	var reach := _finish_reach()
 	match _finish_act:
 		FinishAct.CHEER:
-			return Vector3(-0.32 - 0.07 * absf(sin(age * PI * 2.2)), 0.0, 0.0) * reach
+			return Vector3(DriverFit.CHEER_HEAD_PITCH - DriverFit.CHEER_HEAD_BOUNCE * absf(sin(age * PI * 2.2)), 0.0,
+				0.0) * reach
 		FinishAct.SLUMP:
 			var shake := smoothstep(0.35, 0.6, age) * (1.0 - smoothstep(1.7, 2.1, age))
-			return Vector3(0.38, 0.24 * sin(age * TAU * 1.4) * shake, 0.0) * reach
-	return Vector3(0.0, 0.18, 0.1) * reach
+			return Vector3(_fitted().slump_hang, DriverFit.SLUMP_SHAKE * sin(age * TAU * 1.4) * shake, 0.0) * reach
+	return DriverFit.WAVE_HEAD * reach
 
 
 func _exit_tree() -> void:
@@ -3138,17 +3209,24 @@ func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
 	var driver_lean := _driver_steer_roll + float(pose[5]) * pose_strength - act * DRIFT_LEAN
 	_driver.transform = Transform3D(_driver_rest.basis * Basis.from_euler(Vector3(driver_pitch, act * DRIFT_TWIST,
 		driver_lean)), _driver_rest.origin)
-	# In a drift the head keeps looking in, and the steer only nods it a little either way.
-	_head_turn = lerpf(_head_turn, steer * 0.28 * (1.0 - 0.6 * absf(act)), minf(dt * 7.0, 1.0))
+	# In a drift the head keeps looking in, and the steer only nods it a little either way. A hit or a finish
+	# act takes the head over from the steer, and no turn goes past what the rig's shoulders allow.
+	_head_turn = lerpf(_head_turn, steer * DriverFit.STEER_TURN * (1.0 - 0.6 * absf(act)), minf(dt * 7.0, 1.0))
 	var head_bob := 0.014 * sin(_visual_age * (3.5 + absf(speed) * 0.09))
-	# Shake the head through a hit, then roll it woozily while the stars circle.
+	# Shake the head through a hit, then sway it woozily while the stars circle. The sway rolls the head only as
+	# far as the rig's hands on the wheel and shoulders allow, and only as the arms come down from the flail.
 	var dazed := _dizzy_amount()
-	var head_shake := 0.28 * sin(_hit_age * TAU * 5.5) * _hit_flail() + 0.2 * sin(_visual_age * TAU * 1.8) * dazed
-	var head_roll := 0.14 * cos(_visual_age * TAU * 1.8) * dazed
+	var flail := _hit_flail()
+	var daze := _visual_age * TAU * DriverFit.DAZE_RATE
+	var head_shake := 0.28 * sin(_hit_age * TAU * 5.5) * flail + DriverFit.DAZE_SWAY.x * sin(daze) * dazed
+	var head_roll := (_fit.daze_roll if _fit.is_ready() else 0.0) * cos(daze) * dazed * (1.0 - flail)
 	var finish_head := _finish_head()
-	_helmet.transform = Transform3D(_helmet_rest.basis * Basis.from_euler(Vector3(finish_head.x,
-		_head_turn + act * (DRIFT_LOOK - DRIFT_TWIST) + head_shake + finish_head.y, head_roll + finish_head.z)),
-		_helmet_rest.origin + Vector3.UP * head_bob)
+	var head_yaw := ((_head_turn + act * (DRIFT_LOOK - DRIFT_TWIST)) * (1.0 - flail) * (1.0 - _finish_reach())
+		+ head_shake + finish_head.y)
+	if _fit.is_ready():
+		head_yaw = clampf(head_yaw, -_fit.look.y, _fit.look.x)
+	_helmet.transform = Transform3D(_helmet_rest.basis * Basis.from_euler(Vector3(finish_head.x, head_yaw,
+		head_roll + finish_head.z)), _helmet_rest.origin + Vector3.UP * head_bob)
 	# The hands work the wheel harder through a drift, and the front tyres hold opposite lock.
 	var wheel_turn := lerpf(0.62, DRIFT_WHEEL_TURN, absf(act))
 	_animate_driver_arms(_prop_in_hand(), steer * wheel_turn / 0.62, dt, act)
