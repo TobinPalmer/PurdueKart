@@ -146,6 +146,8 @@ var _results_route := PackedFloat64Array()
 var _battle_held := -1.0
 var _near_fade_accum := 0.0
 const NEAR_FADE_INTERVAL := 1.0 / 30.0
+var _hud_refresh_accum := 0.0
+const HUD_REFRESH_INTERVAL := 1.0 / 30.0
 
 func _ready():
 	Input.joy_connection_changed.connect(_on_pad_connection_changed)
@@ -1204,6 +1206,14 @@ func _race_order() -> Array:
 	order.sort_custom(ranks_ahead)
 	return order
 
+func _refresh_hud_if_due(dt: float) -> void:
+	_hud_refresh_accum += dt
+	if _hud_refresh_accum < HUD_REFRESH_INTERVAL:
+		return
+	_hud_refresh_accum = fmod(_hud_refresh_accum, HUD_REFRESH_INTERVAL)
+	refresh_hud()
+
+
 func refresh_hud():
 	var positions := PackedVector3Array()
 	var kart_items := PackedInt32Array()
@@ -1378,7 +1388,7 @@ func _physics_process(dt):
 			update_camera(0,dt)
 			# Between snapshots the map markers follow the smoothed karts.
 			if state == "race":
-				refresh_hud()
+				_refresh_hud_if_due(dt)
 			return
 		lan.publish(dt,state,elapsed,countdown,go_timer,finish_times,karts,item_field.presentation_snapshot())
 		lan.publish_coins(dt, coin_field.availability(), karts)
@@ -1425,9 +1435,9 @@ func _physics_process(dt):
 			_step_race(wall_step * race_pace, wall_step)
 			if state != "race":
 				break
-		# The HUD follows every frame so places, laps and coins never lag the race.
+		# The HUD does not need to rebuild its minimap geometry at simulation rate.
 		if state == "race":
-			refresh_hud()
+			_refresh_hud_if_due(dt)
 	elif state == "results":
 		_step_results_scene(dt)
 

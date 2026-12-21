@@ -45,7 +45,12 @@ func _draw_rain() -> void:
 	var gust := 0.72 + sin(_clock * 1.5) * 0.19 + sin(_clock * 4.7) * 0.09
 	var strength := _strength * (0.83 + gust * 0.21)
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.27, 0.39, 0.47, strength * 0.15))
-	for i in 124:
+	var particle_count := 124
+	if OS.has_feature("web"):
+		particle_count = 72
+	elif size.x < 700.0:
+		particle_count = 88
+	for i in particle_count:
 		var seed := fposmod(i * 0.754878, 1.0)
 		var depth := fposmod(i * 0.618034 + 0.26, 1.0)
 		var fall := 0.74 + 0.76 * depth + _speed * 0.24
@@ -67,7 +72,12 @@ func _draw_rain() -> void:
 func _draw_flurries() -> void:
 	var view_scale := maxf(0.55, size.y / 720.0)
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.59, 0.68, 0.76, _strength * 0.11))
-	for i in 108:
+	var particle_count := 108
+	if OS.has_feature("web"):
+		particle_count = 64
+	elif size.x < 700.0:
+		particle_count = 80
+	for i in particle_count:
 		var seed := fposmod(i * 0.754878, 1.0)
 		var depth := fposmod(i * 0.618034 + 0.17, 1.0)
 		var fall := 0.065 + depth * 0.25 + _speed * depth * 0.16
