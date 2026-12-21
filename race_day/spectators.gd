@@ -13,7 +13,7 @@ const CHEER_PATH := "res://race_day/grandstand.wav"
 ## stands and set pieces: the start straight first, then the longest open
 ## straights or the open lawns the course views flag.
 const COURSE_SITES := {
-	8: [Vector3(39, -1, 9.5), Vector3(82, 1, 9.5), Vector3(253, -1, 9.5), Vector3(394, 1, 9.5)],
+	8: [Vector3(39, -1, 9.5), Vector3(82, 1, 9.5), Vector3(253, -1, 9.5), Vector3(394, 1, 9.5), Vector3(-6.0, 1, 9.5), Vector3(4.0, -1, 9.5), Vector3(785.0, -1, 10.5), Vector3(1018.0, 1, 9.5)],
 	9: [Vector3(114, 1, 9.5), Vector3(174, 1, 9.5), Vector3(262, -1, 9.5)],
 	10: [Vector3(43, -1, 9.5), Vector3(82, 1, 9.5), Vector3(244, 1, 9.5)],
 	11: [Vector3(45, -1, 9.5), Vector3(112, 1, 9.5), Vector3(549, -1, 9.5)],
@@ -24,7 +24,6 @@ const COURSE_SITES := {
 	5: [Vector3(-6.0, -1, 9.5), Vector3(4.0, 1, 9.5), Vector3(212.0, 1, 9.5), Vector3(255.0, 1, 9.5)],
 	6: [Vector3(-8.0, -1, 9.5), Vector3(64.0, 1, 9.5), Vector3(200.0, -1, 9.5), Vector3(266.0, 1, 9.5)],
 	7: [Vector3(-4.0, -1, 9.5), Vector3(4.0, 1, 9.5), Vector3(184.0, -1, 9.5), Vector3(232.0, 1, 9.5)],
-	8: [Vector3(-6.0, 1, 9.5), Vector3(4.0, -1, 9.5), Vector3(785.0, -1, 10.5), Vector3(1018.0, 1, 9.5)],
 }
 ## Stands this close to the start line carry the canopy.
 const CANOPY_REACH := 30.0

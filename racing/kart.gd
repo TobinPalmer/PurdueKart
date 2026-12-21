@@ -1919,6 +1919,10 @@ func _device_distance(segment: int) -> float:
 	return (_distances[segment] + _distances[segment + 1]) * 0.5
 
 
+static func glide_height(fraction: float) -> float:
+	return sin(fraction * PI) * 3.25
+
+
 func _update_airborne(dt: float, before: float, trick_pressed: bool, steer: float) -> void:
 	_trick_pose = maxf(0.0, _trick_pose - dt)
 	var was_airborne := _airborne()
@@ -1928,7 +1932,7 @@ func _update_airborne(dt: float, before: float, trick_pressed: bool, steer: floa
 		_glider_trick_buffer = GLIDER_TRICK_BUFFER
 	if _gliding:
 		var glide := clampf((progress - _glide_start) / _glide_span, 0.0, 1.0)
-		_air_height = sin(glide * PI) * 3.25
+		_air_height = glide_height(glide)
 		if glide >= 1.0:
 			_gliding = false
 			_air_height = 0.0
