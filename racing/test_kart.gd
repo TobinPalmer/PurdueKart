@@ -411,6 +411,22 @@ func _check_committed_drifts() -> bool:
 		"A Turbo lit just after a drift should burn plain, while a late-seen orange payout keeps its tint") and passed
 
 	kart.setup(straight, 0, Color.ORANGE, false)
+	_stage_kart(kart, 35.0, 0.0, 18.0)
+	kart.drifting = true
+	kart.drift_charge = Kart.MAX_DRIFT_CHARGE
+	kart.step(STEP, 1.0, 0.0, false, false, false)
+	passed = _check(kart.boost_time > Kart._drift_boost_duration(Kart.FULL_DRIFT_CHARGE),
+		"Releasing the third drift tier earns a longer boost") and passed
+
+	kart.setup(straight, 0, Color.ORANGE, false)
+	_stage_kart(kart, 35.0, 0.0, 18.0)
+	passed = _check(kart.assisted_steering(0.25) == Vector2(0.25, 0.0), "Rail assist leaves the clear racing line alone") and passed
+	_stage_kart(kart, 35.0, kart._corridor_radius() * 0.6, 18.0)
+	kart.heading += 0.33
+	kart._travel_heading = kart.heading
+	passed = _check(kart.assisted_steering(0.25).x < -0.6, "Rail assist nudges a projected wall hit back toward the road") and passed
+
+	kart.setup(straight, 0, Color.ORANGE, false)
 	_stage_kart(kart, 35.0, kart._corridor_radius() - 0.02, 17.0)
 	kart.heading = PI / 3.0
 	kart._travel_heading = kart.heading
