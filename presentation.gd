@@ -858,7 +858,9 @@ func follow(camera: Camera3D, kart_position: Vector3, heading: float, speed: flo
 	if lines == null:
 		lines = SpeedLines.new()
 		camera.add_child(lines)
-	lines.set_strength(0.0 if rear_view or not finish.is_empty() else clampf(kick / 5.0, 0.0, 1.0))
+	var lines_off := rear_view or not finish.is_empty()
+	lines.set_strength(0.0 if lines_off else clampf(kick / 5.0, 0.0, 1.0), boost_time > 0.0 and not lines_off,
+		INF if lines_off else step)
 	# Pitch so the rear tyres land on the base line whatever the lens and height. Only
 	# half the boost kick is framed out, so the kart still drops back into the view.
 	var framed := tan(deg_to_rad(_chase_lens(lens + kick * 0.5, narrow)) * 0.5)

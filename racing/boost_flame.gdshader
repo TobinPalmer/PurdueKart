@@ -1,11 +1,17 @@
 shader_type spatial;
-render_mode unshaded, blend_add, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled;
+render_mode unshaded, blend_premul_alpha, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled;
 
 // One tongue of a boost flame: a white-hot heart inside a ragged, licking edge.
 // COLOR holds the linear outer tint and opacity. INSTANCE_CUSTOM holds heat,
 // seed, how far the heart takes a pale tint of the drift tier, and the HDR gain.
+// Premultiplied blending lets the body hide some of the road behind it, so the
+// orange keeps its saturation on light asphalt and overlapping tongues no longer
+// add up to white. The heart is HDR, so it still blooms.
 varying vec4 flame_tint;
 varying vec4 flame_data;
+
+// How much of what lies behind it a tongue's body hides.
+uniform float cover = 0.75;
 
 // An integer hash gives neighbouring noise cells matching corners. The old sin()
 // hash lost precision with the large seed offsets and showed as square blocks.
@@ -48,7 +54,12 @@ void fragment() {
 	float heart = (1.0 - smoothstep(0.0, 0.6, radius)) * flame_data.x;
 	// #fff1b0 for a normal boost, a pale tint of the tongue's colour while it wears a drift tier.
 	vec3 core = mix(vec3(1.0, 0.88, 0.434), mix(flame_tint.rgb, vec3(1.0), 0.4), flame_data.z);
+	// Halfway from the tier colour to orange the heart flares white-hot #fff1d6, the
+	// same flare boost_flames.gd works out from the tier.
+	float flare = max(sin(PI * smoothstep(0.0, 1.0, 1.0 - flame_data.z)), 0.0);
+	core = mix(core, vec3(1.0, 0.88, 0.672), flare);
 	vec3 color = mix(flame_tint.rgb, core * 1.6, heart);
-	ALBEDO = color * body * flame_data.w;
-	ALPHA = clamp(flame_tint.a, 0.0, 1.0);
+	float alpha = clamp(flame_tint.a, 0.0, 1.0) * body;
+	ALBEDO = color * flame_data.w * alpha;
+	ALPHA = cover * alpha;
 }

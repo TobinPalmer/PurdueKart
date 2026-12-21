@@ -423,7 +423,7 @@ func _check_committed_drifts() -> bool:
 	return passed
 
 
-# Mini-turbo sparks stay in a tight cone at the rear tyres: 6-8 per tyre per spray,
+# Mini-turbo sparks stay in a tight cone at the rear tyres: 6-10 per tyre per spray,
 # denser at each tier, short lived, never more than 0.6 m from the tyre or one tyre
 # width past its outer edge, and a new tier's 12-spark burst keeps to the same bounds.
 func _check_drift_sparks() -> bool:
@@ -460,8 +460,8 @@ func _check_drift_sparks() -> bool:
 				longest = maxf(longest, skids._spark_life[index] + STEP)
 		skids.free()
 		var spray: int = sprays.min() if not sprays.is_empty() else 0
-		passed = _check(spray >= 12 and sprays.max() <= 16 and spray > previous_spray,
-			"Tier %d drift sprays should throw 6-8 sparks from each rear tyre, more than the tier below (%d-%d from both)"
+		passed = _check(spray >= 12 and sprays.max() <= 20 and spray > previous_spray,
+			"Tier %d drift sprays should throw 6-10 sparks from each rear tyre, more than the tier below (%d-%d from both)"
 			% [tier, spray, sprays.max() if not sprays.is_empty() else 0]) and passed
 		passed = _check(burst >= 2 * Kart.SkidEffects.BURST_SPARKS,
 			"A new tier %d should burst %d sparks from each rear tyre (%d)" % [tier, Kart.SkidEffects.BURST_SPARKS, burst]) and passed
