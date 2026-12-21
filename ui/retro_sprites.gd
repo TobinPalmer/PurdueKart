@@ -2,7 +2,10 @@ extends RefCounted
 
 const HeldItem := preload("res://racing/held_item.gd")
 const ItemCatalog := preload("res://racing/item_catalog.gd")
-const ATLAS := preload("res://art/ui/retro-item-icons.png")
+const ItemModel := preload("res://racing/item_model.gd")
+## The pixel skin's icon atlas. With ItemModel.CAMPUS_ALTERNATES it is the one with the alternate props' icons.
+const ATLAS: Texture2D = preload("res://art/ui/retro-item-icons-alt.png") if ItemModel.CAMPUS_ALTERNATES \
+		else preload("res://art/ui/retro-item-icons.png")
 const CELL_SIZE := 32
 
 static var _icons: Dictionary = {}
