@@ -144,6 +144,8 @@ var _results_clock := 0.0
 var _results_route := PackedFloat64Array()
 ## Real seconds a battle won by a knockout has held its live view for, or -1 outside that hold.
 var _battle_held := -1.0
+var _near_fade_accum := 0.0
+const NEAR_FADE_INTERVAL := 1.0 / 30.0
 
 func _ready():
 	Input.joy_connection_changed.connect(_on_pad_connection_changed)
@@ -1288,9 +1290,15 @@ func _apply_launch_boosts() -> void:
 		kart.boost_time = LAUNCH_BOOST_TIME * lerpf(0.42, 1.0, quality)
 
 
-func _process(_dt: float) -> void:
-	presentation.update_retro_racers(karts)
-	_fade_near_karts()
+func _process(dt: float) -> void:
+	# Near-camera mesh changes are visual-only. Updating at 30 Hz cuts the repeated
+	# frustum and mesh traversal cost while keeping close passes responsive. A zero
+	# delta is used by headless checks and forces an immediate refresh.
+	_near_fade_accum += dt
+	if dt <= 0.0 or _near_fade_accum >= NEAR_FADE_INTERVAL:
+		_near_fade_accum = 0.0
+		presentation.update_retro_racers(karts)
+		_fade_near_karts()
 	_update_start_lights()
 
 

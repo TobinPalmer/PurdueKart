@@ -99,6 +99,8 @@ const COURSE_LIGHT := [
 var _registered_views: Array[WeakRef] = []
 var _view_refresh_pending := false
 var _camera_query := PhysicsShapeQueryParameters3D.new()
+var _cloud_time_last := -INF
+const CLOUD_UPDATE_INTERVAL := 1.0 / 30.0
 
 
 func _init() -> void:
@@ -241,7 +243,11 @@ func _apply_daylight() -> void:
 func _update_cloud_time() -> void:
 	if _quality == Quality.KYLE:
 		return
-	RenderingServer.global_shader_parameter_set(&"cloud_time", Time.get_ticks_usec() * 0.000001)
+	var now := Time.get_ticks_usec() * 0.000001
+	if now - _cloud_time_last < CLOUD_UPDATE_INTERVAL:
+		return
+	_cloud_time_last = now
+	RenderingServer.global_shader_parameter_set(&"cloud_time", now)
 
 
 ## World-space distance from the camera to the nearest building edge.
