@@ -1216,6 +1216,22 @@ func _advance_contact_reaction(dt: float) -> void:
 	_contact_hit.w = maxf(0.0, _contact_hit.w - dt)
 
 
+## Applies a bounded steering correction when the current heading would carry the kart into a rail.
+## The result keeps the requested steering in x and reserves y for future assist channels.
+func assisted_steering(input: float) -> Vector2:
+	if _length <= 0.0 or not is_finite(progress):
+		return Vector2(input, 0.0)
+	var tangent := _route_heading(progress)
+	var offset := _route_offset(position, progress, tangent)
+	var room := _corridor_radius()
+	var projected_offset := offset + input * maxf(absf(speed), 0.0) * 0.35
+	var risk := smoothstep(room * 0.68, room * 0.98, absf(projected_offset))
+	if risk <= 0.0:
+		return Vector2(input, 0.0)
+	var correction := -signf(projected_offset) * risk
+	return Vector2(clampf(input + correction * 1.25, -1.0, 1.0), 0.0)
+
+
 func _progressive_steer(input: float, dt: float) -> float:
 	var input_size := clampf(absf(input), 0.0, 1.0)
 	var target := signf(input) * input_size * lerpf(0.48, 1.0, input_size)
@@ -3290,6 +3306,16 @@ func _animate_boost(dt: float, boosting: bool) -> void:
 
 ## The tier whose mini-turbo payout a fresh boost of this many seconds is, allowing up to MINI_TURBO_MATCH
 ## seconds already spent, or 0 for any other boost.
+static func _drift_boost_duration(charge: float) -> float:
+	if charge >= MAX_DRIFT_CHARGE:
+		return MINI_TURBO_PAYOUTS[3]
+	if charge >= FULL_DRIFT_CHARGE:
+		return MINI_TURBO_PAYOUTS[2]
+	if charge >= MIN_DRIFT_CHARGE:
+		return MINI_TURBO_PAYOUTS[1]
+	return 0.0
+
+
 static func _mini_turbo_tier(amount: float) -> int:
 	for tier in range(MINI_TURBO_PAYOUTS.size() - 1, 0, -1):
 		if amount <= MINI_TURBO_PAYOUTS[tier] + 0.005 and amount > MINI_TURBO_PAYOUTS[tier] - MINI_TURBO_MATCH:
