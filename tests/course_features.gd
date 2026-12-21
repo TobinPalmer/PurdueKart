@@ -28,7 +28,7 @@ func run() -> void:
 		game.start_race(course, 1)
 		# Each build resets the gantry; the countdown lights it from the next frame.
 		check(game.campus.start_light_stage == 0, "Start lights begin each race dark")
-		var indoor: bool = course >= Campus.FEATURED_COURSE_START
+		var indoor: bool = course >= Campus.FEATURED_COURSE_START and course < Campus.BOILERMAKER_COURSE_START
 		check_course(game, game.campus.route, game.campus.route_widths, game.campus.course_devices, indoor)
 		var length_targets := {0: 980.0, 1: 810.0}
 		var exhibits: Node = game.campus.find_child("Student demonstration stands", true, false)

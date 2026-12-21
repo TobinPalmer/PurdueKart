@@ -31,6 +31,7 @@ const STYLES := {
 	5: {"haze": "#cfcac2", "glow": 0.0},
 	6: {"haze": "#bccddd", "glow": 0.0},
 	7: {"haze": "#9a9cb6", "glow": 2.5},
+	8: {"haze": "#c4ccd6", "glow": 0.0},
 }
 
 const GREENS := ["#3f7643", "#568447", "#638c42", "#477550", "#4c6f3c", "#5e7f45"]

@@ -95,6 +95,13 @@ const STYLES := {
 		"canvas": ["#efe6d2", "#1f6a6e", "#c8b293"],
 		"runs": ["railing", "hedge", "railing", "hedge", "railing", ""], "dusk": true,
 	},
+	# Skywalk Sprint: engineering slate and old gold under bright daylight.
+	8: {
+		"fields": ["#2f4858", "#cfb991"], "trims": ["#cfb991", "#1d2a33"],
+		"iron": "#2a3238", "brass": "#b89650", "stone": "#c9b9a0", "lamp": "#fff1c9", "glow": 0.9,
+		"canvas": ["#f2eee4", "#2f4858", "#cfb991"],
+		"runs": ["railing", "railing", "hedge", "railing", "hedge", ""], "dusk": false,
+	},
 }
 
 var census := {"props": 0, "parts": {}, "batches": 0, "dropped": 0, "wall trees": 0}
