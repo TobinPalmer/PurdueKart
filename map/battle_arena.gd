@@ -8,6 +8,7 @@ const WATER := preload("res://map/fountain_water.gdshader")
 const BANNER := preload("res://map/course_banner.gdshader")
 const CourseRoute := preload("res://map/course_route.gd")
 const GrassCover := preload("res://map/grass_cover.gd")
+const ArenaDressing := preload("res://map/dressing/arena_dressing.gd")
 const TRACK_PAINT_FINISH := 9
 const KERB_FINISH := 10
 const TITLE := "Engineering Mall Showdown"
@@ -187,8 +188,10 @@ func _build_deck() -> void:
 	for i in route.size():
 		grass_edges.append(_edge_at(i) * (route_widths[i] + 0.48))
 	var cutout := Rect2(_TRENCH_LEFT, trench_far, _TRENCH_RIGHT - _TRENCH_LEFT, trench_near - trench_far)
+	var cutouts: Array[PackedVector2Array] = [GrassCover.rectangle(cutout)]
+	cutouts.append_array(ArenaDressing.lawn_cutouts())
 	GrassCover.build(self, route, grass_edges, Rect2(-600, -600, 1200, 1200), _GRADE + 0.003,
-		turf, [GrassCover.rectangle(cutout)])
+		turf, cutouts)
 	_camera_collision(camera_wall)
 	_camera_collision(asphalt, CourseRoute.BATTLE_WHEEL_SURFACE_LAYER)
 
@@ -304,7 +307,13 @@ func _build_track_features() -> void:
 		light.light_energy = 1.65
 		light.omni_range = 8.8
 		add_child(light)
-	_sign(self, "UTILITY GALLERY", Vector3(-27.0, -0.75, 6.65), 0.0, 0.31, Color("#ffe5b0"))
+	# The name sits on the slab's fascia, above the chase cameras' path in.
+	_box(frames, Vector3(-27.0, 0.10, 6.615), Vector3(3.2, 0.34, 0.03))
+	var gallery_sign := _label("UTILITY GALLERY", Vector3(-27.0, 0.10, 6.64), 0.0, 0.24, Color("#ffe5b0"))
+	gallery_sign.visibility_range_begin = 3.0
+	gallery_sign.visibility_range_begin_margin = 1.0
+	gallery_sign.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	add_child(gallery_sign)
 	_mesh(self, plates, _material("Traction device grille", Color("#243335"), 0.46, 0.63))
 	_mesh(self, frames, _material("Track feature structural steel", Color("#454948"), 0.53, 0.48), true)
 	_mesh(self, concrete, _campus_finish("Utility gallery cast concrete", Color("#8e887c"), 4), true)
@@ -337,6 +346,19 @@ func _build_facilities() -> void:
 	_build_mall_context()
 	_build_engineering_fountain()
 	_build_mall_festival()
+	_build_surroundings()
+
+
+## Festival dressing on the lawns around the loop and out to the horizon, and
+## the utility trench's wall kit.
+func _build_surroundings() -> void:
+	var edges := PackedVector3Array()
+	for i in route.size():
+		edges.append(_edge_at(i) * route_widths[i])
+	var surroundings := ArenaDressing.new()
+	surroundings.name = "ArenaSurroundings"
+	add_child(surroundings)
+	surroundings.build(route, edges, Vector2i(_TRENCH_START, _TRENCH_END))
 
 
 func _build_engineering_landmarks() -> void:
@@ -550,8 +572,7 @@ func _build_mall_festival() -> void:
 		_box(truss, at + Vector3(side * 2.28, 2.17, 0.26), Vector3(0.09, 4.34, 0.09))
 
 	for at: Vector3 in [Vector3(11, -0.05, -33), Vector3(-11, -0.05, -33),
-		Vector3(11, -0.05, 33), Vector3(-11, -0.05, 33), Vector3(26, -0.05, 54),
-		Vector3(-27, -0.05, 55), Vector3(30, -0.05, -54), Vector3(-31, -0.05, -52)]:
+		Vector3(11, -0.05, 33), Vector3(-11, -0.05, 33)]:
 		_tree(bark, foliage, leaf_dark, leaf_cards, at, 5.5 + absf(at.x) * 0.06)
 	_mesh(festival, bark, _material("Mall trees", Color("#6d5440"), 0.0, 0.82))
 	_mesh(festival, foliage, _campus_finish("Mall sunlit canopy", Color("#658449"), 6))
@@ -708,6 +729,10 @@ func _ring(surface: SurfaceTool, point: Vector3, inner: float, outer: float, ele
 
 func _sign(parent: Node3D, title: String, at: Vector3, heading: float, height: float,
 	ink: Color = Color("#eee4ce")) -> void:
+	parent.add_child(_label(title, at, heading, height, ink))
+
+
+func _label(title: String, at: Vector3, heading: float, height: float, ink: Color) -> Label3D:
 	var label := Label3D.new()
 	label.text = title
 	label.font_size = 64
@@ -717,7 +742,7 @@ func _sign(parent: Node3D, title: String, at: Vector3, heading: float, height: f
 	label.no_depth_test = false
 	label.position = at
 	label.rotation.y = heading
-	parent.add_child(label)
+	return label
 
 
 func _strip(surface: SurfaceTool, a: Vector3, b: Vector3, edge_a: Vector3, edge_b: Vector3,
