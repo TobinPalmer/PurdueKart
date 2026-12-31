@@ -61,4 +61,16 @@ static func wheel_for(chassis: int, grid: int) -> int:
 static func stats_for(chassis: int, driver: int) -> Vector4:
 	if chassis == TEAM_KART:
 		return Vector4.ONE
+	if chassis == BOILERMAKER and driver == DriverRoster.PETE:
+		return _best_stats()
 	return CHASSIS_STATS[chassis] * WEIGHT_STATS[DriverRoster.WEIGHTS[driver]]
+
+
+## Easter egg: Purdue Pete at the wheel of the Boilermaker Xtra Special matches the best
+## any other pairing reaches in every driving stat at once. CPU karts never draw this pair.
+static func _best_stats() -> Vector4:
+	var best := Vector4.ONE
+	for chassis: Vector4 in CHASSIS_STATS:
+		for weight: Vector4 in WEIGHT_STATS:
+			best = best.max(chassis * weight)
+	return best

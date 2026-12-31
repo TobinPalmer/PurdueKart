@@ -89,6 +89,13 @@ func _check_physics() -> void:
 		kart.step(STEP, 1.0, 0.0, false, false, false)
 	var expected := Kart.TOP_SPEED * KartCatalog.stats_for(KartCatalog.BOILERMAKER, DriverRoster.PETE).x
 	_check(is_equal_approx(kart.speed, expected), "The Boilermaker uses its catalog top speed in the untouched physics loop")
+	var special := KartCatalog.stats_for(KartCatalog.BOILERMAKER, DriverRoster.PETE)
+	for chassis in KartCatalog.NAMES.size():
+		for driver in DriverRoster.TOTAL:
+			var other := KartCatalog.stats_for(chassis, driver)
+			_check(special.max(other) == special, "No pairing beats Purdue Pete in the Boilermaker Xtra Special")
+			_check(other != special or (chassis == KartCatalog.BOILERMAKER and driver == DriverRoster.PETE),
+				"Only Purdue Pete unlocks the Boilermaker's hidden stats")
 	kart.queue_free()
 
 
