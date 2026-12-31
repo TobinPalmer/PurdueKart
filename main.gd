@@ -82,6 +82,10 @@ var touch = TouchControls.new()
 var audio = Soundtrack.new()
 var screens := VBoxContainer.new()
 var cameras: Array[Camera3D] = []
+## The menu covers the course behind it. The course still draws for this many seconds, so its
+## shaders are ready for the race, and then stops until one starts.
+const MENU_WARM_UP := 1.0
+var _menu_time := 0.0
 var _rear_views: Array[bool] = []
 var karts: Array = []
 var _grid_paint: MeshInstance3D
@@ -161,6 +165,9 @@ func _ready():
 	add_child(world)
 	race_world = world.get_world_3d()
 	world.add_child(campus)
+	# Without worker threads, as in the browser, loading mid-race would stutter.
+	if OS.has_feature("threads"):
+		campus.stream_around(cameras)
 	world.add_child(spectators)
 	world.add_child(item_field)
 	world.add_child(coin_field)
@@ -495,6 +502,8 @@ func _apply_graphics_settings() -> void:
 			push_warning("Could not save graphics quality: " + error_string(error))
 
 func clear_views():
+	screens.show()
+	_menu_time = 0.0
 	presentation.restore_near_karts()
 	cameras.clear()
 	Kart.view_points.clear()
@@ -582,6 +591,7 @@ func load_course(index:int):
 	if not Campus.is_course_selectable(index):
 		index = 0
 	if built_course == index: return
+	battle.release_arena()
 	campus.build(index)
 	var course_index := posmod(index, campus.titles.size())
 	var lighting := course_index
@@ -627,6 +637,7 @@ func open_menu():
 		pads.show()
 		pads.restore_boxes()
 		add_view()
+		cameras[0].position = campus.route[0]
 		# Character models load in the background while the menu is up. Headless runs, such as
 		# the tests, load each one when a kart first needs it.
 		if DisplayServer.get_name() != "headless":
@@ -735,7 +746,11 @@ func _start_event(index: int, human_count: int) -> void:
 	clear_karts()
 	clear_views()
 	var in_battle := battle.rules.get_mode() >= 0
-	if not in_battle:
+	if in_battle:
+		# Keep one map in memory. The menu builds the course again.
+		campus.release_all()
+		built_course = -1
+	else:
 		load_course(course)
 	campus.visible = not in_battle
 	spectators.visible = not in_battle
@@ -1411,6 +1426,9 @@ func _physics_process(dt):
 		lan.publish_coins(dt, coin_field.availability(), karts)
 	if state == "menu" and not cameras.is_empty():
 		menu_angle += dt * 0.08
+		_menu_time += dt
+		if _menu_time > MENU_WARM_UP:
+			screens.hide()
 		var center:Vector3 = campus.route[0]
 		cameras[0].position = center + Vector3(36 * cos(menu_angle), 29, 36 * sin(menu_angle)) * CourseRoute.WORLD_SCALE
 		cameras[0].look_at(center)

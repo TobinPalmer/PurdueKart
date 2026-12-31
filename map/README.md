@@ -2,7 +2,7 @@
 
 The campus layout uses the supplied PurdueMap repository's `purdue_roads.json`, `purdue_campus_buildings.json`, and `modular/manifest.json`. Road and footprint data © OpenStreetMap contributors under the Open Database License. [OpenStreetMap copyright and license](https://www.openstreetmap.org/copyright).
 
-The landmark scene contains exports of PurdueMap's modular Blender buildings, placed in the specified campus coordinate system at 0.65× scale. Road widths, rounded turns, and grass are gameplay adaptations. The campus circuits use race-only openings in the imported WALC, Stewart Center, and Purdue Memorial Union shells. The modeled atrium, foyer and arcade follow the finish and architectural cues of their real counterparts. The playable openings, room dimensions, furniture arrangements, and lap connections are adapted for racing.
+`map/landmarks/` holds one export per PurdueMap modular Blender building, so a course loads only the ones it shows. They are placed in the specified campus coordinate system at 0.65× scale. Road widths, rounded turns, and grass are gameplay adaptations. The campus circuits use race-only openings in the imported WALC, Stewart Center, and Purdue Memorial Union shells. The modeled atrium, foyer and arcade follow the finish and architectural cues of their real counterparts. The playable openings, room dimensions, furniture arrangements, and lap connections are adapted for racing.
 
 The buildings that PurdueMap lists as finished come from separate exports in `map/buildings/`. See [Finished PurdueMap buildings](#finished-purduemap-buildings).
 

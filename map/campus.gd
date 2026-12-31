@@ -6,7 +6,9 @@ const CAMPUS_GROUND_BOUNDS := Rect2(-520, -445, 1040, 940)
 const CAMERA_LAYER := 1 << 1
 const CAMERA_COLLISION_MASK := 1 | CAMERA_LAYER
 const LAYOUT_PATH := "res://map/campus_layout.json"
-const LANDMARKS_PATH := "res://map/campus_buildings.glb"
+const LANDMARK_PATH := "res://map/landmarks/%s.glb"
+const LANDMARKS := ["knoy_hall", "mechanical_engineering", "potter_engineering", "stewart_center",
+	"walc", "purdue_memorial_union", "hovde_hall", "bell_tower"]
 const SURFACE_SHADER := preload("res://map/campus_surface.gdshader")
 const CAMPUS_DETAIL := preload("res://art/surface/campus-detail.png")
 const ContextArchitecture := preload("res://map/context_architecture.gd")
@@ -123,6 +125,12 @@ var _race_shells: Dictionary[int, Array] = {}
 ## Finished PurdueMap buildings loaded within the current course viewing distance.
 var _building_range := 190.0
 var _exports: PurdueMapBuildings
+## Mounted landmark copies by name, holding only those the current course shows.
+var _landmarks: Dictionary[String, Node3D] = {}
+var _landmark_holder: Node3D
+## The cameras that view the campus. Once set, finished buildings load only near them.
+var _view_cameras: Array[Camera3D] = []
+var _streams := false
 ## Layout buildings that an export shown on the current course covers. Their facades
 ## are hidden there, and course dressing keeps off their walls.
 var _export_covered: Dictionary[int, bool] = {}
@@ -170,11 +178,40 @@ func _load_layout() -> void:
 		_catalog = CourseCatalog.new(_layout)
 
 
-func build(index: int) -> void:
-	scale = Vector3.ONE * CourseRoute.WORLD_SCALE
+## Streams the finished buildings around `cameras`, which the caller keeps up to date.
+func stream_around(cameras: Array[Camera3D]) -> void:
+	_view_cameras = cameras
+	_streams = true
+
+
+func _process(_delta: float) -> void:
+	if not _exports or not _streams or not visible:
+		return
+	var views := PackedVector3Array()
+	for camera in _view_cameras:
+		views.append(camera.global_position)
+	_exports.stream(views)
+
+
+## Frees the current course, keeping the campus context it shares with the next one.
+func release() -> void:
 	if is_instance_valid(_content):
 		remove_child(_content)
 		_content.queue_free()
+		_content = null
+
+
+## Also frees the finished buildings, for modes that leave the campus. build() restores them.
+func release_all() -> void:
+	release()
+	if _exports:
+		_exports.release_all()
+
+
+func build(index: int) -> void:
+	scale = Vector3.ONE * CourseRoute.WORLD_SCALE
+	if _exports:
+		release()
 	else:
 		_load_layout()
 		_prepare_plant_clearance()
@@ -223,6 +260,8 @@ func build(index: int) -> void:
 	_build_horizon(course_index)
 	_grass.finish(_content)
 	_grass = null
+	# Buildings by the start line are up before the first frame; the rest follow the cameras.
+	_exports.stream([route[_course_data.get("start_sample", 0)] * CourseRoute.WORLD_SCALE])
 	if event:
 		event.join_still_parts()
 	_publish_world_route()
@@ -605,15 +644,11 @@ func _build_static_context() -> void:
 
 func _build_context(layout: Dictionary) -> void:
 	_exports = PurdueMapBuildings.new(SCALE_METERS)
-	if ResourceLoader.exists(LANDMARKS_PATH):
-		var asset := load(LANDMARKS_PATH) as PackedScene
-		if asset:
-			var campus := asset.instantiate() as Node3D
-			campus.name = "PurdueMap Buildings"
-			campus.scale = Vector3.ONE * SCALE_METERS
-			_content.add_child(campus)
-			_exports.remove_replaced(campus)
-			_finish_landmarks(campus)
+	_exports.streaming = _streams
+	_landmark_holder = Node3D.new()
+	_landmark_holder.name = "PurdueMap Buildings"
+	_landmark_holder.scale = Vector3.ONE * SCALE_METERS
+	_content.add_child(_landmark_holder)
 	_exports.mount(_content, _purduemap_materials())
 	_exports.set_range(_building_range)
 	_build_context_facades(layout["buildings"])
@@ -739,6 +774,24 @@ func _flat_polygon(surface: SurfaceTool, polygon: PackedVector2Array, height: fl
 				_triangle(surface, first, b, a, Vector3.UP)
 
 
+## Loads the old landmark copies that `course` shows and frees the others.
+func _show_landmarks(course: int) -> void:
+	for id: String in LANDMARKS:
+		var shown := _exports.shows_landmark(id, course)
+		if shown == _landmarks.has(id):
+			continue
+		if not shown:
+			_race_shells.erase(InteriorRoutes.LANDMARKS.get(id, InteriorRoutes.Room.NONE))
+			_landmarks[id].queue_free()
+			_landmarks.erase(id)
+			continue
+		var asset := load(LANDMARK_PATH % id) as PackedScene
+		if asset:
+			_landmarks[id] = asset.instantiate() as Node3D
+			_finish_landmarks(_landmarks[id])
+			_landmark_holder.add_child(_landmarks[id])
+
+
 func _finish_landmarks(campus: Node3D) -> void:
 	for object: MeshInstance3D in campus.find_children("*", "MeshInstance3D", true, false):
 		var building := String(object.name).split(" ", true, 1)[0]
@@ -776,6 +829,7 @@ func _finish_landmarks(campus: Node3D) -> void:
 
 
 func _update_race_shells(course: int) -> void:
+	_show_landmarks(course)
 	for room: int in _race_shells:
 		var bounds: AABB = InteriorRoutes.ROOMS[room]
 		var minimum := bounds.position * CourseRoute.WORLD_SCALE

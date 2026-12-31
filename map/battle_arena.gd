@@ -28,6 +28,11 @@ const _TRENCH_END := 42
 const _TRENCH_LEFT := -38.0
 const _TRENCH_RIGHT := -15.0
 const _GRADE := -0.09
+# The flanking halls' shift from their place on campus. The others keep theirs.
+const _LANDMARK_OFFSETS: Dictionary[String, Vector3] = {
+	"hovde_hall": Vector3(-34.0, 0.0, 0.0), "mechanical_engineering": Vector3(25.0, 0.0, 0.0),
+	"walc": Vector3(0.0, 0.0, 14.0), "potter_engineering": Vector3.ZERO, "bell_tower": Vector3.ZERO,
+}
 const _CHECKPOINT_SAMPLES := [10, 14, 23, 33, 42, 51]
 
 var route := PackedVector3Array()
@@ -362,24 +367,17 @@ func _build_surroundings() -> void:
 
 
 func _build_engineering_landmarks() -> void:
-	var scene := load("res://map/campus_buildings.glb") as PackedScene
-	if scene == null:
-		return
-	var landmarks := scene.instantiate() as Node3D
+	var landmarks := Node3D.new()
 	landmarks.name = "EngineeringMallLandmarks"
 	# Center this copy of the campus on the fountain. The flanking halls
 	# step back from the real plaza to make room for the wide battle loop.
 	landmarks.position = Vector3(_MALL_OFFSET.x, 0.0, _MALL_OFFSET.y)
-	for landmark: Node3D in landmarks.get_children():
-		var building := str(landmark.name)
-		if building.begins_with("hovde_hall"):
-			landmark.position.x -= 34.0
-		elif building.begins_with("mechanical_engineering"):
-			landmark.position.x += 25.0
-		elif building.begins_with("walc"):
-			landmark.position.z += 14.0
-		elif not (building.begins_with("potter_engineering") or building.begins_with("bell_tower")):
-			landmark.free()
+	for building: String in _LANDMARK_OFFSETS:
+		var scene := load("res://map/landmarks/%s.glb" % building) as PackedScene
+		if scene:
+			var landmark := scene.instantiate() as Node3D
+			landmark.position = _LANDMARK_OFFSETS[building]
+			landmarks.add_child(landmark)
 	add_child(landmarks)
 
 

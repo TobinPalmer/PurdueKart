@@ -60,6 +60,16 @@ func reset() -> void:
 	hide()
 
 
+## Drops the built arena so a race doesn't keep it in memory. The next battle rebuilds it.
+func release_arena() -> void:
+	if arena.route.is_empty():
+		return
+	remove_child(arena)
+	arena.queue_free()
+	arena = Arena.new()
+	add_child(arena)
+
+
 func register_hit(attacker: int, target: int) -> bool:
 	if not rules.report_hit(attacker, target):
 		return false

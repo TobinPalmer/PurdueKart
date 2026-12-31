@@ -40,7 +40,11 @@ func check_interior_routes(track: int) -> void:
 		obstacles.animate(obstacles.LANE_PHASE_DURATION)
 		check(obstacles._active_lane == 1, "Switch the active lane on the race clock")
 		obstacles.animate(0.0)
-	check(game.campus._race_shells.size() == 3, "Keep all three course-specific landmark shells")
+	for id: String in InteriorRoutes.LANDMARKS:
+		var room: InteriorRoutes.Room = InteriorRoutes.LANDMARKS[id]
+		var mounted: bool = game.campus._race_shells.has(room)
+		check(mounted or not InteriorRoutes.active(track, room), "Load the landmark shell of every room the course runs through")
+		check(mounted == game.campus._exports.shows_landmark(id, track), "Load only the landmark shells the course shows")
 	for room in expected:
 		check(room_lengths.get(room, 0.0) >= expected[room], "Retain a substantial indoor race line")
 	for room in game.campus._race_shells:

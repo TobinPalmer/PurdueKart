@@ -157,7 +157,7 @@ reads a new commit.
    small parts and decimate until it fits.
 7. Bake every source material to a single colour, stored in `COLOR_0`. Glass, brick and
    stone get the same landmark treatment `map/campus.gd` applies to
-   `campus_buildings.glb`. Faces are grouped into at most six palette materials,
+   the `map/landmarks/` models. Faces are grouped into at most six palette materials,
    `pm_brick`, `pm_stone`, `pm_glass`, `pm_metal`, `pm_paint` and `pm_light`.
    `map/campus.gd` maps these to campus shader finishes.
 8. Export `<id>.glb` (Y up; normals and `COLOR_0` only) with the mesh node at its
@@ -192,11 +192,11 @@ routes and `map/campus_layout.json`. Course designers can keep routes clear of
 
 ## In the game
 
-`map/campus.gd` uses `map/purduemap_buildings.gd` to load only buildings within view of the active route. Changing graphics presets recalculates this set and releases distant models.
+`map/campus.gd` uses `map/purduemap_buildings.gd` to load only buildings within view of the active route. Changing graphics presets recalculates this set and releases distant models. On builds with threads, `stream()` narrows this to the buildings near a camera: it loads them on worker threads just before they come into sight and frees them once they fall well behind. The browser build loads the whole lap up front.
 
 - each GLB hangs at scale 0.65, 0.1 units below grade, with the campus materials;
-- the `campus_buildings.glb` copies of replaced buildings listed in
-  `REPLACED_LANDMARKS` are removed, unless a course skips the
+- the `map/landmarks/` copies of replaced buildings listed in
+  `REPLACED_LANDMARKS` are never loaded, unless a course skips the
   export. Then the old copy shows on that course instead, as the Union's race shell
   does on Union Run and Union After Hours;
 - procedural layout buildings that an export covers get no facade, and course

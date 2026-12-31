@@ -3,10 +3,11 @@ extends RefCounted
 ##
 ## Each GLB holds one exterior-only mesh in campus metres, centred on its placement,
 ## with the landmark colour treatment baked into its vertex colours and a small pm_*
-## palette. The campus loads exports near the current lap at 0.65 scale. Each
+## palette. The campus loads exports near the current lap at 0.65 scale, or, when
+## streaming, only those near a camera. Each
 ## course shows the exports its route clears; SKIPPED_COURSES lists the others. A
 ## shown export hides the procedural context facades it covers and the old
-## campus_buildings.glb landmark copy it replaces, which comes back on the courses that
+## map/landmarks/ copy it replaces, which comes back on the courses that
 ## skip the export.
 ##
 ## Course design: buildings_for(course) lists the manifest entries a course shows and
@@ -44,7 +45,7 @@ const SKIPPED_COURSES: Dictionary[String, Array] = {
 	# They keep the old race shell, whose openings and cutaway the route was built for.
 	"purdue_memorial_union": [1, 7],
 }
-## Old campus_buildings.glb landmarks, by node name prefix, and the exports replacing them.
+## Old landmark copies in map/landmarks/, by file name, and the exports replacing them.
 const REPLACED_LANDMARKS := {
 	"walc": "walc", "hovde_hall": "hovde_hall",
 	"wetherill_laboratory_of_chemistry": "wetherill_laboratory_of_chemistry",
@@ -58,6 +59,14 @@ const GRADE_OFFSET := -0.1
 ## bounds grown by REACH touch it. Larger clearances test every ring.
 const CELL := 16.0
 const REACH := 8.0
+## World units past the edge of sight at which a streamed export starts loading, and how
+## much further a camera must be before it is released again.
+const STREAM_LEAD := 35.0
+const STREAM_KEEP := 25.0
+const RANGE_MARGIN := 12.0
+## stream() rests until a camera has moved this far. It stays under RANGE_MARGIN, so nothing
+## comes into sight in between.
+const STREAM_STRIDE := 4.0
 ## How far, in game units, an export's surface may stand in front of the point dressing
 ## hangs from before the dressing would be buried in it, and how far behind a facade
 ## line an export's replacing wall may stand and still carry that facade's dressing.
@@ -82,8 +91,12 @@ var _grown: Dictionary[Vector2i, Array] = {}
 ## Mounted exports, null where loading failed, and whether each is shown.
 var _nodes: Array[Node3D] = []
 var _shown: Array[bool] = []
-## Old landmark copies kept for the courses that skip their replacement, by building.
-var _old_landmarks: Dictionary[int, Array] = {}
+## Whether each export comes within sight of the current lap.
+var _in_reach: Array[bool] = []
+## Loads only the exports near a camera, through stream(), rather than the whole lap's.
+var streaming := false
+var _loading: Dictionary[int, bool] = {}
+var _streamed_views := PackedVector3Array()
 ## The node the exports are mounted under, whose space is campus-local game units,
 ## and each export's triangle meshes, indexed the first time a wall test needs them.
 var _holder: Node3D
@@ -179,25 +192,13 @@ func _init(scale: float) -> void:
 					_cells[Vector2i(x, y)] = listed
 	_nodes.resize(buildings.size())
 	_shown.resize(buildings.size())
+	_in_reach.resize(buildings.size())
 
 
-## Takes out the old landmark copies that an export replaces. A copy whose export
-## some course skips stays, hidden until such a course is shown; the others are
-## freed. Call before the landmarks are finished, so freed copies never get race
-## shells or materials.
-func remove_replaced(landmarks: Node3D) -> void:
-	for object: Node in landmarks.find_children("*", "MeshInstance3D", true, false):
-		var index := _index_of(REPLACED_LANDMARKS.get(String(object.name).split(" ", true, 1)[0], ""))
-		if index < 0:
-			continue
-		if shown_on(String(buildings[index].id), EVERY_COURSE):
-			object.get_parent().remove_child(object)
-			object.free()
-			continue
-		if not _old_landmarks.has(index):
-			_old_landmarks[index] = []
-		_old_landmarks[index].append(object)
-		(object as Node3D).visible = false
+## True when `course` shows the old landmark copy `id`, because no export stands in for it there.
+func shows_landmark(id: String, course: int) -> bool:
+	var index := _index_of(REPLACED_LANDMARKS.get(id, ""))
+	return index < 0 or not shown_on(String(buildings[index].id), course)
 
 
 ## Keep metadata for the entire campus. Only load meshes within sight of this lap.
@@ -232,56 +233,139 @@ func _within_reach(bounds: Rect2, reach: float) -> bool:
 
 
 func _refresh() -> void:
+	_streamed_views.clear()
 	# The route is in local units, visibility_range_end uses world units.
 	var reach := _range / CourseRoute.WORLD_SCALE + 20.0
 	var view := _route_bounds.grow(reach)
 	for index in buildings.size():
 		var entry := buildings[index]
-		var limits: Array = entry.bounds_m
-		var lo := Vector2(limits[0][0], -limits[1][1]) * _scale
-		var hi := Vector2(limits[0][1], -limits[1][0]) * _scale
-		var bounds := Rect2(lo, hi - lo)
+		var bounds := _plan_bounds(index)
 		_shown[index] = shown_on(entry.id, _course)
-		for old: Node3D in _old_landmarks.get(index, []):
-			old.visible = not _shown[index]
-		if not _shown[index] or not view.intersects(bounds) or not _within_reach(bounds, reach):
-			if _nodes[index]:
-				_nodes[index].queue_free()
-				_nodes[index] = null
-				_triangles.erase(index)
+		_in_reach[index] = _shown[index] and view.intersects(bounds) and _within_reach(bounds, reach)
+		if not _in_reach[index]:
+			_release(index)
+		elif _nodes[index]:
+			_set_look(index)
+		elif not streaming:
+			_mount(index)
+
+
+## Keeps the exports near `views`, world positions of the cameras, and releases the rest.
+## Loading runs on worker threads and mounts one export a call. An export already within
+## sight, as after a camera cut, is mounted at once so it never pops in.
+func stream(views: PackedVector3Array) -> void:
+	if not streaming or views.is_empty() or (_loading.is_empty() and _near_last(views)):
+		return
+	_streamed_views = views.duplicate()
+	var mounted := false
+	for index in buildings.size():
+		var distance := INF
+		var sight := 0.0
+		if _in_reach[index]:
+			var bounds := _plan_bounds(index)
+			var center := bounds.get_center() * CourseRoute.WORLD_SCALE
+			sight = _sight(bounds) + RANGE_MARGIN
+			for view in views:
+				distance = minf(distance, center.distance_to(Vector2(view.x, view.z)))
+		if _nodes[index]:
+			if distance > sight + STREAM_LEAD + STREAM_KEEP:
+				_release(index)
+		elif distance <= sight:
+			_mount(index)
+		elif _loading.has(index):
+			if ResourceLoader.load_threaded_get_status(buildings[index].file) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+				continue
+			if distance > sight + STREAM_LEAD + STREAM_KEEP:
+				_take(index)
+			elif not mounted:
+				_mount(index)
+				mounted = true
+		elif distance <= sight + STREAM_LEAD:
+			if ResourceLoader.load_threaded_request(buildings[index].file) == OK:
+				_loading[index] = true
+
+
+func _near_last(views: PackedVector3Array) -> bool:
+	if views.size() != _streamed_views.size():
+		return false
+	for i in views.size():
+		if views[i].distance_squared_to(_streamed_views[i]) > STREAM_STRIDE * STREAM_STRIDE:
+			return false
+	return true
+
+
+## Releases every mounted export. The next show_course() or stream() loads them again.
+func release_all() -> void:
+	_streamed_views.clear()
+	for index in buildings.size():
+		_release(index)
+
+
+func _plan_bounds(index: int) -> Rect2:
+	var limits: Array = buildings[index].bounds_m
+	var lo := Vector2(limits[0][0], -limits[1][1]) * _scale
+	var hi := Vector2(limits[0][1], -limits[1][0]) * _scale
+	return Rect2(lo, hi - lo)
+
+
+func _sight(bounds: Rect2) -> float:
+	return _range + bounds.size.length() * 0.5
+
+
+## The export's scene, waiting for its worker thread if one is still loading it.
+func _take(index: int) -> PackedScene:
+	if _loading.erase(index):
+		return ResourceLoader.load_threaded_get(buildings[index].file) as PackedScene
+	return load(buildings[index].file) as PackedScene
+
+
+func _release(index: int) -> void:
+	if _nodes[index]:
+		_nodes[index].queue_free()
+		_nodes[index] = null
+		_triangles.erase(index)
+
+
+func _mount(index: int) -> void:
+	var entry := buildings[index]
+	var asset := _take(index)
+	if not asset:
+		push_error("Could not load " + String(entry.file))
+		_in_reach[index] = false
+		return
+	var building := asset.instantiate() as Node3D
+	building.name = entry.id
+	var materials := _palette
+	if entry.id in Venues.BUILDINGS:
+		materials = _palette.duplicate()
+		for key in materials:
+			materials[key] = _palette[key].duplicate()
+	_dress(building, materials, {})
+	_nodes[index] = building
+	_set_look(index)
+	_holder.add_child(building)
+
+
+## Sets how far a mounted export is drawn and whether its race hall stands open.
+func _set_look(index: int) -> void:
+	var bounds := _plan_bounds(index)
+	var slot := Venues.BUILDINGS.find(buildings[index].id)
+	for mesh: MeshInstance3D in _nodes[index].find_children("*", "MeshInstance3D", true, false):
+		mesh.visibility_range_end = _sight(bounds)
+		mesh.visibility_range_end_margin = RANGE_MARGIN
+		if slot < 0:
 			continue
-		if not _nodes[index]:
-			var asset := load(entry.file) as PackedScene
-			if not asset:
-				push_error("Could not load " + String(entry.file))
-				continue
-			var building := asset.instantiate() as Node3D
-			building.name = entry.id
-			_holder.add_child(building)
-			_nodes[index] = building
-			var materials := _palette
-			if entry.id in Venues.BUILDINGS:
-				materials = _palette.duplicate()
-				for key in materials:
-					materials[key] = _palette[key].duplicate()
-			_dress(building, materials, {})
-		var slot := Venues.BUILDINGS.find(entry.id)
-		for mesh: MeshInstance3D in _nodes[index].find_children("*", "MeshInstance3D", true, false):
-			mesh.visibility_range_end = _range + bounds.size.length() * 0.5
-			mesh.visibility_range_end_margin = 12.0
-			if slot < 0:
-				continue
-			# Replace only the ground storey for the active race. The upper
-			# facade, roof and every other course keep their original finish.
-			for surface in mesh.mesh.get_surface_count():
-				var mat := mesh.get_surface_override_material(surface) as ShaderMaterial
-				if mat:
-					var active: bool = _course >= Venues.FIRST and slot in Venues.HALLS[_course - Venues.FIRST]
-					var cut := bounds.grow(1.0)
-					var low := cut.position * CourseRoute.WORLD_SCALE
-					var high := cut.end * CourseRoute.WORLD_SCALE
-					mat.set_shader_parameter("race_cut_min", Vector4(low.x, -2, low.y, float(active)))
-					mat.set_shader_parameter("race_cut_max", Vector4(high.x, 7.0 * CourseRoute.WORLD_SCALE, high.y, 0))
+		# Replace only the ground storey for the active race. The upper
+		# facade, roof and every other course keep their original finish.
+		for surface in mesh.mesh.get_surface_count():
+			var mat := mesh.get_surface_override_material(surface) as ShaderMaterial
+			if mat:
+				var active: bool = _course >= Venues.FIRST and slot in Venues.HALLS[_course - Venues.FIRST]
+				var cut := bounds.grow(1.0)
+				var low := cut.position * CourseRoute.WORLD_SCALE
+				var high := cut.end * CourseRoute.WORLD_SCALE
+				mat.set_shader_parameter("race_cut_min", Vector4(low.x, -2, low.y, float(active)))
+				mat.set_shader_parameter("race_cut_max", Vector4(high.x, 7.0 * CourseRoute.WORLD_SCALE, high.y, 0))
 
 
 ## Mounts the exports named in `ids` under `parent`, for scenes that build their own
@@ -463,8 +547,13 @@ func _shows(index: int, course: int) -> bool:
 ## The triangle meshes of an export's surfaces, each paired with the transform from
 ## campus-local game units into its mesh space. Built once, on first use.
 func _triangles_of(index: int) -> Array:
-	if not _nodes[index]:
+	if not _in_reach[index]:
 		return []
+	if not _nodes[index]:
+		# Dressing is fitted to a wall before any camera has streamed it in.
+		_mount(index)
+		if not _nodes[index]:
+			return []
 	if _triangles.has(index):
 		return _triangles[index]
 	var parts := []

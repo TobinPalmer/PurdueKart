@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://cvnyx8sixn44g"
-path="res://.godot/imported/campus_buildings.glb-9066f033d45a24af4da90e2760349f09.scn"
+uid="uid://db4y3r455ay43"
+path="res://.godot/imported/mechanical_engineering.glb-06cf3fddf4d2922ca20e7fe5386b965d.scn"
 
 [deps]
 
-source_file="res://map/campus_buildings.glb"
-dest_files=["res://.godot/imported/campus_buildings.glb-9066f033d45a24af4da90e2760349f09.scn"]
+source_file="res://map/landmarks/mechanical_engineering.glb"
+dest_files=["res://.godot/imported/mechanical_engineering.glb-06cf3fddf4d2922ca20e7fe5386b965d.scn"]
 
 [params]
 
