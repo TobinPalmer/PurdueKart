@@ -524,6 +524,7 @@ func clear_views():
 	presentation.restore_near_karts()
 	cameras.clear()
 	Kart.view_points.clear()
+	Kart.view_facings.clear()
 	_rear_views.clear()
 	_spectator_targets.fill(-1)
 	for child in screens.get_children():
@@ -1156,7 +1157,10 @@ func update_camera(i:int,dt:float):
 	if Kart.view_points.size() != cameras.size():
 		Kart.view_points.resize(cameras.size())
 		Kart.view_points.fill(camera.global_position)
+		Kart.view_facings.resize(cameras.size())
+		Kart.view_facings.fill(-camera.global_basis.z)
 	Kart.view_points[i] = camera.global_position
+	Kart.view_facings[i] = -camera.global_basis.z
 
 # Each player's view frames the start gantry over their kart through the countdown
 # and lets go over START_BANNER_RELEASE seconds after the start.

@@ -4,6 +4,7 @@ extends SceneTree
 
 const Main := preload("res://main.tscn")
 const Presentation := preload("res://presentation.gd")
+const Kart := preload("res://racing/kart.gd")
 
 var _failures := 0
 
@@ -37,6 +38,7 @@ func _run() -> void:
 		await _start(game, 1)
 		game.presentation._forward_plus = forward_plus
 		_solo(game, label, forward_plus)
+		_unseen(game, label)
 		game.presentation._forward_plus = renderer_forward_plus
 		await _start(game, 2)
 		game.presentation._forward_plus = forward_plus
@@ -58,6 +60,26 @@ func _start(game, players: int) -> void:
 	await process_frame
 	for i in game.cameras.size():
 		game.update_camera(i, 1.0)
+
+
+# Only a kart well behind every view skips poses, and no time is lost when it does.
+func _unseen(game, label: String) -> void:
+	var camera: Camera3D = game.cameras[0]
+	var rival = game.karts[1]
+	var ahead := -camera.global_basis.z
+	var home: Vector3 = rival.global_position
+	Kart.view_points[0] = camera.global_position
+	Kart.view_facings[0] = ahead
+	for spot: Array in [[60.0, false], [-20.0, false], [-60.0, true]]:
+		rival.global_position = camera.global_position + ahead * float(spot[0])
+		_check(rival._behind_views() == spot[1], "%s: a kart %.0f m ahead of the only view is judged wrongly" % [label, spot[0]])
+	var age: float = rival._visual_age
+	for tick in 30:
+		rival.animate_remote(1.0 / 60.0)
+	rival.global_position = camera.global_position + ahead * 10.0
+	rival.animate_remote(1.0 / 60.0)
+	_check(is_equal_approx(rival._visual_age - age, 31.0 / 60.0), "%s: an unseen kart's pose should catch up when seen" % label)
+	rival.global_position = home
 
 
 # With four views, a rival against one camera goes from that view alone.

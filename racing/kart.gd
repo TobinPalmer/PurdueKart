@@ -42,6 +42,8 @@ const RIM_FACE := [0.0763, 0.0782, 0.0798]
 static var _wheel_meshes := {}
 # Where each view last looked from.
 static var view_points := PackedVector3Array()
+# Which way each view last faced.
+static var view_facings := PackedVector3Array()
 ## Arcade kart. Distances are in meters along a closed route.
 
 const RACE_LAPS := 3
@@ -71,6 +73,10 @@ const TIRE_TREAD_CLEARANCE := 0.008
 # Past this distance from every view a tyre probes the road once instead of three times.
 # Its height then differs by less than a pixel.
 const TIRE_DETAIL_RANGE := 60.0
+# A kart this far behind every view animates once in UNSEEN_TICKS ticks, and catches up as soon as
+# a view turns to it. Neither it nor its shadow reaches the picture from there.
+const UNSEEN_RANGE := 45.0
+const UNSEEN_TICKS := 3
 const KART_RADIUS := 1.42
 const RAIL_MARKER_DEPTH := 0.11
 const MAX_SWEEP_STEP := 0.55
@@ -463,6 +469,8 @@ var _dizzy_time := 0.0
 ## How far the ring of stars sits over the helmet joint, set from the mounted head's height.
 var _dizzy_lift := 0.38
 var _tires: Array[Node3D] = []
+# Time since the last pose, while no view can see the kart.
+var _unseen_time := 0.0
 var _wheel_probe := PhysicsRayQueryParameters3D.new()
 var _steering: Array[Node3D] = []
 var _boost_flames: Array[MeshInstance3D] = []
@@ -3170,6 +3178,13 @@ func _shell_space(node: Node3D) -> Transform3D:
 
 
 func _animate(dt: float, steer: float, moving := true, rev := 0.0) -> void:
+	# Flights and landings play every tick, as their clips start on the tick they happen.
+	var driving := moving and not (_airborne() or _gliding or _visual_airborne or _trick_pose > 0.0 or _landing_motion > 0.0)
+	if driving and (Engine.get_physics_frames() + _grid) % UNSEEN_TICKS != 0 and _behind_views():
+		_unseen_time += dt
+		return
+	dt += _unseen_time
+	_unseen_time = 0.0
 	if _sync_bullet_visual(dt if moving else 0.0):
 		_clear_hit_reaction()
 		return
@@ -3434,6 +3449,16 @@ func _near_view() -> bool:
 		if eye.distance_squared_to(global_position) < TIRE_DETAIL_RANGE * TIRE_DETAIL_RANGE:
 			return true
 	return false
+
+
+func _behind_views() -> bool:
+	if view_points.is_empty() or view_facings.size() != view_points.size():
+		return false
+	for i in view_points.size():
+		var away := global_position - view_points[i]
+		if away.dot(view_facings[i]) > 0.0 or away.length_squared() < UNSEEN_RANGE * UNSEEN_RANGE:
+			return false
+	return true
 
 
 func _tire_support(space: PhysicsDirectSpaceState3D, center: Vector3, offset: Vector3,
