@@ -35,6 +35,7 @@ const REAR_VIEW_KEYS := [KEY_C, KEY_SLASH]
 enum Press { ITEM = 1, TRICK = 2, REARWARD = 4 }
 const STEER_DEAD_ZONE := 0.12
 const SPLIT_SCREEN_FPS := 60
+const MAX_LOCAL_PLAYERS := 4
 const LAUNCH_BOOST_SPEED := 7.5
 const LAUNCH_BOOST_TIME := 0.48
 const LAUNCH_IDEAL_PRESS := 1.76
@@ -90,9 +91,9 @@ var _rear_views: Array[bool] = []
 var karts: Array = []
 var _grid_paint: MeshInstance3D
 var last_buttons: Array = []
-var _pending_presses: Array[int] = [0, 0]
-var driver_pads: Array[int] = [-1, -1]
-var _using_pad: Array[bool] = [false, false]
+var _pending_presses: Array[int] = [0, 0, 0, 0]
+var driver_pads: Array[int] = [-1, -1, -1, -1]
+var _using_pad: Array[bool] = [false, false, false, false]
 var finish_times := {}
 var race_world: World3D
 var state := "menu"
@@ -107,15 +108,18 @@ var race_pace := 1.0
 var players := 1
 var elapsed := 0.0
 var countdown := 0.0
-var _launch_press: Array[float] = [-1.0, -1.0]
+var _launch_press: Array[float] = [-1.0, -1.0, -1.0, -1.0]
 var go_timer := 0.0
 var menu_angle := 0.0
 var records := ConfigFile.new()
 var records_path := "user://course_records.cfg"
 var drivers_path := "user://drivers.cfg"
-var _selected_drivers := PackedInt32Array([DriverRoster.BUILTIN_COUNT, DriverRoster.BUILTIN_COUNT + 1])
-var _selected_karts := PackedInt32Array([KartCatalog.TEAM_KART, KartCatalog.TEAM_KART])
-var _selected_paints := PackedInt32Array([KartCatalog.TEAM_PAINT, KartCatalog.TEAM_PAINT])
+var _selected_drivers := PackedInt32Array([DriverRoster.BUILTIN_COUNT, DriverRoster.BUILTIN_COUNT + 1,
+	DriverRoster.BUILTIN_COUNT + 2, DriverRoster.BUILTIN_COUNT + 3])
+var _selected_karts := PackedInt32Array([KartCatalog.TEAM_KART, KartCatalog.TEAM_KART,
+	KartCatalog.TEAM_KART, KartCatalog.TEAM_KART])
+var _selected_paints := PackedInt32Array([KartCatalog.TEAM_PAINT, KartCatalog.TEAM_PAINT,
+	KartCatalog.TEAM_PAINT, KartCatalog.TEAM_PAINT])
 var handling_path := "user://handling.cfg"
 var handling := Vector3.ONE
 var graphics_path := "user://graphics.cfg"
@@ -130,13 +134,13 @@ var _grand_prix_seed := 0
 ## Offline, a Grand Prix round ends once every player's finish has played out, as in MK8D.
 ## The track audit turns this off so its rounds run on until every CPU has finished.
 var prix_ends_with_players := true
-var _spectator_targets := PackedInt32Array([-1, -1])
+var _spectator_targets := PackedInt32Array([-1, -1, -1, -1])
 var _trial_laps := PackedFloat64Array()
 var _trial_splits := PackedFloat64Array()
 var _final_lap_announced := false
-var _shell_warning: Array[bool] = [false, false]
+var _shell_warning: Array[bool] = [false, false, false, false]
 ## The reserve item each screen's HUD last showed, so refresh_hud knows when it steps into the hand.
-var _hud_reserve: Array[String] = ["", ""]
+var _hud_reserve: Array[String] = ["", "", "", ""]
 var _trial_ghost := TrialGhost.new()
 var _ghost_kart: Node3D
 var _ghost_finish := 0.0
@@ -203,6 +207,7 @@ func _ready():
 	add_child(audio)
 	add_child(ui)
 	ui.set_racer_selection(_selected_drivers, _selected_karts, _selected_paints)
+	ui.set_four_player_ready(Input.get_connected_joypads().size() >= 2)
 	ui.driver_selection_requested.connect(set_driver_selection)
 	ui.kart_selection_requested.connect(set_kart_selection)
 	ui.paint_selection_requested.connect(set_paint_selection)
@@ -411,9 +416,7 @@ func _race_driver_models(grid_size: int) -> PackedInt32Array:
 		var second := remote if remote >= 0 else DriverRoster.BUILTIN_COUNT + 1
 		driver_ids = PackedInt32Array([_selected_drivers[0], second])
 	else:
-		driver_ids.append(_selected_drivers[0])
-		if players == 2:
-			driver_ids.append(_selected_drivers[1])
+		driver_ids = _selected_drivers.slice(0, players)
 	var next := DriverRoster.BUILTIN_COUNT + 2
 	while driver_ids.size() < grid_size:
 		if next not in driver_ids:
@@ -429,6 +432,7 @@ func _refresh_lan_driver_grid(_identity: int) -> void:
 	lan.send_driver_grid(driver_ids, loadouts)
 
 
+## The two LAN drivers' chassis and paint as they cross the network. Local drivers use _loadout().
 func _race_loadouts() -> Vector4i:
 	if networked and lan.is_host:
 		return Vector4i(_selected_karts[0], _selected_paints[0], lan.remote_loadout.x, lan.remote_loadout.y)
@@ -437,11 +441,24 @@ func _race_loadouts() -> Vector4i:
 	return Vector4i(_selected_karts[0], _selected_paints[0], _selected_karts[1], _selected_paints[1])
 
 
+## A human driver's chassis and paint.
+func _loadout(slot: int, networked_loadouts: Vector4i) -> Vector2i:
+	if networked:
+		return Vector2i(networked_loadouts[2 * slot], networked_loadouts[2 * slot + 1])
+	return Vector2i(_selected_karts[slot], _selected_paints[slot])
+
+
+## The race slots whose karts this machine's speakers follow.
+func _audio_listeners() -> Array:
+	return [0] if networked else range(players)
+
+
 func _apply_driver_grid(driver_ids: PackedInt32Array, loadouts: Vector4i) -> void:
 	for i in mini(karts.size(), driver_ids.size()):
 		karts[i].set_driver_model(driver_ids[i])
 		if i < players:
-			karts[i].set_chassis(loadouts[2 * i], KartCatalog.paint_for(loadouts[2 * i + 1], PAINT[i]))
+			var loadout := _loadout(i, loadouts)
+			karts[i].set_chassis(loadout.x, KartCatalog.paint_for(loadout.y, PAINT[i]))
 
 
 func _driver_name(index: int) -> String:
@@ -513,12 +530,23 @@ func clear_views():
 		screens.remove_child(child)
 		child.queue_free()
 
-func add_view():
+## Views stack one above another, or fill rows of the given number of columns.
+func add_view(columns := 1):
 	var container := SubViewportContainer.new()
 	container.stretch = true
 	container.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	container.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	screens.add_child(container)
+	if columns == 1:
+		screens.add_child(container)
+	else:
+		container.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if cameras.size() % columns == 0:
+			var next_row := HBoxContainer.new()
+			next_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			next_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			next_row.add_theme_constant_override("separation", 2)
+			screens.add_child(next_row)
+		screens.get_child(-1).add_child(container)
 	var view := SubViewport.new()
 	view.world_3d = race_world
 	presentation.configure_view(view)
@@ -735,8 +763,8 @@ func _start_event(index: int, human_count: int) -> void:
 	race_pace = EngineClass.multiplier(race_cc)
 	# Retired course IDs from old saves or peers fall back to the first course.
 	course = index if Campus.is_course_selectable(index) else 0
-	players = clampi(human_count,1,2)
-	if players == 2 and not networked:
+	players = MAX_LOCAL_PLAYERS if human_count >= MAX_LOCAL_PLAYERS and not networked else clampi(human_count, 1, 2)
+	if players > 1 and not networked:
 		if _previous_frame_limit < 0:
 			_previous_frame_limit = Engine.max_fps
 			Engine.max_fps = mini(_previous_frame_limit, SPLIT_SCREEN_FPS) if _previous_frame_limit > 0 else SPLIT_SCREEN_FPS
@@ -781,8 +809,12 @@ func _start_event(index: int, human_count: int) -> void:
 		world.add_child(kart)
 		kart.road_half_width = width
 		# CPU karts use the garage stats for the chassis and driver shown on the grid.
-		var chassis := loadouts[2 * i] if i < players else i % KartCatalog.TEAM_CHASSIS_COUNT
-		var paint: Color = KartCatalog.paint_for(loadouts[2 * i + 1], PAINT[i]) if i < players else PAINT[i]
+		var chassis := i % KartCatalog.TEAM_CHASSIS_COUNT
+		var paint: Color = PAINT[i]
+		if i < players:
+			var loadout := _loadout(i, loadouts)
+			chassis = loadout.x
+			paint = KartCatalog.paint_for(loadout.y, paint)
 		kart.setup(route, i, paint, i >= players, 0, KartCatalog.SIGNATURE_WHEEL, driver_ids[i], chassis)
 		var landing: int = -1 if in_battle else campus.flight.y
 		var glide_span: float = battle.arena.glide_span if in_battle else 40.0 * CourseRoute.WORLD_SCALE
@@ -824,7 +856,9 @@ func _start_event(index: int, human_count: int) -> void:
 		_prepare_trial_ghost()
 	if not in_battle:
 		coin_field.build(karts[0])
-		course_obstacles.build(karts[0], campus.crossing_sample, course, campus.dynamic_sample)
+		course_obstacles.build(karts[0], campus.crossing_sample, course, campus.dynamic_sample, campus.traffic_span)
+		for kart in karts:
+			kart.closed_lane = course_obstacles.closed_lane()
 	if networked and lan.is_host:
 		lan.send_driver_grid(driver_ids, loadouts)
 	_prediction_history.clear()
@@ -838,7 +872,7 @@ func _start_event(index: int, human_count: int) -> void:
 	state = "grid"
 	# The views open on the grid's framing.
 	for i in range(1 if networked else players):
-		add_view()
+		add_view(2 if players > 2 else 1)
 		update_camera(i,1.0)
 	rows.clear()
 	client_overlay = false
@@ -934,25 +968,33 @@ func resume_race():
 	ui.hide_pause()
 
 func _on_pad_connection_changed(_device:int, _connected:bool) -> void:
-	_assign_pads(Input.get_connected_joypads())
+	var devices := Input.get_connected_joypads()
+	ui.set_four_player_ready(devices.size() >= 2)
+	_assign_pads(devices)
 
 func _assign_pads(devices:Array[int]) -> void:
 	var previous := driver_pads.duplicate()
 	var split := players == 2 and not networked
-	if devices.size() < 2 or not split:
+	var four := players == MAX_LOCAL_PLAYERS and not networked
+	if not four and (devices.size() < 2 or not split):
 		driver_pads.fill(-1)
 		if not devices.is_empty():
 			driver_pads[1 if split else 0] = devices[0]
 	else:
+		# Two players take the first two pads. With four, Players 3 and 4 need the first two,
+		# since Players 1 and 2 have the keyboard, and any more pads go to Players 1 and 2.
+		var seats := [2, 3, 0, 1] if four else [0, 1]
 		# Keep connected drivers in their seats when another pad joins.
 		for i in driver_pads.size():
-			if driver_pads[i] not in devices:
+			if i not in seats or driver_pads[i] not in devices:
 				driver_pads[i] = -1
 		for id in devices:
-			var seat := driver_pads.find(-1)
-			if seat < 0: break
-			if id not in driver_pads:
-				driver_pads[seat] = id
+			if id in driver_pads:
+				continue
+			for seat: int in seats:
+				if driver_pads[seat] < 0:
+					driver_pads[seat] = id
+					break
 
 	for i in driver_pads.size():
 		if driver_pads[i] != previous[i]:
@@ -961,7 +1003,7 @@ func _assign_pads(devices:Array[int]) -> void:
 
 func _track_driver_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
-		for i in cameras.size():
+		for i in mini(cameras.size(), DRIVER_KEYS.size()):
 			var key: Key = event.keycode
 			if _using_pad[i] and (key in DRIVER_KEYS[i] or key == TRICK_KEYS[i] or key == REAR_VIEW_KEYS[i]
 					or (_uses_arrow_keys(i) and key in ARROW_KEYS)):
@@ -992,6 +1034,8 @@ func _buffer_race_press(event: InputEvent) -> void:
 		var item := false
 		var trick := false
 		if event is InputEventKey:
+			if driver >= DRIVER_KEYS.size():
+				continue
 			item = event.keycode == DRIVER_KEYS[driver][5]
 			trick = event.keycode == DRIVER_KEYS[driver][4] or event.keycode == TRICK_KEYS[driver]
 		elif event is InputEventJoypadButton and event.device == driver_pads[driver]:
@@ -1006,7 +1050,7 @@ func _buffer_race_press(event: InputEvent) -> void:
 
 func _update_item_control(driver: int) -> void:
 	# LAN peers both use local control slot 0, including the client racing as P2.
-	var label := OS.get_keycode_string(DRIVER_KEYS[driver][5]).to_upper()
+	var label := OS.get_keycode_string(DRIVER_KEYS[driver][5]).to_upper() if driver < DRIVER_KEYS.size() else "PAD"
 	if driver == 0 and touch.touch_seen and players == 1 and not networked:
 		label = "ITEM"
 	elif _using_pad[driver]:
@@ -1022,16 +1066,24 @@ func _pad_item_label(device_name: String) -> String:
 	return "X"
 
 func controls(i:int, allow_actions := true) -> Array:
-	var keys: Array = DRIVER_KEYS[i]
-	var arrows := _uses_arrow_keys(i)
-	var accelerate := float(Input.is_key_pressed(keys[0]) or (arrows and Input.is_key_pressed(KEY_UP)))
-	var brake := float(Input.is_key_pressed(keys[1]) or (arrows and Input.is_key_pressed(KEY_DOWN)))
-	var left := Input.is_key_pressed(keys[2]) or (arrows and Input.is_key_pressed(KEY_LEFT))
-	var right := Input.is_key_pressed(keys[3]) or (arrows and Input.is_key_pressed(KEY_RIGHT))
-	var steer := float(right) - float(left)
-	var drift := Input.is_key_pressed(keys[4])
-	var item := Input.is_key_pressed(keys[5])
-	var trick := drift or Input.is_key_pressed(TRICK_KEYS[i])
+	var accelerate := 0.0
+	var brake := 0.0
+	var steer := 0.0
+	var drift := false
+	var item := false
+	var trick := false
+	# Players 3 and 4 drive with a controller only.
+	if i < DRIVER_KEYS.size():
+		var keys: Array = DRIVER_KEYS[i]
+		var arrows := _uses_arrow_keys(i)
+		accelerate = float(Input.is_key_pressed(keys[0]) or (arrows and Input.is_key_pressed(KEY_UP)))
+		brake = float(Input.is_key_pressed(keys[1]) or (arrows and Input.is_key_pressed(KEY_DOWN)))
+		var left := Input.is_key_pressed(keys[2]) or (arrows and Input.is_key_pressed(KEY_LEFT))
+		var right := Input.is_key_pressed(keys[3]) or (arrows and Input.is_key_pressed(KEY_RIGHT))
+		steer = float(right) - float(left)
+		drift = Input.is_key_pressed(keys[4])
+		item = Input.is_key_pressed(keys[5])
+		trick = drift or Input.is_key_pressed(TRICK_KEYS[i])
 	var id := driver_pads[i]
 	if id >= 0:
 		var x := Input.get_joy_axis(id,JOY_AXIS_LEFT_X)
@@ -1068,7 +1120,7 @@ func controls(i:int, allow_actions := true) -> Array:
 
 func _look_behind_pressed(driver: int) -> bool:
 	var pad := driver_pads[driver]
-	return Input.is_key_pressed(REAR_VIEW_KEYS[driver]) \
+	return (driver < REAR_VIEW_KEYS.size() and Input.is_key_pressed(REAR_VIEW_KEYS[driver])) \
 		or (pad >= 0 and Input.is_joy_button_pressed(pad, JOY_BUTTON_LEFT_SHOULDER)) \
 		or (_touch_drives(driver) and touch.is_held(&"look_behind"))
 
@@ -1096,7 +1148,7 @@ func update_camera(i:int,dt:float):
 	var tunnel: float = campus.tunnel_camera_weight(progress) if battle.rules.get_mode() < 0 else 0.0
 	# Swing round to the driver once a player's own kart finishes; spectating stays a chase view.
 	presentation.follow(camera, kart.position, kart.heading, kart.speed * race_pace, kart.boost_time, kart.drifting,
-		1.0 if switched_view else dt, collision_mask, rear_view, tunnel, cameras.size() > 1,
+		1.0 if switched_view else dt, collision_mask, rear_view, tunnel, cameras.size() == 2,
 		kart.finished and target < 0, presentation.route_ahead(kart, progress) if tunnel > 0.0 else PackedVector3Array())
 	var banner := _start_banner_weight()
 	if banner > 0.0 and target < 0 and not rear_view and not kart.finished:
@@ -1435,14 +1487,14 @@ func _physics_process(dt):
 	elif state == "grid":
 		# The guest starts sending controls after it has built this race's grid.
 		var ready: bool = not networked or (lan.remote_driver >= 0 and lan.remote_grid_ready())
-		var revs := [0.0, 0.0]
+		var revs := [0.0, 0.0, 0.0, 0.0]
 		if ready:
 			for i in players:
 				var throttle: float = lan.remote_throttle() if networked and i == 1 else controls(i, false)[0]
 				revs[i] = _sample_launch_input(i, throttle)
 		for i in karts.size():
 			karts[i].animate_stopped(dt, revs[i] if i < players else 0.0)
-		audio.drive(karts, [0,1] if players == 2 and not networked else [0], revs)
+		audio.drive(karts, _audio_listeners(), revs)
 		# The views follow on the grid as the guest's do, which also fits the start
 		# framing to each pane once it has its size.
 		for i in cameras.size():
@@ -1636,7 +1688,7 @@ func _step_race(dt: float, wall_dt: float) -> void:
 	for i in driver_feedback:
 		_lap_feedback(i, driver_feedback[i], karts[i])
 	for i in range(cameras.size()): update_camera(i,wall_dt)
-	audio.drive(karts,[0,1] if players==2 and not networked else [0],loads)
+	audio.drive(karts, _audio_listeners(), loads)
 	# Results wait while a human driver's finish is still playing out on track, and a battle won by a knockout
 	# holds first while the last kart's knockout beat plays out.
 	var celebrating := not in_battle and _finish_held()
@@ -1684,7 +1736,7 @@ func _step_battle_hold(dt: float, wall_dt: float) -> void:
 	var loads := []
 	loads.resize(karts.size())
 	loads.fill(0.0)
-	audio.drive(karts, [0, 1] if players == 2 and not networked else [0], loads)
+	audio.drive(karts, _audio_listeners(), loads)
 	_battle_held += wall_dt
 	if _battle_held >= BATTLE_RESULTS_HOLD:
 		end_race()
@@ -1957,8 +2009,11 @@ func _show_battle_results() -> void:
 	ui.show_battle_results(rows, BattleRound.TITLES[battle.rules.get_mode()])
 
 func _show_championship_results(round_rows: Array[Dictionary] = []) -> void:
-	if cameras.size() == 2:
+	# The standings show one race view.
+	if cameras.size() > 1:
 		screens.get_child(1).hide()
+	if cameras.size() > 2:
+		screens.get_child(0).get_child(1).hide()
 	var finishes := {}
 	for row in round_rows:
 		finishes[row.driver] = row

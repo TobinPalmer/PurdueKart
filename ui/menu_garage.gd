@@ -623,6 +623,8 @@ class Frame extends Control:
 	var wells: Array[Rect2] = []
 	## In split screen the top tab rises to hold the player tabs.
 	var tall_tab := false
+	## The tab's width at the body, which grows to hold four player tabs.
+	var tab_width := 326.0
 	var retro := false
 
 	func _init() -> void:
@@ -630,7 +632,7 @@ class Frame extends Control:
 		focus_mode = Control.FOCUS_NONE
 
 	func _draw() -> void:
-		var top_tab := _tab(body.position.y, 326.0 if tall_tab else 236.0, 280.0 if tall_tab else 196.0,
+		var top_tab := _tab(body.position.y, tab_width if tall_tab else 236.0, tab_width - 46.0 if tall_tab else 196.0,
 			body.position.y - 4.0 if tall_tab else 16.0, -1.0)
 		var bottom_tab := _tab(body.end.y, 236.0, 196.0, 16.0, 1.0)
 		if retro:

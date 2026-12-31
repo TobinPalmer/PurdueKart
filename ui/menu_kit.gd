@@ -296,6 +296,10 @@ class Icon:
 			"split":
 				_person(canvas, c, s, -0.5, 0.06, 0.7, white)
 				_person(canvas, c, s, 0.5, 0.06, 0.7, white)
+			"four":
+				for x: float in [-0.5, 0.5]:
+					for y: float in [-0.44, 0.52]:
+						_person(canvas, c, s, x, y, 0.52, white)
 			"lan":
 				_monitor(canvas, c, s, -0.48, -0.12, 0.85, white, ink)
 				_monitor(canvas, c, s, 0.48, -0.12, 0.85, white, ink)

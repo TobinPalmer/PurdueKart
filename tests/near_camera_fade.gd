@@ -42,6 +42,10 @@ func _run() -> void:
 		game.presentation._forward_plus = forward_plus
 		_split(game, label)
 		game.presentation._forward_plus = renderer_forward_plus
+		await _start(game, 4)
+		game.presentation._forward_plus = forward_plus
+		_quarters(game, label)
+		game.presentation._forward_plus = renderer_forward_plus
 	await create_timer(0.45).timeout
 	game.queue_free()
 	await create_timer(0.40).timeout
@@ -54,6 +58,31 @@ func _start(game, players: int) -> void:
 	await process_frame
 	for i in game.cameras.size():
 		game.update_camera(i, 1.0)
+
+
+# With four views, a rival against one camera goes from that view alone.
+func _quarters(game, label: String) -> void:
+	_check(game.cameras.size() == 4, "%s quarters: four players should have four views" % label)
+	var rival: Node3D = game.karts[6]
+	var before := _snapshot(rival)
+	for near in game.cameras.size():
+		# The other cameras stand back from the rival and look at it.
+		for view in game.cameras.size():
+			var camera: Camera3D = game.cameras[view]
+			camera.global_position = Vector3(view * 60.0, 40.0, 0.0)
+			camera.look_at(camera.global_position + Vector3.FORWARD)
+		_place(rival, game.cameras[near], 1.0)
+		for view in game.cameras.size():
+			if view != near:
+				var camera: Camera3D = game.cameras[view]
+				camera.global_position = rival.global_position + Vector3(6.0, 3.0, view * 2.0)
+				camera.look_at(rival.global_position)
+		game._process(0.0)
+		for view in game.cameras.size():
+			_check(_gone(rival, game.cameras[view]) == (view == near),
+				"%s quarters: a rival against view %d's camera shows wrongly in view %d" % [label, near, view])
+	game.presentation.restore_near_karts()
+	_check(_untouched(rival, before), "%s quarters: the rival is not back as it was" % label)
 
 
 func _solo(game, label: String, forward_plus: bool) -> void:

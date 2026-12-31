@@ -749,12 +749,12 @@ func run():
 	game.elapsed = 100.0
 	game.state = "race"
 	game.refresh_hud()
-	check(not game._grand_prix_finished() and game._spectator_targets == PackedInt32Array([-1, -1])
+	check(not game._grand_prix_finished() and game._spectator_targets == PackedInt32Array([-1, -1, -1, -1])
 		and not game.ui._hud[0].has("spectator") and not game.ui._hud[1].has("spectator"),
 		"A split-screen driver who finishes first keeps their own kart in view, with no spectator bar")
 	key(KEY_D, true)
 	key(KEY_D, false)
-	check(game._spectator_targets == PackedInt32Array([-1, -1]),
+	check(game._spectator_targets == PackedInt32Array([-1, -1, -1, -1]),
 		"A finished split-screen driver's steering keys don't switch to another kart")
 	check(not game.ui._hud[0].time.visible and not game.ui._hud[1].time.visible,
 		"An offline finish starts no Grand Prix clock")
@@ -777,7 +777,7 @@ func run():
 		game.karts[i].progress = -3.0 * i
 	game.state = "race"
 	game._physics_process(1.0 / 60.0)
-	check(game.state == "results" and game._spectator_targets == PackedInt32Array([-1, -1])
+	check(game.state == "results" and game._spectator_targets == PackedInt32Array([-1, -1, -1, -1])
 		and game._championship.get_round_results() == [[0, 1, 4, 3, 2, 5, 6, 7, 8, 9, 10, 11]]
 		and game._championship.get_standings()[0].points == 12,
 		"The round ends once both players' finishes play out and places unfinished CPU drivers by progress")

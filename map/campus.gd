@@ -89,6 +89,7 @@ var course_banks := PackedFloat32Array()
 var lane_boosts := {}
 var crossing_sample := 0
 var dynamic_sample := -1
+var traffic_span := Vector2i(-1, -1)
 var start_light_stage := 0
 var _course_data := {}
 var _dressing_blocked := PackedVector3Array()
@@ -246,6 +247,7 @@ func build(index: int) -> void:
 	lane_boosts = _course_data.get("lane_boosts", {})
 	crossing_sample = _course_data.crossing
 	dynamic_sample = _course_data.get("dynamic_sample", -1)
+	traffic_span = _course_data.get("traffic_span", Vector2i(-1, -1))
 	var reservations: Array[Rect2] = []
 	var event: CampusEvent = null
 	if course_index < CAMPUS_COURSE_COUNT:
@@ -555,6 +557,8 @@ func _rotate_race_route(first: int) -> void:
 		crossing_sample = posmod(crossing_sample - first, count)
 	if dynamic_sample >= 0:
 		dynamic_sample = posmod(dynamic_sample - first, count)
+	if traffic_span.x >= 0:
+		traffic_span = Vector2i(posmod(traffic_span.x - first, count), posmod(traffic_span.y - first, count))
 
 
 func _campus_point(east: float, north: float, elevation: float = 0.0) -> Vector3:

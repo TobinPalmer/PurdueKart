@@ -36,7 +36,7 @@ const GOLD := Color("#ffc951")
 const FRAME := Color("#607468")
 const PANEL := Color("#25382f")
 const BLUE := Color("#a1ddf7")
-const PLAYER_TINTS := [GOLD, BLUE]
+const PLAYER_TINTS := [GOLD, BLUE, Color("#ff8f86"), Color("#bda8ff")]
 const BOOST := Color("#99eed8")
 const MAP_PAPER := Color("#f6e9bf")
 const Kart := preload("res://racing/kart.gd")
@@ -129,9 +129,15 @@ var _hud_cover := Rect2()
 var _hud_cover_tween: Tween
 var _track := 0
 var _players := 1
-var _selected_drivers := PackedInt32Array([DriverRoster.BUILTIN_COUNT, DriverRoster.BUILTIN_COUNT + 1])
-var _selected_karts := PackedInt32Array([KartCatalog.TEAM_KART, KartCatalog.TEAM_KART])
-var _selected_paints := PackedInt32Array([KartCatalog.TEAM_PAINT, KartCatalog.TEAM_PAINT])
+var _selected_drivers := PackedInt32Array([DriverRoster.BUILTIN_COUNT, DriverRoster.BUILTIN_COUNT + 1,
+	DriverRoster.BUILTIN_COUNT + 2, DriverRoster.BUILTIN_COUNT + 3])
+var _selected_karts := PackedInt32Array([KartCatalog.TEAM_KART, KartCatalog.TEAM_KART,
+	KartCatalog.TEAM_KART, KartCatalog.TEAM_KART])
+var _selected_paints := PackedInt32Array([KartCatalog.TEAM_PAINT, KartCatalog.TEAM_PAINT,
+	KartCatalog.TEAM_PAINT, KartCatalog.TEAM_PAINT])
+## Four players need two controllers, since Players 1 and 2 share the keyboard.
+var _four_player_ready := false
+var _four_player_launch: MenuKit.Tile
 var _local_index := -1
 var _address := ""
 ## The last host address the Join sheet filled in by itself.
@@ -1297,6 +1303,8 @@ func _menu_page_title() -> String:
 		"options":
 			return "Options"
 		"mode":
+			if _players == 4:
+				return "4 Players" if _four_player_ready else "Connect Two Controllers for Players 3 and 4"
 			return "Split Screen" if _players == 2 else "Solo"
 		"lan":
 			return "LAN"
@@ -1462,14 +1470,17 @@ func _build_menu_title() -> Control:
 		["Players2", "Split Screen", "green", "split", _choose_players.bind(2)],
 		["Players0", "LAN", "purple", "lan", _choose_players.bind(0)],
 	]
-	var columns := 1 if _portrait_menu else 3
+	# Four views need more width than an upright phone has.
+	if not _portrait_menu:
+		entries.insert(2, ["Players4", "4 Players", "orange", "four", _choose_players.bind(4)])
+	var columns := 1 if _portrait_menu else entries.size()
 	var gap := 28.0 if _portrait_menu else 44.0
 	var options_size := Vector2(520, 96) if _portrait_menu else Vector2(360, 86)
 	var tiles: Array
 	if _portrait_menu:
 		tiles = _place_tiles(entries, Vector2(520, 250), 28, columns, 34, gap + options_size.y)
 	else:
-		tiles = _place_tiles(entries, Vector2(320, 360), 36, columns, 38, gap + options_size.y)
+		tiles = _place_tiles(entries, Vector2(272, 360), 28, columns, 36, gap + options_size.y)
 	var last: Control = tiles[-1]
 	var options := _menu_tile("MenuOptions", "Options",
 		Rect2(Vector2((_menu_frame().x - options_size.x) * 0.5, last.position.y + last.size.y + gap), options_size),
@@ -1478,7 +1489,8 @@ func _build_menu_title() -> Control:
 	var rows := _tile_rows(tiles, columns)
 	rows.append([options])
 	_link_tiles(rows)
-	return _content.find_child("Players%d" % _players, false, false) as Control
+	var chosen := _content.find_child("Players%d" % _players, false, false) as Control
+	return chosen if chosen != null else _first_enabled(tiles)
 
 
 func _build_menu_options() -> Control:
@@ -1496,15 +1508,17 @@ func _build_menu_options() -> Control:
 
 
 func _build_menu_modes() -> Control:
+	var ready := _players != 4 or _four_player_ready
 	var entries := [
-		["ModeGrandPrix", "Grand Prix", "red", "grand_prix", _choose_event.bind("gp"), _titles.size() >= 2],
-		["ModeVersus", "VS Race", "orange", "versus", _choose_event.bind("vs"), not _titles.is_empty()],
+		["ModeGrandPrix", "Grand Prix", "red", "grand_prix", _choose_event.bind("gp"), ready and _titles.size() >= 2],
+		["ModeVersus", "VS Race", "orange", "versus", _choose_event.bind("vs"), ready and not _titles.is_empty()],
 	]
 	if _players == 1:
 		entries.append(["ModeTrial", "Time Trial", "teal", "time_trial", _choose_event.bind("tt"), not _titles.is_empty()])
-	entries.append(["BattleModes", "Battle", "purple", "battle", _battle_menu])
+	entries.append(["BattleModes", "Battle", "purple", "battle", _battle_menu, ready])
 	var columns := 2 if _portrait_menu else entries.size()
 	var tiles := _place_tiles(entries, Vector2(260, 300) if _portrait_menu else Vector2(260, 340), 28, columns, 32)
+	_four_player_launch = tiles[1] if _players == 4 else null
 	_link_tiles(_tile_rows(tiles, columns))
 	return _first_enabled(tiles)
 
@@ -1807,6 +1821,16 @@ func _choose_players(players: int) -> void:
 	_open_menu_page("mode" if players > 0 else "lan", 1)
 
 
+## Whether two controllers are connected. The four-player mode page unlocks as they connect.
+func set_four_player_ready(ready: bool) -> void:
+	if ready == _four_player_ready:
+		return
+	_four_player_ready = ready
+	if _page == "menu" and _menu_page == "mode" and _players == 4 and not is_instance_valid(_overlay):
+		_remember_menu_focus()
+		_open_menu_page("mode", 0)
+
+
 func _choose_event(event: String) -> void:
 	_menu_event = event
 	_menu_go("engine")
@@ -2058,13 +2082,22 @@ func show_race(players: int, time_trial := false, battle_mode := -1) -> void:
 	_race_players = players
 	if players > 1:
 		_rect(_content, Rect2(_backdrop.position.x, 359, _backdrop.size.x, 2), Color("#141815")).name = "Divider"
-	var viewport_size := Vector2(SIZE.x, SIZE.y / players)
+	if players > 2:
+		_rect(_content, Rect2(639, _backdrop.position.y, 2, _backdrop.size.y), Color("#141815")).name = "ColumnDivider"
 	for player in players:
-		var bounds := Rect2(Vector2(0, player * viewport_size.y), viewport_size)
+		var share := _player_view(player)
+		var bounds := Rect2(share.position * SIZE, share.size * SIZE)
 		var effects := _effects(_content, bounds)
 		_anchor_race(effects, player, Vector2.ZERO, true)
 		_build_hud(player, players, bounds, effects, time_trial, battle_mode)
 	_resize()
+
+
+## A player's race view as fractions of the visible area: the whole of it, a half above or
+## below, or a quarter.
+func _player_view(player: int) -> Rect2:
+	var grid := Vector2(2 if _race_players > 2 else 1, 2 if _race_players > 1 else 1)
+	return Rect2(Vector2(player % int(grid.x), floori(player / grid.x)) / grid, Vector2.ONE / grid)
 
 
 func _anchor_race(node: Control, player: int, anchor: Vector2, fill_view := false) -> void:
@@ -2080,7 +2113,7 @@ func _anchor_race(node: Control, player: int, anchor: Vector2, fill_view := fals
 
 ## While a dialog is open over the race, the HUD of each view under the dialog fades out with its
 ## shade, so no corner widget shows under the guide bar, and it fades back in as the dialog closes.
-## A split-screen pause keeps to Player 1's view, so Player 2's view keeps its HUD in sight. view
+## A split-screen pause keeps to one player's view, so the other views keep their HUD in sight. view
 ## is the dialog's, as fractions of the visible area, or nothing while no dialog is open. The cover
 ## rides on self_modulate, apart from the reveal, fade and finish tweens that drive modulate.
 ## The views' screen effects and the split divider stay, under the dialog's scrim.
@@ -2121,8 +2154,7 @@ func _race_hud_items(node: Control) -> Array[CanvasItem]:
 
 ## Whether a dialog in view, as fractions of the visible area, lies over player's race view.
 func _covers_view(view: Rect2, player: int) -> bool:
-	var share := 1.0 / maxi(1, _race_players)
-	return view.has_area() and view.intersects(Rect2(0.0, player * share, 1.0, share))
+	return view.has_area() and view.intersects(_player_view(player))
 
 
 func _layout_race(safe: Rect2) -> void:
@@ -2130,18 +2162,19 @@ func _layout_race(safe: Rect2) -> void:
 		return
 	var fitting := _screen.scale.x
 	var safe_frame := Rect2((safe.position - _screen.position) / fitting, safe.size / fitting)
-	var divisions := Vector2(1, _race_players)
-	var base_size := SIZE / divisions
-	var actual_size := _backdrop.size / divisions
 	var divider := _content.get_node_or_null("Divider") as ColorRect
 	if divider:
 		divider.position = Vector2(_backdrop.position.x, _backdrop.get_center().y - 1.0)
 		divider.size = Vector2(_backdrop.size.x, 2)
+	var column_divider := _content.get_node_or_null("ColumnDivider") as ColorRect
+	if column_divider:
+		column_divider.position = Vector2(_backdrop.get_center().x - 1.0, _backdrop.position.y)
+		column_divider.size = Vector2(2, _backdrop.size.y)
 	for entry in _race_anchors:
 		var player: int = entry.player
-		var cell := Vector2(0, player)
-		var base := Rect2(cell * base_size, base_size)
-		var actual := Rect2(_backdrop.position + cell * actual_size, actual_size)
+		var share := _player_view(player)
+		var base := Rect2(share.position * SIZE, share.size * SIZE)
+		var actual := Rect2(_backdrop.position + share.position * _backdrop.size, share.size * _backdrop.size)
 		var critical := actual.intersection(safe_frame)
 		if not critical.has_area():
 			critical = actual
@@ -2703,8 +2736,7 @@ func show_pause(focus_name := "", player := 0) -> void:
 	var sheet := Rect2(((SIZE - Vector2(width, height)) * 0.5).round(), Vector2(width, height))
 	# Split screen pauses in the view of the player who paused, guide bar and scrim with it, and
 	# leaves the other view of the race clear, its HUD still in sight.
-	var share := 1.0 / maxi(1, _race_players)
-	var view := Rect2(0.0, _pause_player * share, 1.0, share) if split else Rect2(0.0, 0.0, 1.0, 1.0)
+	var view := _player_view(_pause_player)
 	_modal("Online Race" if online else "", _resume, sheet, true, view)
 	var rows := []
 	for index in entries.size():
@@ -3556,6 +3588,7 @@ func _results_row(entry: Dictionary, top: float, height: float) -> Dictionary:
 ## a tag on the driver's row, so it shows once.
 func _results_places(locals: Array[Dictionary], handoff: Array[Dictionary], split_views := true) -> void:
 	var compact := locals.size() > 1
+	var quad := locals.size() > 2
 	if compact and split_views:
 		# Both race views stay on screen, so mark their split across the place column. It
 		# stops short of the board, which would otherwise show the line through a row.
@@ -3566,12 +3599,17 @@ func _results_places(locals: Array[Dictionary], handoff: Array[Dictionary], spli
 		var entry := locals[index]
 		var place := int(entry.get("place", 0))
 		var center := Vector2(320, 170 + 360 * index) if compact else Vector2(320, 292)
+		if quad:
+			center = Vector2(170 + 300 * (index % 2), 170 + 360 * floori(index / 2.0))
 		if place > 0:
 			var badge := RaceHud.PlaceBadge.new()
 			_skin_hud_widget(badge)
-			badge.size = Vector2(300, 150) if compact else Vector2(460, 250)
+			badge.size = Vector2(260 if quad else 300, 150) if compact else Vector2(460, 250)
 			_content.add_child(badge)
-			badge.configure(120 if compact else 200, 43 if compact else 72)
+			if quad:
+				badge.configure(96, 35)
+			else:
+				badge.configure(120 if compact else 200, 43 if compact else 72)
 			badge.set_place(place, false)
 			var screen := int(entry.get("screen", index))
 			var before: Dictionary = handoff[screen] if screen >= 0 and screen < handoff.size() else {}
@@ -3591,8 +3629,9 @@ func _results_places(locals: Array[Dictionary], handoff: Array[Dictionary], spli
 				badge.fade = 0.0
 				badge.create_tween().tween_property(badge, "fade", 1.0, 0.3).set_delay(0.2)
 		var top := center.y + (40.0 if compact else 84.0)
+		var text_width := 280.0 if quad else 480.0
 		var time := _results_label(_content, str(entry.get("value", "")),
-			Rect2(80, top, 480, 40 if compact else 54), 30 if compact else 44, Color.WHITE, true)
+			Rect2(center.x - text_width * 0.5, top, text_width, 40 if compact else 54), 30 if compact else 44, Color.WHITE, true)
 		time.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		if entry.get("muted", false):
 			time.modulate.a = RESULTS_MUTED_ALPHA
@@ -3601,8 +3640,8 @@ func _results_places(locals: Array[Dictionary], handoff: Array[Dictionary], spli
 		note.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		note.alignment = BoxContainer.ALIGNMENT_CENTER
 		note.add_theme_constant_override("separation", 10)
-		note.position = Vector2(80, top + (40.0 if compact else 56.0))
-		note.size = Vector2(480, 28)
+		note.position = Vector2(center.x - text_width * 0.5, top + (40.0 if compact else 56.0))
+		note.size = Vector2(text_width, 28)
 		_content.add_child(note)
 		var detail := str(entry.get("detail", ""))
 		if not detail.is_empty():

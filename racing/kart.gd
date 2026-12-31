@@ -321,6 +321,9 @@ var coins := 0
 var _coin_loss_timer := 0.0
 var pickups_enabled := true
 var pickup_fractions := PICKUP_FRACTIONS
+## A stretch where traffic takes up the left lane: its first and last lap distance, or -1 for none.
+## CPU drivers move over CLOSED_LANE_NOTICE metres ahead of it.
+var closed_lane := Vector2(-1.0, -1.0)
 var boost_time := 0.0
 var lap_time := 0.0
 var best_lap := 0.0
@@ -329,6 +332,9 @@ var total_time := 0.0
 var heading := 0.0
 var drifting := false
 var drift_charge := 0.0
+const CLOSED_LANE_NOTICE := 30.0
+## How far left of the centre line a CPU driver aims past a closed lane, in metres.
+const CLOSED_LANE_LIMIT := -0.35
 ## CPU drivers stop charging at the orange tier for now, so their drift payouts and pace stay as tuned.
 var bot_drift_cap := FULL_DRIFT_CHARGE
 var on_road := true
@@ -1532,6 +1538,13 @@ func _route_offset(point: Vector3, distance: float, tangent: float) -> float:
 	return (point - sample_route(distance)).dot(Vector3(cos(tangent), 0.0, -sin(tangent)))
 
 
+func _lane_closed() -> bool:
+	if closed_lane.x < 0.0:
+		return false
+	var at := fposmod(progress, _length)
+	return at > closed_lane.x - CLOSED_LANE_NOTICE and at < closed_lane.y + 2.0
+
+
 func _drive_bot(dt: float) -> Vector4:
 	var tangent := _heading_at_progress()
 	var near_heading := _route_heading(progress + 7.0)
@@ -1602,6 +1615,10 @@ func _drive_bot(dt: float) -> Vector4:
 				var following_speed := maxf(5.0, rival.speed + (gap - headway) * 1.5)
 				following_pace = minf(following_pace, following_speed / following_limit)
 
+	var lane_closed := _lane_closed()
+	if lane_closed:
+		lane_costs[2] += 12.0
+		lane_costs[1] += 0.4
 	# Favor the current line until another has enough room to justify moving.
 	lane_costs[_bot_lane + 1] -= 0.37
 	for lane in 3:
@@ -1618,6 +1635,8 @@ func _drive_bot(dt: float) -> Vector4:
 			line_error *= 0.25
 		var line_limit := room * lerpf(0.76, 0.92, launch_weight)
 		lateral_target = clampf(lateral_target + line_error * (1.0 - launch_weight), -line_limit, line_limit)
+	if lane_closed:
+		lateral_target = minf(lateral_target, CLOSED_LANE_LIMIT)
 	_bot_offset = move_toward(_bot_offset, lateral_target, dt * 3.8)
 
 	var look_ahead := clampf(4.0 + speed * 0.25 - bend * 2.2, 4.0, 11.0)

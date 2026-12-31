@@ -32,6 +32,8 @@ const BULLET_EXITS := [
 	[0.15, 0.40, 0.67, 0.97], # Lilly
 ]
 const CAMPUS_PICKUP_FRACTIONS := [[0.18, 0.41, 0.77], [0.23, 0.48, 0.76]]
+# Route samples the utility shuttle works between on Union Run.
+const UNION_SHUTTLE_SPAN := Vector2i(94, 101)
 const FEATURED_COURSE_START := InteriorRoutes.FEATURED_COURSE_START
 # Segment ranges for the inside kerb, from turn-in through the opening of the exit.
 const CORNER_SPANS := [
@@ -179,4 +181,5 @@ func _campus_course(index: int) -> Dictionary:
 		"start_sample": CAMPUS_START_SAMPLES[index],
 		"lane_boosts": {int(lane.x): Vector2(lane.y, 0.9)}, "pickup_fractions": CAMPUS_PICKUP_FRACTIONS[index],
 		"crossing": [106, 181][index],
+		"traffic_span": UNION_SHUTTLE_SPAN if index == 1 else Vector2i(-1, -1),
 		"tunnel_name": "STEAM SERVICE TUNNEL" if index == 0 else "UNION UNDERPASS"}

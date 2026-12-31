@@ -1,8 +1,16 @@
 extends Node3D
-## Service crossings and alternating indoor boost lanes use the race clock.
+## Service crossings, the Union Run shuttle and alternating indoor boost lanes use the race clock.
 ## The host resolves contacts. Guests derive the same visuals from the replicated clock.
 
 const ServiceCart := preload("res://map/service_cart.gd")
+const UtilityShuttle := preload("res://map/utility_shuttle.gd")
+const TRAFFIC_PERIOD := 20.0
+const TRAFFIC_HITBOX := AABB(Vector3(-1.01, -0.20, -1.72), Vector3(2.02, 1.82, 3.44))
+## The sign stands outside the arcade, before its south portal.
+const SHUTTLE_SIGN_AHEAD := 32.0
+## How far off the road's centre the shuttle drives, as a share of the half width. The other lane
+## stays wide enough to pass at full speed.
+const TRAFFIC_LANE := 0.73
 const CROSSING_PERIOD := 7.2
 ## Fraction of a half cycle the cart spends pivoting at each verge.
 const CROSSING_TURN := 0.09
@@ -24,6 +32,12 @@ var _right: Vector3
 var _heading := 0.0
 var _phase := 0.0
 var _crossing_contacts := {}
+var _traffic: Node3D
+var _traffic_route: Node3D
+var _traffic_palette: Array[StandardMaterial3D] = []
+var _traffic_start := 0.0
+var _traffic_end := 0.0
+var _traffic_contacts := {}
 var _lane_distance := 0.0
 var _lane_origin := Vector3.ZERO
 var _lane_forward := Vector3.FORWARD
@@ -41,17 +55,24 @@ func clear() -> void:
 	_cart = null
 	_beacons.clear()
 	_crossing_contacts.clear()
+	_traffic = null
+	_traffic_route = null
+	_traffic_palette.clear()
+	_traffic_contacts.clear()
 	_lane_glows.clear()
 	_lane_awarded_laps.clear()
 	_active_lane = -1
 
 
-func build(kart: Node3D, sample: int, course: int, dynamic_sample := -1) -> void:
+func build(kart: Node3D, sample: int, course: int, dynamic_sample := -1,
+		traffic_span := Vector2i(-1, -1)) -> void:
 	clear()
 	if sample >= 0:
 		_build_crossing(kart, sample, course)
 	if dynamic_sample >= 0:
 		_build_lanes(kart, dynamic_sample)
+	if traffic_span.x >= 0:
+		_build_traffic(kart, traffic_span)
 	animate(0.0)
 
 
@@ -119,6 +140,50 @@ func _build_lanes(kart: Node3D, sample: int) -> void:
 		_attach_pad_mesh(markings, glow)
 
 
+## The shuttle works back and forth along the left lane between two route samples.
+func _build_traffic(kart: Node3D, span: Vector2i) -> void:
+	_traffic_route = kart
+	_traffic_start = kart._device_distance(span.x)
+	_traffic_end = kart._device_distance(span.y)
+	_traffic_palette = UtilityShuttle.materials()
+	_traffic = Node3D.new()
+	_traffic.name = "Union utility shuttle"
+	add_child(_traffic)
+	var model := MeshInstance3D.new()
+	model.mesh = UtilityShuttle.mesh()
+	ServiceCart.dress(model, _traffic_palette)
+	_traffic.add_child(model)
+	# The sign stands on the approach verge, on the shuttle's side, and faces oncoming karts.
+	var approach := _traffic_start - SHUTTLE_SIGN_AHEAD
+	var heading: float = kart._route_heading(approach)
+	var side := Vector3(cos(heading), 0.0, -sin(heading))
+	var forward := Vector3(sin(heading), 0.0, cos(heading))
+	var warning := MeshInstance3D.new()
+	warning.name = "Shuttle sign"
+	warning.mesh = ServiceCart.sign_mesh()
+	ServiceCart.dress(warning, _traffic_palette)
+	add_child(warning)
+	warning.transform = Transform3D(Basis(-side, Vector3.UP, -forward),
+		kart.sample_route(approach) + side * (kart._corridor_radius(approach) + 2.6))
+
+
+## The lap distances the shuttle works between, or -1 without one. It keeps to the left lane.
+func closed_lane() -> Vector2:
+	return Vector2(_traffic_start, _traffic_end) if is_instance_valid(_traffic) else Vector2(-1.0, -1.0)
+
+
+func _animate_traffic(race_time: float) -> void:
+	var angle := TAU * fposmod(race_time, TRAFFIC_PERIOD) / TRAFFIC_PERIOD
+	var distance := lerpf(_traffic_start, _traffic_end, 0.5 - 0.5 * cos(angle))
+	var heading: float = _traffic_route._route_heading(distance)
+	var lateral: Vector3 = Vector3(cos(heading), 0.0, -sin(heading)) \
+		* (TRAFFIC_LANE * float(_traffic_route._corridor_radius(distance)))
+	_traffic.position = _traffic_route.sample_route(distance) + lateral \
+		+ Vector3.UP * (0.025 + _traffic_route._bank_height(distance, lateral))
+	_traffic.rotation.y = heading
+	UtilityShuttle.point(_traffic_palette, angle < PI)
+
+
 func _lane_quad(surface: SurfaceTool, kart: Node3D, a: Vector2, b: Vector2,
 		c: Vector2, d: Vector2, height: float) -> void:
 	for corner: Vector2 in [a, b, c, a, c, d]:
@@ -145,6 +210,8 @@ func animate(race_time: float) -> void:
 		_cart.position = _left.lerp(_right, 0.5 - 0.5 * cos(angle))
 		_cart.rotation.y = wrapf(_heading + _turn(angle), -PI, PI)
 		ServiceCart.flash(_beacons, angle)
+	if is_instance_valid(_traffic):
+		_animate_traffic(race_time)
 	if _lane_glows.is_empty():
 		return
 	var lane := _lane_at(race_time)
@@ -185,10 +252,14 @@ func upcoming_lane(kart: Node3D, race_time: float) -> Vector2i:
 func advance(race_time: float, karts: Array, previous: PackedVector3Array) -> void:
 	var has_cart := is_instance_valid(_cart)
 	var previous_cart := _cart.position if has_cart else Vector3.ZERO
+	var has_traffic := is_instance_valid(_traffic)
+	var previous_traffic := _traffic.global_transform.affine_inverse() if has_traffic else Transform3D.IDENTITY
 	animate(race_time)
-	if not has_cart and _active_lane < 0:
+	if not has_cart and not has_traffic and _active_lane < 0:
 		return
 	var contacts := {}
+	var traffic_contacts := {}
+	var current_traffic := _traffic.global_transform.affine_inverse() if has_traffic else Transform3D.IDENTITY
 	var hit_radius_squared := CROSSING_HIT_RADIUS * CROSSING_HIT_RADIUS
 	for i in mini(karts.size(), previous.size()):
 		var kart = karts[i]
@@ -208,7 +279,23 @@ func advance(race_time: float, karts: Array, previous: PackedVector3Array) -> vo
 					kart.receive_obstacle_hit(0.72)
 		if _active_lane >= 0 and kart.speed >= 3.0:
 			_award_lane(kart, previous[i])
+		if has_traffic:
+			_shuttle_contact(kart, previous_traffic * previous[i], current_traffic * kart.position, traffic_contacts)
 	_crossing_contacts = contacts
+	_traffic_contacts = traffic_contacts
+
+
+## from and to are the kart's positions in the shuttle's frame. A kart is hit as it meets the
+## shuttle, and not again until they part.
+func _shuttle_contact(kart: Node3D, from: Vector3, to: Vector3, touching: Dictionary) -> void:
+	var id := kart.get_instance_id()
+	if TRAFFIC_HITBOX.has_point(to):
+		touching[id] = true
+	var was_inside := TRAFFIC_HITBOX.has_point(from)
+	if was_inside and _traffic_contacts.has(id):
+		return
+	if was_inside or TRAFFIC_HITBOX.intersects_segment(from, to) != null:
+		kart.receive_obstacle_hit(0.46)
 
 
 func _award_lane(kart: Node3D, previous: Vector3) -> void:

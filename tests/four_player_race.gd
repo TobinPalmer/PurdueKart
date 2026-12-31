@@ -10,6 +10,8 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	# The headless window opens square, which would crop the 1280 x 720 layout.
+	root.size = Vector2i(1280, 720)
 	var game = preload("res://main.tscn").instantiate()
 	game.records_path = ""
 	game.drivers_path = ""
@@ -24,7 +26,7 @@ func _run() -> void:
 	_check(not game.ui._four_player_launch.disabled, "Connecting the controllers enables the race")
 	game.ui._show_drivers(0)
 	var selection = game.ui._overlay.get_node("RacerSelect")
-	_check(selection._players.size() == 4, "All four racers have a loadout tab")
+	_check(selection._tabs.size() == 4, "All four racers have a loadout tab")
 	game.set_driver_selection(2, 2)
 	game.set_driver_selection(3, 3)
 	game.ui.hide_pause()
@@ -88,6 +90,8 @@ func _run() -> void:
 	_check(game.state == "race", "Results wait for the fourth local driver's finish")
 	game.finish_times[3] = 4.0
 	game.karts[3].finished = true
+	# Every finish celebration has played out.
+	game.elapsed = 4.0 + game.FINISH_HOLD
 	game._physics_process(STEP)
 	_check(game.state == "results", "All four finishes produce the normal race results")
 	_axis(3, 0.0)

@@ -1,7 +1,7 @@
 extends Control
 ## Racer setup in the garage style: columns of drivers, karts and paints that equip as focus moves
 ## onto them, a turntable preview of the race kart and the stat bars for the equipped loadout.
-## OK confirms; in split screen the first OK passes setup on to Player 2. As in MK8D the picks
+## OK confirms; in split screen each OK passes setup on to the next player. As in MK8D the picks
 ## carry no names: the guide bar names the focused pick, or the equipped driver while a player tab
 ## has focus.
 
@@ -19,7 +19,7 @@ const COLUMN_SIZE := Vector2(200, 548)
 const COLUMN_NAMES := ["Driver", "Kart", "Paint"]
 const PREVIEW_RECT := Rect2(676, 24, 580, 330)
 const STATS_RECT := Rect2(688, 372, 556, 252)
-const TAB_X := [218.0, 354.0]
+const TAB_STEP := 136.0
 const TAB_Y := 10.0
 const TAB_SIZE := Vector2(120, 36)
 ## Weight bar segments for light, middle and heavy drivers.
@@ -35,8 +35,8 @@ var _columns: Array[Garage.Column] = []
 var _highlight: Garage.Highlight
 var _stats: Garage.Stats
 var _tabs: Array[Garage.PlayerTab] = []
-## Set once Player 1 confirms in split screen, so Back returns to them instead of closing.
-var _confirmed_first := false
+## How many players have confirmed in split screen, so Back returns to the last of them instead of closing.
+var _confirmed := 0
 ## The pick that a mouse press has just focused. Its release only equips it; a second click confirms.
 var _mouse_pick: Garage.Pick
 
@@ -68,12 +68,13 @@ func populate(interface: CanvasLayer, slot: int) -> void:
 	_stats.size = STATS_RECT.size
 	_stats.retro = retro
 	add_child(_stats)
-	if _ui._players == 2:
-		for player in 2:
+	if _ui._players > 1:
+		var first: float = FRAME_RECT.get_center().x - (TAB_STEP * (_ui._players - 1) + TAB_SIZE.x) * 0.5
+		for player: int in _ui._players:
 			var tab := Garage.PlayerTab.new()
 			tab.setup("P%d" % (player + 1))
 			tab.name = "Player%d" % (player + 1)
-			tab.position = Vector2(TAB_X[player], TAB_Y)
+			tab.position = Vector2(first + TAB_STEP * player, TAB_Y)
 			tab.size = TAB_SIZE
 			tab.team = KartCatalog.TEAM_COLORS[player]
 			tab.set_retro(retro)
@@ -92,7 +93,9 @@ func _build_columns(retro: bool) -> void:
 	_frame.name = "GarageFrame"
 	_frame.size = size
 	_frame.body = FRAME_RECT
-	_frame.tall_tab = _ui._players == 2
+	_frame.tall_tab = _ui._players > 1
+	if _ui._players > 2:
+		_frame.tab_width = 610.0
 	_frame.retro = retro
 	add_child(_frame)
 	for category in COLUMN_NAMES.size():
@@ -304,17 +307,17 @@ func _step(direction: int, category: int) -> void:
 
 
 func _confirm() -> void:
-	if _tabs.size() == 2 and _slot == 0:
-		_confirmed_first = true
-		_choose_player(1)
+	if _slot < _tabs.size() - 1:
+		_confirmed = _slot + 1
+		_choose_player(_confirmed)
 	else:
 		_ui._racer_done()
 
 
 func _back() -> void:
-	if _confirmed_first and _slot == 1:
-		_confirmed_first = false
-		_choose_player(0)
+	if _confirmed > 0 and _slot == _confirmed:
+		_confirmed -= 1
+		_choose_player(_confirmed)
 	else:
 		_ui._close_racer_select()
 
@@ -343,8 +346,8 @@ func _refresh(animate: bool) -> void:
 	for index in _tabs.size():
 		var tab := _tabs[index]
 		tab.active = index == _slot
-		# Player 1's tab checks off once they confirm and hand setup on to Player 2.
-		tab.done = index == 0 and _confirmed_first and _slot == 1
+		# A player's tab checks off once they confirm and hand setup on to the next.
+		tab.done = index < _confirmed and _slot == _confirmed
 		tab.accessibility_name = "Player %d%s" % [index + 1, ", ready" if tab.done else ""]
 		tab.queue_redraw()
 	var stats := KartCatalog.stats_for(chassis, driver)
@@ -401,9 +404,12 @@ func _link() -> void:
 			pick.focus_next = pick.get_path_to(next)
 	for index in _tabs.size():
 		var own := _tabs[index]
-		var other := _tabs[(index + 1) % _tabs.size()]
-		for side: StringName in [&"focus_neighbor_left", &"focus_neighbor_right", &"focus_next", &"focus_previous"]:
-			own.set(side, own.get_path_to(other))
+		var after := _tabs[(index + 1) % _tabs.size()]
+		var before := _tabs[posmod(index - 1, _tabs.size())]
+		own.focus_neighbor_right = own.get_path_to(after)
+		own.focus_next = own.get_path_to(after)
+		own.focus_neighbor_left = own.get_path_to(before)
+		own.focus_previous = own.get_path_to(before)
 		own.focus_neighbor_top = own.get_path_to(own)
 		own.focus_neighbor_bottom = own.get_path_to(_equipped(Garage.DRIVER))
 
