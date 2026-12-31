@@ -9,7 +9,8 @@ const RetroRayContacts := preload("res://race_day/retro_ray_contacts.gd")
 const SpeedLines := preload("res://racing/speed_lines.gd")
 
 const PIXEL_VIEW_SIZE := Vector2(640, 360)
-const WEB_3D_SCALE := 0.74
+## 3D resolution in a browser or on a phone, whose dense screen hides the difference.
+const COMPACT_3D_SCALE := 0.74
 const SPLIT_3D_SCALE := 0.82
 
 const DAYLIGHT_PANORAMA := "res://art/lighting/kloofendal-daylight.hdr"
@@ -578,15 +579,15 @@ func _apply_view_quality(view: SubViewport, split: bool) -> void:
 		if not container.resized.is_connected(resize):
 			container.resized.connect(resize)
 	var performance := _quality == Quality.PERFORMANCE
-	# WebGL and split-screen multiply the 3D pixel cost while sharing one GPU. Keep
+	# WebGL, phones and split-screen strain the GPU most with 3D pixels. Keep
 	# the UI at native resolution and lower only the 3D render target in those modes.
 	# KYLE and RETRO already have their own pixel-budget path below.
-	var web_budget := OS.has_feature("web") and _quality not in [Quality.KYLE, Quality.RETRO]
+	var compact_budget := (OS.has_feature("web") or OS.has_feature("mobile")) and _quality not in [Quality.KYLE, Quality.RETRO]
 	var split_budget := split and _quality in [Quality.BALANCED, Quality.HIGH]
-	var scaled: bool = (not _features.full_resolution or web_budget or split_budget) \
+	var scaled: bool = (not _features.full_resolution or compact_budget or split_budget) \
 		and _quality not in [Quality.KYLE, Quality.RETRO]
 	view.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if scaled and _forward_plus else Viewport.SCALING_3D_MODE_BILINEAR
-	view.scaling_3d_scale = WEB_3D_SCALE if web_budget else (SPLIT_3D_SCALE if split_budget else (0.8 if scaled else 1.0))
+	view.scaling_3d_scale = COMPACT_3D_SCALE if compact_budget else (SPLIT_3D_SCALE if split_budget else (0.8 if scaled else 1.0))
 	view.positional_shadow_atlas_size = (2048 if split else 4096) if _features.local_shadows else 0
 	view.fsr_sharpness = 0.7
 	view.use_taa = _features.temporal_aa and _forward_plus

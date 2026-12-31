@@ -116,7 +116,7 @@ The Varsity and Discovery Cups use themed race halls inside ten buildings. The e
 
 ## Graphics
 
-Open **Graphics** from **Options** or the pause screen. **Kyle's Computer Mode** is the default on a fresh install on every platform. Choose **Ultra** to enable the supported lighting and image-quality options. **Performance** lowers 3D resolution and shadow quality. The panel has individual switches for lighting, atmospheric effects, photographic materials and sky, antialiasing, texture filtering, resolution, and geometry detail. Changes apply live and are saved on this device. Select a preset to restore its defaults.
+Open **Graphics** from **Options** or the pause screen. **Kyle's Computer Mode** is the default on a fresh install on every platform. Choose **Ultra** to enable the supported lighting and image-quality options. **Performance** lowers 3D resolution and shadow quality. The panel has individual switches for lighting, atmospheric effects, photographic materials and sky, antialiasing, texture filtering, resolution, and geometry detail. Browsers and phones draw the 3D view of the other presets at a lower resolution than the HUD. Changes apply live and are saved on this device. Select a preset to restore its defaults.
 
 Scenery loads along the selected course. The default viewing distances for campus buildings and trees are 75 m in Kyle’s Computer Mode, 115 m in Performance, 175 m in Retro Arcade, 190 m in Balanced, 260 m in High and 340 m in Ultra. The two lightest presets also simplify tree crowns. The road, item locations and active interiors stay the same across presets.
 

@@ -12,8 +12,9 @@ const BAY := 6.0
 const SURFACE := preload("res://map/campus_surface.gdshader")
 const UnionDressing := preload("res://map/interiors/union_dressing.gd")
 const SCANS := preload("res://art/surface/campus-detail.png")
-const MURAL := preload("res://art/union-mural.png")
-const STAINED_GLASS := preload("res://art/union-glass.png")
+# Loaded when the hall is built, so the other courses do not hold large art they never show.
+const MURAL_PATH := "res://art/union-mural.png"
+const STAINED_GLASS_PATH := "res://art/union-glass.png"
 const TERRAZZO_SHADER := """
 shader_type spatial;
 
@@ -91,14 +92,15 @@ func _model() -> void:
 	_hearth = _material("PMU • Blackened cast iron", Color("#37332e"), 0.76, 0.65)
 	_ember = _material("PMU • Fireplace ember", Color("#e26b2b"), 0.0, 0.78, 0.32)
 	_glass = _material("PMU • Leaded art glass", Color.WHITE, 0.0, 0.34)
-	_glass.albedo_texture = STAINED_GLASS
+	var stained_glass := load(STAINED_GLASS_PATH) as Texture2D
+	_glass.albedo_texture = stained_glass
 	_glass.emission_enabled = true
-	_glass.emission_texture = STAINED_GLASS
+	_glass.emission_texture = stained_glass
 	_glass.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
 	_glass.emission = Color.WHITE
 	_glass.emission_energy_multiplier = 0.35
 	_artwork = _material("PMU • Framed campus artwork", Color.WHITE, 0.0, 0.66)
-	_artwork.albedo_texture = MURAL
+	_artwork.albedo_texture = load(MURAL_PATH) as Texture2D
 	_terrazzo = floor_material()
 	_arches.begin(Mesh.PRIMITIVE_TRIANGLES)
 
