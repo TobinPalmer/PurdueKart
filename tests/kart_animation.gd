@@ -80,6 +80,8 @@ const LOOK_SWEEP := 0.2
 const LOOK_SAMPLES := 1500
 const LOOK_SKIN := 0.03
 const LOOK_SUNK := 0.02
+## A sunk point is confirmed along these rays, by a majority. They miss the meshes' own axes and seams.
+const ENCLOSING_RAYS: Array[Vector3] = [Vector3(0.013, 1.0, 0.007), Vector3(1.0, 0.011, 0.017), Vector3(-0.3, 0.2, -0.9)]
 ## The daze is checked at DAZE_PHASES points round its sway, steering each way and straight.
 const DAZE_PHASES := 12
 ## Reshaped rigs and the scale each applies. The procedural Lottie and the older Frosh model are
@@ -98,6 +100,7 @@ var _failures := 0
 ## Vertex and normal arrays, vertex grids and triangle shapes by mesh.
 var _mesh_arrays := {}
 var _grids := {}
+var _solids := {}
 var _shapes := {}
 ## The worst value of each acting measure over the rigs, as [value, where].
 var _worst := {}
@@ -342,7 +345,8 @@ func _kart_space(kart: Kart, node: Node3D) -> Transform3D:
 func _parts(node: Node3D, skip: Node3D = null) -> Array[MeshInstance3D]:
 	var parts: Array[MeshInstance3D] = []
 	for part: MeshInstance3D in node.find_children("*", "MeshInstance3D", true, false):
-		if part.mesh != null and part.is_visible_in_tree() and not (skip != null and skip.is_ancestor_of(part)):
+		if (part.mesh != null and part.is_visible_in_tree() and not (skip != null and skip.is_ancestor_of(part))
+				and part.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY):
 			parts.append(part)
 	return parts
 
@@ -1044,14 +1048,42 @@ func _head_sunk(driver: Node3D, head: Node3D, rest: Transform3D, points: PackedV
 	var worst := 0.0
 	for turn in turns:
 		head.transform = Transform3D(rest.basis * turn, rest.origin)
-		var depths := _depths(DriverFit._space(head, driver) * points, parts)
+		var placed := DriverFit._space(head, driver) * points
+		var depths := _depths(placed, parts)
 		var newly := 0
 		for i in points.size():
-			if depths[i] > LOOK_SKIN and resting[i] <= LOOK_SKIN:
+			if depths[i] > LOOK_SKIN and resting[i] <= LOOK_SKIN and _enclosed(placed[i], parts):
 				newly += 1
 		worst = maxf(worst, newly / maxf(points.size(), 1.0))
 	head.transform = saved
 	return worst
+
+
+# Whether a point is truly within one of [param parts]. A depth taken at the nearest vertex can place a
+# point just past a hard edge, such as one above a collar's rim, inside the mesh. From a point within a
+# closed shell, the first face a ray meets faces away from it.
+func _enclosed(point: Vector3, parts: Array) -> bool:
+	for entry: Array in parts:
+		var mesh: Mesh = entry[0].mesh
+		if not _solids.has(mesh):
+			_solids[mesh] = [mesh.generate_triangle_mesh(), mesh.get_faces()]
+		var shape: TriangleMesh = _solids[mesh][0]
+		var faces: PackedVector3Array = _solids[mesh][1]
+		var place: Transform3D = entry[1]
+		var local := place.affine_inverse() * point
+		var within := 0
+		for ray: Vector3 in ENCLOSING_RAYS:
+			var hit := shape.intersect_ray(local, ray.normalized())
+			if hit.is_empty():
+				continue
+			# The hit's own normal always faces the ray, so take the triangle's, which wind clockwise.
+			var corner: int = hit.face_index * 3
+			var outward := (faces[corner + 2] - faces[corner]).cross(faces[corner + 1] - faces[corner])
+			if outward.dot(ray) > 0.0:
+				within += 1
+		if within * 2 > ENCLOSING_RAYS.size():
+			return true
+	return false
 
 
 # How deep each point lies in the deepest of [param parts], each [part, its place, its bounds],

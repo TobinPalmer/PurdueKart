@@ -67,6 +67,13 @@ const AIM_TRIES: Array[float] = [0.0, -10.0, 10.0, -20.0, 20.0, -35.0]
 const AIM_RANGE := Vector2(-45.0, 30.0)
 ## Picks the pitch that raises an arm forward and up rather than over the back.
 const PITCH_HINT := -1.0
+# A cheer that clears the head only below CHEER_ROLLED degrees tries that height again with the arm
+# rolled out by each of these (rad) at each of these azimuths (deg).
+const CHEER_ROLLED := 15.0
+const CHEER_ROLLS: Array[float] = [0.3, 0.6, 0.9]
+const CHEER_ROLL_AIMS: Array[float] = [0.0, 0.5, 1.0]
+# How far under MARGIN a rolled arm may pass (m).
+const CHEER_ROLL_SLACK := 0.002
 ## Clearance from the head held at the pose and on the way into it. An arm that already sits
 ## closer where it starts, such as an elbow beside a big collar, keeps what it has less
 ## REST_SLACK.
@@ -701,6 +708,10 @@ func _raise(index: int, act: int) -> Vector3:
 				var higher := _aim_at(limb, ask, finer, strict, best)
 				if not higher.is_empty():
 					found = higher
+			if strict and act == Act.CHEER and found[2] < CHEER_ROLLED:
+				var rolled := _roll_past(limb, ask)
+				if not rolled.is_empty():
+					found = rolled
 			trace[label] = Vector3(found[2], found[1], 0.0 if strict else 1.0)
 			return found[0]
 	if best[0] > -INF:
@@ -713,6 +724,17 @@ func _raise(index: int, act: int) -> Vector3:
 		Act.WAVE:
 			return WAVE_DEFAULT
 	return FLAIL_DEFAULT[index]
+
+
+# A cheer at CHEER_ROLLED whose arm rolls out past a wide collar or frill that keeps a level arm
+# lower, as [pose, azimuth, elevation], or empty.
+func _roll_past(limb: Limb, ask: Ask) -> Array:
+	for roll in CHEER_ROLLS:
+		for azimuth in CHEER_ROLL_AIMS:
+			var pose := _pose_toward(limb, deg_to_rad(CHEER_ROLLED), deg_to_rad(azimuth), -limb.side * roll)
+			if _spare(limb, pose, ask, true, -CHEER_ROLL_SLACK) >= -CHEER_ROLL_SLACK:
+				return [pose, azimuth, CHEER_ROLLED]
+	return []
 
 
 static func _elevations(top: float, lowest: float) -> Array[float]:
@@ -1158,7 +1180,9 @@ static func _meshes(node: Node, top: Node, skip: Array) -> Array[MeshInstance3D]
 		nodes.push_front(node)
 	for child in nodes:
 		var part := child as MeshInstance3D
-		if part.mesh == null or not _shown(part, top):
+		# A shadow-only mesh repeats the parts it casts for.
+		if (part.mesh == null or part.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+				or not _shown(part, top)):
 			continue
 		var skipped := false
 		for other in skip:

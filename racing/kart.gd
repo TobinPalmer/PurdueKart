@@ -23,6 +23,7 @@ const DizzyStars := preload("res://racing/dizzy_stars.gd")
 const SlipstreamWake := preload("res://racing/slipstream_wake.gd")
 const CoinSpill := preload("res://racing/coin_spill.gd")
 const DriverFit := preload("res://racing/driver_fit.gd")
+const JoinedShadow := preload("res://racing/joined_shadow.gd")
 const BODYWORK := [
 	preload("res://art/karts/gold-rush.glb"),
 	preload("res://art/karts/riptide.glb"),
@@ -2235,6 +2236,7 @@ func _mount_bodywork(paint: Material, trim: Material, shade: Material) -> void:
 				part.set_surface_override_material(surface, trim)
 			elif material_name.begins_with("KartShade"):
 				part.set_surface_override_material(surface, shade)
+	JoinedShadow.cast(model, meshes)
 
 
 ## Drive the slipstream wake from the draft state that snapshots replicate, so guests
@@ -2282,6 +2284,7 @@ func _build_wheel(side: float, axle: float, _metal: Material, _graphite: Materia
 		if rim.mesh.surface_get_material(surface).resource_name.begins_with("KartAccent"):
 			rim.set_surface_override_material(surface, accent)
 	wheel.add_child(rim)
+	JoinedShadow.cast(wheel, [tire, rim])
 
 
 static func _wheel_mesh(part_name: String) -> Mesh:
@@ -2670,6 +2673,9 @@ func _store_rig_rest() -> void:
 	_carry_arm_pose = Vector3.ZERO
 	_dizzy_lift = _head_height() + DIZZY_HEAD_CLEARANCE
 	_fit = DriverFit.measure(_driver, _helmet, _wheel_arm, _carry_arm, _carry_socket) as DriverFit
+	# Each part of the rig moves on its own. Measured first, as the fit reads the rig's meshes.
+	for part: MeshInstance3D in _driver.find_children("*", "MeshInstance3D", true, false):
+		JoinedShadow.cast(part, [part])
 
 
 # The acting fitted to the mounted rig, waiting for its solve if it hasn't landed yet.
@@ -2974,7 +2980,8 @@ func _set_star_visual(active: bool) -> void:
 	for rig in [_shell, _wheel_rig, _air_visual]:
 		for child in rig.find_children("*", "MeshInstance3D", true, false):
 			var part := child as MeshInstance3D
-			if _skids.is_ancestor_of(part) or _carry_socket.is_ancestor_of(part):
+			if (_skids.is_ancestor_of(part) or _carry_socket.is_ancestor_of(part)
+					or part.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY):
 				continue
 			_star_original_materials[part] = part.material_overlay
 			part.material_overlay = _star_material
