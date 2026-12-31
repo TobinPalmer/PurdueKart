@@ -28,7 +28,7 @@ jobs:
           path: |
             ~/.local/bin/campus-circuit-godot
             ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable
-          key: godot-linux-exports-${{ env.GODOT_VERSION }}-v2
+          key: godot-linux-exports-${{ env.GODOT_VERSION }}-v3
 
       - name: Install Godot and release templates
         if: steps.godot-cache.outputs.cache-hit != 'true'
@@ -43,7 +43,7 @@ jobs:
           unzip -q godot.zip
           install -m 755 "${release}_linux.x86_64" "$HOME/.local/bin/campus-circuit-godot"
           curl --fail --location --retry 3 --silent --show-error -o templates.tpz "$base_url/${release}_export_templates.tpz"
-          unzip -jq templates.tpz 'templates/windows_release_x86_64*.exe' 'templates/macos.zip' 'templates/web_release.zip' \
+          unzip -jq templates.tpz 'templates/windows_release_x86_64*.exe' 'templates/macos.zip' 'templates/web_nothreads_release.zip' \
             'templates/android_debug.apk' -d "$templates"
           rm godot.zip templates.tpz
 
