@@ -17,6 +17,7 @@ const CourseFeatures := preload("res://map/course_features.gd")
 const CampusExtensions := preload("res://map/campus_extensions.gd")
 const CourseRoute := preload("res://map/course_route.gd")
 const FestivalScenery := preload("res://map/festival_scenery.gd")
+const MeshLods := preload("res://map/mesh_lods.gd")
 const GrassCover := preload("res://map/grass_cover.gd")
 const CampusTreeInventory := preload("res://map/campus_tree_inventory.gd")
 const Venues := preload("res://map/interiors/venue_courses.gd")
@@ -58,6 +59,12 @@ const UNION_MARQUEES := [
 	Vector2(150, 7.6), Vector2(169, -7.4),
 ]
 const MASONRY_COLORS := [Color("#b27157"), Color("#a75f4b"), Color("#bb7c58"), Color("#a75c4e")]
+# Generic facades are meshed by cell of this size, in the part order brick, trim, roof,
+# glazing, mullions. Parts from FACADE_FLUSH_PARTS on cast no shadow of their own.
+const FACADE_CELL := 72.0
+const FACADE_FLUSH_PARTS := 3
+# Verge beds and their plants are batched by cell of this size.
+const PLANT_CELL := 72.0
 # Spatial indexes for the planting checks. Each item is filed in every cell its
 # bounds can reach with the largest indexed clearance, so the answers stay exact.
 const CONTEXT_CELL := 32.0
@@ -203,8 +210,9 @@ func build(index: int) -> void:
 	crossing_sample = _course_data.crossing
 	dynamic_sample = _course_data.get("dynamic_sample", -1)
 	var reservations: Array[Rect2] = []
+	var event: CampusEvent = null
 	if course_index < CAMPUS_COURSE_COUNT:
-		_build_campus_event(course_index, reservations)
+		event = _build_campus_event(course_index, reservations)
 	_build_race_day_interludes(course_index, reservations)
 	_build_straightaway_exhibits(course_index, reservations)
 	_build_course_ground(reservations)
@@ -215,6 +223,8 @@ func build(index: int) -> void:
 	_build_horizon(course_index)
 	_grass.finish(_content)
 	_grass = null
+	if event:
+		event.join_still_parts()
 	_publish_world_route()
 
 
@@ -374,7 +384,7 @@ func _place_straightaway_exhibit(course: int, target: float, start: int, end: in
 		reservations.append(Rect2(plan - Vector2.ONE * 2.2, Vector2.ONE * 4.4))
 
 
-func _build_campus_event(course_index: int, reservations: Array[Rect2]) -> void:
+func _build_campus_event(course_index: int, reservations: Array[Rect2]) -> CampusEvent:
 	_build_verges(course_index)
 	var streetscape := CampusStreetscape.new()
 	streetscape.name = "Straightaway streetscape"
@@ -409,6 +419,7 @@ func _build_campus_event(course_index: int, reservations: Array[Rect2]) -> void:
 	for placement: Vector2 in compositions:
 		var center := _verge_frame(placement).origin
 		reservations.append(Rect2(center.x - 2.0, center.z - 2.0, 4.0, 4.0))
+	return event
 
 
 func _scenery_footprint(site: Node3D, frame: Transform3D) -> Rect2:
@@ -801,11 +812,9 @@ func _surface() -> SurfaceTool:
 
 
 func _build_context_facades(buildings: Array) -> void:
-	var brick := _surface()
-	var stone := _surface()
-	var roof := _surface()
-	var windows := _surface()
-	var metal := _surface()
+	# Generic facades share meshes by map cell, so the camera and sun cull the far side
+	# of campus. Each building stays whole in the cell of its centre.
+	var chunks: Dictionary[Vector2i, Array] = {}
 	var architecture := ContextArchitecture.new(_content, [
 		_surface_material("Context brick", Color.WHITE, Finish.BRICK, true),
 		_surface_material("Context trim", Color.WHITE, Finish.LIMESTONE, true),
@@ -843,6 +852,14 @@ func _build_context_facades(buildings: Array) -> void:
 		if ContextArchitecture.BUILDINGS.has(index):
 			architecture.build(index, outline)
 			continue
+		var cell := _index_cell(_point_bounds(outline).get_center(), FACADE_CELL)
+		if not chunks.has(cell):
+			chunks[cell] = [_surface(), _surface(), _surface(), _surface(), _surface()]
+		var brick: SurfaceTool = chunks[cell][0]
+		var stone: SurfaceTool = chunks[cell][1]
+		var roof: SurfaceTool = chunks[cell][2]
+		var windows: SurfaceTool = chunks[cell][3]
+		var metal: SurfaceTool = chunks[cell][4]
 		var triangles := Geometry2D.triangulate_polygon(outline)
 		var roof_color := Color("#6b6662").lerp(Color("#6f4d3c"), (index % 7) / 6.0)
 		roof.set_color(roof_color)
@@ -866,11 +883,22 @@ func _build_context_facades(buildings: Array) -> void:
 			_facade_panel(stone, a, b, outward, height + 0.05, height + 0.15, 0.24, stone_color.lightened(0.10))
 			if distance >= 4.5 and height >= 4.0:
 				_facade_bays(stone, windows, metal, a, b, outward, height, index)
-	_mesh_node(brick.commit(), _surface_material("Context brick", Color.WHITE, Finish.BRICK, true))
-	_mesh_node(stone.commit(), _surface_material("Context trim", Color.WHITE, Finish.LIMESTONE, true))
-	_mesh_node(roof.commit(), _surface_material("Context roof", Color.WHITE, Finish.PAVING, true))
-	_mesh_node(windows.commit(), _surface_material("Context glazing", Color.WHITE, Finish.GLASS, true))
-	_mesh_node(metal.commit(), _surface_material("Context mullions", Color.WHITE, Finish.LIMESTONE, true))
+	var finishes: Array[Material] = [
+		_surface_material("Context brick", Color.WHITE, Finish.BRICK, true),
+		_surface_material("Context trim", Color.WHITE, Finish.LIMESTONE, true),
+		_surface_material("Context roof", Color.WHITE, Finish.PAVING, true),
+		_surface_material("Context glazing", Color.WHITE, Finish.GLASS, true),
+		_surface_material("Context mullions", Color.WHITE, Finish.LIMESTONE, true),
+	]
+	for surfaces: Array in chunks.values():
+		for part in finishes.size():
+			var mesh: ArrayMesh = surfaces[part].commit()
+			if mesh.get_surface_count() == 0:
+				continue
+			var node := _mesh_node(mesh, finishes[part])
+			if part >= FACADE_FLUSH_PARTS:
+				# Panes and mullions sit within 6 cm of the brick that already casts for them.
+				node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 func _facade_panel(surface: SurfaceTool, a: Vector2, b: Vector2, outward: Vector2,
@@ -1227,9 +1255,10 @@ func _build_landscape(course_index: int, reservations: Array[Rect2]) -> void:
 	bud.radial_segments = 6
 	bud.rings = 3
 	var leaves := _surface_material("Sunlit leaves", Color.WHITE, Finish.FOLIAGE, true)
-	_plant_batch(crown, leaves, shrubs, shrub_colors)
-	_plant_batch(bud, leaves, blossoms, blossom_colors)
-	_plant_batch(crown, _material("Garden mulch", Color("#584535")), beds)
+	var shrub_mesh := MeshLods.build(crown)
+	_plant_batch(shrub_mesh, leaves, shrubs, shrub_colors)
+	_plant_batch(MeshLods.build(bud), leaves, blossoms, blossom_colors)
+	_plant_batch(shrub_mesh, _material("Garden mulch", Color("#584535")), beds)
 	_plant_batch(_grass_blades(), leaves, blades, blade_colors)
 	_build_leaf_cards(leaf_cards, leaf_colors)
 
@@ -1392,21 +1421,33 @@ func _build_leaf_cards(cards: Array[Transform3D], colors: Array[Color]) -> void:
 	material.set_shader_parameter("canopy", load(path) as Texture2D)
 	if cards.is_empty():
 		return
-	var count := _content.get_child_count()
-	_plant_batch(quad, material, cards, colors)
-	var batch := _content.get_child(count) as MultiMeshInstance3D
-	batch.name = "Wind animated canopy and shrub leaf cards"
-	batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for batch in _plant_batch(quad, material, cards, colors):
+		batch.name = "Wind animated canopy and shrub leaf cards"
+		batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
-func _plant_batch(mesh: Mesh, material: Material, transforms: Array[Transform3D], colors: Array[Color] = []) -> void:
-	if transforms.is_empty():
-		return
-	var batch := _multimesh(mesh, material, transforms.size(), not colors.is_empty())
+## Plants one batch per map cell, so the beds behind the camera or beyond the sun's
+## shadows are culled. Returns the batches.
+func _plant_batch(mesh: Mesh, material: Material, transforms: Array[Transform3D],
+		colors: Array[Color] = []) -> Array[MultiMeshInstance3D]:
+	var cells: Dictionary[Vector2i, PackedInt32Array] = {}
 	for i in transforms.size():
-		batch.set_instance_transform(i, transforms[i])
-		if batch.use_colors:
-			batch.set_instance_color(i, colors[i].srgb_to_linear())
+		var at := transforms[i].origin
+		_file_in_cells(cells, Rect2(at.x, at.z, 0.0, 0.0), i, PLANT_CELL)
+	var batches: Array[MultiMeshInstance3D] = []
+	for items: PackedInt32Array in cells.values():
+		var node := _multimesh(mesh, material, items.size(), not colors.is_empty())
+		var largest := 1.0
+		for slot in items.size():
+			var placed := transforms[items[slot]]
+			node.multimesh.set_instance_transform(slot, placed)
+			if node.multimesh.use_colors:
+				node.multimesh.set_instance_color(slot, colors[items[slot]].srgb_to_linear())
+			var size := placed.basis.get_scale().abs()
+			largest = maxf(largest, maxf(size.x, maxf(size.y, size.z)))
+		MeshLods.fit(node, largest)
+		batches.append(node)
+	return batches
 
 
 func _grass_blades() -> ArrayMesh:
@@ -1423,7 +1464,7 @@ func _grass_blades() -> ArrayMesh:
 	return surface.commit()
 
 
-func _multimesh(mesh: Mesh, material: Material, count: int, colored: bool = false) -> MultiMesh:
+func _multimesh(mesh: Mesh, material: Material, count: int, colored: bool = false) -> MultiMeshInstance3D:
 	var batch := MultiMesh.new()
 	batch.transform_format = MultiMesh.TRANSFORM_3D
 	batch.use_colors = colored
@@ -1433,7 +1474,7 @@ func _multimesh(mesh: Mesh, material: Material, count: int, colored: bool = fals
 	node.multimesh = batch
 	node.material_override = material
 	_content.add_child(node)
-	return batch
+	return node
 
 
 func _track_side(i: int) -> Vector3:

@@ -11,6 +11,7 @@ extends Node3D
 const CourseRoute := preload("res://map/course_route.gd")
 const ContextArchitecture := preload("res://map/context_architecture.gd")
 const InteriorRoutes := preload("res://map/interiors/interior_routes.gd")
+const MeshLods := preload("res://map/mesh_lods.gd")
 const KerbBoards := preload("res://map/dressing/kerb_boards.gd")
 const DRESSING_SHADER := preload("res://map/dressing.gdshader")
 const BANNER_SHADER := preload("res://map/dressing_banner.gdshader")
@@ -132,6 +133,8 @@ var _windings: Dictionary[int, float] = {}
 var _batches: Dictionary[Vector3i, Array] = {}
 var _bounds: Dictionary[Vector3i, AABB] = {}
 var _counts: Dictionary[Vector3i, int] = {}
+# The largest scale of any part in each batch, for its distance levels.
+var _largest: Dictionary[Vector3i, float] = {}
 var _meshes: Array[Mesh] = []
 var _mesh_bounds: Array[AABB] = []
 var _materials: Array[Material] = []
@@ -1242,6 +1245,8 @@ func _prepare(bark: Material, leaves: Material, turf: Material) -> void:
 	mound.radial_segments = 16
 	mound.rings = 8
 	_meshes = [box, ball, _pyramid(), cloth, box, fine_ball, trunk, crown, mound]
+	for kind: int in [Kind.BALL, Kind.FINE_BALL, Kind.CROWN, Kind.MOUND]:
+		_meshes[kind] = MeshLods.build(_meshes[kind])
 	_mesh_bounds.clear()
 	for mesh in _meshes:
 		_mesh_bounds.append(mesh.get_aabb())
@@ -1319,6 +1324,8 @@ func _emit(kind: Kind, xform: Transform3D, color: Color, custom: Color) -> void:
 		data.append_array([linear.r, linear.g, linear.b, linear.a])
 	if KIND_CUSTOM[kind]:
 		data.append_array([custom.r, custom.g, custom.b, custom.a])
+	var size := b.get_scale().abs()
+	_largest[key] = maxf(_largest.get(key, 1.0), maxf(size.x, maxf(size.y, size.z)))
 	var box := Transform3D(b, o) * _mesh_bounds[kind]
 	_bounds[key] = _bounds[key].merge(box) if _counts[key] > 0 else box
 	_counts[key] += 1
@@ -1353,11 +1360,13 @@ func _flush() -> void:
 		var reach: float = KIND_RANGE[kind]
 		if reach > 0.0:
 			node.visibility_range_end = reach
+		MeshLods.fit(node, _largest[key])
 		add_child(node)
 		parts[KIND_NAMES[kind]] = int(parts.get(KIND_NAMES[kind], 0)) + _counts[key]
 	census.parts = parts
 	census.batches = keys.size()
 	_batches.clear()
+	_largest.clear()
 
 
 # --- Placement ---------------------------------------------------------------

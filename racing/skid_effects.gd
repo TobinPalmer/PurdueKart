@@ -59,6 +59,8 @@ var _flares: MultiMesh
 var _puffs: Array[Puff] = []
 var _mark_transforms: Array[Transform3D] = []
 var _mark_expiry: Array[float] = []
+# Set when marks join or leave, which shifts their places in the batch.
+var _marks_moved := false
 var _spark_points: Array[Vector3] = []
 var _spark_velocity: Array[Vector3] = []
 var _spark_life: Array[float] = []
@@ -239,6 +241,7 @@ func _add_mark(from: Vector3, to: Vector3, normal: Vector3) -> void:
 	var basis := Basis.looking_at(displacement, normal).scaled_local(Vector3(0.18, 1.0, length + 0.14))
 	_mark_transforms.append(Transform3D(basis, from.lerp(to, 0.5)))
 	_mark_expiry.append(_time + MARK_LIFETIME)
+	_marks_moved = true
 
 
 func _emit_sparks(contact: Vector3, away: Vector3, forward: Vector3, count: int, energy: float, tint: Color) -> void:
@@ -365,11 +368,18 @@ func _update_batches(dt: float) -> void:
 	while not _mark_expiry.is_empty() and _mark_expiry[0] <= _time:
 		_mark_transforms.pop_front()
 		_mark_expiry.pop_front()
+		_marks_moved = true
 	_marks.visible_instance_count = _mark_transforms.size()
+	# Marks lie still, so only a new or expired one moves the rest along the batch.
+	# Otherwise just the oldest change, as they fade out.
 	for index in _mark_transforms.size():
 		var alpha := minf((_mark_expiry[index] - _time) / 1.1, 1.0)
-		_marks.set_instance_transform(index, _mark_transforms[index])
+		if _marks_moved:
+			_marks.set_instance_transform(index, _mark_transforms[index])
+		elif alpha >= 1.0:
+			break
 		_marks.set_instance_color(index, Color(0.015, 0.011, 0.013, alpha * 0.39))
+	_marks_moved = false
 
 	for index in range(_spark_points.size() - 1, -1, -1):
 		_spark_life[index] -= dt

@@ -1,6 +1,7 @@
 extends Node3D
 
 const WATER := preload("res://map/fountain_water.gdshader")
+const StaticMerge := preload("res://map/static_merge.gd")
 const STEAM := preload("res://map/gantry_steam.gdshader")
 
 var _plane: Node3D
@@ -123,6 +124,17 @@ func _landmark(label: String, frame: Transform3D) -> Node3D:
 	landmark.transform = frame
 	grounded_sites.append(landmark)
 	return landmark
+
+
+## Joins the still parts of each exhibit. Call once the course has read the exhibits'
+## footprints to place its trees and dressing.
+func join_still_parts() -> void:
+	var moving: Array = [_propeller]
+	moving.append_array(_steam)
+	moving.append_array(_gantry_steam)
+	for exhibit in get_children():
+		if exhibit is Node3D:
+			StaticMerge.merge(exhibit, moving)
 
 
 func _process(delta: float) -> void:

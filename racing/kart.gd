@@ -39,6 +39,8 @@ const RIM_MESHES := ["Rim0", "Rim1", "Rim2"]
 # Rim offset from the wheel centre in tread units, where each lip covers its tire bead.
 const RIM_FACE := [0.0763, 0.0782, 0.0798]
 static var _wheel_meshes := {}
+# Where each view last looked from.
+static var view_points := PackedVector3Array()
 ## Arcade kart. Distances are in meters along a closed route.
 
 const RACE_LAPS := 3
@@ -65,6 +67,9 @@ const RACE_BODY_SCALE := 0.82
 const TIRE_RADIUS := 0.326
 const TIRE_INNER_RADIUS := 0.146
 const TIRE_TREAD_CLEARANCE := 0.008
+# Past this distance from every view a tyre probes the road once instead of three times.
+# Its height then differs by less than a pixel.
+const TIRE_DETAIL_RANGE := 60.0
 const KART_RADIUS := 1.42
 const RAIL_MARKER_DEPTH := 0.11
 const MAX_SWEEP_STEP := 0.55
@@ -336,6 +341,9 @@ var _draft_pass_time := 0.0
 
 var _route: PackedVector3Array
 var _distances := PackedFloat32Array()
+# The route heading at `progress`, which every nearby bot asks for each step.
+var _heading_progress := NAN
+var _progress_heading := 0.0
 var _length := 0.0
 var _course_widths := PackedFloat32Array()
 var _course_devices: Array[Vector2i] = []
@@ -472,6 +480,7 @@ func setup(route: PackedVector3Array, grid: int, color: Color, bot: bool, _body_
 		_route.resize(_route.size() - 1)
 	assert(_route.size() >= 3, "Kart route must contain at least three points.")
 	_distances.clear()
+	_heading_progress = NAN
 	_distances.append(0.0)
 	for i in _route.size():
 		var a := _route[i]
@@ -1512,12 +1521,19 @@ func _route_heading(distance: float) -> float:
 	return atan2(direction.x, direction.z)
 
 
+func _heading_at_progress() -> float:
+	if _heading_progress != progress:
+		_heading_progress = progress
+		_progress_heading = _route_heading(progress)
+	return _progress_heading
+
+
 func _route_offset(point: Vector3, distance: float, tangent: float) -> float:
 	return (point - sample_route(distance)).dot(Vector3(cos(tangent), 0.0, -sin(tangent)))
 
 
 func _drive_bot(dt: float) -> Vector4:
-	var tangent := _route_heading(progress)
+	var tangent := _heading_at_progress()
 	var near_heading := _route_heading(progress + 7.0)
 	var entry_heading := _route_heading(progress + 14.0)
 	var near_turn := angle_difference(tangent, near_heading)
@@ -1559,7 +1575,7 @@ func _drive_bot(dt: float) -> Vector4:
 		if gap < -3.5 or gap > 23.0 or position.distance_squared_to(rival.position) > 26.0 * 26.0:
 			continue
 		can_draft = can_draft or (item_name == "Slipstream" and gap > 3.5 and _slipstream_gap(rival) < INF)
-		var rival_offset := _route_offset(rival.position, rival.progress, _route_heading(rival.progress))
+		var rival_offset := _route_offset(rival.position, rival.progress, rival._heading_at_progress())
 		var closing := maxf(speed - float(rival.speed), 0.0)
 		var traffic_range := minf(22.0, 11.0 + closing * 0.7)
 		if gap < traffic_range or (launching and gap < 18.0):
@@ -1837,15 +1853,14 @@ func _advance_clocks(dt: float) -> void:
 
 
 func _segment_at(wrapped: float) -> int:
-	var lo := 0
-	var hi := _route.size()
-	while lo + 1 < hi:
-		var mid := (lo + hi) >> 1
-		if _distances[mid] <= wrapped:
-			lo = mid
-		else:
-			hi = mid
-	return lo
+	var last := _route.size() - 1
+	var segment := clampi(_distances.bsearch(wrapped, false) - 1, 0, last)
+	# The native search rounds `wrapped` to the array's 32 bits, so settle the edges here.
+	while segment > 0 and _distances[segment] > wrapped:
+		segment -= 1
+	while segment < last and _distances[segment + 1] <= wrapped:
+		segment += 1
+	return segment
 
 
 func _place_on_route(distance: float, lateral: float) -> void:
@@ -3361,6 +3376,7 @@ func _seat_tires(grounded: bool, spinning: bool) -> void:
 			else CourseRoute.CAMPUS_WHEEL_SURFACE_LAYER)
 		_wheel_probe.hit_back_faces = false
 	var axle_pose := _wheel_rig.global_transform if space != null else Transform3D.IDENTITY
+	var both_ends := _near_view()
 	for tire in _tires:
 		var pivot := tire.get_parent() as Node3D
 		pivot.position.y = TIRE_RADIUS
@@ -3372,13 +3388,26 @@ func _seat_tires(grounded: bool, spinning: bool) -> void:
 		# contact patch and let the highest supporting triangle seat the tire.
 		var roll := Vector3.UP.cross(pivot.global_basis.x).normalized()
 		var reach := roll * (TIRE_RADIUS * scale.x * 0.78)
-		var adjustment := -INF
-		for offset: Vector3 in [Vector3.ZERO, -reach, reach]:
-			adjustment = maxf(adjustment, _tire_support(space, center, offset, axle_pose.basis.y, tread.global_basis))
+		var tread_basis := tread.global_basis
+		var adjustment := _tire_support(space, center, Vector3.ZERO, axle_pose.basis.y, tread_basis)
+		if both_ends:
+			adjustment = maxf(adjustment, _tire_support(space, center, -reach, axle_pose.basis.y, tread_basis))
+			adjustment = maxf(adjustment, _tire_support(space, center, reach, axle_pose.basis.y, tread_basis))
 		if not is_finite(adjustment):
 			continue
 		# Keep the wheel lift of a grounded spin, while stopping its low side sinking.
 		pivot.position.y += maxf(0.0, adjustment) if spinning else adjustment
+
+
+## Whether any view is close enough to tell how a tyre straddles a change of grade. With
+## no views given, as in headless checks, every kart counts as near.
+func _near_view() -> bool:
+	if view_points.is_empty():
+		return true
+	for eye in view_points:
+		if eye.distance_squared_to(global_position) < TIRE_DETAIL_RANGE * TIRE_DETAIL_RANGE:
+			return true
+	return false
 
 
 func _tire_support(space: PhysicsDirectSpaceState3D, center: Vector3, offset: Vector3,

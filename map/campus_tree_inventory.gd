@@ -2,6 +2,7 @@ extends Node3D
 ## Surveyed positions stay fixed. Small spatial batches keep the scene cheap to
 ## draw, and trees beyond the racing corridor use simpler crowns.
 
+const MeshLods := preload("res://map/mesh_lods.gd")
 const DATA_PATH := "res://map/campus_trees.json"
 const _CELL_SIZE := 48.0
 # Trees within this distance of the route get fuller crowns.
@@ -10,8 +11,8 @@ const _PALETTE := [
 	Color("#3f7643"), Color("#568447"), Color("#638c42"), Color("#477550"), Color("#728b48"),
 ]
 
-var _full_crown := SphereMesh.new()
-var _simple_crown := SphereMesh.new()
+var _full_crown: ArrayMesh
+var _simple_crown: ArrayMesh
 var roots := PackedVector3Array()
 var _cells: Dictionary[Vector2i, Array] = {}
 
@@ -53,16 +54,15 @@ func build(bark: Material, leaves: Material) -> void:
 	trunk_mesh.radial_segments = 6
 	trunk_mesh.rings = 0
 	trunk_mesh.height = 1.0
-	_full_crown.radial_segments = 10
-	_full_crown.rings = 6
-	_simple_crown.radial_segments = 6
-	_simple_crown.rings = 3
+	_full_crown = _crown_mesh(10, 6)
+	_simple_crown = _crown_mesh(6, 3)
 	var rng := RandomNumberGenerator.new()
 	for cell: Vector2i in _cells:
 		var trunks: Array[Transform3D] = []
 		var crowns: Array[Transform3D] = []
 		var colors: Array[Color] = []
 		var shadows := false
+		var widest := 1.0
 		for row: Array in _cells[cell]:
 			var at: Vector3 = row[1]
 			var distance: float = row[2]
@@ -70,6 +70,7 @@ func build(bark: Material, leaves: Material) -> void:
 			rng.seed = row[0]
 			var height := rng.randf_range(2.45, 4.50)
 			var spread := rng.randf_range(1.8, 3.65)
+			widest = maxf(widest, spread)
 			var green: Color = _PALETTE[rng.randi_range(0, _PALETTE.size() - 1)]
 			var crown := at + Vector3.UP * height
 			trunks.append(Transform3D(Basis.from_scale(Vector3(spread * 0.52, height, spread * 0.52)),
@@ -88,7 +89,14 @@ func build(bark: Material, leaves: Material) -> void:
 					crown + offset))
 				colors.append(green.lightened(rng.randf_range(0.03, 0.19)))
 		_batch(trunk_mesh, bark, trunks, [], shadows)
-		_batch(_full_crown, leaves, crowns, colors, shadows)
+		MeshLods.fit(_batch(_full_crown, leaves, crowns, colors, shadows), widest)
+
+
+static func _crown_mesh(segments: int, rings: int) -> ArrayMesh:
+	var crown := SphereMesh.new()
+	crown.radial_segments = segments
+	crown.rings = rings
+	return MeshLods.build(crown)
 
 
 static func _cell(point: Vector2) -> Vector2i:
@@ -96,7 +104,7 @@ static func _cell(point: Vector2) -> Vector2i:
 
 
 func _batch(mesh: Mesh, material: Material, transforms: Array[Transform3D], colors: Array[Color],
-		shadows: bool) -> void:
+		shadows: bool) -> MultiMeshInstance3D:
 	var multimesh := MultiMesh.new()
 	multimesh.transform_format = MultiMesh.TRANSFORM_3D
 	multimesh.use_colors = not colors.is_empty()
@@ -112,12 +120,13 @@ func _batch(mesh: Mesh, material: Material, transforms: Array[Transform3D], colo
 	if not shadows:
 		batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(batch)
+	return batch
 
 
 func set_range(distance: float) -> void:
 	# Add half a cell diagonal for trees clustered at the near edge.
 	for batch: MultiMeshInstance3D in get_children():
-		if batch.multimesh.mesh is SphereMesh:
+		if batch.multimesh.mesh in [_full_crown, _simple_crown]:
 			batch.multimesh.mesh = _simple_crown if distance <= 115.0 else _full_crown
 		batch.visibility_range_end = distance + 34.0
 		batch.visibility_range_end_margin = 10.0

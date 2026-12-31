@@ -109,6 +109,18 @@ func apply_availability(snapshot: PackedByteArray) -> void:
 
 
 func advance(dt: float, karts: Array, previous: PackedVector3Array) -> void:
+	# Every coin tests the same sweeps, so read the karts once.
+	var racing: Array[int] = []
+	var airborne: Array[bool] = []
+	var starts := PackedVector3Array()
+	var finishes := PackedVector3Array()
+	for slot in karts.size():
+		var kart = karts[slot]
+		if not kart.finished:
+			racing.append(slot)
+			airborne.append(kart._airborne())
+			starts.append(previous[slot] + Vector3.UP * FLOAT_HEIGHT)
+			finishes.append(kart.global_position + Vector3.UP * FLOAT_HEIGHT)
 	for index in _positions.size():
 		if not is_available(index):
 			_cooldowns[index] = maxf(0.0, _cooldowns[index] - dt)
@@ -118,16 +130,13 @@ func advance(dt: float, karts: Array, previous: PackedVector3Array) -> void:
 		var center := _positions[index]
 		var collector := -1
 		var soonest := INF
-		for slot in karts.size():
-			var kart = karts[slot]
-			if kart.finished or kart._airborne() != (index >= _air_start):
+		for entrant in racing.size():
+			if airborne[entrant] != (index >= _air_start):
 				continue
-			var start := previous[slot] + Vector3.UP * FLOAT_HEIGHT
-			var finish: Vector3 = kart.global_position + Vector3.UP * FLOAT_HEIGHT
-			var entry := _pickup_entry(start, finish, center)
+			var entry := _pickup_entry(starts[entrant], finishes[entrant], center)
 			if entry < soonest:
 				soonest = entry
-				collector = slot
+				collector = racing[entrant]
 		if collector >= 0:
 			var kart = karts[collector]
 			kart.add_coins(1)

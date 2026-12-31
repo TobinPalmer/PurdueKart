@@ -5,6 +5,7 @@ extends Node3D
 ## racing position drives cheering.
 
 const CourseRoute := preload("res://map/course_route.gd")
+const MeshLods := preload("res://map/mesh_lods.gd")
 const PENNANT := preload("res://race_day/stand_pennant.gdshader")
 const CHEER_PATH := "res://race_day/grandstand.wav"
 ## Stand sites per course: Vector3(race metres from the start line, side with +1
@@ -75,7 +76,7 @@ var _stands: Array[Stand] = []
 var _structures := {}
 var _surface: StandardMaterial3D
 var _cloth: ShaderMaterial
-var _sphere: SphereMesh
+var _sphere: ArrayMesh
 var _card: BoxMesh
 var _flag: ArrayMesh
 var _cheer: AudioStreamWAV
@@ -198,11 +199,10 @@ func _prepare() -> void:
 	_surface.roughness = 0.88
 	_cloth = ShaderMaterial.new()
 	_cloth.shader = PENNANT
-	_sphere = SphereMesh.new()
-	_sphere.radial_segments = 10
-	_sphere.rings = 5
-	_sphere.radius = 0.5
-	_sphere.height = 1.0
+	var ball := SphereMesh.new()
+	ball.radial_segments = 10
+	ball.rings = 5
+	_sphere = MeshLods.build(ball)
 	_card = BoxMesh.new()
 	_card.size = Vector3.ONE
 	var cloth := SurfaceTool.new()
