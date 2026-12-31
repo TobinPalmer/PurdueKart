@@ -1208,10 +1208,22 @@ func _race_order() -> Array:
 
 func _refresh_hud_if_due(dt: float) -> void:
 	_hud_refresh_accum += dt
-	if _hud_refresh_accum < HUD_REFRESH_INTERVAL:
+	if _hud_refresh_accum < HUD_REFRESH_INTERVAL and not _hud_items_changed():
 		return
 	_hud_refresh_accum = fmod(_hud_refresh_accum, HUD_REFRESH_INTERVAL)
 	refresh_hud()
+
+
+## Whether an item moved between a player's slots since the HUD last drew them. Waiting for
+## the next refresh could miss it, and with it the sound that lands the item's reel.
+func _hud_items_changed() -> bool:
+	for screen in cameras.size():
+		if _spectator_targets[screen] >= 0:
+			continue
+		var kart = karts[local_index if networked else screen]
+		if kart.reserve_item_name != _hud_reserve[screen]:
+			return true
+	return false
 
 
 func refresh_hud():
